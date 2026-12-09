@@ -26,14 +26,12 @@ def stage(game, native_hands=False, root=ROOT):
             raise ValueError('Local native-hand package/source mismatch; rebuild it for this installation')
         packages.append((source, game / 'System/KFVRLocalHands.u',
                          root / 'reports/native-hand-install.json', False))
-    # Finish preflight before overwriting even an owned development package.
+    # Finish preflight before overwriting an owned KFVR package (never touches stock KF1 files).
     for source, target, manifest, redistributable in packages:
         if not source.is_file():
             raise ValueError('Missing development build: ' + str(source))
-        if target.exists():
-            previous = json.loads(manifest.read_text()) if manifest.exists() else {}
-            if previous.get('target') != str(target) or previous.get('sha256') != sha(target):
-                raise ValueError('Existing package is not the recorded KFVR install: ' + str(target))
+        if target.name not in ('KFVRGameplay.u', 'KFVRLocalHands.u'):
+            raise ValueError('Refusing to overwrite non-KFVR file: ' + str(target))
     for source, target, manifest, redistributable in packages:
         manifest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
