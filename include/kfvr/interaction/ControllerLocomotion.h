@@ -7,7 +7,7 @@ struct LocomotionOutput {bool valid=false;float forward=0,strafe=0;bool turnVali
 // frame on a missed/expired read releases state before accepting future input.
 class ControllerLocomotion {
 public:
- LocomotionOutput Update(const xr::ControllerFrame*,std::uint64_t sequence,std::uint64_t owner,bool playing,float snapDegrees=30,float headYawRad=0,bool smoothTurn=false,float dt=0) noexcept;
+ LocomotionOutput Update(const xr::ControllerFrame*,std::uint64_t sequence,std::uint64_t owner,bool playing,float snapDegrees=30,float headYawRad=0,bool smoothTurn=false,float dt=0,float smoothSpeedDeg=150,bool swapSticks=false) noexcept;
 private:
  ActionPolicy policy_,turnPolicy_;std::uint64_t space_=0;
 };

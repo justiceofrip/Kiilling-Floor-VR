@@ -101,7 +101,10 @@ bool RelocatedCode(HMODULE module,DWORD rva,const BYTE* expected,SIZE_T size,uns
 // ---------- Stereo Eye Rendering ----------
 EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
     const kfvr::runtime::TrackingFrame& tracking,NativeSurfaces& surfaces){
-    if(!tracking.headValid||!tracking.focused||!ReadTrackedBody(gRefl,gWorld))return EyeRenderResult::FailedRestored;
+    const float units=gRequest?gRequest->unitsPerMetre:50.f;
+    const auto& liveCfg=CurrentLiveSettings();
+    const float extraEyeHeightUU=liveCfg.valid?(liveCfg.heightOffsetMetres*units):0.f;
+    if(!tracking.headValid||!tracking.focused||!ReadTrackedBody(gRefl,gWorld,extraEyeHeightUU))return EyeRenderResult::FailedRestored;
     CaptureWeaponAnchor(tracking);
 
     const auto address=reinterpret_cast<std::uint32_t>(ri);
@@ -122,7 +125,6 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const auto clear=reinterpret_cast<void(__thiscall*)(void*,int,unsigned,int,float,int,unsigned)>(gTargetMethods[4]);
 
     bool okay=true,stateRestored=true;
-    const float units=gRequest?gRequest->unitsPerMetre:50.f;
     for(unsigned eye=0;eye<2&&okay&&stateRestored;++eye){
         alignas(16) std::array<unsigned char,64> aux;aux.fill(0xcd);
         gAuxCtor(aux.data(),int(requirements.width),int(requirements.height),5);
@@ -132,7 +134,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
             setViewport(ri,0,0,int(requirements.width),int(requirements.height));
             clear(ri,1,0xff000000,1,1.f,1,0);
             const bool prevEye=gPrivateEye;gPrivateEye=true;
-            okay=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units);
+            okay=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU);
             gPrivateEye=prevEye;
             if(!okay)stateRestored=false;
             if(okay)okay=SUCCEEDED(device->GetRenderTarget(0,&surfaces[eye]));
@@ -258,9 +260,13 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
         if(gTickReady&&gRefl.IsLivingLocalPawn(gWorld,pawn)){
             kfvr::xr::ControllerFrame controls{};std::uint64_t sequence=0;
             const bool got=ReadEyeBridgeControls(controls,sequence);
-            const float snap=gRequest?gRequest->snapDegrees:30.f;
-            const bool smooth=gRequest&&gRequest->smoothTurn!=0;
-            const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,CurrentHeadYawOffsetRadians(),smooth,gTickDelta);
+            const auto& liveCfg=CurrentLiveSettings();
+            const float snap=liveCfg.valid?liveCfg.snapDegrees:(gRequest?gRequest->snapDegrees:30.f);
+            const bool smooth=liveCfg.valid?liveCfg.smoothTurn:(gRequest&&gRequest->smoothTurn!=0);
+            const float smoothSpd=liveCfg.valid?liveCfg.smoothSpeedDeg:150.f;
+            const bool swapSticks=liveCfg.valid?liveCfg.swapSticks:false;
+            const float headYaw=(!liveCfg.valid||liveCfg.headOrientedMove)?CurrentHeadYawOffsetRadians():0.f;
+            const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,headYaw,smooth,gTickDelta,smoothSpd,swapSticks);
             if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
             if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe)&&std::abs(out.forward)<=1.001f&&std::abs(out.strafe)<=1.001f){
                 auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);

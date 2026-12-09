@@ -1,6 +1,6 @@
 // Explicit standalone development rig. Native input writes only Tracking on the
 // existing game-thread Tick boundary; actors and weapon effects remain script-owned.
-class KFVRWeaponRig extends Info;
+class KFVRWeaponRig extends Info config(KFVRUser);
 struct TrackingPacket
 {
     var vector LeftPosition;
@@ -23,8 +23,17 @@ struct FeedbackPacket
     var int LeftMs, RightMs;
     var int LeftSerial, RightSerial;
 };
+struct SettingsPacket
+{
+    var int Version, Flags;
+    var float SnapDegrees, SmoothSpeedDeg, HeightOffsetMetres;
+    var int Serial;
+};
 var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
+var SettingsPacket LiveSettings;
+var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
+var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
 var Pawn BoundPawn;
@@ -44,6 +53,7 @@ var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
 var KFVRBodyReplica BodyReplica;
 var KFVRPhysicalMelee PhysicalMelee;
+var KFVRChamberReload ChamberReload;
 var KFVRMainMenu VRMenu;
 var KFVRFlashlight Flashlight;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
@@ -222,14 +232,16 @@ function UseTracked()
 function vector DockPosition(int Slot)
 {
     local vector X,Y,Z;
+    local float Mirror;
+    Mirror=1.0; if (bCfgLeftHanded) Mirror=-1.0;
     GetAxes(Tracking.BodyRotation,X,Y,Z);
-    if (Slot==6) return Tracking.HeadPosition+(Y*0.22-Z*0.48-X*0.28)*Tracking.UnitsPerMetre;
-    if (Slot==5) return Tracking.HeadPosition+(Y*0.18-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
-    if (Slot==4) return Tracking.HeadPosition+(-Y*0.18-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
-    if (Slot==1) return Tracking.HeadPosition+(-Y*0.22-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
-    if (Slot==3) return Tracking.HeadPosition+(-Y*0.22-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
-    if (Slot==2) return Tracking.HeadPosition+(Y*0.22-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
-    return Tracking.HeadPosition+(Y*0.22-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
+    if (Slot==6) return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.48-X*0.28)*Tracking.UnitsPerMetre;
+    if (Slot==5) return Tracking.HeadPosition+(Y*0.18*Mirror-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
+    if (Slot==4) return Tracking.HeadPosition+(-Y*0.18*Mirror-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
+    if (Slot==1) return Tracking.HeadPosition+(-Y*0.22*Mirror-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
+    if (Slot==3) return Tracking.HeadPosition+(-Y*0.22*Mirror-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
+    if (Slot==2) return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
+    return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
 }
 function SelectInventoryWeapon(int Index)
 {
@@ -242,6 +254,8 @@ function SelectInventoryWeapon(int Index)
     if (KFVRTrackedDualies(Previous)!=None) KFVRTrackedDualies(Previous).StoreForSwitch();
     if (KFVRTrackedKnife(Previous)!=None) KFVRTrackedKnife(Previous).ResetMotion();
     if (ManualReload!=None && Previous==ManualReload.Gun) ManualReload.StoreForSwitch();
+    if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
+    if (LAW(Previous)!=None) Previous.bAimingRifle=False;
     if (Previous!=None) { Previous.StopFire(0); Previous.StopFire(1); }
     bFiring=False; bTriggerArmed=False; Recoil=0.0; ResetSupport();
     Gun=InventoryWeapons[Index]; ActiveIndex=Index; Visual=InventoryVisuals[Index]; ManualReload=InventoryManuals[Index];
@@ -303,18 +317,19 @@ function rotator SupportedRotation()
     local vector Hands,LocalSupport;
     local rotator Result;
     local int PreviousGrabs;
-    Result=Tracking.RightRotation;
-    Down=Tracking.LeftGrip>0.7;
+    Result=DominantHandRotation();
+    Down=OffhandGrip()>0.7;
     ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
+    if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) Reserved=True;
     if (SupportGrip==None) SupportGrip=new class'KFVRSupportGripState';
     if (ValidSupport && !Reserved)
     {
         LocalSupport=Visual.SupportLocal-Visual.PalmLocal;
-        SupportPosition=Tracking.RightPosition+((LocalSupport*(Tracking.UnitsPerMetre/Visual.ModelUnitsPerMetre))>>Result);
-        Hands=Tracking.LeftPosition-Tracking.RightPosition;
+        SupportPosition=DominantHandPosition()+((LocalSupport*(Tracking.UnitsPerMetre/Visual.ModelUnitsPerMetre))>>Result);
+        Hands=OffhandPosition()-DominantHandPosition();
         WithinReach=!(VSize(Hands)>0.85*Tracking.UnitsPerMetre || VSize(Hands)<0.1*Tracking.UnitsPerMetre || Abs(VSize(Hands)-VSize(LocalSupport)*(Tracking.UnitsPerMetre/Visual.ModelUnitsPerMetre))>0.18*Tracking.UnitsPerMetre);
-        NearSupport=VSize(Tracking.LeftPosition-SupportPosition)<0.18*Tracking.UnitsPerMetre;
+        NearSupport=VSize(OffhandPosition()-SupportPosition)<0.18*Tracking.UnitsPerMetre;
     }
     PreviousGrabs=SupportGrip.Grabs;
     SupportGrip.Update(ValidSupport,Reserved,Down,NearSupport,WithinReach);
@@ -386,6 +401,47 @@ function ParkForTrader()
     }
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
+}
+function PostBeginPlay()
+{
+    Super.PostBeginPlay();
+    if (CfgSnapDegrees < 15.0 || CfgSnapDegrees > 90.0) CfgSnapDegrees = 30.0;
+    if (CfgSmoothSpeed < 45.0 || CfgSmoothSpeed > 360.0) CfgSmoothSpeed = 150.0;
+    PublishLiveSettings();
+}
+function PublishLiveSettings()
+{
+    local int F;
+    F = 0;
+    if (bCfgSmoothTurn) F = F | 1;
+    if (bCfgHeadMove) F = F | 2;
+    if (bCfgSwapSticks) F = F | 4;
+    if (bCfgSeatedMode) F = F | 8;
+    LiveSettings.Version = 1;
+    LiveSettings.Flags = F;
+    LiveSettings.SnapDegrees = FClamp(CfgSnapDegrees, 15.0, 90.0);
+    LiveSettings.SmoothSpeedDeg = FClamp(CfgSmoothSpeed, 45.0, 360.0);
+    if (bCfgSeatedMode) LiveSettings.HeightOffsetMetres = FClamp(CfgHeightOffsetM + 0.35, -0.5, 0.8);
+    else LiveSettings.HeightOffsetMetres = FClamp(CfgHeightOffsetM, -0.5, 0.8);
+    LiveSettings.Serial++;
+}
+function vector DominantHandPosition() { if (bCfgLeftHanded) return Tracking.LeftPosition; return Tracking.RightPosition; }
+function rotator DominantHandRotation() { if (bCfgLeftHanded) return Tracking.LeftRotation; return Tracking.RightRotation; }
+function float DominantTrigger() { if (bCfgLeftHanded) return Tracking.LeftTrigger; return Tracking.RightTrigger; }
+function float DominantGrip() { if (bCfgLeftHanded) return Tracking.LeftGrip; return Tracking.RightGrip; }
+function bool DominantTracked() { if (bCfgLeftHanded) return (Tracking.Flags & 1) != 0; return (Tracking.Flags & 2) != 0; }
+function vector OffhandPosition() { if (bCfgLeftHanded) return Tracking.RightPosition; return Tracking.LeftPosition; }
+function rotator OffhandRotation() { if (bCfgLeftHanded) return Tracking.RightRotation; return Tracking.LeftRotation; }
+function float OffhandTrigger() { if (bCfgLeftHanded) return Tracking.RightTrigger; return Tracking.LeftTrigger; }
+function float OffhandGrip() { if (bCfgLeftHanded) return Tracking.RightGrip; return Tracking.LeftGrip; }
+function bool OffhandTracked() { if (bCfgLeftHanded) return (Tracking.Flags & 2) != 0; return (Tracking.Flags & 1) != 0; }
+function vector ChestAmmoPosition()
+{
+    local vector X, Y, Z;
+    local float Side;
+    GetAxes(Tracking.BodyRotation, X, Y, Z);
+    Side = -0.14; if (bCfgLeftHanded) Side = 0.14;
+    return Tracking.HeadPosition + (Y * Side - Z * 0.42 + X * 0.14) * Tracking.UnitsPerMetre;
 }
 function ToggleFlashlight()
 {
@@ -504,6 +560,8 @@ function ReleaseInput()
     local int I;
     if (BodyReplica!=None) BodyReplica.ClearLocalPose();
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
+    if (ChamberReload!=None) ChamberReload.ClearPose();
+    if (LAW(Gun)!=None) Gun.bAimingRifle=False;
     if (VRMenu!=None && VRMenu.bOpen) VRMenu.CloseMenu();
     if (Flashlight!=None) Flashlight.SetLightActive(False);
     bPistolSupportHeld=False; bSeatedCrouch=False;
@@ -772,10 +830,11 @@ function UpdateRig(float Delta)
         else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay=None; bStatusFailed=True; }
     }
     if (StatusDisplay!=None) StatusDisplay.UpdateDisplay();
-    if ((Tracking.Flags & 2)==0)
+    if (!DominantTracked())
     {
         ResetSupport();
         if (ManualReload!=None) ManualReload.Suspend();
+        if (ChamberReload!=None) ChamberReload.ClearPose();
         Visual.bHidden=True;
         if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
         bTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
@@ -789,16 +848,16 @@ function UpdateRig(float Delta)
     }
     GetAxes(Tracking.BodyRotation,X,Y,Z);
     HolsterLocation=DockPosition(InventorySlots[ActiveIndex]);
-    GripDown=Tracking.RightGrip>0.7;
+    GripDown=DominantGrip()>0.7;
     if (!GripDown) bGripArmed=True;
     if (bGripArmed && GripDown && !bGripPrevious)
     {
         for (I=0;I<InventoryCount;I++)
-            if ((I!=ActiveIndex || bHolstered) && VSize(Tracking.RightPosition-DockPosition(InventorySlots[I]))<0.18*Tracking.UnitsPerMetre)
+            if ((I!=ActiveIndex || bHolstered) && VSize(DominantHandPosition()-DockPosition(InventorySlots[I]))<0.18*Tracking.UnitsPerMetre)
             { SelectInventoryWeapon(I); break; }
     }
-    else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && VSize(Tracking.RightPosition-HolsterLocation)<0.18*Tracking.UnitsPerMetre)
-    { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
+    else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && VSize(DominantHandPosition()-HolsterLocation)<0.18*Tracking.UnitsPerMetre)
+    { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;
     if (!UseDown) bUseArmed=True;
@@ -827,6 +886,7 @@ function UpdateRig(float Delta)
         if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).ResetInput(True);
         if (KFVRTrackedDualies(Gun)!=None && KFVRTrackedDualies(Gun).Belt!=None) KFVRTrackedDualies(Gun).Belt.EjectDownward();
         else if (ManualReload!=None && ManualReload.Gun==Gun) PendingEject=ManualReload;
+        else if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.MechType!=3) ChamberReload.ToggleOpen();
         else if ((!bPhysicalReloadDefault || KFVRTrackedDualies(Gun)!=None || (!Visual.ManualActionReady() && !Visual.bFeedOnSeat)) && Gun.AllowReload())
         { Gun.ReloadMeNow(); ReloadCount++; }
     }
@@ -845,11 +905,23 @@ function UpdateRig(float Delta)
         if (KFVRTrackedDualies(Gun)!=None) Recoil=KFVRTrackedDualies(Gun).RightRecoil;
         if (bPistolSupportHeld) Recoil*=0.45;
         GunRotation.Pitch+=int(Recoil*20000.0);
-        Position=Tracking.RightPosition-vector(GunRotation)*Recoil*Tracking.UnitsPerMetre;
+        Position=DominantHandPosition()-vector(GunRotation)*Recoil*Tracking.UnitsPerMetre;
     }
     Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
     if (ManualReload!=None) ManualReload.Update(Delta);
+    // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active.
+    if (bPhysicalReloadDefault && !bHolstered && Level.NetMode==NM_Standalone && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
+    {
+        if (ChamberReload==None || ChamberReload.Gun!=Gun)
+        {
+            if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); }
+            ChamberReload=Spawn(class'KFVRChamberReload',self);
+            if (ChamberReload!=None && !ChamberReload.InitializeFor(self,Gun)) { ChamberReload.Destroy(); ChamberReload=None; }
+        }
+        if (ChamberReload!=None) ChamberReload.Update(Delta);
+    }
+    else if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     else { Muzzle=Visual.GetBoneCoords(Visual.TipBone); MuzzleLocation=Muzzle.Origin; }
@@ -863,7 +935,9 @@ function UpdateRig(float Delta)
     if (!bHolstered && !IsSpecializedWeapon(Gun))
     {
         bGenericAimActive=True;
-        bGenericWantsFire=bTriggerArmed && Tracking.RightTrigger>0.75;
+        bGenericWantsFire=bTriggerArmed && DominantTrigger()>0.75;
+        // LAW requires stock bAimingRifle to unlock LAWFire.AllowFire().
+        if (LAW(Gun)!=None) { Gun.bAimingRifle=True; Gun.bZoomingIn=False; }
     }
     for (I=0;I<InventoryCount;I++)
         if (KFVRTrackedDualies(InventoryWeapons[I])!=None) KFVRTrackedDualies(InventoryWeapons[I]).PoseLeft(InventoryWeapons[I]==Gun,Delta);
@@ -897,22 +971,47 @@ function UpdateRig(float Delta)
     }
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericDualHipReload();
-    if (Tracking.RightTrigger<0.15) bTriggerArmed=True;
-    if (bTriggerArmed && !bHolstered && Tracking.RightTrigger>0.75)
+    if (DominantTrigger()<0.15) bTriggerArmed=True;
+    if (bTriggerArmed && !bHolstered && DominantTrigger()>0.75)
     {
-        if (!bFiring) { bFiring=Gun.StartFire(0); if (bFiring && bGenericAimActive) PulseRight(0.35,28); }
-    }
-    else if (bFiring) { Gun.StopFire(0); bFiring=False; }
-    // Left trigger drives stock alt-fire (medic darts, underbarrel M203, double-barrel, heavy melee)
-    // on generic weapons when the offhand isn't busy reloading.
-    if (bGenericAimActive && (Tracking.Flags & 1)!=0 && ManualReload==None)
-    {
-        if (Tracking.LeftTrigger<0.15) bAltTriggerArmed=True;
-        if (bAltTriggerArmed && Tracking.LeftTrigger>0.75)
+        if (ChamberReload!=None && ChamberReload.Gun==Gun && !ChamberReload.CanFireNow())
         {
-            if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) PulseRight(0.4,30); }
+            if (bFiring) { Gun.StopFire(0); bFiring=False; }
         }
-        else if (bAltFiring) { Gun.StopFire(1); bAltFiring=False; }
+        else if (!bFiring)
+        {
+            bFiring=Gun.StartFire(0);
+            if (bFiring && bGenericAimActive) PulseRight(0.35,28);
+        }
+        // HuskGun charges while holding trigger -> rumble increases with charge!
+        if (bFiring && HuskGun(Gun)!=None && Gun.GetFireMode(0)!=None && Gun.GetFireMode(0).HoldTime>0.1)
+            PulseRight(FClamp(0.15+Gun.GetFireMode(0).HoldTime*0.35,0.15,0.85),20);
+    }
+    else if (bFiring)
+    {
+        // HuskGun fires on release (bFireOnRelease=True) via ClientStopFire(0)!
+        if (HuskGun(Gun)!=None) { Gun.ClientStopFire(0); PulseRight(0.65,45); }
+        else Gun.StopFire(0);
+        bFiring=False;
+    }
+    // Offhand trigger drives stock alt-fire (medic darts, underbarrel M203, BoomStick both barrels, SeekerSix salvo)
+    // except Shotgun/Benelli whose FireMode[1] is the flat-camera ShotGunLightFire (rerouted to 6DoF Flashlight!).
+    if (bGenericAimActive && OffhandTracked() && ManualReload==None && (ChamberReload==None || !ChamberReload.bOpen))
+    {
+        if (OffhandTrigger()<0.15) bAltTriggerArmed=True;
+        if (bAltTriggerArmed && OffhandTrigger()>0.75)
+        {
+            if (ShotGunLightFire(Gun.GetFireMode(1))!=None)
+            {
+                if (!bAltFiring) { bAltFiring=True; ToggleFlashlight(); }
+            }
+            else if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) PulseRight(0.4,30); }
+        }
+        else if (bAltFiring)
+        {
+            if (ShotGunLightFire(Gun.GetFireMode(1))==None) Gun.StopFire(1);
+            bAltFiring=False;
+        }
     }
     else if (bAltFiring) { Gun.StopFire(1); bAltFiring=False; }
 }
@@ -926,6 +1025,7 @@ function Destroyed()
     if (Trader!=None) Trader.Destroy();
     if (VRMenu!=None) VRMenu.Destroy();
     if (Flashlight!=None) Flashlight.Destroy();
+    if (ChamberReload!=None) ChamberReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
     for (I=0;I<InventoryCount;I++)
@@ -936,6 +1036,9 @@ function Destroyed()
 }
 defaultproperties
 {
+    bCfgHeadMove=True
+    CfgSnapDegrees=30.0
+    CfgSmoothSpeed=150.0
     RemoteRole=ROLE_None
     bAlwaysTick=True
 }

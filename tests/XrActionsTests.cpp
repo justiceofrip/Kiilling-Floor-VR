@@ -59,12 +59,16 @@ bool Neutral(const ControllerFrame& f){for(const auto& h:f.hands)if(h.gripValid|
 int main(){
  m={};
  {
-  Actions actions;Start(actions);CHECK(m.valid&&m.attached==1&&m.actions.size()==13&&actions.suggestedProfiles==5);
-  CHECK(m.profiles.size()==5);
+  Actions actions;Start(actions);CHECK(m.valid&&m.attached==1&&m.actions.size()==13&&actions.suggestedProfiles==10);
+  CHECK(m.profiles.size()==10);
   for(const auto& [profile,bindings]:m.profiles){(void)profile;CHECK(Has(bindings,"grip_pose","/user/hand/left/input/grip/pose"));CHECK(Has(bindings,"aim_pose","/user/hand/right/input/aim/pose"));CHECK(Has(bindings,"feedback","/user/hand/right/output/haptic"));for(const auto& b:bindings)if(b.action=="menu")CHECK(b.path.starts_with("/user/hand/left/"));}
   CHECK(Has(m.profiles.at("/interaction_profiles/khr/simple_controller"),"select","/user/hand/left/input/select/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"squeeze","/user/hand/left/input/squeeze/value"));
-  CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"menu","/user/hand/left/input/b/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"menu","/user/hand/left/input/thumbstick/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"primary_button","/user/hand/left/input/a/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/bytedance/pico4_controller"),"primary_button","/user/hand/left/input/x/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/hp/mixed_reality_controller"),"secondary_button","/user/hand/left/input/y/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_focus3_controller"),"secondary_button","/user/hand/right/input/b/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/microsoft/motion_controller"),"grab","/user/hand/right/input/squeeze/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_controller"),"stick","/user/hand/right/input/trackpad"));
   constexpr XrTime predicted=9223372000000000LL;const auto base=Handle<XrSpace>(1002);
@@ -72,7 +76,7 @@ int main(){
   for(const auto& hand:frame.hands){CHECK(hand.gripValid&&hand.aimValid&&hand.menu);CHECK(Near(hand.gripPose.position.x,.25f)&&Near(hand.aimPose.position.x,.3f));CHECK(Near(hand.trigger,.4f)&&Near(hand.squeeze,.7f));CHECK(Near(hand.stickX,.6f)&&Near(hand.stickY,.8f));}
   actions.Feedback(frame,{HapticPulse{2,500},HapticPulse{.3f,12}});CHECK(m.applied==2&&m.vibrations[0].amplitude==1&&m.vibrations[0].duration==250000000);CHECK(m.vibrations[1].duration==12000000&&Near(m.vibrations[1].amplitude,.3f));
   CHECK(frame.hands[0].triggerTouchActive&&!frame.hands[0].triggerTouched&&frame.hands[0].thumbTouched);
-  CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"thumb_touch","/user/hand/right/input/thumbrest/touch"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"thumb_touch","/user/hand/right/input/thumbstick/touch"));
   const float nan=std::numeric_limits<float>::quiet_NaN();
   actions.Feedback(frame,{HapticPulse{nan,20},HapticPulse{-1,20}});CHECK(m.applied==2);
   m.trigger=nan;m.squeeze=5;m.stick.x=nan;frame=actions.Sample(base,predicted,22,true);CHECK(frame.hands[0].trigger==0&&frame.hands[0].squeeze==1&&frame.hands[0].stickX==0&&frame.hands[0].stickY==0);
@@ -85,11 +89,11 @@ int main(){
   m.sync=XR_SESSION_NOT_FOCUSED;CHECK(Neutral(actions.Sample(base,predicted,23,true)));
   m.sync=XR_ERROR_SESSION_LOST;bool failed=false;try{actions.Sample(base,predicted,23,false);}catch(const std::exception&){failed=true;}CHECK(failed);
   actions.Reset();actions.Reset();CHECK(m.destroyedSpaces==4&&m.destroyedSets==1&&m.valid);
-  m.sync=XR_SUCCESS;Start(actions);CHECK(actions.suggestedProfiles==5&&m.createdSets==2);
+  m.sync=XR_SUCCESS;Start(actions);CHECK(actions.suggestedProfiles==10&&m.createdSets==2);
  }
  CHECK(m.destroyedSpaces==8&&m.destroyedSets==2&&m.valid);
- m={};m.unsupported="/interaction_profiles/valve/index_controller";{Actions a;Start(a);CHECK(a.suggestedProfiles==4);}CHECK(m.valid&&m.destroyedSets==1);
- m={};m.rejectTouch=true;{Actions a;Start(a);CHECK(a.suggestedProfiles==5&&m.touchRejections==1);}CHECK(m.valid&&m.destroyedSets==1);
+ m={};m.unsupported="/interaction_profiles/valve/index_controller";{Actions a;Start(a);CHECK(a.suggestedProfiles==9);}CHECK(m.valid&&m.destroyedSets==1);
+ m={};m.rejectTouch=true;{Actions a;Start(a);CHECK(a.suggestedProfiles==10&&m.touchRejections==5);}CHECK(m.valid&&m.destroyedSets==1);
  m={};m.failSpace=3;bool failed=false;{Actions a;try{Start(a);}catch(const std::exception&){failed=true;}}CHECK(failed&&m.createdSpaces==2&&m.destroyedSpaces==2&&m.destroyedSets==1&&m.valid);
  m={};m.missing="xrCreateActionSpace";failed=false;{Actions a;try{Start(a);}catch(const std::exception&){failed=true;}}CHECK(failed&&m.createdSets==0&&m.destroyedSets==0);
  std::puts("XR actions: profiles, prediction, focus, invalid tracking, haptics, errors and partial cleanup verified (mock runtime)");

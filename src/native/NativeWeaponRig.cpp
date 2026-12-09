@@ -35,6 +35,17 @@ unsigned gFeedbackSerial=0,gLeftFeedbackSerial=0,gRightFeedbackSerial=0;
 std::uint64_t gControlSpace=0;
 int gSerial=0,gInputSerial=0;
 interaction::ControllerSampleClock gInputClock{};
+struct SettingsWire {
+    int version;
+    int flags;
+    float snapDegrees;
+    float smoothSpeedDeg;
+    float heightOffsetMetres;
+    int serial;
+};
+static_assert(sizeof(SettingsWire)==24);
+LiveVrSettings gLiveSettings{};
+
 GenericAimState gGenericAim{};
 
 bool Read(std::uint32_t at,void* p,std::size_t bytes) noexcept {
@@ -99,7 +110,8 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
         if(sample.valid&&sample.fresh)++gInputSerial;
         const bool changedSpace=gControlSpace&&gControlSpace!=controls.spaceGeneration;
         gControlSpace=controls.spaceGeneration;
-        const auto currentBody=ReadTrackedBody(refl,world);
+        const float extraHeightUU=gLiveSettings.valid?(gLiveSettings.heightOffsetMetres*unitsPerMetre):0.f;
+        const auto currentBody=ReadTrackedBody(refl,world,extraHeightUU);
         if(currentBody&&!changedSpace&&sample.valid&&!sample.neutralReset){
             packet.bodyRotation=currentBody->heading;
             const auto* body=&currentBody->camera;
@@ -111,16 +123,19 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                     packet.flags|=64; // bit 6: valid tracked HMD head orientation
                 }
             }
-            // Bit 10 (1024): physical HMD crouch when headset drops >28 cm below standing reference.
-            if(const auto headRel=math::MakeRelativePose(gTracking.referenceHead,gTracking.head)){
-                if(headRel->position.y<-0.28f)packet.flags|=1024;
+            // Bit 10 (1024): physical HMD crouch when headset drops >28 cm below standing reference (disabled in seated mode).
+            if(!gLiveSettings.seatedMode){
+                if(const auto headRel=math::MakeRelativePose(gTracking.referenceHead,gTracking.head)){
+                    if(headRel->position.y<-0.28f)packet.flags|=1024;
+                }
             }
             // Bit 7 (128): left menu button -> 6DoF weapon flashlight toggle.
             if(controls.hands[0].gripValid&&controls.hands[0].menu)packet.flags|=128;
-            // Bit 8 (256): right stick up -> jump; Bit 9 (512): right stick down -> seated crouch toggle.
-            if(controls.hands[1].gripValid){
-                if(controls.hands[1].stickY>0.72f)packet.flags|=256;
-                if(controls.hands[1].stickY<-0.72f)packet.flags|=512;
+            // Bit 8 (256): turn-stick up -> jump; Bit 9 (512): turn-stick down -> seated crouch toggle.
+            const auto& turnStickHand=controls.hands[gLiveSettings.swapSticks?0:1];
+            if(turnStickHand.gripValid){
+                if(turnStickHand.stickY>0.72f)packet.flags|=256;
+                if(turnStickHand.stickY<-0.72f)packet.flags|=512;
             }
             for(unsigned i=0;i<2;++i){
                 const auto& hand=controls.hands[i];
@@ -166,6 +181,20 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
         }
     }
 
+    if(o.rigSettings){
+        SettingsWire sw{};
+        if(Read(world.rig+o.rigSettings,&sw,sizeof(sw))&&sw.version==1&&sw.serial>0){
+            gLiveSettings.valid=true;
+            gLiveSettings.smoothTurn=(sw.flags&1)!=0;
+            gLiveSettings.headOrientedMove=(sw.flags&2)!=0;
+            gLiveSettings.swapSticks=(sw.flags&4)!=0;
+            gLiveSettings.seatedMode=(sw.flags&8)!=0;
+            if(std::isfinite(sw.snapDegrees)&&sw.snapDegrees>=15.f&&sw.snapDegrees<=90.f)gLiveSettings.snapDegrees=sw.snapDegrees;
+            if(std::isfinite(sw.smoothSpeedDeg)&&sw.smoothSpeedDeg>=45.f&&sw.smoothSpeedDeg<=360.f)gLiveSettings.smoothSpeedDeg=sw.smoothSpeedDeg;
+            if(std::isfinite(sw.heightOffsetMetres)&&std::abs(sw.heightOffsetMetres)<=0.8f)gLiveSettings.heightOffsetMetres=sw.heightOffsetMetres;
+        }
+    }
+
     std::memcpy(reinterpret_cast<void*>(world.rig+o.rigTracking),&packet,sizeof(packet));
 }
 
@@ -200,4 +229,5 @@ void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexc
 }
 
 const GenericAimState& CurrentGenericAim() noexcept { return gGenericAim; }
+const LiveVrSettings& CurrentLiveSettings() noexcept { return gLiveSettings; }
 }

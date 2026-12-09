@@ -20,6 +20,7 @@ TESTS = [
     ('arm-tests', 'KFVRArmMathTests', 'KFVR_ARM_TEST_RESULT'),
     ('body-ik-tests', 'KFVRBodyIKTests', 'KFVR_BODY_IK_TEST_RESULT'),
     ('features-tests', 'KFVRFeaturesTests', 'KFVR_FEATURES_TEST_RESULT'),
+    ('chamber-tests', 'KFVRChamberTests', 'KFVR_CHAMBER_TEST_RESULT'),
     ('throw-tests', 'KFVRThrowMotionTests', 'KFVR_THROW_RESULT'),
 ]
 

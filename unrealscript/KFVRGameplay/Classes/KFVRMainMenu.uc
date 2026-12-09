@@ -3,7 +3,7 @@
 // Poke buttons physically with either hand's index finger (or point + trigger backup).
 class KFVRMainMenu extends KFVRStatusDisplay;
 
-var bool bOpen, bSafeRoomMode, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
+var bool bOpen, bSafeRoomMode, bSettingsTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
 var int HoverRow, LastHoverRow;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
@@ -136,21 +136,43 @@ function Snapshot()
 {
     local string Combined;
     local int I;
-    if (bSafeRoomMode) TitleLine = "KILLING FLOOR VR  -  SAFE ROOM OPS";
-    else TitleLine = "KILLING FLOOR VR  -  TACTICAL MENU";
-    HintLine = "POKE BUTTONS WITH FINGER  (OR POINT + TRIGGER)";
+    if (bSettingsTab)
+    {
+        TitleLine = "VR SETTINGS & ACCESSIBILITY  (AUTO-SAVED)";
+        HintLine = "POKE TO CHANGE LIVE  -  NO RESTART NEEDED";
+        if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT-HANDED";
+        else Rows[0] = "DOMINANT HAND:  RIGHT-HANDED";
+        if (Rig != None && Rig.bCfgSmoothTurn) Rows[1] = "TURN MODE:  SMOOTH TURN";
+        else Rows[1] = "TURN MODE:  SNAP TURN";
+        if (Rig != None && Rig.bCfgSmoothTurn) Rows[2] = "SMOOTH SPEED:  " $ int(Rig.CfgSmoothSpeed) $ " DEG/SEC";
+        else if (Rig != None) Rows[2] = "SNAP ANGLE:  " $ int(Rig.CfgSnapDegrees) $ " DEGREES";
+        else Rows[2] = "SNAP ANGLE:  30 DEGREES";
+        if (Rig != None && !Rig.bCfgHeadMove) Rows[3] = "MOVE DIRECTION:  BODY-ORIENTED";
+        else Rows[3] = "MOVE DIRECTION:  HEAD-ORIENTED (HMD)";
+        if (Rig != None && Rig.bCfgSeatedMode) Rows[4] = "POSTURE:  SEATED (+35cm EYE HEIGHT)";
+        else Rows[4] = "POSTURE:  STANDING (PHYSICAL CROUCH)";
+        if (Rig != None && Rig.bCfgSwapSticks) Rows[5] = "SWAP THUMBSTICKS:  ON";
+        else Rows[5] = "SWAP THUMBSTICKS:  OFF";
+        Rows[6] = "<<<  BACK TO MATCH OPS";
+    }
+    else
+    {
+        if (bSafeRoomMode) TitleLine = "KILLING FLOOR VR  -  SAFE ROOM OPS";
+        else TitleLine = "KILLING FLOOR VR  -  TACTICAL MENU";
+        HintLine = "POKE BUTTONS WITH FINGER  (OR POINT + TRIGGER)";
 
-    Rows[0] = "MAP:  " $ MapAt(MapIndex);
-    Rows[1] = "DIFFICULTY:  " $ DifficultyNameAt(DiffIndex);
-    Rows[2] = "MODE:  " $ ModeNameAt(ModeIndex);
-    Rows[3] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
-    if (Rig != None && Rig.bPhysicalReloadDefault) Rows[4] = "MAGNETIC RELOADS:  ON";
-    else Rows[4] = "MAGNETIC RELOADS:  OFF";
-    Rows[5] = ">>>  DEPLOY MATCH  <<<";
-    if (bSafeRoomMode) Rows[6] = "TEST WEAPONS IN SAFE ROOM";
-    else Rows[6] = "RESUME MATCH";
+        Rows[0] = "MAP:  " $ MapAt(MapIndex);
+        Rows[1] = "DIFFICULTY:  " $ DifficultyNameAt(DiffIndex);
+        Rows[2] = "MODE:  " $ ModeNameAt(ModeIndex);
+        Rows[3] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
+        if (Rig != None && Rig.bPhysicalReloadDefault) Rows[4] = "VR SETTINGS & ACCESSIBILITY  (PHYS: ON)";
+        else Rows[4] = "VR SETTINGS & ACCESSIBILITY  (PHYS: OFF)";
+        Rows[5] = ">>>  DEPLOY MATCH  <<<";
+        if (bSafeRoomMode) Rows[6] = "TEST WEAPONS IN SAFE ROOM";
+        else Rows[6] = "RESUME MATCH";
+    }
 
-    Combined = TitleLine $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = TitleLine $ "|" $ bSettingsTab $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 7; I++) Combined = Combined $ "|" $ Rows[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -160,6 +182,39 @@ function ExecuteRow(int Row)
     local KFPlayerController KFPC;
     local string Url;
     if (Rig == None || Rig.PC == None || Row < 0 || Row > 6) return;
+
+    if (bSettingsTab)
+    {
+        if (Row == 0) Rig.bCfgLeftHanded = !Rig.bCfgLeftHanded;
+        else if (Row == 1) Rig.bCfgSmoothTurn = !Rig.bCfgSmoothTurn;
+        else if (Row == 2)
+        {
+            if (Rig.bCfgSmoothTurn)
+            {
+                if (Rig.CfgSmoothSpeed < 120.0) Rig.CfgSmoothSpeed = 135.0;
+                else if (Rig.CfgSmoothSpeed < 165.0) Rig.CfgSmoothSpeed = 180.0;
+                else if (Rig.CfgSmoothSpeed < 210.0) Rig.CfgSmoothSpeed = 225.0;
+                else Rig.CfgSmoothSpeed = 90.0;
+            }
+            else
+            {
+                if (Rig.CfgSnapDegrees < 25.0) Rig.CfgSnapDegrees = 30.0;
+                else if (Rig.CfgSnapDegrees < 40.0) Rig.CfgSnapDegrees = 45.0;
+                else if (Rig.CfgSnapDegrees < 55.0) Rig.CfgSnapDegrees = 60.0;
+                else Rig.CfgSnapDegrees = 15.0;
+            }
+        }
+        else if (Row == 3) Rig.bCfgHeadMove = !Rig.bCfgHeadMove;
+        else if (Row == 4) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
+        else if (Row == 5) Rig.bCfgSwapSticks = !Rig.bCfgSwapSticks;
+        else if (Row == 6) bSettingsTab = False;
+        Rig.PublishLiveSettings();
+        Rig.SaveConfig();
+        Rig.PulseRight(0.26, 20);
+        Snapshot();
+        return;
+    }
+
     if (Row == 0) MapIndex = (MapIndex + 1) % 10;
     else if (Row == 1) DiffIndex = (DiffIndex + 1) % 5;
     else if (Row == 2) ModeIndex = (ModeIndex + 1) % 3;
@@ -172,8 +227,7 @@ function ExecuteRow(int Row)
     }
     else if (Row == 4)
     {
-        Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
-        if (!Rig.bPhysicalReloadDefault && Rig.ManualReload != None) Rig.ToggleManualReload();
+        bSettingsTab = True;
     }
     else if (Row == 5)
     {

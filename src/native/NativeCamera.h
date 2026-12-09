@@ -13,7 +13,7 @@ struct TrackedBody {
 };
 
 void SetCameraMethods(void* constructor,void* destructor,void* renderer) noexcept;
-std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const ActiveWorld& world) noexcept;
+std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const ActiveWorld& world,float extraEyeHeightUU=0.f) noexcept;
 bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void* original,void* target,void* ri,
-    const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units) noexcept;
+    const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU=0.f) noexcept;
 }

@@ -126,9 +126,9 @@ simulated function UpdateWristPoke(vector RightAxis, vector UpAxis)
     local vector PadPos, FingerPos;
 
     HoverPad = -1;
-    if (bHidden || (Rig.Tracking.Flags & 2) == 0) { bPokeLatched = False; return; }
+    if (bHidden || !Rig.DominantTracked()) { bPokeLatched = False; return; }
     U = Rig.Tracking.UnitsPerMetre;
-    FingerPos = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * U);
+    FingerPos = Rig.DominantHandPosition() + vector(Rig.DominantHandRotation()) * (0.06 * U);
     BestD = 0.060 * U;
     Closest = -1;
 
@@ -205,10 +205,10 @@ simulated function UpdateDisplay()
     local bool Allowed;
     local KFVRTrackedDualies D;
     local string Combined;
-    if (Rig == None || Surface == None || !Rig.Active() || (Rig.Tracking.Flags & 1) == 0)
+    if (Rig == None || Surface == None || !Rig.Active() || !Rig.OffhandTracked())
     { HideDisplay(); return; }
     GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
-    ExpectedPosition = Rig.Tracking.LeftPosition + (Z * 0.09 - X * 0.03) * Rig.Tracking.UnitsPerMetre;
+    ExpectedPosition = Rig.OffhandPosition() + (Z * 0.09 - X * 0.03) * Rig.Tracking.UnitsPerMetre;
     SetLocation(ExpectedPosition); SetDrawScale(Rig.Tracking.UnitsPerMetre * DisplayWidthMetres / 100.0);
     Front = Normal(Rig.Tracking.HeadPosition - ExpectedPosition);
     Right = Normal(Z cross Front); Up = Normal(Front cross Right);
@@ -217,13 +217,14 @@ simulated function UpdateDisplay()
 
     UpdateWaveAndTraderBeacon(Z);
 
-    GetAxes(Rig.Tracking.LeftRotation, PalmX, PalmY, PalmZ);
-    ToHead = Rig.Tracking.HeadPosition - Rig.Tracking.LeftPosition;
+    GetAxes(Rig.OffhandRotation(), PalmX, PalmY, PalmZ);
+    ToHead = Rig.Tracking.HeadPosition - Rig.OffhandPosition();
     HeadDistanceMetres = VSize(ToHead) / Rig.Tracking.UnitsPerMetre;
     HeightFromHeadMetres = (-ToHead dot Z) / Rig.Tracking.UnitsPerMetre;
-    PalmFacing = PalmY dot Normal(ToHead);
-    Allowed = Rig.Tracking.LeftGrip <= 0.2 && Rig.Tracking.LeftTrigger <= 0.2
-        && Rig.HandGripRole(True) == 0 && HeadDistanceMetres >= 0.25 && HeadDistanceMetres <= 0.72
+    if (Rig.bCfgLeftHanded) PalmFacing = -PalmY dot Normal(ToHead);
+    else PalmFacing = PalmY dot Normal(ToHead);
+    Allowed = Rig.OffhandGrip() <= 0.2 && Rig.OffhandTrigger() <= 0.2
+        && HeadDistanceMetres >= 0.25 && HeadDistanceMetres <= 0.72
         && HeightFromHeadMetres >= -0.42 && HeightFromHeadMetres <= 0.28
         && (-ToHead dot X) > 0.10 * Rig.Tracking.UnitsPerMetre;
 

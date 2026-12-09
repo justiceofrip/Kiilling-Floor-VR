@@ -17,10 +17,22 @@ struct GenericAimState {
     ue2::Rotator aimRotation{};
 };
 
+struct LiveVrSettings {
+    bool valid=false;
+    bool smoothTurn=false;
+    bool headOrientedMove=true;
+    bool swapSticks=false;
+    bool seatedMode=false;
+    float snapDegrees=30.f;
+    float smoothSpeedDeg=150.f;
+    float heightOffsetMetres=0.f;
+};
+
 void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept;
 float CurrentHeadYawOffsetRadians() noexcept;
 void ResetWeaponRigState() noexcept;
 void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,bool active) noexcept;
 void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexcept;
 const GenericAimState& CurrentGenericAim() noexcept;
+const LiveVrSettings& CurrentLiveSettings() noexcept;
 }

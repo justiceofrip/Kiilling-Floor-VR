@@ -225,6 +225,7 @@ bool Ue2Reflection::ResolveRigOffsets() noexcept {
         if(_wcsicmp(clsBuf,L"StructProperty")==0){
             if(_wcsicmp(nameBuf,L"Tracking")==0&&size==144u)offsets_.rigTracking=off;
             else if(_wcsicmp(nameBuf,L"Feedback")==0&&size==28u)offsets_.rigFeedback=off;
+            else if(_wcsicmp(nameBuf,L"LiveSettings")==0&&size==24u)offsets_.rigSettings=off;
             else if(_wcsicmp(nameBuf,L"MuzzleLocation")==0&&size==12u)offsets_.rigMuzzle=off;
             else if(_wcsicmp(nameBuf,L"AimRotation")==0&&size==12u)offsets_.rigAim=off;
         }else if(_wcsicmp(clsBuf,L"ObjectProperty")==0){
