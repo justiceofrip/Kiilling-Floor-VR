@@ -33,6 +33,8 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
+var config bool bCfgFullBodyIK, bCfgHoloSights;
+var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
@@ -56,6 +58,9 @@ var KFVRPhysicalMelee PhysicalMelee;
 var KFVRChamberReload ChamberReload;
 var KFVRMainMenu VRMenu;
 var KFVRFlashlight Flashlight;
+var KFVRHoloSight HoloSight;
+var KFVRDoorControl DoorControl;
+var KFVRHolsterProps HolsterProps;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
@@ -417,6 +422,7 @@ function PublishLiveSettings()
     if (bCfgHeadMove) F = F | 2;
     if (bCfgSwapSticks) F = F | 4;
     if (bCfgSeatedMode) F = F | 8;
+    F = F | ((Clamp(CfgVignetteLevel, 0, 2) & 3) << 4);
     LiveSettings.Version = 1;
     LiveSettings.Flags = F;
     LiveSettings.SnapDegrees = FClamp(CfgSnapDegrees, 15.0, 90.0);
@@ -424,6 +430,19 @@ function PublishLiveSettings()
     if (bCfgSeatedMode) LiveSettings.HeightOffsetMetres = FClamp(CfgHeightOffsetM + 0.35, -0.5, 0.8);
     else LiveSettings.HeightOffsetMetres = FClamp(CfgHeightOffsetM, -0.5, 0.8);
     LiveSettings.Serial++;
+}
+// One-poke live height calibration: measures current HMD elevation against
+// KF1's standing eye level and stores the exact offset in CfgHeightOffsetM.
+function CalibrateHeightNow()
+{
+    local float Units, DesiredEyeZ, DeltaM;
+    if (PC == None || PC.Pawn == None || !bTracking || Tracking.UnitsPerMetre < 1.0) return;
+    Units = Tracking.UnitsPerMetre;
+    DesiredEyeZ = PC.Pawn.Location.Z + PC.Pawn.BaseEyeHeight;
+    DeltaM = (DesiredEyeZ - Tracking.HeadPosition.Z) / Units;
+    CfgHeightOffsetM = FClamp(CfgHeightOffsetM + DeltaM, -0.50, 0.80);
+    PublishLiveSettings();
+    SaveConfig();
 }
 function vector DominantHandPosition() { if (bCfgLeftHanded) return Tracking.LeftPosition; return Tracking.RightPosition; }
 function rotator DominantHandRotation() { if (bCfgLeftHanded) return Tracking.LeftRotation; return Tracking.RightRotation; }
@@ -558,9 +577,16 @@ function UpdateGenericDualHipReload()
 function ReleaseInput()
 {
     local int I;
-    if (BodyReplica!=None) BodyReplica.ClearLocalPose();
+    if (BodyReplica!=None)
+    {
+        BodyReplica.ApplyLocalFullBodyPose(False, 0, 0, vect(0,0,0), rot(0,0,0), vect(0,0,0), rot(0,0,0));
+        BodyReplica.ClearLocalPose();
+    }
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     if (ChamberReload!=None) ChamberReload.ClearPose();
+    if (HoloSight!=None) HoloSight.HideAll();
+    if (DoorControl!=None) DoorControl.ResetGrab();
+    if (HolsterProps!=None) HolsterProps.HideAll();
     if (LAW(Gun)!=None) Gun.bAimingRifle=False;
     if (VRMenu!=None && VRMenu.bOpen) VRMenu.CloseMenu();
     if (Flashlight!=None) Flashlight.SetLightActive(False);
@@ -661,6 +687,7 @@ function PublishMultiplayerBodyPose(float Delta)
     if (RightHand!=None && !RightHand.bHidden && VSize(RightHand.PalmWorld)>1.0)
     { RightPos=RightHand.PalmWorld; RightRot=RightHand.Rotation; }
     HeadRot=Tracking.HeadRotation;
+    BodyReplica.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, Tracking.BodyRotation.Yaw, LeftPos, LeftRot, RightPos, RightRot);
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, Tracking.BodyRotation.Yaw,
         Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot);
 }
@@ -734,8 +761,8 @@ function UpdateHands()
             LeftHand.bActionAttached=True; LeftHand.ActionPalmTarget=ManualReload.ActionPalmWorld;
             LeftHand.ActionPalmRotation=ManualReload.ActionPalmRotation;
         }
-        LeftHand.bHidden=(Tracking.Flags & 1)==0;
-        if (!LeftHand.bHidden)
+        LeftHand.bHidden=(Tracking.Flags & 1)==0 || (bCfgFullBodyIK && BodyReplica!=None && BodyReplica.bLocalFullBodyActive);
+        if ((Tracking.Flags & 1)!=0)
         {
             LeftHand.PoseHand(LeftPosition,LeftRotation,Tracking.UnitsPerMetre,Tracking.LeftThumb,Tracking.LeftIndex,Tracking.LeftCurl,LeftRole,LeftGrasp,True);
             // The supplied pose may be on the magazine rail. Preserve actual
@@ -749,8 +776,8 @@ function UpdateHands()
     }
     if (RightHand!=None)
     {
-        RightHand.bHidden=(Tracking.Flags & 2)==0;
-        if (!RightHand.bHidden) RightHand.PoseHand(Tracking.RightPosition,Tracking.RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
+        RightHand.bHidden=(Tracking.Flags & 2)==0 || (bCfgFullBodyIK && BodyReplica!=None && BodyReplica.bLocalFullBodyActive);
+        if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(Tracking.RightPosition,Tracking.RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
     }
 }
 function bool IsSpecializedWeapon(KFWeapon W)
@@ -767,15 +794,18 @@ function UpdateRig(float Delta)
     local rotator GunRotation;
     local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown;
     local int I;
+    local float RealDelta;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
     bGenericAimActive=False; bGenericWantsFire=False;
+    RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.05),0.001,0.1);
     if (Level.NetMode==NM_DedicatedServer || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
     { ReleaseInput(); return; }
     if (Level.NetMode==NM_Client) SyncClientInventory();
-    // Prevent flat desktop view-shake from snapping the VR horizon on generic weapons.
+    // Prevent flat desktop view-shake and nauseating FOV iron-sight zoom in VR.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
+    if (PC.DesiredFOV!=PC.DefaultFOV) PC.DesiredFOV=PC.DefaultFOV;
     EnsureHandVisuals(); EnsureInventoryVisuals();
     if (Tracking.Serial!=LastSerial)
     {
@@ -909,7 +939,7 @@ function UpdateRig(float Delta)
     }
     Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
-    if (ManualReload!=None) ManualReload.Update(Delta);
+    if (ManualReload!=None) ManualReload.Update(RealDelta);
     // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active.
     if (bPhysicalReloadDefault && !bHolstered && Level.NetMode==NM_Standalone && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
     {
@@ -919,9 +949,14 @@ function UpdateRig(float Delta)
             ChamberReload=Spawn(class'KFVRChamberReload',self);
             if (ChamberReload!=None && !ChamberReload.InitializeFor(self,Gun)) { ChamberReload.Destroy(); ChamberReload=None; }
         }
-        if (ChamberReload!=None) ChamberReload.Update(Delta);
+        if (ChamberReload!=None) ChamberReload.Update(RealDelta);
     }
     else if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
+    // Visible 3D holstered weapons on hips/chest/shoulders + Alyx-style physical doors!
+    if (HolsterProps==None) HolsterProps=Spawn(class'KFVRHolsterProps',self);
+    if (HolsterProps!=None) HolsterProps.UpdateHolsters(self);
+    if (DoorControl==None) DoorControl=Spawn(class'KFVRDoorControl',self);
+    if (DoorControl!=None) DoorControl.Update(self,RealDelta);
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     else { Muzzle=Visual.GetBoneCoords(Visual.TipBone); MuzzleLocation=Muzzle.Origin; }
@@ -930,8 +965,14 @@ function UpdateRig(float Delta)
     if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
     // A missing tip must not silently turn an invalid origin into a shot.
     if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre) { ReleaseInput(); return; }
+    if (HoloSight==None)
+    {
+        HoloSight=Spawn(class'KFVRHoloSight',self);
+        if (HoloSight!=None && !HoloSight.Initialize(self)) { HoloSight.Destroy(); HoloSight=None; }
+    }
+    if (HoloSight!=None) HoloSight.UpdateSight(bCfgHoloSights);
     if (Flashlight!=None) Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn);
-    AppliedFrames++; Recoil=FMax(0.0,Recoil-Delta*0.25);
+    AppliedFrames++; Recoil=FMax(0.0,Recoil-RealDelta*0.25);
     if (!bHolstered && !IsSpecializedWeapon(Gun))
     {
         bGenericAimActive=True;
@@ -1025,6 +1066,9 @@ function Destroyed()
     if (Trader!=None) Trader.Destroy();
     if (VRMenu!=None) VRMenu.Destroy();
     if (Flashlight!=None) Flashlight.Destroy();
+    if (HoloSight!=None) HoloSight.Destroy();
+    if (DoorControl!=None) DoorControl.Destroy();
+    if (HolsterProps!=None) HolsterProps.Destroy();
     if (ChamberReload!=None) ChamberReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
@@ -1037,6 +1081,7 @@ function Destroyed()
 defaultproperties
 {
     bCfgHeadMove=True
+    bCfgHoloSights=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
     RemoteRole=ROLE_None

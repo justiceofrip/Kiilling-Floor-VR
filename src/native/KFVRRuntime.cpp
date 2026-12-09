@@ -8,6 +8,7 @@
 #include <d3d9.h>
 #include <d3d9on12.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -99,11 +100,58 @@ bool RelocatedCode(HMODULE module,DWORD rva,const BYTE* expected,SIZE_T size,uns
 }
 
 // ---------- Stereo Eye Rendering ----------
+float gVignetteMotion=0.f;
+float gVignetteAlpha=0.f;
+
+void DrawComfortVignette(IDirect3DDevice9* device,unsigned width,unsigned height,float alpha) noexcept {
+    if(!device||!width||!height||alpha<=0.01f)return;
+    ComPtr<IDirect3DStateBlock9> saved;
+    if(FAILED(device->CreateStateBlock(D3DSBT_ALL,&saved))||!saved)return;
+
+    struct VignetteVert { float x,y,z,rhw; DWORD color; };
+    constexpr int kSegs=32;
+    VignetteVert ring[(kSegs+1)*2]{};
+    const float cx=width*0.5f,cy=height*0.5f;
+    const float outerR=std::hypot(cx,cy)*1.05f;
+    const float innerFrac=std::clamp(0.76f-alpha*0.36f,0.34f,0.78f);
+    const float innerRx=cx*innerFrac,innerRy=cy*innerFrac;
+    const DWORD edgeAlpha=DWORD(std::clamp(alpha*235.f,0.f,240.f))<<24;
+
+    for(int i=0;i<=kSegs;++i){
+        const float a=(float(i)/float(kSegs))*6.283185307f;
+        const float ca=std::cos(a),sa=std::sin(a);
+        ring[i*2+0]={cx+ca*innerRx,cy+sa*innerRy,0.f,1.f,0x00000000u};
+        ring[i*2+1]={cx+ca*outerR,cy+sa*outerR,0.f,1.f,edgeAlpha};
+    }
+
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetTexture(0,nullptr);
+    device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
+    device->SetRenderState(D3DRS_ZENABLE,D3DZB_FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+    device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    device->SetRenderState(D3DRS_LIGHTING,FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE,FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,kSegs*2,ring,sizeof(VignetteVert));
+    saved->Apply();
+}
+
 EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
     const kfvr::runtime::TrackingFrame& tracking,NativeSurfaces& surfaces){
     const float units=gRequest?gRequest->unitsPerMetre:50.f;
     const auto& liveCfg=CurrentLiveSettings();
     const float extraEyeHeightUU=liveCfg.valid?(liveCfg.heightOffsetMetres*units):0.f;
+    const float vigTarget=(liveCfg.valid&&liveCfg.vignetteLevel>0)?(gVignetteMotion*(liveCfg.vignetteLevel==1?0.58f:0.92f)):0.f;
+    gVignetteAlpha+=(vigTarget-gVignetteAlpha)*0.18f;
     if(!tracking.headValid||!tracking.focused||!ReadTrackedBody(gRefl,gWorld,extraEyeHeightUU))return EyeRenderResult::FailedRestored;
     CaptureWeaponAnchor(tracking);
 
@@ -137,6 +185,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
             okay=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU);
             gPrivateEye=prevEye;
             if(!okay)stateRestored=false;
+            if(okay&&gVignetteAlpha>0.015f)DrawComfortVignette(device,requirements.width,requirements.height,gVignetteAlpha);
             if(okay)okay=SUCCEEDED(device->GetRenderTarget(0,&surfaces[eye]));
             if(okay){
                 D3DSURFACE_DESC desc{};
@@ -267,6 +316,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             const bool swapSticks=liveCfg.valid?liveCfg.swapSticks:false;
             const float headYaw=(!liveCfg.valid||liveCfg.headOrientedMove)?CurrentHeadYawOffsetRadians():0.f;
             const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,headYaw,smooth,gTickDelta,smoothSpd,swapSticks);
+            float motionMag=0.f;
+            if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe))motionMag=std::max(motionMag,std::clamp(std::hypot(out.forward,out.strafe),0.f,1.f));
+            if(out.turnValid&&smooth&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)>0.05f)motionMag=1.f;
+            gVignetteMotion=motionMag;
             if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
             if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe)&&std::abs(out.forward)<=1.001f&&std::abs(out.strafe)<=1.001f){
                 auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);

@@ -21,6 +21,7 @@ TESTS = [
     ('body-ik-tests', 'KFVRBodyIKTests', 'KFVR_BODY_IK_TEST_RESULT'),
     ('features-tests', 'KFVRFeaturesTests', 'KFVR_FEATURES_TEST_RESULT'),
     ('chamber-tests', 'KFVRChamberTests', 'KFVR_CHAMBER_TEST_RESULT'),
+    ('native-vr-tests', 'KFVRNativeVRTests', 'KFVR_NATIVE_VR_TEST_RESULT'),
     ('throw-tests', 'KFVRThrowMotionTests', 'KFVR_THROW_RESULT'),
 ]
 

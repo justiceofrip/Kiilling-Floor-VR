@@ -1,0 +1,69 @@
+// Unit tests for native 3D collimated VR sights, Alyx-style physical door
+// gestures, and body-holster orientation math.
+class KFVRNativeVRTests extends Commandlet;
+
+var int Passed, Failed;
+
+function Check(bool Cond, string Msg)
+{
+    if (Cond) Passed++;
+    else { Failed++; Log("FAIL: " $ Msg); }
+}
+
+function int Main(string Parms)
+{
+    local float Du, Dv, SNear, SFar;
+    local rotator RRight, RLeft;
+    local bool Vis;
+
+    // 1. Collimated 3D VR sight aperture & parallax tests
+    Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
+        vect(0, 0, 0), vect(25, 0, 0), vect(1, 0, 0), vect(0, 1, 0), vect(0, 0, 1),
+        1.5, 42.0, Du, Dv);
+    Check(Vis && Abs(Du) < 0.01 && Abs(Dv) < 0.01, "Centered eye sees collimated reticle");
+
+    // Eye shifts 2.5 UU sideways -> ray to optical infinity clips outside 1.5 UU aperture!
+    Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
+        vect(0, 2.5, 0), vect(25, 0, 0), vect(1, 0, 0), vect(0, 1, 0), vect(0, 0, 1),
+        1.5, 42.0, Du, Dv);
+    Check(!Vis, "Off-axis eye is clipped by 3D optic hood aperture");
+
+    // Eye slightly off-axis (0.8 UU < 1.5 UU) -> still visible with real parallax shift!
+    Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
+        vect(0, 0.8, 0), vect(25, 0, 0), vect(1, 0, 0), vect(0, 1, 0), vect(0, 0, 1),
+        1.5, 42.0, Du, Dv);
+    Check(Vis && Du > 0.7 && Du < 0.85, "Eye within aperture sees parallax-shifted reticle");
+
+    // Eye in front of the optic lens must never see the reticle
+    Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
+        vect(30, 0, 0), vect(25, 0, 0), vect(1, 0, 0), vect(0, 1, 0), vect(0, 0, 1),
+        1.5, 42.0, Du, Dv);
+    Check(!Vis, "Eye ahead of optic lens does not see reticle");
+
+    // Constant angular MOA scaling grows proportionally with stereo target depth
+    SNear = class'KFVRHoloSight'.static.ReticlePanelScale(200.0, 2);
+    SFar  = class'KFVRHoloSight'.static.ReticlePanelScale(1000.0, 2);
+    Check(SFar > SNear * 4.5 && SFar < SNear * 5.5, "Constant MOA reticle scale is linear with depth");
+
+    // 2. Alyx-style physical door gesture classification tests
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(False, 0.04, 0.01) == 0, "Small door hand jitter stays idle");
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(False, 0.14, 0.02) == 1, "Forward push > 12cm triggers door push");
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(False, -0.14, 0.02) == 2, "Backward pull > 12cm triggers door pull");
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(False, 0.02, 0.18) == 3, "Lateral drag triggers sliding door");
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(True, 0.07, 0.0) == 4, "Welded/locked door push triggers rattle resistance");
+    Check(class'KFVRDoorControl'.static.EvaluateDoorGesture(True, -0.07, 0.0) == 4, "Welded/locked door pull triggers rattle resistance");
+
+    // 3. Body-holster orientation & left-handed mirror tests
+    RRight = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), False);
+    RLeft  = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), True);
+    Check(RRight.Pitch < -8000 && RRight.Roll == -RLeft.Roll, "Hip sidearm angles muzzle-down and mirrors roll for left-handed mode");
+
+    Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
+    if (Failed > 0) return 1;
+    return 0;
+}
+
+defaultproperties
+{
+    LogToStdout=True
+}

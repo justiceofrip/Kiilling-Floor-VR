@@ -24,9 +24,9 @@ var int CurBodyYaw;
 var vector CurHeadLocal, CurLeftLocal, CurRightLocal;
 var rotator CurHeadRot, CurLeftRot, CurRightRot;
 
-// Owner-side upload throttling
+// Owner-side upload throttling & local Full-Body IK option
 var float SendAccum;
-var bool bLocalWasActive;
+var bool bLocalWasActive, bLocalFullBodyActive, bHeadHiddenLocal;
 var KFVRWeaponRig LocalRig;
 
 // Per-mesh runtime bone calibration (auto-measured from BoundPawn's stock skeleton)
@@ -113,8 +113,85 @@ simulated function ClearLocalPose()
     ServerClearVRPose();
 }
 
+simulated function RestoreLocalFullBody(Pawn P)
+{
+    if (P != None && !P.bDeleteMe)
+    {
+        if (bHeadHiddenLocal)
+        {
+            P.SetBoneScale(0, 1.0, 'CHR_Head');
+            P.SetBoneScale(1, 1.0, 'CHR_Neck');
+        }
+        if (bLocalFullBodyActive)
+        {
+            P.bOwnerNoSee = True;
+            if (xPawn(P) != None && xPawn(P).WeaponAttachment != None)
+                xPawn(P).WeaponAttachment.bOwnerNoSee = False;
+        }
+    }
+    bHeadHiddenLocal = False;
+    bLocalFullBodyActive = False;
+}
+
+// Local first-person Full-Body IK (0ms latency): renders the player's own KF1
+// character torso, legs, and 2-bone IK arms while hiding only CHR_Head/CHR_Neck
+// and the flat 3rd-person WeaponAttachment so nothing clips into the VR camera.
+simulated function ApplyLocalFullBodyPose(bool bEnable, byte Flags, int BodyYaw,
+    vector LeftWorld, rotator LeftRot, vector RightWorld, rotator RightRot)
+{
+    local PlayerController LocalPC;
+    local Pawn P;
+
+    LocalPC = Level.GetLocalPlayerController();
+    if (LocalPC == None) return;
+    P = LocalPC.Pawn;
+    if (P == None || P.bDeleteMe || P.Health <= 0 || P.Mesh == None || !bEnable || LocalPC.bBehindView || (Flags & 3) == 0)
+    {
+        if (bLocalFullBodyActive || bHeadHiddenLocal)
+        {
+            RestoreLocalFullBody(P);
+            if (CalibratedPawn != None && CalibratedPawn != P) RestoreLocalFullBody(CalibratedPawn);
+            if (P != None && !LocalPC.bBehindView) ClearIK(P);
+        }
+        return;
+    }
+
+    if (!CalibratePawn(P)) return;
+
+    P.bOwnerNoSee = False;
+    if (xPawn(P) != None && xPawn(P).WeaponAttachment != None)
+        xPawn(P).WeaponAttachment.bOwnerNoSee = True;
+
+    // Shrink only the local head/neck so the character's helmet/jaw never clips the HMD eyes.
+    P.SetBoneScale(0, 0.001, 'CHR_Head');
+    P.SetBoneScale(1, 0.001, 'CHR_Neck');
+    bHeadHiddenLocal = True;
+    bLocalFullBodyActive = True;
+
+    CurBodyYaw = BodyYaw;
+    if ((Flags & POSE_LEFT_VALID) != 0)
+        ApplyArmIK(P, True, LeftWorld, LeftRot);
+    else
+    {
+        P.SetBoneDirection('CHR_LArmUpper', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_LArmForeArm', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_LArmPalm', rot(0,0,0), , 0.0, 1);
+    }
+
+    if ((Flags & POSE_RIGHT_VALID) != 0)
+        ApplyArmIK(P, False, RightWorld, RightRot);
+    else
+    {
+        P.SetBoneDirection('CHR_RArmUpper', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_RArmForeArm', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_RArmPalm', rot(0,0,0), , 0.0, 1);
+    }
+    bIKApplied = True;
+}
+
 simulated function ClearIK(Pawn P)
 {
+    RestoreLocalFullBody(P);
     if (P != None && !P.bDeleteMe)
     {
         P.SetBoneDirection('CHR_Head', rot(0,0,0), , 0.0, 1);
@@ -327,6 +404,8 @@ simulated function Tick(float Delta)
 
     if (ShouldSkipFirstPersonSelf(BoundPawn))
     {
+        // If local Full-Body IK mode is active, ApplyLocalFullBodyPose drives this pawn directly at 0ms latency.
+        if (bLocalFullBodyActive) return;
         if (bIKApplied) ClearIK(BoundPawn);
         return;
     }

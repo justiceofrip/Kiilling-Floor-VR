@@ -49,7 +49,7 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
     local bool Strike;
 
     Rig = R;
-    if (R == None || M == None || R.PC == None || R.PC.Pawn == None || R.bHolstered || (R.Tracking.Flags & 2) == 0)
+    if (R == None || M == None || R.PC == None || R.PC.Pawn == None || R.bHolstered || !R.DominantTracked())
     {
         ActiveMelee = None; ResetMotion(); return;
     }
@@ -60,7 +60,7 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
     if (R.Visual == None || !R.Visual.bCalibrated) { ResetMotion(); return; }
 
     BladeLenM = BladeLengthFor(M);
-    GripPos = R.Tracking.RightPosition;
+    GripPos = R.DominantHandPosition();
     BasePos = GripPos;
     // Project blade forward along the controller / weapon aim axis.
     TipPos = GripPos + vector(R.AimRotation) * (BladeLenM * R.Tracking.UnitsPerMetre);
@@ -89,7 +89,8 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
         bMotionArmed = True; Motion.ResetTracking();
     }
 
-    FireRateInterval = FMax(0.18, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed()));
+    // Compensate for Zed-Time (Level.TimeDilation ~ 0.2) so VR swings stay responsive in real time!
+    FireRateInterval = FMax(0.18, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
     Strike = Motion.Sample(LocalTip, Now, Level.TimeSeconds, FireRateInterval, LocalBase);
     SwingSpeed = Motion.Speed;
 

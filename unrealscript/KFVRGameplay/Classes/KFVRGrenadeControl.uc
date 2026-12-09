@@ -38,7 +38,7 @@ function bool Throw()
     WantedVelocity=(Motion.Velocity>>Rig.Tracking.BodyRotation)*Rig.Tracking.UnitsPerMetre+Rig.PC.Pawn.Velocity;
     AmmoBefore=GrenadeWeapon.AmmoAmount(0);
     if (!GrenadeWeapon.ConsumeAmmo(0,1)) return False;
-    P=F.SpawnProjectile(ReleaseOrigin,Rig.Tracking.RightRotation);
+    P=F.SpawnProjectile(ReleaseOrigin,Rig.DominantHandRotation());
     if (P==None)
     {
         // Stock spawn failure has created no live grenade; return the one debit.
@@ -65,13 +65,13 @@ function UpdateControls()
     if (Rig==None || Rig.PC==None || Rig.PC.Pawn==None || Motion==None) { ResetInput(); return; }
     GrenadeWeapon=Frag(Rig.Gun);
     if (GrenadeWeapon==None || GrenadeWeapon.Class!=class'Frag' || !Rig.ActiveFor(GrenadeWeapon)
-        || Rig.bHolstered || (Rig.Tracking.Flags & 2)==0)
+        || Rig.bHolstered || !Rig.DominantTracked())
     { ResetInput(); return; }
     AmmoCount=GrenadeWeapon.AmmoAmount(0);
     // Read the physical trajectory once per source pose, independently of
     // presentation Tick cadence and game dilation. Repeated reads also cannot
     // manufacture another arm/release edge while the game keeps simulating.
-    Relative=((Rig.Tracking.RightPosition-Rig.PC.Pawn.Location)<<Rig.Tracking.BodyRotation)/Rig.Tracking.UnitsPerMetre;
+    Relative=((Rig.DominantHandPosition()-Rig.PC.Pawn.Location)<<Rig.Tracking.BodyRotation)/Rig.Tracking.UnitsPerMetre;
     if (!Motion.AddSource(Relative,Rig.Tracking.InputSeconds,Rig.Tracking.InputSerial,LastSerial)) return;
     MotionUpdates++; MotionSourceSeconds=Rig.Tracking.InputSeconds;
     MotionSamples=Motion.Samples; MeasuredVelocity=Motion.Velocity;
@@ -83,13 +83,13 @@ function UpdateControls()
         LastSerial=Rig.Tracking.InputSerial;
         return;
     }
-    if (Rig.Tracking.RightGrip>0.7) bGripHeld=True;
-    if (Rig.Tracking.RightTrigger<0.15) bTriggerArmed=True;
+    if (Rig.DominantGrip()>0.7) bGripHeld=True;
+    if (Rig.DominantTrigger()<0.15) bTriggerArmed=True;
     // Trigger arms the held grenade. Fuse starts on release through the stock spawn.
-    if (bTriggerArmed && !bPinRemoved && bGripHeld && Rig.Tracking.RightGrip>0.7 && Rig.Tracking.RightTrigger>0.75
+    if (bTriggerArmed && !bPinRemoved && bGripHeld && Rig.DominantGrip()>0.7 && Rig.DominantTrigger()>0.75
         && AmmoCount>0 && Level.TimeSeconds>=NextThrowTime)
     { bPinRemoved=True; bTriggerArmed=False; ArmedCount++; Rig.PulseRight(0.25,18); }
-    if (bGripHeld && Rig.Tracking.RightGrip<0.2)
+    if (bGripHeld && Rig.DominantGrip()<0.2)
     {
         if (bPinRemoved && !Throw()) ResetInput();
         bGripHeld=False;

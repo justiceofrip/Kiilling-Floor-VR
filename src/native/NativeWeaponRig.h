@@ -23,6 +23,7 @@ struct LiveVrSettings {
     bool headOrientedMove=true;
     bool swapSticks=false;
     bool seatedMode=false;
+    int vignetteLevel=0;
     float snapDegrees=30.f;
     float smoothSpeedDeg=150.f;
     float heightOffsetMetres=0.f;

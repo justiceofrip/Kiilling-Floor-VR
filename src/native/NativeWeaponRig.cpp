@@ -189,6 +189,7 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             gLiveSettings.headOrientedMove=(sw.flags&2)!=0;
             gLiveSettings.swapSticks=(sw.flags&4)!=0;
             gLiveSettings.seatedMode=(sw.flags&8)!=0;
+            gLiveSettings.vignetteLevel=(sw.flags>>4)&3;
             if(std::isfinite(sw.snapDegrees)&&sw.snapDegrees>=15.f&&sw.snapDegrees<=90.f)gLiveSettings.snapDegrees=sw.snapDegrees;
             if(std::isfinite(sw.smoothSpeedDeg)&&sw.smoothSpeedDeg>=45.f&&sw.smoothSpeedDeg<=360.f)gLiveSettings.smoothSpeedDeg=sw.smoothSpeedDeg;
             if(std::isfinite(sw.heightOffsetMetres)&&std::abs(sw.heightOffsetMetres)<=0.8f)gLiveSettings.heightOffsetMetres=sw.heightOffsetMetres;

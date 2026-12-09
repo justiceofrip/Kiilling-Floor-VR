@@ -17,7 +17,7 @@ Gameplay, hands, weapon visuals, magnetic reload rails, holsters, status card, a
 - **Minimal engine hooks (7 total)**:
   1. `UGameEngine::Draw` — marks valid local viewport draw passes
   2. `FPlayerSceneNode::Render` — tracks player scene depth
-  3. `FLevelSceneNode::Render` — renders both asymmetric OpenXR eye views via `FAuxRenderTarget` + `FCameraSceneNode` (`NativeCamera.cpp`) with exact RHI state preservation, skipping the redundant desktop world render when the desktop eye mirror is active
+  3. `FLevelSceneNode::Render` — renders both asymmetric OpenXR eye views via `FAuxRenderTarget` + `FCameraSceneNode` (`NativeCamera.cpp`) with exact RHI state preservation + optional D3D9 radial **Comfort Vignette** (`IDirect3DStateBlock9` state-preserving overlay driven by live motion/turning), skipping the redundant desktop world render when the desktop eye mirror is active
   4. `UD3D9RenderDevice::Present` — transfers the stereo pair over D3D9On12 GPU textures (or CPU fallback) and blits the MSAA-compatible eye mirror to the backbuffer
   5. `UViewport::ReadInput` — marks fresh `PlayerTick` input timing
   6. `UObject::ProcessEvent` — drives `KFVRWeaponRig.Tick` (144-byte tracking including head rotation, 28-byte haptics, and 24-byte `LiveSettings` live accessibility bridge), `PlayerController.PlayerTick` locomotion (HMD/body direction, stick swap, seated crouch), and generic stock-weapon `RenderOverlays` suppression + `ClientStopFire` trigger hold/release
