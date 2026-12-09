@@ -17,10 +17,10 @@ struct Packet {
     math::Vec3 rightPosition{};ue2::Rotator rightRotation{};
     float leftTrigger=0,leftGrip=0,rightTrigger=0,rightGrip=0;
     float leftThumb=0,leftIndex=0,leftCurl=0,rightThumb=0,rightIndex=0,rightCurl=0;
-    math::Vec3 headPosition{};ue2::Rotator bodyRotation{};float units=0;
+    math::Vec3 headPosition{};ue2::Rotator headRotation{};ue2::Rotator bodyRotation{};float units=0;
     int flags=0,serial=0,inputSerial=0;float inputSeconds=0;
 };
-static_assert(sizeof(Packet)==132&&offsetof(Packet,headPosition)==88&&offsetof(Packet,serial)==120&&offsetof(Packet,inputSerial)==124&&offsetof(Packet,inputSeconds)==128);
+static_assert(sizeof(Packet)==144&&offsetof(Packet,headPosition)==88&&offsetof(Packet,headRotation)==100&&offsetof(Packet,bodyRotation)==112&&offsetof(Packet,serial)==132&&offsetof(Packet,inputSerial)==136&&offsetof(Packet,inputSeconds)==140);
 
 struct Feedback {
     unsigned serial;float left,right;int leftMs,rightMs;unsigned leftSerial,rightSerial;
@@ -92,7 +92,13 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             packet.bodyRotation=currentBody->heading;
             const auto* body=&currentBody->camera;
             const auto head=interaction::SolveTrackedWeapon(*body,gTracking.referenceHead,gTracking.head,{},unitsPerMetre);
-            if(head)packet.headPosition=head->fireOrigin;
+            if(head){
+                packet.headPosition=head->fireOrigin;
+                if(const auto headRot=Rotation(head->weaponWorld)){
+                    packet.headRotation=*headRot;
+                    packet.flags|=64; // bit 6: valid tracked HMD head orientation
+                }
+            }
             for(unsigned i=0;i<2;++i){
                 const auto& hand=controls.hands[i];
                 if(!hand.gripValid||!hand.aimValid)continue;

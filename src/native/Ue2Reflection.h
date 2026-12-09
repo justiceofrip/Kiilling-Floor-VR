@@ -49,7 +49,7 @@ public:
     // Validate cached pointers cheaply; re-scan GObjObjects automatically on map/pawn change.
     bool RefreshWorld(ActiveWorld& world,bool allowScan=true) noexcept;
     bool IsWorldAlive(const ActiveWorld& world) const noexcept;
-    bool IsStandalone(const ActiveWorld& world) const noexcept;
+    bool IsClientOrStandalone(const ActiveWorld& world) const noexcept;
     std::uint32_t CurrentPawn(const ActiveWorld& world) const noexcept;
     bool IsLivingLocalPawn(const ActiveWorld& world,std::uint32_t& outPawn) const noexcept;
     std::uint32_t FindNameId(const wchar_t* text) const noexcept;

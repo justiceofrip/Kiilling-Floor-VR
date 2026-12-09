@@ -10,6 +10,7 @@ struct TrackingPacket
     var float LeftTrigger, LeftGrip, RightTrigger, RightGrip;
     var float LeftThumb, LeftIndex, LeftCurl, RightThumb, RightIndex, RightCurl;
     var vector HeadPosition;
+    var rotator HeadRotation;
     var rotator BodyRotation;
     var float UnitsPerMetre;
     var int Flags, Serial, InputSerial;
@@ -41,6 +42,7 @@ var KFVRAmmoSupplyVisual AmmoSupply;
 var bool bAmmoSupplyFailed;
 var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
+var KFVRBodyReplica BodyReplica;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
@@ -360,6 +362,7 @@ function ParkForTrader()
 function ReleaseInput()
 {
     local int I;
+    if (BodyReplica!=None) BodyReplica.ClearLocalPose();
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
     ResetSupport();
@@ -432,8 +435,51 @@ function Tick(float Delta)
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
     if (LeftHand!=None) LeftHand.bActionAttached=False;
-    if (bTracking) UpdateHands();
+    if (bTracking)
+    {
+        UpdateHands();
+        PublishMultiplayerBodyPose(Delta);
+    }
     PresentationSerial=Tracking.Serial;
+}
+function PublishMultiplayerBodyPose(float Delta)
+{
+    local byte PoseFlags;
+    local vector LeftPos, RightPos;
+    local rotator LeftRot, RightRot, HeadRot;
+    if (BodyReplica==None || PC==None || PC.Pawn==None || PC.Pawn.Health<=0) return;
+    if ((Tracking.Flags & 1)!=0) PoseFlags = PoseFlags | 1;
+    if ((Tracking.Flags & 2)!=0) PoseFlags = PoseFlags | 2;
+    if ((Tracking.Flags & 64)!=0) PoseFlags = PoseFlags | 4;
+    LeftPos=Tracking.LeftPosition; LeftRot=Tracking.LeftRotation;
+    RightPos=Tracking.RightPosition; RightRot=Tracking.RightRotation;
+    if (LeftHand!=None && !LeftHand.bHidden && VSize(LeftHand.PalmWorld)>1.0)
+    { LeftPos=LeftHand.PalmWorld; LeftRot=LeftHand.Rotation; }
+    if (RightHand!=None && !RightHand.bHidden && VSize(RightHand.PalmWorld)>1.0)
+    { RightPos=RightHand.PalmWorld; RightRot=RightHand.Rotation; }
+    HeadRot=Tracking.HeadRotation;
+    BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, Tracking.BodyRotation.Yaw,
+        Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot);
+}
+function int DefaultSlotFor(KFWeapon W)
+{
+    if (W.Class==class'Frag') return 6;
+    if (W.InventoryGroup==1) return 3;
+    if (W.InventoryGroup==2) return 1;
+    if (W.InventoryGroup==3 || W.InventoryGroup==4) return 2;
+    if (W.InventoryGroup==5) return 5;
+    return 2;
+}
+function SyncClientInventory()
+{
+    local Inventory Inv;
+    local KFWeapon W;
+    if (Level.NetMode!=NM_Client || PC==None || PC.Pawn==None) return;
+    for (Inv=PC.Pawn.Inventory; Inv!=None; Inv=Inv.Inventory)
+    {
+        W=KFWeapon(Inv);
+        if (W!=None) RegisterWeapon(W, DefaultSlotFor(W));
+    }
 }
 // One presentation per rig; the magazine ledger alone owns supply and ammo.
 function UpdateAmmoSupply()
@@ -522,8 +568,9 @@ function UpdateRig(float Delta)
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
     bGenericAimActive=False; bGenericWantsFire=False;
-    if (Level.NetMode!=NM_Standalone || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
+    if (Level.NetMode==NM_DedicatedServer || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
     { ReleaseInput(); return; }
+    if (Level.NetMode==NM_Client) SyncClientInventory();
     // Prevent flat desktop view-shake from snapping the VR horizon on generic weapons.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
     EnsureHandVisuals(); EnsureInventoryVisuals();

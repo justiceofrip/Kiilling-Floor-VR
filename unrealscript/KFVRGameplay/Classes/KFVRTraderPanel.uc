@@ -68,7 +68,7 @@ function bool Eligible()
 {
     local ShopVolume S;
     if (Rig==None || Rig.PC==None || Customer==None || Rig.PC.Pawn!=Customer || Customer.Health<=0 || Shop==None
-        || !Shop.bCurrentlyOpen || Shop.bAlwaysClosed || Level.NetMode!=NM_Standalone || !Customer.CanBuyNow()) return False;
+        || !Shop.bCurrentlyOpen || Shop.bAlwaysClosed || Level.NetMode==NM_DedicatedServer || !Customer.CanBuyNow()) return False;
     foreach Customer.TouchingActors(class'ShopVolume',S) if (S==Shop) return True;
     return False;
 }

@@ -168,7 +168,7 @@ EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) noexcept {
 void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char* hit,int* size){
     const bool prevValid=gNativeDrawValid;
     gNativeDrawValid=false;
-    if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsStandalone(gWorld)){
+    if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld)){
         gNativeDrawValid=true;
     }
     gDrawOrig(self,viewport,blit,hit,size);
@@ -202,7 +202,7 @@ void __fastcall LevelRenderHook(void* self,void*,void* ri){
 }
 
 void __fastcall PresentHook(void* self,void*,void* viewport){
-    const bool worldValid=gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsStandalone(gWorld);
+    const bool worldValid=gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld);
     EyeBridgePresent(worldValid);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
     gPresentOrig(self,viewport);
@@ -214,7 +214,7 @@ void __fastcall ReadInputHook(void* self,void*,float dt){
     const bool local=gWorld.valid&&reinterpret_cast<std::uint32_t>(self)==gWorld.viewport;
     if(local)gTickReady=false;
     gReadInputOrig(self,dt);
-    if(local&&gRefl.IsStandalone(gWorld))gTickReady=std::isfinite(dt)&&dt>0.f&&dt<=0.25f;
+    if(local&&gRefl.IsClientOrStandalone(gWorld))gTickReady=std::isfinite(dt)&&dt>0.f&&dt<=0.25f;
 }
 
 void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,void* result){
@@ -226,7 +226,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig&&fnName==o.fnRigTick){
         const bool weaponsOn=!gRequest||gRequest->enableWeapons!=0;
         if(weaponsOn&&gRefl.IsWorldAlive(gWorld)){
-            UpdateWeaponRig(gRefl,gWorld,gRequest?gRequest->unitsPerMetre:50.f,gRefl.IsStandalone(gWorld));
+            UpdateWeaponRig(gRefl,gWorld,gRequest?gRequest->unitsPerMetre:50.f,gRefl.IsClientOrStandalone(gWorld));
         }
         gProcessEventOrig(self,function,params,result);
         if(weaponsOn&&gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
@@ -249,7 +249,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     }
 
     // 4. Local PlayerController.PlayerTick: apply left-stick VR locomotion cleanly & restore raw axes afterward.
-    if(gWorld.valid&&selfAddr==gWorld.controller&&fnName==o.fnPlayerTick&&!gTickOwned&&gRefl.IsStandalone(gWorld)){
+    if(gWorld.valid&&selfAddr==gWorld.controller&&fnName==o.fnPlayerTick&&!gTickOwned&&gRefl.IsClientOrStandalone(gWorld)){
         gTickOwned=true;
         gTickDelta=params?*reinterpret_cast<const float*>(params):0.f;
         gQueuedTurn=0.f;
@@ -291,7 +291,7 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     // 1. Right-stick snap turning during KFPlayerController.UpdateRotation
     if(gTickOwned&&!gTurning&&gQueuedTurn!=0.f&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
         const float degrees=gQueuedTurn;gQueuedTurn=0.f;
-        if(gRefl.IsStandalone(gWorld)&&std::isfinite(gTickDelta)&&gTickDelta>=0.001f&&gTickDelta<=0.25f){
+        if(gRefl.IsClientOrStandalone(gWorld)&&std::isfinite(gTickDelta)&&gTickDelta>=0.001f&&gTickDelta<=0.25f){
             auto* turnAxis=reinterpret_cast<float*>(gWorld.controller+o.pcInput[6]);
             const float oldAxis=*turnAxis;
             if(std::isfinite(oldAxis)){

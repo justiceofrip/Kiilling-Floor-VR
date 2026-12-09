@@ -11,6 +11,7 @@ Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
   - **Specialized VR adapters**: 9mm, Dual 9mm, Deagle, MK23, Bullpup, SCAR (comfy magnetic magazine reload rails, action slides/pull-out, two-handed rifle grip), plus physical knife swings, contact syringe, tracked welder, and throwable frag grenades.
   - **Generic 6DoF weapon support**: Every other Killing Floor weapon (shotguns, rifles, SMGs, launchers, sniper rifles, medic guns, melee) is tracked automatically—with 6DoF muzzle origin, 6DoF aim direction, alt-fire on left trigger, automatic two-hand stabilization on long guns, suppressed flat overlays/view-shake, and stock button reload.
 - **Full-catalog VR Trader**: Paginated world-space trader reading all buyable weapons from `KFLevelRules`, plus auto-fill ammo, armor, and healing.
+- **Multiplayer visible VR IK (`KFVRBodyReplica` + `KFVRBodyIKMath`)**: Replicates 6DoF head rotation and both hands at 20 Hz to all nearby players (VR and unmodified flat-screen clients via `bAddToServerPackages=True`). Remote viewers see real-time 2-bone arm IK + head/neck tracking so you can wave, point, nod, and aim together on Listen or Dedicated Servers.
 - **Normal Killing Floor gameplay**: Runs real Zed waves by default; pass `-Sandbox` for god mode and paused Zed spawning.
 
 ## Quick start
@@ -36,6 +37,8 @@ Useful launch flags:
 - `-Difficulty 2` — set difficulty `1..7` (default `2`)
 - `-PhysicalReloads` — enable magnetic magazine reload rails by default on supported guns
 - `-NativeHands` — use locally converted Killing Floor character hands (see [docs/NATIVE_HANDS.md](docs/NATIVE_HANDS.md))
+- `-Listen` — host a multiplayer Listen Server so friends (VR or flat-screen) can join and see your VR IK
+- `-Server 192.168.1.50:7707` — join a multiplayer server directly in VR
 - `-Sandbox` — god mode + Zed spawning paused for testing
 - `-Scale 80` — lower render scale (`25..100`, default `100`)
 - `-CpuFallback` — use plain D3D9 CPU transfer instead of D3D9On12 GPU transfer

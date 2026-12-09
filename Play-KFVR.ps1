@@ -9,6 +9,8 @@ param(
     [switch]$NativeHands,
     [switch]$PhysicalReloads,
     [switch]$Sandbox,
+    [switch]$Listen,
+    [string]$Server = '',
     [switch]$CpuFallback,
     [switch]$NoMirror
 )
@@ -42,10 +44,15 @@ if ($profile.engine_ini -match '[\s"]' -or $profile.user_ini -match '[\s"]') {
     throw 'The project checkout path must not contain spaces or quotes (e.g. C:\KFVR).'
 }
 
-$url = "$Map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$Difficulty"
-if ($NativeHands) { $url += '?KFVRNativeHands=1' }
-if ($PhysicalReloads) { $url += '?KFVRPhysicalReloads=1' }
-if ($Sandbox) { $url += '?KFVRSandbox=1' }
+if ($Server) {
+    $url = $Server
+} else {
+    $url = "$Map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$Difficulty"
+    if ($Listen) { $url += '?Listen' }
+    if ($NativeHands) { $url += '?KFVRNativeHands=1' }
+    if ($PhysicalReloads) { $url += '?KFVRPhysicalReloads=1' }
+    if ($Sandbox) { $url += '?KFVRSandbox=1' }
+}
 
 $launchArgs = @(
     '--game', $kfGame,

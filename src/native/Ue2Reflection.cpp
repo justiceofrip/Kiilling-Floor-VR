@@ -223,7 +223,7 @@ bool Ue2Reflection::ResolveRigOffsets() noexcept {
         if(dim!=1||off<44u||off>8192u)continue;
 
         if(_wcsicmp(clsBuf,L"StructProperty")==0){
-            if(_wcsicmp(nameBuf,L"Tracking")==0&&size==132u)offsets_.rigTracking=off;
+            if(_wcsicmp(nameBuf,L"Tracking")==0&&size==144u)offsets_.rigTracking=off;
             else if(_wcsicmp(nameBuf,L"Feedback")==0&&size==28u)offsets_.rigFeedback=off;
             else if(_wcsicmp(nameBuf,L"MuzzleLocation")==0&&size==12u)offsets_.rigMuzzle=off;
             else if(_wcsicmp(nameBuf,L"AimRotation")==0&&size==12u)offsets_.rigAim=off;
@@ -253,10 +253,11 @@ bool Ue2Reflection::IsWorldAlive(const ActiveWorld& w) const noexcept {
     return true;
 }
 
-bool Ue2Reflection::IsStandalone(const ActiveWorld& w) const noexcept {
+bool Ue2Reflection::IsClientOrStandalone(const ActiveWorld& w) const noexcept {
     if(!IsWorldAlive(w))return false;
     unsigned char mode=255;
-    return SafeRead(w.level+offsets_.levelNetMode,&mode,1)&&mode==0;
+    // Allow NM_Standalone (0), NM_ListenServer (2), and NM_Client (3); exclude NM_DedicatedServer (1).
+    return SafeRead(w.level+offsets_.levelNetMode,&mode,1)&&(mode==0||mode==2||mode==3);
 }
 
 std::uint32_t Ue2Reflection::CurrentPawn(const ActiveWorld& w) const noexcept {
@@ -269,7 +270,7 @@ std::uint32_t Ue2Reflection::CurrentPawn(const ActiveWorld& w) const noexcept {
 
 bool Ue2Reflection::IsLivingLocalPawn(const ActiveWorld& w,std::uint32_t& outPawn) const noexcept {
     outPawn=0;
-    if(!IsStandalone(w))return false;
+    if(!IsClientOrStandalone(w))return false;
     if(SafeU32(w.level+offsets_.levelPauser)!=0)return false;
     const std::uint32_t pawn=CurrentPawn(w);
     if(!pawn)return false;
@@ -325,7 +326,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
         const std::uint32_t lvl=SafeU32(obj+offsets_.actorLevel);
         if(vp<0x10000u||lvl<0x10000u)continue;
         unsigned char mode=255;
-        if(!SafeRead(lvl+offsets_.levelNetMode,&mode,1)||mode!=0)continue;
+        if(!SafeRead(lvl+offsets_.levelNetMode,&mode,1)||(mode!=0&&mode!=2&&mode!=3))continue;
         foundPc=obj;foundPcIdx=i;foundVp=vp;foundLvl=lvl;foundLvlIdx=SafeU32(lvl+4u);
         break;
     }

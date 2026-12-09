@@ -1,5 +1,6 @@
-// Persistent standalone KFVR mutator. Runs normal Killing Floor waves by default;
-// pass ?KFVRSandbox=1 for god-mode / no-zed testing. Tracks ALL KFWeapon classes.
+// Persistent KFVR mutator supporting standalone, listen servers, and dedicated servers.
+// Spawns replicated KFVRBodyReplica per player so both VR and flat clients see VR IK
+// (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
 var bool bSandbox;
@@ -9,16 +10,17 @@ function PostBeginPlay()
 {
     local string Url;
     Super.PostBeginPlay();
-    if (Level.NetMode!=NM_Standalone) { Destroy(); return; }
     Url=Caps(Level.GetLocalURL());
-    bSandbox=(InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0);
+    bSandbox=(Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0);
     SetTimer(0.25,True);
 }
 
-// Upgrade audited weapons to specialized adapters (magnetic reloads, duals, physical
-// melee/tools). Every other KFWeapon is registered directly for generic 6DoF VR tracking.
+// Upgrade audited weapons to specialized adapters in standalone mode.
+// On multiplayer servers, keep vanilla weapon classes intact so flat clients
+// retain 100% stock behavior while VR players get generic 6DoF + visible IK.
 function class<KFWeapon> Replacement(KFWeapon W)
 {
+    if (Level.NetMode!=NM_Standalone) return None;
     if (W.Class==class'Welder') return class'KFVRTrackedWelder';
     if (W.Class==class'Syringe') return class'KFVRTrackedSyringe';
     if (W.Class==class'Dualies') return class'KFVRTrackedDualies';
@@ -68,9 +70,22 @@ function bool AttachRig(KFWeapon W)
     return False;
 }
 
+function KFVRBodyReplica EnsureReplica(PlayerController PC)
+{
+    local KFVRBodyReplica Rep;
+    foreach DynamicActors(class'KFVRBodyReplica',Rep)
+    {
+        if (Rep.Owner==PC) return Rep;
+    }
+    Rep=Spawn(class'KFVRBodyReplica',PC);
+    if (Rep!=None) Rep.BoundPawn=PC.Pawn;
+    return Rep;
+}
+
 function Timer()
 {
     local PlayerController PC;
+    local KFVRBodyReplica Rep;
     local Inventory I;
     local KFWeapon Old,NewGun;
     local Weapon Previous;
@@ -87,9 +102,15 @@ function Timer()
         foreach DynamicActors(class'KFMonster',Enemy) Enemy.Destroy();
     }
     Url=Caps(Level.GetLocalURL());
+
     foreach DynamicActors(class'PlayerController',PC)
     {
-        if (PC.Player==None) continue;
+        // Maintain one replicated VR IK channel for every human PlayerController on the server.
+        Rep=EnsureReplica(PC);
+
+        // Local player setup (Standalone or ListenServer host)
+        if (Viewport(PC.Player)==None) continue;
+
         if (bSandbox)
         {
             PC.bGodMode=True;
@@ -103,10 +124,11 @@ function Timer()
             if (Rig!=None) Rig.Destroy();
             Rig=Spawn(class'KFVRWeaponRig',PC);
         }
-        if (Rig==None) return;
+        if (Rig==None) continue;
         Rig.PC=PC;
+        Rig.BodyReplica=Rep;
         Rig.bNativeHandTest=InStr(Url,"KFVRNATIVEHANDS=1")>=0;
-        Rig.bPhysicalReloadDefault=InStr(Url,"KFVRPHYSICALRELOADS=1")>=0;
+        Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRPHYSICALRELOADS=1")>=0;
 
         for (I=PC.Pawn.Inventory; I!=None; I=I.Inventory)
         {
@@ -134,7 +156,6 @@ function Timer()
             NewGun=Spawn(class'Bullpup',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
             if (Previous!=None) { PC.Pawn.PendingWeapon=Previous; PC.Pawn.ChangedWeapon(); }
         }
-        return;
     }
 }
 
@@ -148,7 +169,7 @@ function Mutate(string Text, PlayerController Sender)
 defaultproperties
 {
     FriendlyName="Killing Floor VR"
-    Description="Native 6DoF VR gameplay mutator supporting all Killing Floor weapons."
+    Description="Native 6DoF VR gameplay & multiplayer visible body IK mutator."
     GroupName="KFVR"
     bAddToServerPackages=True
 }
