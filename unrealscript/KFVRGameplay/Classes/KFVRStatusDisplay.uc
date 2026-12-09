@@ -87,6 +87,15 @@ static function string PerkNameAt(int Idx)
     return "DEMOLITIONS";
 }
 
+static function int PerkIndexOf(class<KFVeterancyTypes> Vet)
+{
+    local int I;
+    if (Vet == None) return 0;
+    for (I = 0; I < 7; I++)
+        if (PerkClassAt(I) == Vet) return I;
+    return 0;
+}
+
 static function string FormatWaveStatus(bool bInWave, int WaveNum, int FinalWave, int ZedsLeft, int TraderSecs, bool bBoss, int BossPct)
 {
     if (bBoss) return "BOSS WAVE   PATRIARCH " $ Clamp(BossPct, 0, 100) $ "%";
@@ -97,6 +106,7 @@ static function string FormatWaveStatus(bool bInWave, int WaveNum, int FinalWave
 simulated function ActivatePad(int Pad)
 {
     local KFPlayerController KFPC;
+    local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None) return;
     if (Pad == 0)
     {
@@ -104,6 +114,9 @@ simulated function ActivatePad(int Pad)
     }
     else if (Pad == 1)
     {
+        KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+        if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+            PerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
         PerkIndex = (PerkIndex + 1) % 7;
         KFPC = KFPlayerController(Rig.PC);
         if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(PerkIndex));
@@ -187,15 +200,20 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
             KFGRI.MaxMonsters, KFGRI.TimeToNextWave, bBossActive, BossPct);
     }
 
-    if (bTraderOpenNow && KFGRI != None && KFGRI.CurrentShop != None && Rig != None && (Rig.Tracking.Flags & 1) != 0)
+    if (bTraderOpenNow && KFGRI != None && KFGRI.CurrentShop != None && Rig != None
+        && Rig.OffhandTracked() && Rig.Tracking.UnitsPerMetre >= 1.0)
     {
-        if (TraderArrow == None)
+        if (TraderArrow == None || TraderArrow.bDeleteMe)
         {
             TraderArrow = Spawn(class'KFVRTraderArrow', self);
-            if (TraderArrow != None) TraderArrow.Initialize();
+            if (TraderArrow != None && !TraderArrow.Initialize())
+            {
+                TraderArrow.Destroy();
+                TraderArrow = None;
+            }
         }
         if (TraderArrow != None)
-            TraderArrow.UpdateBeacon(True, Rig.Tracking.LeftPosition + UpAxis * (0.14 * Rig.Tracking.UnitsPerMetre),
+            TraderArrow.UpdateBeacon(True, Rig.OffhandPosition() + UpAxis * (0.14 * Rig.Tracking.UnitsPerMetre),
                 KFGRI.CurrentShop.Location, Rig.Tracking.UnitsPerMetre);
     }
     else if (TraderArrow != None)
@@ -210,7 +228,8 @@ simulated function UpdateDisplay()
     local bool Allowed;
     local KFVRTrackedDualies D;
     local string Combined;
-    if (Rig == None || Surface == None || !Rig.Active() || !Rig.OffhandTracked())
+    local int CashAmount;
+    if (Rig == None || Rig.PC == None || Surface == None || !Rig.Active() || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0)
     { HideDisplay(); return; }
     GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
     ExpectedPosition = Rig.OffhandPosition() + (Z * 0.09 - X * 0.03) * Rig.Tracking.UnitsPerMetre;
@@ -247,30 +266,43 @@ simulated function UpdateDisplay()
     UpdateWristPoke(Right, Up);
 
     DisplayedGun = Rig.Gun;
-    if (DisplayedGun == None || Rig.PC.Pawn == None) { HideDisplay(); return; }
+    if (Rig.PC.Pawn == None) { HideDisplay(); return; }
     DisplayedHealth = Max(0, Rig.PC.Pawn.Health); DisplayedArmor = Max(0, int(Rig.PC.Pawn.ShieldStrength));
-    HealthFraction = FClamp(float(DisplayedHealth) / FMax(1, Rig.PC.Pawn.HealthMax), 0, 1);
-    DisplayedLoaded = Max(0, DisplayedGun.MagAmmoRemaining);
-    DisplayedSpare = Max(0, DisplayedGun.AmmoAmount(0) - DisplayedLoaded);
-    WeaponLine = DisplayedGun.ItemName;
-    VitalLine = "HP " $ DisplayedHealth $ "  AR " $ DisplayedArmor $ "  £" $ int(Rig.PC.PlayerReplicationInfo.Score);
-    D = KFVRTrackedDualies(DisplayedGun); bDual = D != None; bMelee = KFMeleeGun(DisplayedGun) != None;
-    DisplayedLeft = 0; DisplayedRight = DisplayedLoaded;
-    if (D != None)
+    HealthFraction = FClamp(float(DisplayedHealth) / FMax(1.0, Rig.PC.Pawn.HealthMax), 0.0, 1.0);
+    if (Rig.PC.PlayerReplicationInfo != None) CashAmount = int(Rig.PC.PlayerReplicationInfo.Score);
+    else CashAmount = 0;
+    VitalLine = "HP " $ DisplayedHealth $ "   AR " $ DisplayedArmor $ "   DOSH " $ CashAmount;
+
+    if (DisplayedGun != None)
     {
-        DisplayedLeft = D.LeftLoaded; DisplayedRight = D.RightLoaded;
-        AmmoLine = "L " $ DisplayedLeft $ "  R " $ DisplayedRight $ "   SPARE " $ DisplayedSpare;
+        DisplayedLoaded = Max(0, DisplayedGun.MagAmmoRemaining);
+        DisplayedSpare = Max(0, DisplayedGun.AmmoAmount(0) - DisplayedLoaded);
+        WeaponLine = DisplayedGun.ItemName;
+        D = KFVRTrackedDualies(DisplayedGun); bDual = D != None; bMelee = KFMeleeGun(DisplayedGun) != None;
+        DisplayedLeft = 0; DisplayedRight = DisplayedLoaded;
+        if (D != None)
+        {
+            DisplayedLeft = D.LeftLoaded; DisplayedRight = D.RightLoaded;
+            AmmoLine = "L " $ DisplayedLeft $ "  R " $ DisplayedRight $ "   SPARE " $ DisplayedSpare;
+        }
+        else if (KFVRTrackedSyringe(DisplayedGun) != None || KFVRTrackedWelder(DisplayedGun) != None) AmmoLine = "CHARGE " $ int(100 * DisplayedGun.ChargeBar()) $ "%";
+        else if (DisplayedGun.Class == class'Frag') AmmoLine = "GRENADES " $ DisplayedGun.AmmoAmount(0);
+        else if (bMelee) AmmoLine = "MELEE  (SWING TO SLASH)";
+        else AmmoLine = "MAG " $ DisplayedLoaded $ "   SPARE " $ DisplayedSpare;
     }
-    else if (KFVRTrackedSyringe(DisplayedGun) != None || KFVRTrackedWelder(DisplayedGun) != None) AmmoLine = "CHARGE " $ int(100 * DisplayedGun.ChargeBar()) $ "%";
-    else if (DisplayedGun.Class == class'Frag') AmmoLine = "GRENADES " $ DisplayedGun.AmmoAmount(0);
-    else if (bMelee) AmmoLine = "MELEE (SWING TO SLASH)";
-    else AmmoLine = "MAG " $ DisplayedLoaded $ "   SPARE " $ DisplayedSpare;
+    else
+    {
+        DisplayedLoaded = 0; DisplayedSpare = 0; DisplayedLeft = 0; DisplayedRight = 0;
+        bDual = False; bMelee = False;
+        WeaponLine = "UNARMED";
+        AmmoLine = "NO ACTIVE WEAPON";
+    }
 
     ActionLine = WaveLine;
     if (ActionLine == "")
     {
         if (Rig.bHolstered) ActionLine = "HOLSTERED";
-        else if (DisplayedGun.bIsReloading) ActionLine = "RELOADING";
+        else if (DisplayedGun != None && DisplayedGun.bIsReloading) ActionLine = "RELOADING";
         else ActionLine = "READY";
     }
 
@@ -281,20 +313,32 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Ink, Accent, PadFill;
+    local color Ink, Accent, BorderRed, PadFill, PadEdge;
     local int I;
     local string Labels[5];
     if (Tex != Surface || White == None || TextFont == None) return;
-    RenderCalls++; Ink = MakeColor(236, 241, 245); Accent = MakeColor(58, 212, 160);
-    if (DisplayedHealth <= 30 || bBossActive) Accent = MakeColor(246, 85, 75);
-    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(12, 19, 26));
+    RenderCalls++;
+    Ink = MakeColor(236, 240, 244);
+    BorderRed = MakeColor(188, 26, 30);
+    Accent = MakeColor(58, 212, 152);
+    if (DisplayedHealth <= 30 || bBossActive) Accent = MakeColor(238, 62, 58);
+
+    // Horzine Biotech tactical Wrist PDA surface
+    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(10, 12, 16));
+    Tex.DrawTile(0, 0, 512, 44, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
+    Tex.DrawTile(0, 0, 512, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(0, 0, 7, 256, 0, 0, 1, 1, White, Accent);
-    Tex.DrawText(20, 8, Left(WeaponLine, 26), TextFont, Ink);
-    Tex.DrawText(20, 44, VitalLine, TextFont, Ink);
-    Tex.DrawTile(20, 80, 472, 8, 0, 0, 1, 1, White, MakeColor(43, 55, 63));
-    Tex.DrawTile(20, 80, 472 * HealthFraction, 8, 0, 0, 1, 1, White, Accent);
-    Tex.DrawText(20, 98, AmmoLine, TextFont, Ink);
-    Tex.DrawText(20, 138, ActionLine, TextFont, Accent);
+    Tex.DrawTile(0, 252, 512, 4, 0, 0, 1, 1, White, BorderRed);
+
+    if (KFBodyFont != None) Tex.DrawText(18, 9, Left(WeaponLine, 22), KFBodyFont, Ink);
+    else Tex.DrawText(18, 11, Left(WeaponLine, 26), TextFont, Ink);
+
+    Tex.DrawText(18, 48, VitalLine, TextFont, Ink);
+    Tex.DrawTile(18, 78, 476, 8, 0, 0, 1, 1, White, MakeColor(36, 40, 48));
+    Tex.DrawTile(18, 78, 476 * HealthFraction, 8, 0, 0, 1, 1, White, Accent);
+    Tex.DrawText(18, 96, AmmoLine, TextFont, MakeColor(210, 218, 226));
+    Tex.DrawText(18, 134, ActionLine, TextFont, Accent);
+    Tex.DrawTile(14, 174, 484, 2, 0, 0, 1, 1, White, MakeColor(62, 26, 30));
 
     // 5 physical poke buttons along bottom of Wrist PDA
     Labels[0] = "MENU";
@@ -307,20 +351,28 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     for (I = 0; I < 5; I++)
     {
-        PadFill = MakeColor(28, 40, 50);
-        if (HoverPad == I) PadFill = MakeColor(36, 118, 92);
-        Tex.DrawTile(14 + I * 98, 188, 92, 54, 0, 0, 1, 1, White, PadFill);
-        Tex.DrawText(22 + I * 98, 204, Labels[I], TextFont, Ink);
+        PadFill = MakeColor(22, 26, 32);
+        PadEdge = BorderRed;
+        if (HoverPad == I)
+        {
+            PadFill = MakeColor(146, 26, 30);
+            PadEdge = MakeColor(255, 210, 110);
+        }
+        Tex.DrawTile(14 + I * 98, 186, 92, 56, 0, 0, 1, 1, White, MakeColor(52, 56, 64));
+        Tex.DrawTile(16 + I * 98, 188, 88, 52, 0, 0, 1, 1, White, PadFill);
+        Tex.DrawTile(16 + I * 98, 188, 6, 52, 0, 0, 1, 1, White, PadEdge);
+        Tex.DrawText(28 + I * 98, 204, Labels[I], TextFont, Ink);
     }
 }
 
 simulated function Destroyed()
 {
-    if (TraderArrow != None) TraderArrow.Destroy();
+    if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
     if (PanelMaterial != None) PanelMaterial.Material = None;
-    PanelMaterial = None; White = None; Super.Destroyed();
+    PanelMaterial = None; White = None; DisplayedGun = None; Rig = None;
+    Super.Destroyed();
 }
 
 defaultproperties
@@ -338,4 +390,5 @@ defaultproperties
     bCollideWorld=False
     bBlockActors=False
     bBlockPlayers=False
+    bAcceptsProjectors=False
 }

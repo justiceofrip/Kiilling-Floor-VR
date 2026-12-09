@@ -15,6 +15,19 @@ def set_value(data,section,key,value):
  if count!=1:raise ValueError('Ambiguous profile setting '+key)
  return data[:found.end()]+body+data[end:]
 
+def set_value_if_present(data,section,key,value):
+ header=re.compile(rb'(?mi)^\['+re.escape(section.encode('ascii'))+rb'\][ \t]*\r?$',re.M)
+ found=header.search(data)
+ if not found:return data
+ next_section=re.search(rb'(?m)^\[',data[found.end():])
+ end=found.end()+next_section.start() if next_section else len(data)
+ body=data[found.end():end]
+ setting=re.compile(rb'(?mi)^'+re.escape(key.encode('ascii'))+rb'=[^\r\n]*')
+ if not setting.search(body):return data
+ body,count=setting.subn(key.encode('ascii')+b'='+value.encode('ascii'),body)
+ if count!=1:return data
+ return data[:found.end()]+body+data[end:]
+
 def prepare(game,output,max_fps,renderer_test=False):
  game=game.resolve();output=output.resolve()
  if not 60<=max_fps<=240:raise ValueError('VR frame limit must be 60..240')
@@ -32,13 +45,21 @@ def prepare(game,output,max_fps,renderer_test=False):
  data=engine.read_bytes() if engine.exists() else originals['KillingFloor.ini'].read_bytes()
  data=set_value(data,'D3D9Drv.D3D9RenderDevice','UseVSync','False')
  data=set_value(data,'Engine.LevelInfo','MaxClientFrameRate',str(max_fps)+'.000000')
+ # Disable desktop-only TripPostFX bloom & MSAA backbuffer resolve: VR eye FAuxRenderTargets
+ # are non-MSAA and do not receive TripPostFX, so leaving these on wastes GPU, forces per-frame
+ # D3DSBT_ALL MirrorQuad stateblocks on D3D9On12, and risks D3D9 post-FX state interference.
+ data=set_value_if_present(data,'WinDrv.WindowsClient','Bloom','False')
+ data=set_value_if_present(data,'D3D9Drv.D3D9RenderDevice','MultiSamples','0')
  # Ensure VR profile audio is audible even if desktop KillingFloor.ini was muted (SoundVolume=0).
  if re.search(rb'(?mi)^SoundVolume=0(\.0+)?\r?$',data):
   data=set_value(data,'ALAudio.ALAudioSubsystem','SoundVolume','0.800000')
   data=set_value(data,'ALAudio.ALAudioSubsystem','MusicVolume','0.350000')
   data=set_value(data,'ALAudio.ALAudioSubsystem','Use3DSound','True')
  engine.write_bytes(data)
- if not user.exists():shutil.copyfile(originals['User.ini'],user)
+ user_data=user.read_bytes() if user.exists() else originals['User.ini'].read_bytes()
+ # Disable KF1 screen-space hit/motion blur overlay (desktop-sized feedback quad, stereo-hostile).
+ user_data=set_value_if_present(user_data,'ROEngine.ROPlayer','bUseBlurEffect','False')
+ user.write_bytes(user_data)
  if renderer_test:
   # The renderer benchmark alone disables desktop mouse look. Never overwrite
   # the ordinary VR user's settings or change class defaults in the live game.

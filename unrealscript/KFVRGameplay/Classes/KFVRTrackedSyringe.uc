@@ -7,7 +7,7 @@ var float ContactDistance;
 function bool ContactClear()
 {
     local vector HitLocation,HitNormal;
-    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || (VRRig.Tracking.Flags & 2)==0) return False;
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) return False;
     if (VSize(VRRig.MuzzleLocation-VRRig.Tracking.HeadPosition)>0.9*VRRig.Tracking.UnitsPerMetre) return False;
     return Instigator.Trace(HitLocation,HitNormal,VRRig.MuzzleLocation,VRRig.Tracking.HeadPosition,False)==None;
 }
@@ -33,8 +33,8 @@ function KFHumanPawn ContactHealee()
 }
 function bool WantsHeal(int Mode)
 {
-    return VRRig!=None && VRRig.ActiveFor(self) && !VRRig.bHolstered && (VRRig.Tracking.Flags & 2)!=0
-        && bHealApproved && SelectedHealMode==Mode && VRRig.Tracking.RightTrigger>0.75;
+    return VRRig!=None && VRRig.ActiveFor(self) && !VRRig.bHolstered && VRRig.DominantTracked()
+        && bHealApproved && SelectedHealMode==Mode && VRRig.DominantTrigger()>0.75;
 }
 function BeginHeal(int Mode)
 {
@@ -69,11 +69,11 @@ function UpdateControls()
 {
     local int Mode;
     VRTotalAmmo=AmmoAmount(0); bSelfContact=TouchingSelf();
-    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || (VRRig.Tracking.Flags & 2)==0) { ResetInput(); return; }
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) { ResetInput(); return; }
     bVRControlled=True;
-    if (VRRig.Tracking.RightTrigger<0.15)
+    if (VRRig.DominantTrigger()<0.15)
     { CancelHeal(); StopFire(0); StopFire(1); bHealArmed=True; bHealPressed=False; bHealApproved=False; bHealFiring=False; return; }
-    if (VRRig.Tracking.RightTrigger>0.75 && bHealArmed && !bHealPressed)
+    if (VRRig.DominantTrigger()>0.75 && bHealArmed && !bHealPressed)
     {
         bHealPressed=True; bHealArmed=False;
         if (bSelfContact) Mode=1;

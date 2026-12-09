@@ -1,6 +1,6 @@
 // Immersive 3D Safe-Room Operations Board & In-Game VR Menu.
-// Floats within arm's reach with a rotating 3D signature Perk weapon prop beside it.
-// Poke buttons physically with either hand's index finger (or point + trigger backup).
+// Clean Horzine Biotech holographic terminal within arm's reach.
+// Poke buttons physically with either hand's index finger (or point + trigger).
 class KFVRMainMenu extends KFVRStatusDisplay;
 
 var bool bOpen, bSafeRoomMode, bSettingsTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
@@ -8,11 +8,10 @@ var int HoverRow, LastHoverRow, SettingsPage;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
 var float CursorU, CursorV;
-var KFVRTraderProp PerkProp;
 var KFVRHoloFrame PointerBeam;
 var ConstantColor BeamColor;
+var FinalBlend BeamMaterial;
 var vector BoardAnchor;
-var rotator BoardRot;
 
 static function string MapAt(int Idx)
 {
@@ -60,24 +59,14 @@ static function string ModeNameAt(int Idx)
 static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads)
 {
     local string Url;
-    Url = MapAt(MapIdx) $ ".rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=" $ DifficultyValueAt(DiffIdx);
-    if (ModeIdx % 3 == 1) Url = Url $ "?Listen";
-    if (ModeIdx % 3 == 2) Url = Url $ "?KFVRSandbox=1";
+    ModeIdx = ModeIdx % 3; if (ModeIdx < 0) ModeIdx += 3;
+    Url = MapAt(MapIdx) $ ".rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=" $ DifficultyValueAt(DiffIdx) $ "?KFVRMenu=0";
+    if (ModeIdx == 1) Url = Url $ "?Listen";
+    if (ModeIdx == 2) Url = Url $ "?KFVRSandbox=1";
+    else Url = Url $ "?KFVRSandbox=0";
     if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
     if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
     return Url;
-}
-
-function StaticMesh PerkPropMeshAt(int Idx)
-{
-    Idx = Idx % 7; if (Idx < 0) Idx += 7;
-    if (Idx == 0) return class'DeaglePickup'.default.StaticMesh;
-    if (Idx == 1) return class'BullpupPickup'.default.StaticMesh;
-    if (Idx == 2) return class'ShotgunPickup'.default.StaticMesh;
-    if (Idx == 3) return class'KatanaPickup'.default.StaticMesh;
-    if (Idx == 4) return class'MP7MPickup'.default.StaticMesh;
-    if (Idx == 5) return class'FlameThrowerPickup'.default.StaticMesh;
-    return class'M79Pickup'.default.StaticMesh;
 }
 
 simulated function bool Initialize(KFVRWeaponRig R)
@@ -86,11 +75,17 @@ simulated function bool Initialize(KFVRWeaponRig R)
     Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
     BeamColor = new(None) class'ConstantColor';
     BeamColor.Color = MakeColor(225, 42, 46);
+    BeamMaterial = new(None) class'FinalBlend';
+    BeamMaterial.Material = BeamColor;
+    BeamMaterial.FrameBufferBlending = FB_Translucent;
+    BeamMaterial.ZTest = True;
+    BeamMaterial.ZWrite = False;
+    BeamMaterial.TwoSided = True;
     PointerBeam = Spawn(class'KFVRHoloFrame', self);
     if (PointerBeam != None)
     {
         PointerBeam.bUnlit = True;
-        PointerBeam.Skins[0] = BeamColor;
+        PointerBeam.Skins[0] = BeamMaterial;
         PointerBeam.bHidden = True;
     }
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; MenuPerkIndex = 0;
@@ -98,24 +93,26 @@ simulated function bool Initialize(KFVRWeaponRig R)
     return True;
 }
 
-function RefreshPerkProp()
+function PulseDominant(float Strength, int DurationMs)
 {
-    if (PerkProp == None || PerkProp.bDeleteMe)
-        PerkProp = Spawn(class'KFVRTraderProp', self);
-    if (PerkProp != None)
-        PerkProp.SetupMesh(PerkPropMeshAt(MenuPerkIndex), 0.70);
+    if (Rig == None) return;
+    if (Rig.bCfgLeftHanded) Rig.PulseLeft(Strength, DurationMs);
+    else Rig.PulseRight(Strength, DurationMs);
 }
 
 function OpenMenu(optional bool SafeRoom)
 {
     local vector X, Y, Z;
     local rotator Tilt;
-    if (Rig == None || Rig.PC == None) return;
+    local KFPlayerReplicationInfo KFPRI;
+    if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     bSafeRoomMode = SafeRoom;
+    KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+    if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+        MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
     GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
     // Comfortable KF: Incursion Horzine holoconsole distance (1.38m forward, slight ergonomic tilt).
     BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Rig.Tracking.UnitsPerMetre;
-    BoardRot = Rig.Tracking.BodyRotation;
     Tilt = OrthoRotation(-X, -Y, Z);
     Tilt.Pitch += 1100;
     SetLocation(BoardAnchor);
@@ -124,14 +121,12 @@ function OpenMenu(optional bool SafeRoom)
     bOpen = True; bHidden = False;
     bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
     HoverRow = -1; LastHoverRow = -1; PreviousText = "";
-    RefreshPerkProp();
-    Rig.PulseRight(0.2, 18);
+    PulseDominant(0.2, 18);
 }
 
 function SuspendVisuals()
 {
     bHidden = True;
-    if (PerkProp != None) PerkProp.bHidden = True;
     if (PointerBeam != None) PointerBeam.bHidden = True;
 }
 
@@ -139,15 +134,23 @@ function CloseMenu()
 {
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
-    if (PerkProp != None) PerkProp.bHidden = True;
     if (PointerBeam != None) PointerBeam.bHidden = True;
-    if (Rig != None) { Rig.bTriggerArmed = False; Rig.bUseArmed = False; }
+    if (Rig != None)
+    {
+        Rig.bTriggerArmed = False;
+        Rig.bUseArmed = False;
+        Rig.bGripArmed = False;
+        Rig.bGripPrevious = True;
+        Rig.bReloadArmed = False;
+        Rig.bReloadPrevious = True;
+    }
 }
 
 function vector RowWorldCenter(int Row)
 {
     local vector Front, Right, Up;
     local float U, VNorm, HeightM;
+    if (Rig == None) return Location;
     U = Rig.Tracking.UnitsPerMetre;
     HeightM = 0.94;
     GetAxes(Rotation, Front, Right, Up);
@@ -155,15 +158,29 @@ function vector RowWorldCenter(int Row)
     return Location + Up * ((0.5 - VNorm) * HeightM * U);
 }
 
+function int HitTestFingerRow(vector FingerPos, vector Front, vector Right, vector Up, float Units, out float OutAbsDist)
+{
+    local float PlaneDist, U, V;
+    PlaneDist = (FingerPos - Location) dot Front;
+    OutAbsDist = Abs(PlaneDist);
+    if (OutAbsDist >= 0.095 * Units) return -1;
+    U = 0.5 - ((FingerPos - Location) dot Right) / (1.109 * Units);
+    V = 0.5 - ((FingerPos - Location) dot Up) / (0.94 * Units);
+    if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
+        return int((V * 1024 - 210) / 108);
+    return -1;
+}
+
 function Snapshot()
 {
     local string Combined;
     local int I;
+    if (Surface == None) return;
     if (bSettingsTab)
     {
         if (SettingsPage == 0)
         {
-            TitleLine = "VR SETTINGS (1/2) - CONTROLS & COMFORT";
+            TitleLine = "VR SETTINGS 1/2 - CONTROLS";
             HintLine = "POKE TO CHANGE LIVE  -  AUTO-SAVED TO KFVRUser.ini";
             if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT-HANDED";
             else Rows[0] = "DOMINANT HAND:  RIGHT-HANDED";
@@ -182,7 +199,7 @@ function Snapshot()
         }
         else
         {
-            TitleLine = "VR SETTINGS (2/2) - BODY, OPTICS & HEIGHT";
+            TitleLine = "VR SETTINGS 2/2 - OPTICS & BODY";
             HintLine = "STAND OR SIT NORMALLY, THEN POKE CALIBRATE HEIGHT";
             if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK (FIRST PERSON)";
             else Rows[0] = "BODY MODE:  HANDS ONLY";
@@ -201,8 +218,8 @@ function Snapshot()
     }
     else
     {
-        if (bSafeRoomMode) TitleLine = "KILLING FLOOR VR  -  SAFE ROOM OPS";
-        else TitleLine = "KILLING FLOOR VR  -  TACTICAL MENU";
+        if (bSafeRoomMode) TitleLine = "KILLING FLOOR VR - SAFE ROOM";
+        else TitleLine = "KILLING FLOOR VR - OPS MENU";
         HintLine = "POKE BUTTONS WITH FINGER  (OR POINT + TRIGGER)";
 
         Rows[0] = "MAP:  " $ MapAt(MapIndex);
@@ -267,7 +284,7 @@ function ExecuteRow(int Row)
         }
         Rig.PublishLiveSettings();
         Rig.SaveConfig();
-        Rig.PulseRight(0.26, 20);
+        PulseDominant(0.26, 20);
         Snapshot();
         return;
     }
@@ -280,7 +297,6 @@ function ExecuteRow(int Row)
         MenuPerkIndex = (MenuPerkIndex + 1) % 7;
         KFPC = KFPlayerController(Rig.PC);
         if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(MenuPerkIndex));
-        RefreshPerkProp();
     }
     else if (Row == 4)
     {
@@ -290,7 +306,8 @@ function ExecuteRow(int Row)
     {
         Url = BuildDeployUrl(MapIndex, DiffIndex, ModeIndex, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
         CloseMenu();
-        Rig.PC.ConsoleCommand("open " $ Url);
+        // TRAVEL_Absolute clears any leftover safe-room/sandbox URL flags and defers travel safely out of Tick.
+        Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
         return;
     }
     else if (Row == 6)
@@ -298,55 +315,51 @@ function ExecuteRow(int Row)
         CloseMenu();
         return;
     }
-    Rig.PulseRight(0.28, 22);
+    PulseDominant(0.28, 22);
     Snapshot();
 }
 
 simulated function UpdateDisplay()
 {
-    local vector Front, Right, Up, Ray, Hit, NormalHit, Origin, FingerR, FingerL, PropPos, BX, BY, BZ;
+    local vector Front, Right, Up, Ray, Hit, Origin, FingerR, FingerL, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
     local float Den, T, U, V, BestD, D, Units;
     local bool Down, CloseDown, Poked;
-    local int I, PokeRow;
+    local int PokeRow, RowCand;
 
-    if (!bOpen) { bHidden = True; if (PerkProp != None) PerkProp.bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; return; }
-    if (Rig == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1) { SuspendVisuals(); return; }
+    if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; return; }
+    if (Rig == None || Rig.PC == None || Surface == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1)
+    { SuspendVisuals(); return; }
     // Re-show console cleanly after taking headset off and putting it back on!
     if (bHidden)
     {
         bHidden = False;
-        if (PerkProp != None) PerkProp.bHidden = False;
         bPokeLatchedMenu = False; bSelectArmed = False;
     }
 
     Units = Rig.Tracking.UnitsPerMetre;
     if (Units < 1.0) return;
+    GetAxes(Rotation, Front, Right, Up);
     HoverRow = -1; CursorU = -1; CursorV = -1;
     PokeRow = -1; Poked = False;
     BestD = 0.095 * Units;
 
-    // 1. Direct tactile finger poke with either hand
-    if ((Rig.Tracking.Flags & 2) != 0) FingerR = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * Units);
-    if ((Rig.Tracking.Flags & 1) != 0) FingerL = Rig.Tracking.LeftPosition + vector(Rig.Tracking.LeftRotation) * (0.06 * Units);
-
-    for (I = 0; I < 7; I++)
+    // 1. Direct tactile finger poke with either hand anywhere across a button bar
+    if ((Rig.Tracking.Flags & 2) != 0)
     {
-        Origin = RowWorldCenter(I);
-        if ((Rig.Tracking.Flags & 2) != 0)
-        {
-            D = VSize(FingerR - Origin);
-            if (D < BestD) { BestD = D; PokeRow = I; }
-        }
-        if ((Rig.Tracking.Flags & 1) != 0)
-        {
-            D = VSize(FingerL - Origin);
-            if (D < BestD) { BestD = D; PokeRow = I; }
-        }
+        FingerR = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * Units);
+        RowCand = HitTestFingerRow(FingerR, Front, Right, Up, Units, D);
+        if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
+    }
+    if ((Rig.Tracking.Flags & 1) != 0)
+    {
+        FingerL = Rig.Tracking.LeftPosition + vector(Rig.Tracking.LeftRotation) * (0.06 * Units);
+        RowCand = HitTestFingerRow(FingerL, Front, Right, Up, Units, D);
+        if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
     }
     if (PokeRow >= 0)
     {
         HoverRow = PokeRow;
-        if (BestD < 0.068 * Units) Poked = True;
+        if (BestD < 0.055 * Units) Poked = True;
     }
     else
     {
@@ -357,7 +370,6 @@ simulated function UpdateDisplay()
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (HoverRow < 0 && Rig.DominantTracked())
     {
-        GetAxes(Rotation, Front, Right, Up);
         Origin = Rig.DominantHandPosition();
         Ray = vector(Rig.DominantHandRotation());
         Den = Ray dot Front;
@@ -367,7 +379,7 @@ simulated function UpdateDisplay()
             if (T > 0 && T < 3.5 * Units)
             {
                 Hit = Origin + Ray * T;
-                U = 0.5 - ((Hit - Location) dot Right) / (1.10 * Units);
+                U = 0.5 - ((Hit - Location) dot Right) / (1.109 * Units);
                 V = 0.5 - ((Hit - Location) dot Up) / (0.94 * Units);
                 if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
                 {
@@ -375,14 +387,19 @@ simulated function UpdateDisplay()
                     if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
                         HoverRow = int((V * 1024 - 210) / 108);
 
-                    // Render crisp 3D Horzine crimson pointer ray from fingertip to console hit point
+                    // Render crisp 3D Horzine crimson pointer ray billboarded around Ray toward HMD
                     if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
                     {
+                        BeamFwd = Normal(Hit - Origin);
+                        ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+                        BeamUp = Normal(ToEye cross BeamFwd);
+                        if (VSize(BeamUp) < 0.1) BeamUp = Up;
+                        BeamNormal = Normal(BeamFwd cross BeamUp);
                         PointerBeam.SetLocation((Origin + Hit) * 0.5);
-                        PointerBeam.SetRotation(OrthoRotation(Right, Ray, Up));
+                        PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
                         PointerBeam.SetDrawScale(1.0);
-                        NormalHit.X = 0.0025; NormalHit.Y = T / 100.0; NormalHit.Z = 0.0025 * (Units / 50.0);
-                        PointerBeam.SetDrawScale3D(NormalHit);
+                        BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
+                        PointerBeam.SetDrawScale3D(BeamScale);
                         PointerBeam.bHidden = False;
                     }
                 }
@@ -390,16 +407,8 @@ simulated function UpdateDisplay()
         }
     }
 
-    if (HoverRow != LastHoverRow && HoverRow >= 0) Rig.PulseRight(0.12, 10);
+    if (HoverRow != LastHoverRow && HoverRow >= 0) PulseDominant(0.12, 10);
     LastHoverRow = HoverRow;
-
-    // Spin the 3D signature Perk weapon prop beside the Horzine holoconsole!
-    if (PerkProp != None)
-    {
-        GetAxes(BoardRot, BX, BY, BZ);
-        PropPos = BoardAnchor + BY * (0.78 * Units) + BZ * (0.04 * Units);
-        PerkProp.UpdateProp(PropPos, BoardRot, 0.016, HoverRow == 3, True);
-    }
 
     Snapshot();
 
@@ -491,10 +500,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     }
 }
 
-function Destroyed()
+simulated function Destroyed()
 {
     CloseMenu();
-    if (PerkProp != None) PerkProp.Destroy();
-    if (PointerBeam != None) PointerBeam.Destroy();
+    if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
+    if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
+    BeamColor = None;
     Super.Destroyed();
 }

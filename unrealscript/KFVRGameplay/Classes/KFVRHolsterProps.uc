@@ -104,7 +104,7 @@ function UpdateHolsters(KFVRWeaponRig R)
         for (I = 0; I < R.InventoryCount; I++)
         {
             bHeld = (I == R.ActiveIndex && !R.bHolstered);
-            if (bHeld || R.InventoryWeapons[I] == None) continue;
+            if (bHeld || R.InventoryWeapons[I] == None || R.InventoryVisualFailed[I] != 0) continue;
             D = VSize(HandPos - R.DockPosition(R.InventorySlots[I]));
             if (D < BestD) { BestD = D; HoverIdx = I; }
         }

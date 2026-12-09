@@ -1,5 +1,6 @@
 #include "NativeCamera.h"
 #include <Windows.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,19 @@ Constructor construct=nullptr;
 Destructor destroy=nullptr;
 Renderer render=nullptr;
 
+// Verified Engine.dll offsets (KF1 build 1065):
+// UViewport::SizeX (+0x94), UViewport::SizeY (+0x98), UViewport::Actor (+0x34)
+// APlayerController::FovAngle (+0x36C), LastFogColor (+0x690), FogTransitionTimer (+0x6A0),
+// LastZone (+0x6A4), CalcViewLocation (+0x9EC)
+constexpr std::uint32_t kViewportActorOffset=0x34u;
+constexpr std::uint32_t kViewportSizeXOffset=0x94u;
+constexpr std::uint32_t kViewportSizeYOffset=0x98u;
+constexpr std::uint32_t kPcFovAngleOffset=0x36cu;
+constexpr std::uint32_t kPcLastFogColorOffset=0x690u;
+constexpr std::uint32_t kPcFogTimerOffset=0x6a0u;
+constexpr std::uint32_t kPcLastZoneOffset=0x6a4u;
+constexpr std::uint32_t kPcCalcViewLocOffset=0x9ecu;
+
 bool Read(std::uint32_t at,void* out,std::size_t bytes) noexcept {
     SIZE_T got=0;
     return at>=0x10000u&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(at),out,bytes,&got)&&got==bytes;
@@ -21,6 +35,88 @@ std::uint32_t U32(std::uint32_t at) noexcept {std::uint32_t v=0;Read(at,&v,4);re
 template<class T>T Field(const void* at,unsigned offset) noexcept {
     T result{};std::memcpy(&result,static_cast<const unsigned char*>(at)+offset,sizeof(result));return result;
 }
+bool FiniteVec3(const math::Vec3& v) noexcept {
+    return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);
+}
+float HorizontalFovDegrees(const math::FovTangents& fov,float fallback) noexcept {
+    if(std::isfinite(fov.left)&&std::isfinite(fov.right)&&fov.right>fov.left){
+        const double deg=(std::atan(double(fov.right))-std::atan(double(fov.left)))*(180.0/3.14159265358979323846);
+        if(std::isfinite(deg)&&deg>=30.0&&deg<=160.0)return static_cast<float>(deg);
+    }
+    return fallback;
+}
+
+// Temporarily synchronizes UE2 Viewport dimensions and PlayerController stereo-shared
+// FOV / CalcViewLocation during an eye render, then unconditionally restores them.
+// Fixes:
+// 1. FLevelSceneNode::Render stencil/portal/skybox quad bounds & FSkySceneNode pixelDx/Dy
+//    using desktop 1024x768 instead of VR eye resolution.
+// 2. RenderLevel GProjectionLODFactor / PC->LODFactor, FilterProjector cull distance,
+//    and UShadowBitmapMaterial::Get shadow fade-out using desktop FOV instead of VR FOV.
+// 3. FLevelSceneNode::Render PhysicsVolume distance-fog lookup using desktop Pawn+WalkBob
+//    instead of the VR head position.
+struct ScopedUe2StereoState {
+    std::uint32_t viewport=0;
+    std::uint32_t controller=0;
+    std::int32_t origSizeX=0,origSizeY=0;
+    float origFovAngle=0.f;
+    math::Vec3 origCalcViewLoc{};
+    bool restoredSize=false;
+    bool restoredFov=false;
+    bool restoredViewLoc=false;
+
+    ScopedUe2StereoState(std::uint32_t vp,std::uint32_t expectedPc,unsigned width,unsigned height,
+        float sharedStereoFovDeg,const math::Vec3& headWorldOrigin) noexcept : viewport(vp) {
+        if(viewport>=0x10000u&&width>=1u&&width<=16384u&&height>=1u&&height<=16384u){
+            if(Read(viewport+kViewportSizeXOffset,&origSizeX,4)&&Read(viewport+kViewportSizeYOffset,&origSizeY,4)&&
+               origSizeX>=1&&origSizeX<=16384&&origSizeY>=1&&origSizeY<=16384){
+                *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeXOffset)=static_cast<std::int32_t>(width);
+                *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeYOffset)=static_cast<std::int32_t>(height);
+                restoredSize=true;
+            }
+            const auto vpActor=U32(viewport+kViewportActorOffset);
+            if(vpActor>=0x10000u&&vpActor==expectedPc){
+                controller=vpActor;
+                if(std::isfinite(sharedStereoFovDeg)&&sharedStereoFovDeg>=30.f&&sharedStereoFovDeg<=160.f&&
+                   Read(controller+kPcFovAngleOffset,&origFovAngle,4)&&std::isfinite(origFovAngle)&&
+                   origFovAngle>=10.f&&origFovAngle<=170.f){
+                    *reinterpret_cast<float*>(controller+kPcFovAngleOffset)=sharedStereoFovDeg;
+                    restoredFov=true;
+                }
+                if(FiniteVec3(headWorldOrigin)&&Read(controller+kPcCalcViewLocOffset,&origCalcViewLoc,12)&&
+                   FiniteVec3(origCalcViewLoc)){
+                    *reinterpret_cast<math::Vec3*>(controller+kPcCalcViewLocOffset)=headWorldOrigin;
+                    restoredViewLoc=true;
+                }
+            }
+        }
+    }
+    ~ScopedUe2StereoState() noexcept {
+        if(restoredViewLoc)*reinterpret_cast<math::Vec3*>(controller+kPcCalcViewLocOffset)=origCalcViewLoc;
+        if(restoredFov)*reinterpret_cast<float*>(controller+kPcFovAngleOffset)=origFovAngle;
+        if(restoredSize){
+            *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeXOffset)=origSizeX;
+            *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeYOffset)=origSizeY;
+        }
+    }
+};
+}
+
+StereoEyePairScope::StereoEyePairScope(const ActiveWorld& world) noexcept {
+    if(!world.valid||world.controller<0x10000u)return;
+    if(Read(world.controller+kPcLastFogColorOffset,&fogColor_,4)&&
+       Read(world.controller+kPcFogTimerOffset,&fogTimer_,4)&&std::isfinite(fogTimer_)&&
+       Read(world.controller+kPcLastZoneOffset,&lastZone_,4)&&lastZone_>=0&&lastZone_<64){
+        controller_=world.controller;
+        captured_=true;
+    }
+}
+
+void StereoEyePairScope::PrepareSecondEye() noexcept {
+    if(!captured_||controller_<0x10000u)return;
+    *reinterpret_cast<std::uint32_t*>(controller_+kPcLastFogColorOffset)=fogColor_;
+    *reinterpret_cast<float*>(controller_+kPcFogTimerOffset)=fogTimer_;
+    *reinterpret_cast<std::int32_t*>(controller_+kPcLastZoneOffset)=lastZone_;
 }
 
 void SetCameraMethods(void* constructor,void* destructor,void* renderer) noexcept {
@@ -58,11 +154,14 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     const auto actor=Field<std::uint32_t>(before.data(),0x1c4);
     const auto level=Field<std::uint32_t>(before.data(),0x1bc);
     const auto model=Field<std::uint32_t>(before.data(),0x1c0);
-    if(!viewport||!actor||!level||!model||!U32(model+0xe0)||!U32(level+0x1154)||U32(U32(viewport+0x34)+0x9c)!=level)return false;
+    if(!viewport||!actor||!level||!model||!U32(model+0xe0)||!U32(level+0x1154)||U32(U32(viewport+kViewportActorOffset)+0x9c)!=level)return false;
 
+    // Extract nearZ/farZ in double precision to avoid float32 catastrophic cancellation in (m22 - 1).
     const auto nativeProjection=Field<math::Matrix4>(before.data(),0x94);
-    const float nearZ=-nativeProjection.values[3][2]/nativeProjection.values[2][2];
-    const float farZ=-nativeProjection.values[3][2]/(nativeProjection.values[2][2]-1.f);
+    const double m22=nativeProjection.values[2][2],m32=nativeProjection.values[3][2];
+    if(!std::isfinite(m22)||!std::isfinite(m32)||m22<=1.0||m32>=0.0)return false;
+    const float nearZ=static_cast<float>(std::clamp(-m32/m22,1.0,500.0));
+    const float farZ=static_cast<float>(std::clamp(-m32/(m22-1.0),double(nearZ)+100.0,131072.0));
     const auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
     if(!body)return false;
 
@@ -72,12 +171,29 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     auto complete=ue2::MakeSceneView(eyeMatrices->camera,eyeMatrices->projection,width,height);
     if(!rotation||!complete)return false;
 
+    const float desktopFov=Field<float>(before.data(),0x1e0);
+    const float eyeFovDeg=HorizontalFovDegrees(tracking.fov[eye],desktopFov);
+    const float leftFovDeg=HorizontalFovDegrees(tracking.fov[0],eyeFovDeg);
+    const float rightFovDeg=HorizontalFovDegrees(tracking.fov[1],eyeFovDeg);
+    // Match Engine.dll RenderLevel's [10, 85] deg clamp so UShadowBitmapMaterial::Get
+    // and FilterProjector compute identical tan(fov/2) LOD factors without premature shadow fade.
+    const float sharedStereoFovDeg=std::clamp(0.5f*(leftFovDeg+rightFovDeg),30.f,85.f);
+
+    // Cyclopean head origin for stereo-shared PhysicsVolume fog lookup.
+    math::Vec3 headWorldOrigin=complete->origin;
+    if(const auto headCam=math::ComposeRuntimeHeadWithLhCamera(body->camera,tracking.referenceHead,tracking.head,units)){
+        headWorldOrigin={headCam->values[3][0],headCam->values[3][1],headCam->values[3][2]};
+    }
+
     alignas(16) std::array<unsigned char,0x240> storage;storage.fill(0xcd);
     auto* scene=storage.data()+16;
-    construct(scene,reinterpret_cast<void*>(viewport),target,reinterpret_cast<void*>(actor),complete->origin,*rotation,Field<float>(before.data(),0x1e0));
-    std::memcpy(scene+0x14,&*complete,sizeof(*complete));
-    render(scene,ri);
-    destroy(scene);
+    {
+        ScopedUe2StereoState stereoGuard(viewport,world.controller,width,height,sharedStereoFovDeg,headWorldOrigin);
+        construct(scene,reinterpret_cast<void*>(viewport),target,reinterpret_cast<void*>(actor),complete->origin,*rotation,eyeFovDeg);
+        std::memcpy(scene+0x14,&*complete,sizeof(*complete));
+        render(scene,ri);
+        destroy(scene);
+    }
 
     bool intact=Read(address,after.data(),after.size())&&before==after;
     for(unsigned i=0;i<16;++i)intact&=storage[i]==0xcd;

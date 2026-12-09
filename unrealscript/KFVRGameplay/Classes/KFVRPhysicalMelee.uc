@@ -103,7 +103,7 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
         UseMode = LightMode;
         if (bHeavySwing) UseMode = HeavyMode;
         if (UseMode.FireSound != None)
-            M.PlayOwnedSound(UseMode.FireSound, SLOT_Interact, UseMode.TransientSoundVolume, , UseMode.TransientSoundRadius, , False);
+            M.PlayOwnedSound(UseMode.FireSound, SLOT_Interact, FClamp(UseMode.TransientSoundVolume, 0.3, 1.2), , UseMode.TransientSoundRadius, , False);
         StartTip = Motion.SweepFrom; StartBase = Motion.SweepBase; SweepSeconds = Motion.SweepSeconds;
     }
     else
@@ -164,13 +164,8 @@ function bool PerformSweep(KFMeleeGun M, KFMeleeFire Mode, vector FromTip, vecto
     if (Hit == None || Hit == Inst || Hit == M || Hit.bDeleteMe) return False;
 
     if (Hit.IsA('ExtendedZCollision') && KFMonster(Hit.Base) != None) Hit = Hit.Base;
+    // Pass stock MeleeDamage directly so KFMonster.TakeDamage applies authentic Berserker perk scaling 1:1.
     Dmg = Mode.MeleeDamage;
-    if (KFPlayerReplicationInfo(Inst.PlayerReplicationInfo) != None
-        && KFPlayerReplicationInfo(Inst.PlayerReplicationInfo).ClientVeteranSkill != None)
-    {
-        Dmg = int(float(Dmg) * KFPlayerReplicationInfo(Inst.PlayerReplicationInfo).ClientVeteranSkill.static.GetMeleeMovementSpeedModifier(KFPlayerReplicationInfo(Inst.PlayerReplicationInfo)));
-        if (Dmg < Mode.MeleeDamage) Dmg = Mode.MeleeDamage;
-    }
 
     Backstab = Pawn(Hit) != None && Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
     if (Backstab) Dmg *= 2;

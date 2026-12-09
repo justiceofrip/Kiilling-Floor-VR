@@ -106,7 +106,12 @@ float gVignetteAlpha=0.f;
 void DrawComfortVignette(IDirect3DDevice9* device,unsigned width,unsigned height,float alpha) noexcept {
     if(!device||!width||!height||alpha<=0.01f)return;
     ComPtr<IDirect3DStateBlock9> saved;
-    if(FAILED(device->CreateStateBlock(D3DSBT_ALL,&saved))||!saved)return;
+    if(FAILED(device->CreateStateBlock(D3DSBT_ALL,&saved))||!saved||FAILED(saved->Capture()))return;
+    // DrawPrimitiveUP nulls stream 0 and indices; explicitly preserve them for D3D9Drv's deferred state cache on D3D9On12.
+    ComPtr<IDirect3DVertexBuffer9> savedVb;UINT savedOffset=0,savedStride=0;
+    const bool hasVb=SUCCEEDED(device->GetStreamSource(0,&savedVb,&savedOffset,&savedStride));
+    ComPtr<IDirect3DIndexBuffer9> savedIb;
+    const bool hasIb=SUCCEEDED(device->GetIndices(&savedIb));
 
     struct VignetteVert { float x,y,z,rhw; DWORD color; };
     constexpr int kSegs=32;
@@ -131,18 +136,34 @@ void DrawComfortVignette(IDirect3DDevice9* device,unsigned width,unsigned height
     device->SetRenderState(D3DRS_ZENABLE,D3DZB_FALSE);
     device->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
     device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+    device->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
     device->SetRenderState(D3DRS_LIGHTING,FALSE);
+    device->SetRenderState(D3DRS_SPECULARENABLE,FALSE);
     device->SetRenderState(D3DRS_FOGENABLE,FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE,FALSE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
+    device->SetRenderState(D3DRS_CLIPPLANEENABLE,0);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE,0x0000000Fu);
+    device->SetRenderState(D3DRS_DEPTHBIAS,0);
+    device->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,0);
     device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE);
     device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
     device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
     device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
     device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
     device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
     device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+    device->SetTextureStageState(0,D3DTSS_RESULTARG,D3DTA_CURRENT);
+    device->SetTextureStageState(0,D3DTSS_TEXCOORDINDEX,0);
+    device->SetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE);
+    device->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE);
+    device->SetTextureStageState(1,D3DTSS_ALPHAOP,D3DTOP_DISABLE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,kSegs*2,ring,sizeof(VignetteVert));
     saved->Apply();
+    if(hasVb)device->SetStreamSource(0,savedVb.Get(),savedOffset,savedStride);
+    if(hasIb)device->SetIndices(savedIb.Get());
 }
 
 EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
@@ -172,7 +193,9 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const auto clear=reinterpret_cast<void(__thiscall*)(void*,int,unsigned,int,float,int,unsigned)>(gTargetMethods[4]);
 
     bool okay=true,stateRestored=true;
+    StereoEyePairScope eyePairScope(gWorld);
     for(unsigned eye=0;eye<2&&okay&&stateRestored;++eye){
+        if(eye==1)eyePairScope.PrepareSecondEye();
         alignas(16) std::array<unsigned char,64> aux;aux.fill(0xcd);
         gAuxCtor(aux.data(),int(requirements.width),int(requirements.height),5);
         push(ri);

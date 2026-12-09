@@ -27,7 +27,7 @@ function UpdatePhysical(vector Tip)
     local bool Strike;
     local KFVRKnifeFire Mode;
     local float Now,SweepSeconds;
-    if (VRRig==None || Instigator==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || (VRRig.Tracking.Flags & 2)==0)
+    if (VRRig==None || Instigator==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked())
     { ResetMotion(); return; }
     if (VRRig.Visual==None || !VRRig.Visual.bCalibrated
         || !class'KFVRMeleeGeometry'.static.BoundedVector(Tip,100000000)
@@ -46,7 +46,7 @@ function UpdatePhysical(vector Tip)
     { StopFire(0); StopFire(1); FireMode[0].SetTimer(0,False); FireMode[1].SetTimer(0,False); }
     bPhysicalOwned=True;
     if (VSize(Tip-VRRig.Tracking.HeadPosition)>1.5*VRRig.Tracking.UnitsPerMetre) { ResetMotion(); return; }
-    if (VSize(VRRig.Tracking.RightPosition-VRRig.DockPosition(3))<0.22*VRRig.Tracking.UnitsPerMetre)
+    if (VSize(VRRig.DominantHandPosition()-VRRig.DockPosition(3))<0.22*VRRig.Tracking.UnitsPerMetre)
     { ResetMotion(); return; }
     if (Motion==None) Motion=new(None) class'KFVRMeleeState';
     Mode=KFVRKnifeFire(FireMode[0]);
@@ -83,7 +83,7 @@ function UpdatePhysical(vector Tip)
         LastSweepTo=Tip;
         LastSweepBaseFrom=Instigator.Location+((BaseStart*VRRig.Tracking.UnitsPerMetre)>>VRRig.Tracking.BodyRotation);
         LastSweepBaseTo=BladeBase;
-        if (Mode.Sweep(LastSweepFrom,Tip,VRRig.Tracking.RightPosition,LastSweepBaseFrom,BladeBase,SweepSeconds)) WindowUntil=0;
+        if (Mode.Sweep(LastSweepFrom,Tip,VRRig.DominantHandPosition(),LastSweepBaseFrom,BladeBase,SweepSeconds)) WindowUntil=0;
     }
 }
 simulated function bool StartFire(int Mode)
@@ -98,6 +98,8 @@ simulated event RenderOverlays(Canvas Canvas)
 defaultproperties
 {
     FireModeClass(0)=class'KFVRKnifeFire'
+    // Override KFWeapon's 100.0 TransientSoundVolume so Knife_Select never blasts at 100x volume in VR.
+    TransientSoundVolume=0.55
     // Matches the current visual's authored 20 cm endpoint and former 1.5 UU
     // trace extent at the nominal 50 UU/m scale. Wearer calibration is pending.
     BladeLengthMetres=0.20

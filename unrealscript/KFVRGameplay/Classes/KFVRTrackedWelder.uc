@@ -7,15 +7,15 @@ var vector ContactPoint;
 var float DoorPercent;
 function bool WantsWeld(int Mode)
 {
-    return VRRig!=None && VRRig.ActiveFor(self) && !VRRig.bHolstered && (VRRig.Tracking.Flags & 2)!=0
-        && bWeldApproved && SelectedWeldMode==Mode && VRRig.Tracking.RightTrigger>0.75;
+    return VRRig!=None && VRRig.ActiveFor(self) && !VRRig.bHolstered && VRRig.DominantTracked()
+        && bWeldApproved && SelectedWeldMode==Mode && VRRig.DominantTrigger()>0.75;
 }
 function KFDoorMover GetContactDoor()
 {
     local vector HitLocation,HitNormal;
     local Actor Hit;
     local KFDoorMover Door;
-    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || (VRRig.Tracking.Flags & 2)==0) return None;
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) return None;
     if (VSize(VRRig.MuzzleLocation-VRRig.Tracking.HeadPosition)>0.95*VRRig.Tracking.UnitsPerMetre) return None;
     // Include moving doors/actors in the clearance trace, not only BSP.
     Hit=Instigator.Trace(HitLocation,HitNormal,VRRig.MuzzleLocation,VRRig.Tracking.HeadPosition,True);
@@ -59,14 +59,14 @@ function ResetInput()
 function UpdateControls()
 {
     VRTotalAmmo=AmmoAmount(0); MaxCharge=FireMode[0].AmmoClass.Default.MaxAmmo;
-    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || (VRRig.Tracking.Flags & 2)==0) { ResetInput(); return; }
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) { ResetInput(); return; }
     bVRControlled=True; ContactDoor=GetContactDoor(); DoorPercent=0;
     if (ContactDoor!=None) DoorPercent=100*ContactDoor.WeldStrength/FMax(1,ContactDoor.MaxWeld);
-    if (VRRig.Tracking.RightTrigger<0.15) { StopVRWork(); bWeldArmed=True; return; }
-    if (VRRig.Tracking.RightTrigger>0.75 && bWeldArmed)
+    if (VRRig.DominantTrigger()<0.15) { StopVRWork(); bWeldArmed=True; return; }
+    if (VRRig.DominantTrigger()>0.75 && bWeldArmed)
     {
         bWeldArmed=False; SelectedWeldMode=0;
-        if ((VRRig.Tracking.Flags & 1)!=0 && VRRig.Tracking.LeftTrigger>0.75) SelectedWeldMode=1;
+        if (VRRig.OffhandTracked() && VRRig.OffhandTrigger()>0.75) SelectedWeldMode=1;
         bWeldApproved=True; bWeldFiring=StartFire(SelectedWeldMode);
     }
     // Re-entering contact can resume a held, intentionally armed weld stroke.

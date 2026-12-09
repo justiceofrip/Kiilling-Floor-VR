@@ -178,10 +178,41 @@ function PruneInventory()
     if (Gun==None && InventoryCount>0) { Gun=InventoryWeapons[0]; ActiveIndex=0; }
     ManualReload=InventoryManuals[ActiveIndex];
 }
+function SanitizeWeaponAudio(KFWeapon W)
+{
+    if (W==None) return;
+    if (KFMeleeGun(W)!=None) { if (W.TransientSoundVolume>0.55) W.TransientSoundVolume=0.55; }
+    else if (W.TransientSoundVolume>1.0) W.TransientSoundVolume=1.0;
+}
+function SyncActiveWeapon(KFWeapon Desired, optional bool bUnholster)
+{
+    local int I;
+    if (Desired==None) return;
+    PruneInventory();
+    for (I=0;I<InventoryCount;I++)
+    {
+        if (InventoryWeapons[I]!=Desired) continue;
+        if (Gun!=Desired)
+        {
+            if (KFVRTrackedSyringe(Gun)!=None) KFVRTrackedSyringe(Gun).ResetInput();
+            if (KFVRTrackedWelder(Gun)!=None) KFVRTrackedWelder(Gun).ResetInput();
+            if (KFVRTrackedKnife(Gun)!=None) KFVRTrackedKnife(Gun).ResetMotion();
+            if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch();
+            if (ManualReload!=None) ManualReload.StoreForSwitch();
+            if (GrenadeControl!=None) GrenadeControl.ResetInput();
+            ResetSupport();
+            bFiring=False; bTriggerArmed=False; Recoil=0.0;
+        }
+        Gun=Desired; ActiveIndex=I; Visual=InventoryVisuals[I]; ManualReload=InventoryManuals[I];
+        if (bUnholster && (Trader==None || !Trader.bOpen)) bHolstered=False;
+        return;
+    }
+}
 function RegisterWeapon(KFWeapon W, int Slot)
 {
     local int I;
     if (W==None) return;
+    SanitizeWeaponAudio(W);
     if (BoundPawn!=Pawn(W.Owner))
     {
         ReleaseInput();
@@ -195,7 +226,8 @@ function RegisterWeapon(KFWeapon W, int Slot)
         if (LeftHand!=None) { LeftHand.Destroy(); LeftHand=None; }
         if (RightHand!=None) { RightHand.Destroy(); RightHand=None; }
         bLeftHandFailed=False; bRightHandFailed=False;
-        InventoryCount=0; Gun=None; Visual=None; HandSource=None;
+        InventoryCount=0; ActiveIndex=0; Gun=None; Visual=None; HandSource=None;
+        bHolstered=False; LastKnownHealth=0;
         BoundPawn=Pawn(W.Owner);
     }
     PruneInventory();
@@ -204,7 +236,8 @@ function RegisterWeapon(KFWeapon W, int Slot)
     if (InventoryCount>=16) return;
     InventoryWeapons[InventoryCount]=W; InventorySlots[InventoryCount]=Slot; InventoryVisualFailed[InventoryCount]=0;
     InventoryCount++;
-    if (Gun==None) { Gun=W; ActiveIndex=InventoryCount-1; }
+    if (PC!=None && PC.Pawn!=None && PC.Pawn.Weapon==W) { Gun=W; ActiveIndex=InventoryCount-1; bHolstered=False; }
+    else if (Gun==None) { Gun=W; ActiveIndex=InventoryCount-1; }
 }
 function bool ActiveFor(Weapon W) { return Active() && Gun==W; }
 function bool WantsFireFor(Weapon W) { return Gun==W && WantsFire(); }
@@ -261,9 +294,10 @@ function SelectInventoryWeapon(int Index)
     if (ManualReload!=None && Previous==ManualReload.Gun) ManualReload.StoreForSwitch();
     if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
     if (LAW(Previous)!=None) Previous.bAimingRifle=False;
-    if (Previous!=None) { Previous.StopFire(0); Previous.StopFire(1); }
+    if (Previous!=None) { Previous.StopFire(0); Previous.StopFire(1); if (Previous!=InventoryWeapons[Index]) { Previous.SetTimer(0.0,False); Previous.ClientState=WS_Hidden; } }
     bFiring=False; bTriggerArmed=False; Recoil=0.0; ResetSupport();
     Gun=InventoryWeapons[Index]; ActiveIndex=Index; Visual=InventoryVisuals[Index]; ManualReload=InventoryManuals[Index];
+    SanitizeWeaponAudio(Gun);
     PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
     bHolstered=False; SwitchCount++; DrawCount++; PulseRight(0.25,18);
 }
@@ -406,6 +440,8 @@ function ParkForTrader()
     }
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
+    if (HoloSight!=None) HoloSight.HideAll();
+    if (HolsterProps!=None) HolsterProps.HideAll();
 }
 function PostBeginPlay()
 {
@@ -618,6 +654,8 @@ function ReleaseInput()
     if (RightHand!=None) RightHand.bHidden=True;
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
+    if (HoloSight!=None) HoloSight.HideAll();
+    if (HolsterProps!=None) HolsterProps.HideAll();
 }
 // A guided seat may remain gripped until release even after Held becomes zero.
 // Require a real held/inserted identity; guide flags alone cannot create a grasp.
@@ -738,7 +776,7 @@ function UpdateHands()
     local rotator LeftRotation;
     local bool GuidedMagazine;
     LeftPosition=Tracking.LeftPosition; LeftRotation=Tracking.LeftRotation;
-    if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen))
+    if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && (VRMenu==None || !VRMenu.bOpen))
     {
         RightGrasp=Visual;
         // The grenade toss is authored in the opposite hand; retain its
@@ -794,8 +832,8 @@ function UpdateRig(float Delta)
     local vector X,Y,Z,Position;
     local rotator GunRotation;
     local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown;
-    local int I;
-    local float RealDelta;
+    local int I, BestHolsterIdx;
+    local float RealDelta, BestHolsterDist, HolsterDist;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
@@ -818,6 +856,9 @@ function UpdateRig(float Delta)
     if (Trader!=None && Trader.bOpen)
     {
         if (Flashlight!=None) Flashlight.SetLightActive(False);
+        if (HoloSight!=None) HoloSight.HideAll();
+        if (HolsterProps!=None) HolsterProps.HideAll();
+        for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         ResetSupport(); Trader.UpdateDisplay();
         return;
     }
@@ -829,11 +870,16 @@ function UpdateRig(float Delta)
     if (VRMenu!=None && VRMenu.bOpen)
     {
         if (Flashlight!=None) Flashlight.SetLightActive(False);
+        if (HoloSight!=None) HoloSight.HideAll();
+        if (HolsterProps!=None) HolsterProps.HideAll();
+        if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+        for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         ResetSupport(); VRMenu.UpdateDisplay();
         return;
     }
     UpdateJumpCrouchAndFlashlight();
     UpdateVitalHaptics();
+    PruneInventory();
     if (Gun==None) { ReleaseInput(); return; }
     for (I=0;I<InventoryCount;I++)
         if (PC.Pawn.Weapon==InventoryWeapons[I] && Gun!=InventoryWeapons[I])
@@ -847,11 +893,31 @@ function UpdateRig(float Delta)
             ResetSupport();
             Gun=InventoryWeapons[I]; ActiveIndex=I; ManualReload=InventoryManuals[I]; bFiring=False; bTriggerArmed=False; bHolstered=False;
         }
-    if (PC.Pawn.Weapon!=Gun) { bHolstered=True; ResetSupport(); }
+    if (PC.Pawn.Weapon==None && Gun!=None && Gun.Owner==PC.Pawn && InventoryVisualFailed[ActiveIndex]==0)
+    {
+        SanitizeWeaponAudio(Gun);
+        Gun.SetTimer(0.0,False); Gun.ClientState=WS_Hidden;
+        PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
+        bHolstered=False;
+    }
+    if (PC.Pawn.Weapon!=Gun)
+    {
+        // Wait cleanly for an unregistered weapon to be attached rather than permanently latching bHolstered=True.
+        ResetSupport();
+        if (Flashlight!=None) Flashlight.SetLightActive(False);
+        if (HoloSight!=None) HoloSight.HideAll();
+        if (HolsterProps!=None) HolsterProps.HideAll();
+        for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
+        return;
+    }
     UpdateInventoryVisuals();
     if (Visual==None)
     {
-        for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) { SelectInventoryWeapon(I); break; }
+        for (I=0;I<InventoryCount;I++)
+            if (InventoryVisuals[I]!=None && InventoryWeapons[I]!=None && InventoryWeapons[I].Class!=class'Frag' && KFVRTrackedKnife(InventoryWeapons[I])==None)
+            { SelectInventoryWeapon(I); break; }
+        if (Visual==None)
+            for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) { SelectInventoryWeapon(I); break; }
         if (Visual==None) { ReleaseInput(); return; }
     }
     if (StatusDisplay==None && !bStatusFailed)
@@ -866,6 +932,8 @@ function UpdateRig(float Delta)
         ResetSupport();
         if (ManualReload!=None) ManualReload.Suspend();
         if (ChamberReload!=None) ChamberReload.ClearPose();
+        if (Flashlight!=None) Flashlight.SetLightActive(False);
+        if (HoloSight!=None) HoloSight.HideAll();
         Visual.bHidden=True;
         if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
         bTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
@@ -883,9 +951,15 @@ function UpdateRig(float Delta)
     if (!GripDown) bGripArmed=True;
     if (bGripArmed && GripDown && !bGripPrevious)
     {
+        BestHolsterIdx=-1;
+        BestHolsterDist=0.18*Tracking.UnitsPerMetre;
         for (I=0;I<InventoryCount;I++)
-            if ((I!=ActiveIndex || bHolstered) && VSize(DominantHandPosition()-DockPosition(InventorySlots[I]))<0.18*Tracking.UnitsPerMetre)
-            { SelectInventoryWeapon(I); break; }
+        {
+            if ((I==ActiveIndex && !bHolstered) || InventoryWeapons[I]==None || InventoryVisualFailed[I]!=0) continue;
+            HolsterDist=VSize(DominantHandPosition()-DockPosition(InventorySlots[I]));
+            if (HolsterDist<BestHolsterDist) { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
+        }
+        if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
     else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && VSize(DominantHandPosition()-HolsterLocation)<0.18*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
@@ -960,7 +1034,12 @@ function UpdateRig(float Delta)
     if (DoorControl!=None) DoorControl.Update(self,RealDelta);
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
-    else { Muzzle=Visual.GetBoneCoords(Visual.TipBone); MuzzleLocation=Muzzle.Origin; }
+    else
+    {
+        Muzzle=Visual.GetBoneCoords(Visual.TipBone); MuzzleLocation=Muzzle.Origin;
+        if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre)
+            MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
+    }
     AimRotation=GunRotation;
     if (KFVRTrackedKnife(Gun)!=None || KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);

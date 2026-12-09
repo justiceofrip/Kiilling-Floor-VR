@@ -107,13 +107,14 @@ function HideRackProps()
 {
     local int I;
     for (I = 0; I < 8; I++)
-        if (RackProps[I] != None) RackProps[I].bHidden = True;
+        if (RackProps[I] != None && !RackProps[I].bDeleteMe) RackProps[I].bHidden = True;
 }
 
 function vector PropSlotPosition(int Slot)
 {
     local vector Fwd, Right, Up;
     local float U, XOff, YOff, ZOff;
+    if (Rig == None) return RackAnchor;
     U = Rig.Tracking.UnitsPerMetre;
     GetAxes(RackRot, Fwd, Right, Up);
     if (Slot < 5)
@@ -145,7 +146,7 @@ function bool Eligible()
 function bool OpenShop(ShopVolume S)
 {
     local vector X, Y, Z;
-    if (Rig == None || Rig.PC == None) return False;
+    if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return False;
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
     if (!Eligible()) return False;
     BuildCatalog();
@@ -159,7 +160,9 @@ function bool OpenShop(ShopVolume S)
     bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = False; bClosePrevious = False;
     OpenCount++; HoverRow = -1; LastHoverRow = -1; PreviousText = "";
     RefreshRackMeshes();
-    Rig.PulseRight(0.18, 18); return True;
+    if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.18, 18);
+    else Rig.PulseRight(0.18, 18);
+    return True;
 }
 
 function CloseShop()
@@ -168,7 +171,18 @@ function CloseShop()
     bOpen = False; bHidden = True; CloseCount++; HoverRow = -1; LastHoverRow = -1;
     bSelectArmed = False; bCloseArmed = False;
     HideRackProps();
-    if (Rig != None) { Rig.RestoreTraderWeapon(PreviousGun); Rig.bHolstered = bWasHolstered; Rig.bTriggerArmed = False; Rig.bUseArmed = False; Rig.bUsePrevious = True; }
+    if (Rig != None)
+    {
+        Rig.RestoreTraderWeapon(PreviousGun);
+        Rig.bHolstered = bWasHolstered;
+        Rig.bTriggerArmed = False;
+        Rig.bUseArmed = False;
+        Rig.bUsePrevious = True;
+        Rig.bGripArmed = False;
+        Rig.bGripPrevious = True;
+        Rig.bReloadArmed = False;
+        Rig.bReloadPrevious = True;
+    }
 }
 
 function KFWeapon Owned(class<KFWeapon> Kind)
@@ -180,33 +194,73 @@ function KFWeapon Owned(class<KFWeapon> Kind)
     return None;
 }
 
-function class<KFVeterancyTypes> Veteran() { return Customer.GetVeteran(); }
+function class<KFVeterancyTypes> Veteran()
+{
+    if (Customer == None) return None;
+    return Customer.GetVeteran();
+}
 
 function float WeaponPrice(class<KFWeapon> Kind)
 {
-    return class<KFWeaponPickup>(Kind.default.PickupClass).default.Cost
-        * Veteran().static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), Kind.default.PickupClass);
+    local class<KFWeaponPickup> P;
+    local class<KFVeterancyTypes> Vet;
+    local float Scale;
+    if (Kind == None) return 0;
+    P = class<KFWeaponPickup>(Kind.default.PickupClass);
+    if (P == None) return 0;
+    Scale = 1.0;
+    Vet = Veteran();
+    if (Vet != None && Customer != None)
+        Scale = Vet.static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), Kind.default.PickupClass);
+    return P.default.Cost * Scale;
 }
 
 function float SalePrice(KFWeapon W)
 {
+    local class<KFWeaponPickup> P;
+    local class<KFVeterancyTypes> Vet;
+    local float Scale;
+    if (W == None) return 0;
     if (W.SellValue != -1) return W.SellValue;
-    return int(class<KFWeaponPickup>(W.PickupClass).default.Cost * 0.75)
-        * Veteran().static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.PickupClass);
+    P = class<KFWeaponPickup>(W.PickupClass);
+    if (P == None) return 0;
+    Scale = 1.0;
+    Vet = Veteran();
+    if (Vet != None && Customer != None)
+        Scale = Vet.static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.PickupClass);
+    return int(P.default.Cost * 0.75) * Scale;
 }
 
 function float ArmorPrice()
 {
-    return class'Vest'.default.ItemCost * (100 - Customer.ShieldStrength) / 100
-        * Veteran().static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), class'Vest');
+    local class<KFVeterancyTypes> Vet;
+    local float Scale;
+    if (Customer == None) return 0;
+    Scale = 1.0;
+    Vet = Veteran();
+    if (Vet != None)
+        Scale = Vet.static.GetCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), class'Vest');
+    return class'Vest'.default.ItemCost * (100 - Customer.ShieldStrength) / 100 * Scale;
 }
 
 function float FillPrice(KFWeapon W)
 {
-    local float Amount, Cost;
-    if (W == None || W.AmmoClass[0] == None || W.PickupClass == None || W.default.MagCapacity <= 0) return 0;
-    Amount = float(W.AmmoClass[0].default.MaxAmmo) * Veteran().static.AddExtraAmmoFor(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.AmmoClass[0]);
-    Cost = class<KFWeaponPickup>(W.PickupClass).default.AmmoCost * Veteran().static.GetAmmoCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.PickupClass);
+    local float Amount, Cost, ExtraAmmo, AmmoScale;
+    local class<KFWeaponPickup> P;
+    local class<KFVeterancyTypes> Vet;
+    if (Customer == None || W == None || W.AmmoClass[0] == None || W.PickupClass == None || W.default.MagCapacity <= 0) return 0;
+    P = class<KFWeaponPickup>(W.PickupClass);
+    if (P == None) return 0;
+    ExtraAmmo = 1.0;
+    AmmoScale = 1.0;
+    Vet = Veteran();
+    if (Vet != None)
+    {
+        ExtraAmmo = Vet.static.AddExtraAmmoFor(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.AmmoClass[0]);
+        AmmoScale = Vet.static.GetAmmoCostScaling(KFPlayerReplicationInfo(Customer.PlayerReplicationInfo), W.PickupClass);
+    }
+    Amount = float(W.AmmoClass[0].default.MaxAmmo) * ExtraAmmo;
+    Cost = P.default.AmmoCost * AmmoScale;
     return int(FMax(0, Amount - W.AmmoAmount(0)) / W.default.MagCapacity * Cost);
 }
 
@@ -215,6 +269,7 @@ function float TotalAmmoPrice()
     local Inventory I;
     local KFWeapon W;
     local float Sum;
+    if (Customer == None) return 0;
     for (I = Customer.Inventory; I != None; I = I.Inventory)
     {
         W = KFWeapon(I);
@@ -234,8 +289,10 @@ function Snapshot()
     local int I, Idx, Pages;
     local KFWeapon W;
     local class<KFWeapon> Kind;
+    local class<KFWeaponPickup> P;
     local float Price;
     local string Combined;
+    if (Customer == None || Customer.PlayerReplicationInfo == None || Surface == None) return;
     DisplayedCash = Customer.PlayerReplicationInfo.Score; DisplayedWeight = Customer.CurrentWeight; DisplayedMaxWeight = Customer.MaxCarryWeight;
     Pages = TotalPages();
     PageIndex = Clamp(PageIndex, 0, Pages - 1);
@@ -244,7 +301,7 @@ function Snapshot()
     for (I = 0; I < 5; I++)
     {
         Idx = PageIndex * 5 + I;
-        if (Idx >= Catalog.Length) { Rows[I] = ""; StateRows[I].Enabled = False; continue; }
+        if (Idx >= Catalog.Length || Catalog[Idx] == None) { Rows[I] = ""; StateRows[I].Enabled = False; continue; }
         Kind = Catalog[Idx];
         W = Owned(Kind);
         if (W != None)
@@ -252,7 +309,8 @@ function Snapshot()
         else
         {
             Price = WeaponPrice(Kind); Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
-            StateRows[I].Enabled = DisplayedCash >= Price && Customer.CanCarry(class<KFWeaponPickup>(Kind.default.PickupClass).default.Weight);
+            P = class<KFWeaponPickup>(Kind.default.PickupClass);
+            StateRows[I].Enabled = P != None && DisplayedCash >= Price && Customer.CanCarry(P.default.Weight);
         }
     }
     Price = TotalAmmoPrice();
@@ -297,6 +355,7 @@ function FillAllAmmo()
     local Inventory I;
     local KFWeapon W;
     local int K;
+    if (Customer == None || Rig == None) return;
     for (I = Customer.Inventory; I != None; I = I.Inventory)
     {
         W = KFWeapon(I);
@@ -312,25 +371,35 @@ function ExecuteRow(int Row)
 {
     local KFWeapon W;
     local class<KFWeapon> Kind;
+    local class<KFWeaponPickup> P;
     local int Idx;
-    if (!Eligible() || Row < 0 || Row > 8) { RejectedCount++; return; }
+    if (!Eligible() || Customer.PlayerReplicationInfo == None || Row < 0 || Row > 8) { RejectedCount++; return; }
     Snapshot();
     if (!StateRows[Row].Enabled) { RejectedCount++; return; }
     LastAction = Row; CashBefore = Customer.PlayerReplicationInfo.Score;
     if (Row < 5)
     {
         Idx = PageIndex * 5 + Row;
-        if (Idx >= Catalog.Length) return;
+        if (Idx >= Catalog.Length || Catalog[Idx] == None) return;
         Kind = Catalog[Idx];
         W = Owned(Kind);
         if (W != None) { LastSellValue = W.SellValue; LastPrice = SalePrice(W); SellTracked(W); SellCount++; }
-        else { LastPrice = WeaponPrice(Kind); Customer.ServerBuyWeapon(Kind, class<KFWeaponPickup>(Kind.default.PickupClass).default.Weight); BuyCount++; }
+        else
+        {
+            P = class<KFWeaponPickup>(Kind.default.PickupClass);
+            if (P == None) return;
+            LastPrice = WeaponPrice(Kind);
+            Customer.ServerBuyWeapon(Kind, P.default.Weight);
+            BuyCount++;
+        }
     }
     else if (Row == 5) { LastPrice = TotalAmmoPrice(); FillAllAmmo(); }
     else if (Row == 6) { LastPrice = ArmorPrice(); Customer.ServerBuyKevlar(); ArmorCount++; }
     else if (Row == 7) { LastPrice = class'FirstAidKit'.default.ItemCost; Customer.ServerBuyFirstAid(); HealCount++; }
     else if (Row == 8) { PageIndex = (PageIndex + 1) % TotalPages(); RefreshRackMeshes(); }
-    CashAfter = Customer.PlayerReplicationInfo.Score; ActionCount++; Rig.PulseRight(0.28, 22);
+    CashAfter = Customer.PlayerReplicationInfo.Score; ActionCount++;
+    if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.28, 22);
+    else Rig.PulseRight(0.28, 22);
 }
 
 simulated function UpdateDisplay()
@@ -341,7 +410,9 @@ simulated function UpdateDisplay()
     local int I, HandHover;
 
     if (!bOpen) { bHidden = True; HideRackProps(); return; }
-    if (!Eligible() || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1) { CloseShop(); return; }
+    if (Rig == None || Surface == None || !Eligible() || !Rig.bTracking
+        || Rig.Tracking.UnitsPerMetre < 1.0 || Level.TimeSeconds - Rig.LastInputTime > 0.1)
+    { CloseShop(); return; }
 
     HoverRow = -1; CursorU = -1; CursorV = -1;
     GrabRadius = 0.17 * Rig.Tracking.UnitsPerMetre;
@@ -365,10 +436,12 @@ simulated function UpdateDisplay()
     }
     if (HandHover >= 0) HoverRow = HandHover;
 
-    // 2. Fallback pointer interaction if standing back from the rack
-    if (HoverRow < 0 && (Rig.Tracking.Flags & 2) != 0)
+    // 2. Fallback pointer interaction from dominant hand if standing back from the rack
+    if (HoverRow < 0 && Rig.DominantTracked())
     {
-        GetAxes(Rotation, Front, Right, Up); Origin = Rig.Tracking.RightPosition; Ray = vector(Rig.Tracking.RightRotation);
+        GetAxes(Rotation, Front, Right, Up);
+        Origin = Rig.DominantHandPosition();
+        Ray = vector(Rig.DominantHandRotation());
         Den = Ray dot Front;
         if (Den < -0.01 && Customer.Trace(Hit, NormalHit, Origin, Rig.Tracking.HeadPosition, True) == None)
         {
@@ -378,7 +451,7 @@ simulated function UpdateDisplay()
                 Hit = Origin + Ray * T;
                 U = 0.5 - ((Hit - Location) dot Right) / (0.92 * Rig.Tracking.UnitsPerMetre);
                 V = 0.5 - ((Hit - Location) dot Up) / (0.92 * Rig.Tracking.UnitsPerMetre);
-                if (U >= 0 && U <= 1 && V >= 0 && V <= 1 && Customer.Trace(Origin, NormalHit, Hit, Rig.Tracking.RightPosition, True) == None)
+                if (U >= 0 && U <= 1 && V >= 0 && V <= 1 && Customer.Trace(Origin, NormalHit, Hit, Rig.DominantHandPosition(), True) == None)
                 {
                     CursorU = U; CursorV = V;
                     if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 930 && int(V * 1024 - 210) % 80 < 68)
@@ -389,16 +462,19 @@ simulated function UpdateDisplay()
     }
 
     if (HoverRow != LastHoverRow && HoverRow >= 0)
-        Rig.PulseRight(0.12, 10);
+    {
+        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 10);
+        else Rig.PulseRight(0.12, 10);
+    }
     LastHoverRow = HoverRow;
 
     Snapshot();
     for (I = 0; I < 8; I++)
-        if (RackProps[I] != None)
+        if (RackProps[I] != None && !RackProps[I].bDeleteMe)
             RackProps[I].UpdateProp(PropSlotPosition(I), RackRot, 0.016, HoverRow == I, StateRows[I].Enabled);
 
     // Grab (Grip or Trigger) buys/sells/uses the highlighted 3D prop; Left X flips to next gun rack; A/B closes.
-    Down = (Rig.Tracking.RightTrigger > 0.75 || Rig.Tracking.RightGrip > 0.75 || (HandHover >= 0 && (Rig.Tracking.LeftGrip > 0.75 || Rig.Tracking.LeftTrigger > 0.75)));
+    Down = (Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75 || (HandHover >= 0 && (Rig.OffhandGrip() > 0.75 || Rig.OffhandTrigger() > 0.75)));
     CloseDown = (Rig.Tracking.Flags & 8) != 0 || (Rig.Tracking.Flags & 32) != 0;
     PageDown = (Rig.Tracking.Flags & 4) != 0;
     if (!Down) bSelectArmed = True;
@@ -412,31 +488,72 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I;
-    local color Ink, Fill;
+    local int I, YPos;
+    local color Ink, Fill, Accent, BorderRed;
     if (Tex != Surface || White == None || TextFont == None) return;
-    RenderCalls++; Ink = MakeColor(235, 241, 246);
+    RenderCalls++;
+    BorderRed = MakeColor(188, 26, 30);
+
+    // Horzine Biotech Armory Console styling
     Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
-    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, MakeColor(188, 26, 30));
-    Tex.DrawText(40, 24, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(232, 46, 48));
-    Tex.DrawText(40, 92, HeaderLine, TextFont, Ink);
-    Tex.DrawText(40, 142, HighlightLine, TextFont, MakeColor(255, 232, 120));
+    Tex.DrawTile(0, 0, 1024, 188, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
+    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(0, 184, 1024, 4, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
+    Tex.DrawTile(0, 1016, 1024, 8, 0, 0, 1, 1, White, BorderRed);
+
+    // Tactical corner L-brackets
+    Tex.DrawTile(16, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(954, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(1004, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
+
+    if (TitleFont != None) Tex.DrawText(40, 26, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(232, 46, 48));
+    else Tex.DrawText(40, 26, "TRADER ARMORY  (A/B: CLOSE)", TextFont, MakeColor(232, 46, 48));
+    Tex.DrawText(40, 96, HeaderLine, TextFont, MakeColor(232, 236, 240));
+    Tex.DrawText(40, 144, HighlightLine, TextFont, MakeColor(255, 224, 118));
+
     for (I = 0; I < 9; I++)
     {
-        Fill = MakeColor(22, 26, 32); Ink = MakeColor(235, 241, 246);
-        if (!StateRows[I].Enabled) Ink = MakeColor(110, 122, 132);
-        if (HoverRow == I) Fill = MakeColor(146, 26, 30);
-        Tex.DrawTile(40, 210 + I * 80, 944, 68, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(40, 210 + I * 80, 12, 68, 0, 0, 1, 1, White, MakeColor(188, 26, 30));
-        Tex.DrawText(64, 224 + I * 80, Rows[I], KFBodyFont, Ink);
+        YPos = 210 + I * 80;
+        Fill = MakeColor(22, 24, 29);
+        Accent = MakeColor(118, 26, 30);
+        Ink = MakeColor(232, 236, 240);
+        if (!StateRows[I].Enabled)
+        {
+            Ink = MakeColor(106, 114, 124);
+            Accent = MakeColor(58, 60, 68);
+        }
+        if (HoverRow == I)
+        {
+            Fill = MakeColor(146, 26, 30);
+            Accent = MakeColor(255, 210, 110);
+            Ink = MakeColor(255, 255, 255);
+        }
+        Tex.DrawTile(38, YPos - 2, 948, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+        Tex.DrawTile(40, YPos, 944, 68, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(40, YPos, 12, 68, 0, 0, 1, 1, White, Accent);
+        if (KFBodyFont != None) Tex.DrawText(68, YPos + 16, Rows[I], KFBodyFont, Ink);
+        else Tex.DrawText(68, YPos + 18, Rows[I], TextFont, Ink);
     }
-    if (CursorU >= 0) Tex.DrawTile(CursorU * 1024 - 5, CursorV * 1024 - 5, 10, 10, 0, 0, 1, 1, White, MakeColor(255, 235, 120));
+    if (CursorU >= 0)
+    {
+        Tex.DrawTile(CursorU * 1024 - 14, CursorV * 1024 - 2, 28, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 14, 4, 28, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 4, CursorV * 1024 - 4, 8, 8, 0, 0, 1, 1, White, MakeColor(255, 240, 160));
+    }
 }
 
-function Destroyed()
+simulated function Destroyed()
 {
     local int I;
     CloseShop();
-    for (I = 0; I < 8; I++) if (RackProps[I] != None) RackProps[I].Destroy();
+    for (I = 0; I < 8; I++)
+        if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
+    AmmoBoxMesh = None; VestMesh = None; MedkitMesh = None;
+    Shop = None; Rules = None; Customer = None; PreviousGun = None;
     Super.Destroyed();
 }

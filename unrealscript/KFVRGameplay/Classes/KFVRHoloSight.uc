@@ -13,7 +13,7 @@ const RET_Launcher  = 4; // Demolitions: ballistic drop chevrons
 var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
 var ConstantColor WhiteColor, FrameMetal;
-var FinalBlend ReticleMaterial;
+var FinalBlend ReticleMaterial, FrameMaterial;
 var KFVRHoloFrame HoodWalls[4]; // 0=Top, 1=Bottom rail, 2=Left wall, 3=Right wall
 var int CurrentReticle, DrawnReticle;
 var bool bApertureVisible;
@@ -127,10 +127,17 @@ simulated function bool Initialize(KFVRWeaponRig R)
     ReticleMaterial.TwoSided = True;
     Skins[0] = ReticleMaterial;
 
+    FrameMaterial = new(None) class'FinalBlend';
+    FrameMaterial.Material = FrameMetal;
+    FrameMaterial.FrameBufferBlending = FB_Overwrite;
+    FrameMaterial.ZTest = True;
+    FrameMaterial.ZWrite = True;
+    FrameMaterial.TwoSided = True;
+
     for (I = 0; I < 4; I++)
     {
         HoodWalls[I] = Spawn(class'KFVRHoloFrame', self);
-        if (HoodWalls[I] != None) HoodWalls[I].Skins[0] = FrameMetal;
+        if (HoodWalls[I] != None) HoodWalls[I].Skins[0] = FrameMaterial;
     }
 
     DrawnReticle = -1;
@@ -178,6 +185,11 @@ simulated function UpdateSight(bool bEnabled)
     }
 
     Units = Rig.Tracking.UnitsPerMetre;
+    if (Units < 1.0)
+    {
+        HideAll();
+        return;
+    }
     GetAxes(Rig.AimRotation, BoreDir, SightRight, SightUp);
     RailOffsetsFor(Rig.Gun, FwdM, UpM, ApM);
     ApUU = ApM * Units;
@@ -186,44 +198,46 @@ simulated function UpdateSight(bool bEnabled)
     LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
 
     // Pose the 4 physical 3D gunmetal hood walls around the open optic aperture.
-    // Wall 0 (Top hood) & Wall 1 (Bottom rail) face Z; Wall 2 (Left) & Wall 3 (Right) face Y.
-    if (HoodWalls[0] != None)
+    // KFVRStatusPanel native extents are 100 UU along local Y and 50 UU along local Z.
+    // Wall 0 (Top hood) & Wall 1 (Bottom rail): X=SightUp, Y=SightRight, Z=-BoreDir.
+    // Wall 2 (Left) & Wall 3 (Right): X=-SightRight, Y=BoreDir, Z=SightUp (det=+1 orthonormal).
+    if (HoodWalls[0] != None && !HoodWalls[0].bDeleteMe)
     {
         WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
         HoodWalls[0].SetLocation(LensCenter + SightUp * ApUU);
         HoodWalls[0].SetRotation(WallRot);
         HoodWalls[0].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = (ApUU * 2.15) / 100.0; WallScale.Z = HoodLenUU / 100.0;
+        WallScale.X = 0.004; WallScale.Y = (ApUU * 2.15) / 100.0; WallScale.Z = HoodLenUU / 50.0;
         HoodWalls[0].SetDrawScale3D(WallScale);
         HoodWalls[0].bHidden = False;
     }
-    if (HoodWalls[1] != None)
+    if (HoodWalls[1] != None && !HoodWalls[1].bDeleteMe)
     {
         WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
         HoodWalls[1].SetLocation(LensCenter - SightUp * ApUU);
         HoodWalls[1].SetRotation(WallRot);
         HoodWalls[1].SetDrawScale(1.0);
-        WallScale.X = 0.006; WallScale.Y = (ApUU * 2.25) / 100.0; WallScale.Z = (HoodLenUU * 1.15) / 100.0;
+        WallScale.X = 0.006; WallScale.Y = (ApUU * 2.25) / 100.0; WallScale.Z = (HoodLenUU * 1.15) / 50.0;
         HoodWalls[1].SetDrawScale3D(WallScale);
         HoodWalls[1].bHidden = False;
     }
-    if (HoodWalls[2] != None)
+    if (HoodWalls[2] != None && !HoodWalls[2].bDeleteMe)
     {
-        WallRot = OrthoRotation(SightRight, BoreDir, SightUp);
+        WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
         HoodWalls[2].SetLocation(LensCenter - SightRight * ApUU);
         HoodWalls[2].SetRotation(WallRot);
         HoodWalls[2].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 100.0;
+        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 50.0;
         HoodWalls[2].SetDrawScale3D(WallScale);
         HoodWalls[2].bHidden = False;
     }
-    if (HoodWalls[3] != None)
+    if (HoodWalls[3] != None && !HoodWalls[3].bDeleteMe)
     {
-        WallRot = OrthoRotation(SightRight, BoreDir, SightUp);
+        WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
         HoodWalls[3].SetLocation(LensCenter + SightRight * ApUU);
         HoodWalls[3].SetRotation(WallRot);
         HoodWalls[3].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 100.0;
+        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 50.0;
         HoodWalls[3].SetDrawScale3D(WallScale);
         HoodWalls[3].bHidden = False;
     }
@@ -255,7 +269,8 @@ simulated function UpdateSight(bool bEnabled)
     SetLocation(ReticlePos);
     SetRotation(RetRot);
     SetDrawScale(ReticlePanelScale(TargetDistUU, CurrentReticle));
-    SetDrawScale3D(vect(1, 1, 1));
+    // KFVRStatusPanel is 100x50 (2:1); Z=2.0 gives an exact 1:1 square reticle quad for the 256x256 texture.
+    SetDrawScale3D(vect(1, 1, 2));
     bHidden = False;
 }
 
@@ -264,6 +279,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
     local color Glow, DimGlow, Black;
     local int I, CX, CY, R, X, Y;
     local float Ang;
+    if (Tex != Surface || WhiteColor == None) return;
 
     Black.R = 0; Black.G = 0; Black.B = 0; Black.A = 255;
     Tex.DrawTile(0, 0, 256, 256, 0, 0, 1, 1, WhiteColor, Black);
@@ -334,8 +350,13 @@ simulated function Destroyed()
 {
     local int I;
     for (I = 0; I < 4; I++)
-        if (HoodWalls[I] != None) { HoodWalls[I].Destroy(); HoodWalls[I] = None; }
+        if (HoodWalls[I] != None) { HoodWalls[I].Skins[0] = None; HoodWalls[I].Destroy(); HoodWalls[I] = None; }
+    Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
+    if (ReticleMaterial != None) { ReticleMaterial.Material = None; ReticleMaterial = None; }
+    if (FrameMaterial != None) { FrameMaterial.Material = None; FrameMaterial = None; }
+    WhiteColor = None;
+    FrameMetal = None;
     Super.Destroyed();
 }
 
@@ -343,10 +364,13 @@ defaultproperties
 {
     DrawType=DT_StaticMesh
     StaticMesh=StaticMesh'KFVRStatusPanel'
+    Physics=PHYS_None
     RemoteRole=ROLE_None
     bUnlit=True
     bHidden=True
     bCollideActors=False
     bCollideWorld=False
     bBlockActors=False
+    bBlockPlayers=False
+    bAcceptsProjectors=False
 }

@@ -4,16 +4,106 @@
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
 var bool bSandbox, bSafeRoomMenu;
-var Pawn SandboxPawn;
+var Pawn SandboxPawn, InitializedPawn;
+
+// Parse the LAST ?Key=Val occurrence so explicit overrides (e.g. ?KFVRMenu=0)
+// always win if UE2 carried over older URL flags across map travel.
+static function bool UrlFlagEnabled(string Url, string Key)
+{
+    local string Rest, Token, UpperKey, Val;
+    local int Q, Eq;
+    local bool Enabled;
+    UpperKey = Caps(Key);
+    Rest = Caps(Url);
+    Q = InStr(Rest, "?");
+    if (Q < 0) return False;
+    Rest = Mid(Rest, Q + 1);
+    while (Len(Rest) > 0)
+    {
+        Q = InStr(Rest, "?");
+        if (Q >= 0) { Token = Left(Rest, Q); Rest = Mid(Rest, Q + 1); }
+        else { Token = Rest; Rest = ""; }
+        Eq = InStr(Token, "=");
+        if (Eq > 0 && Left(Token, Eq) == UpperKey)
+        {
+            Val = Mid(Token, Eq + 1);
+            Enabled = (Val == "1" || Val == "TRUE");
+        }
+    }
+    return Enabled;
+}
 
 function PostBeginPlay()
 {
     local string Url;
     Super.PostBeginPlay();
-    Url=Caps(Level.GetLocalURL());
-    bSafeRoomMenu=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRMENU=1")>=0;
-    bSandbox=(Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0);
-    SetTimer(0.25,True);
+    Url = Level.GetLocalURL();
+    bSafeRoomMenu = (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
+    bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || UrlFlagEnabled(Url, "KFVRUnattended"));
+    SetTimer(0.25, True);
+}
+
+// Stock KFWeapon leaves TransientSoundVolume=100.0; melee weapons (Knife, Katana,
+// Machete, Axe, Claymore, Scythe) and Single never override it, causing BringUp()
+// SelectSound to play at ear-splitting 100x volume in VR headphones.
+function SanitizeWeaponAudio(KFWeapon W)
+{
+    if (W == None) return;
+    if (KFMeleeGun(W) != None)
+    {
+        if (W.TransientSoundVolume > 0.55) W.TransientSoundVolume = 0.55;
+    }
+    else if (W.TransientSoundVolume > 1.0)
+    {
+        W.TransientSoundVolume = 1.0;
+    }
+}
+
+function bool IsUtilityOrDefaultKnife(KFWeapon W)
+{
+    if (W == None) return True;
+    return W.Class == class'Frag'
+        || W.Class == class'Knife' || KFVRTrackedKnife(W) != None
+        || W.Class == class'Syringe' || KFVRTrackedSyringe(W) != None
+        || W.Class == class'Welder' || KFVRTrackedWelder(W) != None;
+}
+
+// Pick the authentic KF1 starter firearm/perk weapon when spawning into a round.
+function KFWeapon PickStarterWeapon(Pawn P, KFWeapon Preferred)
+{
+    local Inventory I;
+    local KFWeapon W, BestPrimary, FallbackSingle, AnyWeapon;
+    if (P == None) return None;
+    if (Preferred != None && Preferred.Owner == P && !Preferred.bDeleteMe && !IsUtilityOrDefaultKnife(Preferred))
+        return Preferred;
+    for (I = P.Inventory; I != None; I = I.Inventory)
+    {
+        W = KFWeapon(I);
+        if (W == None || W.bDeleteMe) continue;
+        if (AnyWeapon == None && W.Class != class'Frag') AnyWeapon = W;
+        if (KFVRTrackedSingle(W) != None || W.Class == class'Single') FallbackSingle = W;
+        if (IsUtilityOrDefaultKnife(W)) continue;
+        if (BestPrimary == None || W.Priority > BestPrimary.Priority) BestPrimary = W;
+    }
+    if (BestPrimary != None) return BestPrimary;
+    if (FallbackSingle != None) return FallbackSingle;
+    return AnyWeapon;
+}
+
+function GiveWeaponSilently(Pawn P, KFWeapon W, optional bool bRestoreAmmo, optional int TotalAmmo, optional int LoadedAmmo)
+{
+    local Sound SavedSelect;
+    if (P == None || W == None) return;
+    SanitizeWeaponAudio(W);
+    SavedSelect = W.SelectSound;
+    W.SelectSound = None;
+    W.GiveTo(P);
+    W.SelectSound = SavedSelect;
+    if (bRestoreAmmo)
+    {
+        W.ClientForceAmmoUpdate(0, TotalAmmo);
+        W.MagAmmoRemaining = LoadedAmmo;
+    }
 }
 
 // Upgrade audited weapons to specialized adapters in standalone mode.
@@ -46,6 +136,7 @@ function int DefaultSlotFor(KFWeapon W)
 
 function bool AttachRig(KFWeapon W)
 {
+    SanitizeWeaponAudio(W);
     if (W.Class==class'Frag') { Rig.RegisterWeapon(W,6); return True; }
     if (KFVRTrackedWelder(W)!=None)
     { KFVRTrackedWelder(W).VRRig=Rig; KFVRTrackedWelder(W).VRTotalAmmo=W.AmmoAmount(0); Rig.RegisterWeapon(W,5); return True; }
@@ -88,12 +179,13 @@ function Timer()
     local PlayerController PC;
     local KFVRBodyReplica Rep;
     local Inventory I;
-    local KFWeapon Old,NewGun;
-    local Weapon Previous;
+    local KFWeapon Old, NewGun, TargetWeapon, InvW;
+    local KFWeapon ToReplace[16];
     local class<KFWeapon> NewType;
-    local int Total,Loaded;
+    local int ReplaceCount, K, Total, Loaded;
     local float SaleValue;
-    local bool WasSelected;
+    local bool bNewPawn, bReplacedAny, bWasTarget;
+    local Sound SavedSelect;
     local KFMonster Enemy;
     local string Url;
 
@@ -102,7 +194,7 @@ function Timer()
         if (KFGameType(Level.Game)!=None) KFGameType(Level.Game).NextMonsterTime=Level.TimeSeconds+30.0;
         foreach DynamicActors(class'KFMonster',Enemy) Enemy.Destroy();
     }
-    Url=Caps(Level.GetLocalURL());
+    Url=Level.GetLocalURL();
 
     foreach DynamicActors(class'PlayerController',PC)
     {
@@ -117,48 +209,130 @@ function Timer()
             PC.bGodMode=True;
             if (KFPlayerController(PC)!=None && KFPlayerController(PC).SteamStatsAndAchievements!=None)
                 KFPlayerController(PC).SteamStatsAndAchievements.bUsedCheats=True;
-            if (PC.Pawn==None && Level.Game.bWaitingToStartMatch && PC.PlayerReplicationInfo!=None) PC.ServerRestartPlayer();
+        }
+        // Auto-ready the local VR player so Standalone and Listen matches never hang behind
+        // KF1's flat 2D desktop LobbyMenu (without enabling godmode/cheats in real matches).
+        if ((Level.NetMode==NM_Standalone || Level.NetMode==NM_ListenServer)
+            && PC.Pawn==None && Level.Game!=None && Level.Game.bWaitingToStartMatch
+            && PC.PlayerReplicationInfo!=None && !PC.PlayerReplicationInfo.bReadyToPlay)
+        {
+            PC.ServerRestartPlayer();
         }
         if (PC.Pawn==None || PC.Pawn.Health<=0) continue;
         if (Rig==None || Rig.Owner!=PC)
         {
             if (Rig!=None) Rig.Destroy();
             Rig=Spawn(class'KFVRWeaponRig',PC);
+            if (Rig!=None)
+            {
+                Rig.bSafeRoomAutoMenu=bSafeRoomMenu;
+                Rig.bNativeHandTest=UrlFlagEnabled(Url,"KFVRNativeHands");
+                Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && UrlFlagEnabled(Url,"KFVRPhysicalReloads");
+            }
         }
         if (Rig==None) continue;
         Rig.PC=PC;
         Rig.BodyReplica=Rep;
-        Rig.bSafeRoomAutoMenu=bSafeRoomMenu;
-        Rig.bNativeHandTest=InStr(Url,"KFVRNATIVEHANDS=1")>=0;
-        Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRPHYSICALRELOADS=1")>=0;
 
+        bNewPawn=(InitializedPawn!=PC.Pawn);
+
+        // Give sandbox test weapons silently BEFORE the atomic replacement pass so they
+        // upgrade to tracked adapters on the same tick without blasting Katana_Select.
+        if (bSandbox && SandboxPawn!=PC.Pawn)
+        {
+            SandboxPawn=PC.Pawn;
+            NewGun=Spawn(class'Deagle',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
+            NewGun=Spawn(class'Bullpup',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
+            NewGun=Spawn(class'Katana',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
+        }
+
+        // Preserve PendingWeapon first: right after KFHumanPawn.AddDefaultInventory(),
+        // Knife may still be PC.Pawn.Weapon in WS_PutDown while Single/perk gun is PendingWeapon.
+        TargetWeapon=KFWeapon(PC.Pawn.PendingWeapon);
+        if (TargetWeapon==None || TargetWeapon.Owner!=PC.Pawn || TargetWeapon.bDeleteMe)
+            TargetWeapon=KFWeapon(PC.Pawn.Weapon);
+
+        // Snapshot all replaceable weapons first so we convert the entire loadout atomically
+        // in one tick without mutating the Inventory chain mid-iteration.
+        ReplaceCount=0;
         for (I=PC.Pawn.Inventory; I!=None; I=I.Inventory)
         {
             Old=KFWeapon(I);
-            if (Old==None) continue;
+            if (Old==None || Old.bDeleteMe) continue;
             if (AttachRig(Old)) continue;
+            if (Replacement(Old)!=None && ReplaceCount<16)
+            {
+                ToReplace[ReplaceCount]=Old;
+                ReplaceCount++;
+            }
+        }
+
+        bReplacedAny=False;
+        for (K=0; K<ReplaceCount; K++)
+        {
+            Old=ToReplace[K];
+            if (Old==None || Old.bDeleteMe || Old.Owner!=PC.Pawn) continue;
             NewType=Replacement(Old);
             if (NewType==None) continue;
             Total=Old.AmmoAmount(0); Loaded=Old.MagAmmoRemaining; SaleValue=Old.SellValue;
-            Previous=PC.Pawn.Weapon; WasSelected=Previous==Old;
+            bWasTarget=(Old==TargetWeapon);
             NewGun=Spawn(NewType,PC.Pawn);
-            if (NewGun==None) return;
-            Old.StopFire(0); Old.StopFire(1); PC.Pawn.DeleteInventory(Old); Old.Destroy();
-            NewGun.SellValue=SaleValue; NewGun.GiveTo(PC.Pawn); NewGun.ClientForceAmmoUpdate(0,Total); NewGun.MagAmmoRemaining=Loaded;
+            if (NewGun==None) continue;
+            Old.StopFire(0); Old.StopFire(1); Old.SetTimer(0.0,False);
+            PC.Pawn.DeleteInventory(Old); Old.Destroy();
+            NewGun.SellValue=SaleValue;
+            GiveWeaponSilently(PC.Pawn,NewGun,True,Total,Loaded);
             AttachRig(NewGun);
-            if (WasSelected || PC.Pawn.Weapon==None || (Rig.InventoryCount==1 && KFVRTrackedSingle(NewGun)!=None))
-            { PC.Pawn.PendingWeapon=NewGun; PC.Pawn.ChangedWeapon(); }
-            else if (Previous!=None) { PC.Pawn.PendingWeapon=Previous; PC.Pawn.ChangedWeapon(); }
-            return;
+            if (bWasTarget) TargetWeapon=NewGun;
+            bReplacedAny=True;
         }
-        if (bSandbox && SandboxPawn!=PC.Pawn)
+
+        if (bNewPawn || bReplacedAny || PC.Pawn.Weapon==None)
         {
-            SandboxPawn=PC.Pawn; Previous=PC.Pawn.Weapon;
-            NewGun=Spawn(class'Deagle',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
-            NewGun=Spawn(class'Bullpup',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
-            NewGun=Spawn(class'Katana',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
-            if (Previous!=None) { PC.Pawn.PendingWeapon=Previous; PC.Pawn.ChangedWeapon(); }
+            if (bNewPawn || TargetWeapon==None || TargetWeapon.Owner!=PC.Pawn || TargetWeapon.bDeleteMe)
+                TargetWeapon=PickStarterWeapon(PC.Pawn,TargetWeapon);
+
+            // Clear any stray WS_PutDown timers from Weapon.GiveTo/ClientWeaponSet so a
+            // holstered weapon can never fire PutDown.Timer() 0.33s later and hijack Pawn.Weapon.
+            for (I=PC.Pawn.Inventory; I!=None; I=I.Inventory)
+            {
+                InvW=KFWeapon(I);
+                if (InvW==None || InvW.bDeleteMe) continue;
+                SanitizeWeaponAudio(InvW);
+                if (InvW!=TargetWeapon)
+                {
+                    InvW.SetTimer(0.0,False);
+                    InvW.ClientState=WS_Hidden;
+                }
+            }
+
+            if (TargetWeapon!=None && TargetWeapon.Owner==PC.Pawn && !TargetWeapon.bDeleteMe)
+            {
+                if (PC.Pawn.Weapon!=TargetWeapon)
+                {
+                    SavedSelect=TargetWeapon.SelectSound;
+                    if (bNewPawn || bReplacedAny) TargetWeapon.SelectSound=None;
+                    TargetWeapon.SetTimer(0.0,False);
+                    TargetWeapon.ClientState=WS_Hidden;
+                    PC.Pawn.PendingWeapon=TargetWeapon;
+                    PC.Pawn.ChangedWeapon();
+                    TargetWeapon.SelectSound=SavedSelect;
+                }
+                else
+                {
+                    PC.Pawn.PendingWeapon=None;
+                    if (TargetWeapon.ClientState==WS_PutDown)
+                    {
+                        TargetWeapon.SetTimer(0.0,False);
+                        TargetWeapon.ClientState=WS_ReadyToFire;
+                    }
+                }
+                Rig.EnsureInventoryVisuals();
+                Rig.SyncActiveWeapon(TargetWeapon, bNewPawn || bReplacedAny);
+            }
         }
+
+        if (bNewPawn && Rig.InventoryCount>0) InitializedPawn=PC.Pawn;
     }
 }
 
