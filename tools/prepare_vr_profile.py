@@ -32,6 +32,11 @@ def prepare(game,output,max_fps,renderer_test=False):
  data=engine.read_bytes() if engine.exists() else originals['KillingFloor.ini'].read_bytes()
  data=set_value(data,'D3D9Drv.D3D9RenderDevice','UseVSync','False')
  data=set_value(data,'Engine.LevelInfo','MaxClientFrameRate',str(max_fps)+'.000000')
+ # Ensure VR profile audio is audible even if desktop KillingFloor.ini was muted (SoundVolume=0).
+ if re.search(rb'(?mi)^SoundVolume=0(\.0+)?\r?$',data):
+  data=set_value(data,'ALAudio.ALAudioSubsystem','SoundVolume','0.800000')
+  data=set_value(data,'ALAudio.ALAudioSubsystem','MusicVolume','0.350000')
+  data=set_value(data,'ALAudio.ALAudioSubsystem','Use3DSound','True')
  engine.write_bytes(data)
  if not user.exists():shutil.copyfile(originals['User.ini'],user)
  if renderer_test:

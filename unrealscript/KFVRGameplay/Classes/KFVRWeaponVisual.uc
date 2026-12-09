@@ -172,8 +172,7 @@ simulated function bool Initialize(Weapon Source)
     SetBoneScale(1,0.0,'Hands_RArmCollarbone');
     if (KFVRTrackedDualies(Source)!=None)
     { if (bOffhandGun) SetBoneScale(3,0.0,'9mm_Gun'); else SetBoneScale(3,0.0,'9mm_Gun01'); }
-    if (bMagazineProfile && KFVRWeaponRig(Owner)!=None && KFVRWeaponRig(Owner).bNativeHandTest
-        && class'KFVRWeaponProfile'.static.MagazineGraspFrame(KFWeapon(Source))>=0)
+    if (bMagazineProfile && class'KFVRWeaponProfile'.static.MagazineGraspFrame(KFWeapon(Source))>=0)
     {
         MagazineGrip=Spawn(class'KFVRMagazineGrip',self);
         if (MagazineGrip!=None && !MagazineGrip.InitializeMagazine(self))

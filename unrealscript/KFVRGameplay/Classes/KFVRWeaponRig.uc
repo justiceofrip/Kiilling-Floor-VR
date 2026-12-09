@@ -372,7 +372,7 @@ function bool Active()
 }
 function bool WantsFire()
 {
-    return Active() && (Tracking.Flags & 2)!=0 && bTriggerArmed && !bHolstered && Tracking.RightTrigger>0.75;
+    return Active() && DominantTracked() && bTriggerArmed && !bHolstered && DominantTrigger()>0.75;
 }
 function RestoreTraderWeapon(optional KFWeapon Preferred)
 {
@@ -588,7 +588,8 @@ function ReleaseInput()
     if (DoorControl!=None) DoorControl.ResetGrab();
     if (HolsterProps!=None) HolsterProps.HideAll();
     if (LAW(Gun)!=None) Gun.bAimingRifle=False;
-    if (VRMenu!=None && VRMenu.bOpen) VRMenu.CloseMenu();
+    // Keep VRMenu open across temporary headset-off tracking pauses (just hide visuals).
+    if (VRMenu!=None && VRMenu.bOpen) VRMenu.SuspendVisuals();
     if (Flashlight!=None) Flashlight.SetLightActive(False);
     bPistolSupportHeld=False; bSeatedCrouch=False;
     if (PC!=None) PC.bDuck=0;

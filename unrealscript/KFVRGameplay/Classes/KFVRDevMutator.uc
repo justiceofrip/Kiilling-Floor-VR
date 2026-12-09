@@ -12,7 +12,7 @@ function PostBeginPlay()
     Super.PostBeginPlay();
     Url=Caps(Level.GetLocalURL());
     bSafeRoomMenu=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRMENU=1")>=0;
-    bSandbox=bSafeRoomMenu || ((Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0));
+    bSandbox=(Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0);
     SetTimer(0.25,True);
 }
 
@@ -97,7 +97,7 @@ function Timer()
     local KFMonster Enemy;
     local string Url;
 
-    if (bSandbox)
+    if (bSandbox || bSafeRoomMenu)
     {
         if (KFGameType(Level.Game)!=None) KFGameType(Level.Game).NextMonsterTime=Level.TimeSeconds+30.0;
         foreach DynamicActors(class'KFMonster',Enemy) Enemy.Destroy();
@@ -112,7 +112,7 @@ function Timer()
         // Local player setup (Standalone or ListenServer host)
         if (Viewport(PC.Player)==None) continue;
 
-        if (bSandbox)
+        if (bSandbox || bSafeRoomMenu)
         {
             PC.bGodMode=True;
             if (KFPlayerController(PC)!=None && KFPlayerController(PC).SteamStatsAndAchievements!=None)

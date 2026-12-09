@@ -390,6 +390,11 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
                 return;
             }
         }
+        if(selfAddr==aim.weapon&&fnName==o.fnGetEffectStart&&result){
+            gCallFunctionOrig(self,frame,result,function);
+            *reinterpret_cast<kfvr::math::Vec3*>(result)=aim.muzzleLocation;
+            return;
+        }
         if(gGenericFireDepth>0&&selfAddr==aim.pawn&&fnName==o.fnEyePosition&&result){
             gCallFunctionOrig(self,frame,result,function);
             *reinterpret_cast<kfvr::math::Vec3*>(result)={

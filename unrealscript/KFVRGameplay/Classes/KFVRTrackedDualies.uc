@@ -137,6 +137,15 @@ function UpdateControls()
     if (WantsFire(1)) { if (!bLeftFiring) bLeftFiring=StartFire(1); }
     else if (bLeftFiring) { StopFire(1); bLeftFiring=False; }
 }
+simulated function vector GetEffectStart()
+{
+    if (VRRig!=None && VRRig.ActiveFor(self))
+    {
+        if (VSize(VRRig.LastTraceStart)>1.0) return VRRig.LastTraceStart;
+        return VRRig.MuzzleLocation;
+    }
+    return Super.GetEffectStart();
+}
 simulated event RenderOverlays(Canvas Canvas)
 {
     if (VRRig==None || !VRRig.ActiveFor(self)) Super.RenderOverlays(Canvas);

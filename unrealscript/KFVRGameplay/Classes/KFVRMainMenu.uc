@@ -128,6 +128,13 @@ function OpenMenu(optional bool SafeRoom)
     Rig.PulseRight(0.2, 18);
 }
 
+function SuspendVisuals()
+{
+    bHidden = True;
+    if (PerkProp != None) PerkProp.bHidden = True;
+    if (PointerBeam != None) PointerBeam.bHidden = True;
+}
+
 function CloseMenu()
 {
     if (!bOpen) return;
@@ -302,8 +309,15 @@ simulated function UpdateDisplay()
     local bool Down, CloseDown, Poked;
     local int I, PokeRow;
 
-    if (!bOpen) { bHidden = True; if (PerkProp != None) PerkProp.bHidden = True; return; }
-    if (Rig == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1) { return; }
+    if (!bOpen) { bHidden = True; if (PerkProp != None) PerkProp.bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; return; }
+    if (Rig == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1) { SuspendVisuals(); return; }
+    // Re-show console cleanly after taking headset off and putting it back on!
+    if (bHidden)
+    {
+        bHidden = False;
+        if (PerkProp != None) PerkProp.bHidden = False;
+        bPokeLatchedMenu = False; bSelectArmed = False;
+    }
 
     Units = Rig.Tracking.UnitsPerMetre;
     if (Units < 1.0) return;

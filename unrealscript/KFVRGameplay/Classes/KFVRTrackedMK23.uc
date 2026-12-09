@@ -59,6 +59,11 @@ function SetTransferredAmmo(int Total, int Loaded)
     else if (Ammo[0]!=None) Ammo[0].AmmoAmount=Total;
     MagAmmoRemaining=Loaded;
 }
+simulated function vector GetEffectStart()
+{
+    if (VRRig != None && VRRig.ActiveFor(self)) return VRRig.MuzzleLocation;
+    return Super.GetEffectStart();
+}
 simulated event RenderOverlays(Canvas Canvas)
 {
     if (VRRig == None || !VRRig.ActiveFor(self))

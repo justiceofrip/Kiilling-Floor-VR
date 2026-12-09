@@ -178,23 +178,25 @@ struct MirrorDeviceState {
 };
 
 bool MirrorTexture(const D3DSURFACE_DESC& source,ComPtr<IDirect3DTexture9>& texture){
-    ComPtr<IDirect3DTexture9> container;ComPtr<IDirect3DSurface9> first;
-    if(SUCCEEDED(s.eyes[0]->GetContainer(IID_PPV_ARGS(&container)))&&SUCCEEDED(container->GetSurfaceLevel(0,&first))&&first.Get()==s.eyes[0].Get()){
-        texture=container;return true;
-    }
+    // Always copy into our persistent s.mirrorTexture so non-XR desktop frames
+    // can re-blit the last VR eye without flickering back to the flat desktop view!
     if(!s.mirrorTexture||s.mirrorTextureDescription.Width!=source.Width||s.mirrorTextureDescription.Height!=source.Height||s.mirrorTextureDescription.Format!=source.Format){
         s.mirrorTexture.Reset();
         if(FAILED(s.device->CreateTexture(source.Width,source.Height,1,D3DUSAGE_RENDERTARGET,source.Format,D3DPOOL_DEFAULT,&s.mirrorTexture,nullptr)))return false;
         s.mirrorTextureDescription=source;
     }
-    first.Reset();
-    if(FAILED(s.mirrorTexture->GetSurfaceLevel(0,&first)))return false;
-    if(FAILED(s.device->StretchRect(s.eyes[0].Get(),nullptr,first.Get(),nullptr,D3DTEXF_NONE)))return false;
+    if(s.eyes[0]){
+        ComPtr<IDirect3DSurface9> first;
+        if(FAILED(s.mirrorTexture->GetSurfaceLevel(0,&first)))return false;
+        if(FAILED(s.device->StretchRect(s.eyes[0].Get(),nullptr,first.Get(),nullptr,D3DTEXF_NONE)))return false;
+    }
     texture=s.mirrorTexture;return true;
 }
 
-bool MirrorQuad(IDirect3DSurface9* back,const D3DSURFACE_DESC& target,const D3DSURFACE_DESC& source,const RECT& crop){
-    ComPtr<IDirect3DTexture9> texture;if(!MirrorTexture(source,texture))return false;
+bool MirrorQuad(IDirect3DSurface9* back,const D3DSURFACE_DESC& target,const D3DSURFACE_DESC& source,const RECT& crop,bool useCached){
+    ComPtr<IDirect3DTexture9> texture;
+    if(useCached){if(!s.mirrorTexture)return false;texture=s.mirrorTexture;}
+    else if(!MirrorTexture(source,texture))return false;
     MirrorDeviceState saved;if(!saved.Capture())return false;
     if(FAILED(s.device->BeginScene()))return false;
     auto* d=s.device.Get();bool okay=true;
@@ -220,9 +222,15 @@ bool MirrorQuad(IDirect3DSurface9* back,const D3DSURFACE_DESC& target,const D3DS
     return okay;
 }
 
-void MirrorDesktop(){
+void MirrorDesktop(bool useCached=false){
     ComPtr<IDirect3DSurface9> back;D3DSURFACE_DESC desc{},source{};
-    if(!s.eyes[0]||!MirrorTarget(back,desc)||FAILED(s.eyes[0]->GetDesc(&source))){s.mirrorReady=false;return;}
+    if(!MirrorTarget(back,desc)){s.mirrorReady=false;return;}
+    if(useCached){
+        if(!s.mirrorTexture){s.mirrorReady=false;return;}
+        source=s.mirrorTextureDescription;
+    }else{
+        if(!s.eyes[0]||FAILED(s.eyes[0]->GetDesc(&source))){s.mirrorReady=false;return;}
+    }
     if(source.Pool!=D3DPOOL_DEFAULT||source.Format!=D3DFMT_A8R8G8B8||source.MultiSampleType!=D3DMULTISAMPLE_NONE||
        source.Width!=s.requirements.width||source.Height!=s.requirements.height){s.mirrorReady=false;return;}
     RECT crop{0,0,LONG(source.Width),LONG(source.Height)};
@@ -232,8 +240,14 @@ void MirrorDesktop(){
         const LONG height=LONG(std::uint64_t(source.Width)*desc.Height/desc.Width);crop.top=(LONG(source.Height)-height)/2;crop.bottom=crop.top+height;
     }
     if(crop.right<=crop.left||crop.bottom<=crop.top){s.mirrorReady=false;return;}
-    if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE){s.mirrorReady=MirrorQuad(back.Get(),desc,source,crop);}
-    else {s.mirrorReady=SUCCEEDED(s.device->StretchRect(s.eyes[0].Get(),&crop,back.Get(),nullptr,s.mirrorFilter));}
+    if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE){s.mirrorReady=MirrorQuad(back.Get(),desc,source,crop,useCached);}
+    else {
+        ComPtr<IDirect3DTexture9> tex;
+        if(!useCached&&!MirrorTexture(source,tex)){s.mirrorReady=false;return;}
+        ComPtr<IDirect3DSurface9> srcSurf;
+        if(!s.mirrorTexture||FAILED(s.mirrorTexture->GetSurfaceLevel(0,&srcSurf))){s.mirrorReady=false;return;}
+        s.mirrorReady=SUCCEEDED(s.device->StretchRect(srcSurf.Get(),&crop,back.Get(),nullptr,s.mirrorFilter));
+    }
     if(s.mirrorReady)s.mirrorDescription=desc;
 }
 
@@ -287,10 +301,18 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
         if(s.resetEnabled){MH_DisableHook(s.resetTarget);s.resetEnabled=false;}
         s.device=device;
     }
-    Reap();if(s.closed.load()||s.stage!=Stage::Idle)return EyeBridgeResult::NoPair;
+    Reap();if(s.closed.load())return EyeBridgeResult::NoPair;
+    if(s.stage!=Stage::Idle){
+        // Reuse last VR eye mirror on intermediate desktop ticks to prevent spectator flicker!
+        if(replaceDesktop&&s.mirrorReady&&s.mirrorTexture){s.desktopReplacedPending=true;return EyeBridgeResult::DesktopReplaced;}
+        return EyeBridgeResult::NoPair;
+    }
     const auto taken=s.channel.TryTake(s.request);
     if(taken==ipc::ChannelResult::Closed){Close();return EyeBridgeResult::NoPair;}
-    if(taken!=ipc::ChannelResult::Ok)return EyeBridgeResult::NoPair;
+    if(taken!=ipc::ChannelResult::Ok){
+        if(replaceDesktop&&s.mirrorReady&&s.mirrorTexture){s.desktopReplacedPending=true;return EyeBridgeResult::DesktopReplaced;}
+        return EyeBridgeResult::NoPair;
+    }
     if(!ipc::Decode(s.request,s.requirements,s.tracking)||s.requirements.width>4096||s.requirements.height>4096||
        std::uint64_t(s.requirements.width)*s.requirements.height*40>512ULL*1024*1024){Skip();return EyeBridgeResult::NoPair;}
     if(!s.device)s.device=device;
@@ -335,7 +357,10 @@ void EyeBridgePresent(bool worldValid) noexcept {try{
         return;
     }
     if(s.suppressDesktop&&s.stage==Stage::Rendered&&(s.desktopReplacedPending||(Now()<s.request.deadlineQpc&&CurrentFocus()))){
-        MirrorDesktop();s.desktopReplacedPending=false;
+        MirrorDesktop(false);s.desktopReplacedPending=false;
+        if(s.mirrorStateFailures){s.suppressDesktop=false;s.mirrorReady=false;s.mirrorStateFailures=0;}
+    }else if(s.suppressDesktop&&s.desktopReplacedPending&&s.mirrorTexture){
+        MirrorDesktop(true);s.desktopReplacedPending=false;
         if(s.mirrorStateFailures){s.suppressDesktop=false;s.mirrorReady=false;s.mirrorStateFailures=0;}
     }
     Reap();if(s.closed.load())return;

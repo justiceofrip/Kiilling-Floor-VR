@@ -24,13 +24,16 @@ function DoFireEffect()
 {
     local KFVRWeaponRig R;
     local rotator Aim;
+    local float VRSpread;
     R=Rig();
     if (R == None || !R.ActiveFor(Weapon)) { Super.DoFireEffect(); return; }
-    Aim=rotator(vector(R.AimRotation) + VRand()*FRand()*Spread);
+    if (R.bSupportHeld) VRSpread=FMin(Spread*0.25,0.006);
+    else VRSpread=FMin(Spread*0.5,0.012);
+    Aim=rotator(vector(R.AimRotation) + VRand()*FRand()*VRSpread);
     R.TraceCount++; R.PulseRight(0.45,35);
     R.LastTraceStart=R.MuzzleLocation;
     R.LastTraceDirection=vector(Aim);
-    R.RecordShot(Weapon,ThisModeNum,R.MuzzleLocation,R.AimRotation,Aim,Spread,Spread);
+    R.RecordShot(Weapon,ThisModeNum,R.MuzzleLocation,R.AimRotation,Aim,Spread,VRSpread);
     DoTrace(R.MuzzleLocation, Aim);
 }
 function rotator AdjustAim(vector Start, float InAimError)

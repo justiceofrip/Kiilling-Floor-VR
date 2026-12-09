@@ -137,6 +137,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(_wcsicmp(nameBuf,L"DoFireEffect")==0)offsets_.fnDoFireEffect=nameId;
             else if(_wcsicmp(nameBuf,L"AdjustAim")==0)offsets_.fnAdjustAim=nameId;
             else if(_wcsicmp(nameBuf,L"GetFireStart")==0)offsets_.fnGetFireStart=nameId;
+            else if(_wcsicmp(nameBuf,L"GetEffectStart")==0)offsets_.fnGetEffectStart=nameId;
             else if(_wcsicmp(nameBuf,L"EyePosition")==0)offsets_.fnEyePosition=nameId;
             continue;
         }
@@ -185,6 +186,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
     if(!offsets_.fnDoFireEffect)offsets_.fnDoFireEffect=FindNameId(L"DoFireEffect");
     if(!offsets_.fnAdjustAim)offsets_.fnAdjustAim=FindNameId(L"AdjustAim");
     if(!offsets_.fnGetFireStart)offsets_.fnGetFireStart=FindNameId(L"GetFireStart");
+    if(!offsets_.fnGetEffectStart)offsets_.fnGetEffectStart=FindNameId(L"GetEffectStart");
     if(!offsets_.fnEyePosition)offsets_.fnEyePosition=FindNameId(L"EyePosition");
 
     bool inputsOk=true;

@@ -27,7 +27,7 @@ struct ReflectedOffsets {
     // FName IDs for hot-path event/function checks
     std::uint32_t fnPlayerTick=0,fnUpdateRotation=0,fnRigTick=0;
     std::uint32_t fnRenderOverlays=0,fnClientStopFire=0;
-    std::uint32_t fnModeDoFire=0,fnDoFireEffect=0,fnAdjustAim=0,fnGetFireStart=0,fnEyePosition=0;
+    std::uint32_t fnModeDoFire=0,fnDoFireEffect=0,fnAdjustAim=0,fnGetFireStart=0,fnGetEffectStart=0,fnEyePosition=0;
     // Cached class FName IDs for fast world discovery
     std::uint32_t clsKFPlayerController=0,clsKFVRWeaponRig=0;
 };
