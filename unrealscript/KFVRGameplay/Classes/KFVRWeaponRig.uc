@@ -45,7 +45,14 @@ var KFVRGrenadeControl GrenadeControl;
 var KFVRBodyReplica BodyReplica;
 var KFVRPhysicalMelee PhysicalMelee;
 var KFVRMainMenu VRMenu;
+var KFVRFlashlight Flashlight;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
+var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
+var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
+var bool bPistolSupportHeld;
+var rotator SmoothedPistolAim;
+var int LastKnownHealth;
+var float NextGrabRumbleTime;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
@@ -315,9 +322,27 @@ function rotator SupportedRotation()
     if (SupportGrabs!=PreviousGrabs) PulseLeft(0.2,15);
     if (bSupportHeld)
     {
+        bPistolSupportHeld=False;
         Result=class'KFVRPoseMath'.static.AlignSupport(Result,LocalSupport,Hands);
         SupportDirectionDot=Normal(LocalSupport>>Result) dot Normal(Hands);
     }
+    else if (IsOneHandPistol(Gun) && !bHolstered && !Reserved && (Tracking.Flags & 3)==3 && Down
+        && VSize(Tracking.LeftPosition-Tracking.RightPosition)<0.16*Tracking.UnitsPerMetre)
+    {
+        // Two-handed cup-and-saucer pistol stabilization: damps micro-jitter & halves recoil kick!
+        if (!bPistolSupportHeld)
+        {
+            bPistolSupportHeld=True;
+            SmoothedPistolAim=Result;
+            PulseLeft(0.18,14);
+        }
+        else
+        {
+            SmoothedPistolAim=class'KFVRBodyIKMath'.static.LerpRotator(SmoothedPistolAim,Result,0.38);
+            Result=SmoothedPistolAim;
+        }
+    }
+    else bPistolSupportHeld=False;
     return Result;
 }
 function bool Active()
@@ -362,6 +387,86 @@ function ParkForTrader()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
 }
+function ToggleFlashlight()
+{
+    bFlashlightOn = !bFlashlightOn;
+    if (Flashlight == None) Flashlight = Spawn(class'KFVRFlashlight', self);
+    if (!bFlashlightOn && Flashlight != None) Flashlight.SetLightActive(False);
+    PulseLeft(0.18, 14);
+}
+function ThrowDosh()
+{
+    local KFPawn KFP;
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0) return;
+    KFP = KFPawn(PC.Pawn);
+    if (KFP != None && PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score >= 50)
+    {
+        KFP.TossCash(50);
+        PulseRight(0.22, 18);
+    }
+}
+function UpdateJumpCrouchAndFlashlight()
+{
+    local bool LightBtn, JumpBtn, CrouchBtn, PhysCrouch;
+    if (PC == None || PC.Pawn == None) return;
+
+    // Bit 7 (128): Left Menu button -> toggle 6DoF gun flashlight
+    LightBtn = (Tracking.Flags & 128) != 0;
+    if (!LightBtn) bFlashlightArmed = True;
+    if (bFlashlightArmed && LightBtn && !bFlashlightPrevious) ToggleFlashlight();
+    bFlashlightPrevious = LightBtn;
+
+    // Bit 8 (256): Right stick up -> Jump
+    JumpBtn = (Tracking.Flags & 256) != 0;
+    if (!JumpBtn) bJumpArmed = True;
+    if (bJumpArmed && JumpBtn && !bJumpPrevious)
+    {
+        PC.bPressedJump = True;
+        bSeatedCrouch = False;
+    }
+    bJumpPrevious = JumpBtn;
+
+    // Bit 9 (512): Right stick down -> seated crouch toggle; Bit 10 (1024): physical HMD crouch
+    CrouchBtn = (Tracking.Flags & 512) != 0;
+    if (!CrouchBtn) bCrouchArmed = True;
+    if (bCrouchArmed && CrouchBtn && !bCrouchPrevious) bSeatedCrouch = !bSeatedCrouch;
+    bCrouchPrevious = CrouchBtn;
+
+    PhysCrouch = (Tracking.Flags & 1024) != 0;
+    if (PhysCrouch || bSeatedCrouch) PC.bDuck = 1;
+    else PC.bDuck = 0;
+}
+function UpdateVitalHaptics()
+{
+    local int CurHP, Lost;
+    local KFPawn KFP;
+    if (PC == None || PC.Pawn == None) return;
+    CurHP = PC.Pawn.Health;
+    if (LastKnownHealth > 0 && CurHP < LastKnownHealth)
+    {
+        Lost = LastKnownHealth - CurHP;
+        if (Lost >= 20) { PulseLeft(0.85, 70); PulseRight(0.85, 70); }
+        else { PulseLeft(0.45, 38); PulseRight(0.45, 38); }
+    }
+    LastKnownHealth = CurHP;
+
+    // Clot grab haptic warning so you feel immediately when a Clot holds you!
+    KFP = KFPawn(PC.Pawn);
+    if (KFP != None && KFP.bMovementDisabled && Level.TimeSeconds >= NextGrabRumbleTime)
+    {
+        NextGrabRumbleTime = Level.TimeSeconds + 0.35;
+        PulseLeft(0.40, 45); PulseRight(0.40, 45);
+    }
+}
+function bool IsOneHandPistol(KFWeapon W)
+{
+    if (W == None) return False;
+    if (KFMeleeGun(W) != None || Dualies(W) != None || W.Class == class'Frag'
+        || KFVRTrackedSyringe(W) != None || KFVRTrackedWelder(W) != None) return False;
+    if (Visual != None && Visual.bGenericOffhandSupport) return False;
+    if (class'KFVRWeaponProfile'.static.SupportsOffhand(W)) return False;
+    return True;
+}
 function ToggleVRMenu()
 {
     if (VRMenu == None)
@@ -400,6 +505,9 @@ function ReleaseInput()
     if (BodyReplica!=None) BodyReplica.ClearLocalPose();
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     if (VRMenu!=None && VRMenu.bOpen) VRMenu.CloseMenu();
+    if (Flashlight!=None) Flashlight.SetLightActive(False);
+    bPistolSupportHeld=False; bSeatedCrouch=False;
+    if (PC!=None) PC.bDuck=0;
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
     ResetSupport();
@@ -439,7 +547,7 @@ function int HandGripRole(bool Left)
     if (bHolstered || Gun==None) return 0;
     if (!Left) { if (KFVRTrackedKnife(Gun)!=None || Gun.Class==class'Frag') return 2; return 1; }
     if (KFVRTrackedDualies(Gun)!=None) return 1;
-    if (bSupportHeld) return 3;
+    if (bSupportHeld || bPistolSupportHeld) return 3;
     if (MagazineHandActive() || (ManualReload!=None && ManualReload.Gun==Gun && ManualReload.bSlideHeld)) return 3;
     return 0;
 }
@@ -620,6 +728,7 @@ function UpdateRig(float Delta)
     { ReleaseInput(); return; }
     if (Trader!=None && Trader.bOpen)
     {
+        if (Flashlight!=None) Flashlight.SetLightActive(False);
         ResetSupport(); Trader.UpdateDisplay();
         return;
     }
@@ -630,9 +739,12 @@ function UpdateRig(float Delta)
     }
     if (VRMenu!=None && VRMenu.bOpen)
     {
+        if (Flashlight!=None) Flashlight.SetLightActive(False);
         ResetSupport(); VRMenu.UpdateDisplay();
         return;
     }
+    UpdateJumpCrouchAndFlashlight();
+    UpdateVitalHaptics();
     if (Gun==None) { ReleaseInput(); return; }
     for (I=0;I<InventoryCount;I++)
         if (PC.Pawn.Weapon==InventoryWeapons[I] && Gun!=InventoryWeapons[I])
@@ -731,6 +843,7 @@ function UpdateRig(float Delta)
     {
         GunRotation=SupportedRotation();
         if (KFVRTrackedDualies(Gun)!=None) Recoil=KFVRTrackedDualies(Gun).RightRecoil;
+        if (bPistolSupportHeld) Recoil*=0.45;
         GunRotation.Pitch+=int(Recoil*20000.0);
         Position=Tracking.RightPosition-vector(GunRotation)*Recoil*Tracking.UnitsPerMetre;
     }
@@ -745,6 +858,7 @@ function UpdateRig(float Delta)
     if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
     // A missing tip must not silently turn an invalid origin into a shot.
     if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre) { ReleaseInput(); return; }
+    if (Flashlight!=None) Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn);
     AppliedFrames++; Recoil=FMax(0.0,Recoil-Delta*0.25);
     if (!bHolstered && !IsSpecializedWeapon(Gun))
     {
@@ -811,6 +925,7 @@ function Destroyed()
     if (AmmoSupply!=None) AmmoSupply.Destroy();
     if (Trader!=None) Trader.Destroy();
     if (VRMenu!=None) VRMenu.Destroy();
+    if (Flashlight!=None) Flashlight.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
     for (I=0;I<InventoryCount;I++)

@@ -1,5 +1,6 @@
 // Native-world tactile Wrist PDA. Tilting your left palm toward your eyes shows
-// vitals, ammo, and 4 physical right-finger-pokable quick buttons (no laser needed).
+// vitals, Wave/Zeds/Trader/Boss status, ammo, a 3D Trader waypoint beacon, and
+// 5 physical right-finger-pokable quick buttons (MENU, PERK, DOSH, LITE, 3RD).
 class KFVRStatusDisplay extends Actor;
 #exec STATICMESH IMPORT NAME=KFVRStatusPanel FILE=Models\KFVRStatusPanel.lwo
 
@@ -11,15 +12,18 @@ var Font TextFont;
 var KFWeapon DisplayedGun;
 var int DisplayedHealth, DisplayedArmor, DisplayedLoaded, DisplayedSpare, DisplayedLeft, DisplayedRight;
 var int TextureUpdates, RenderCalls;
-var bool bDual, bMelee;
-var float HealthFraction, AttachmentError;
+var bool bDual, bMelee, bBossActive, bTraderOpenNow;
+var float HealthFraction, BossFraction, AttachmentError;
 var vector ExpectedPosition;
 var bool bWristRequested;
 var float WristRevealTime, PalmFacing, HeadDistanceMetres, HeightFromHeadMetres;
 var float DisplayWidthMetres;
-var string WeaponLine, VitalLine, AmmoLine, ActionLine, PreviousText;
+var string WeaponLine, VitalLine, WaveLine, AmmoLine, ActionLine, PreviousText;
 
-// Tactile finger-poke wrist PDA buttons: 0=MENU, 1=PERK, 2=PHYS, 3=3RDP
+// 3D floating Trader direction arrow between waves
+var KFVRTraderArrow TraderArrow;
+
+// 5 tactile finger-poke wrist PDA buttons: 0=MENU, 1=PERK, 2=DOSH, 3=LITE, 4=3RD
 var int HoverPad;
 var bool bPokeLatched;
 var int PerkIndex;
@@ -49,6 +53,7 @@ simulated function color MakeColor(byte R, byte G, byte B)
 simulated function HideDisplay()
 {
     bHidden = True; bWristRequested = False; WristRevealTime = -1.0; HoverPad = -1; bPokeLatched = False;
+    if (TraderArrow != None) TraderArrow.bHidden = True;
 }
 
 static function class<KFVeterancyTypes> PerkClassAt(int Idx)
@@ -77,6 +82,13 @@ static function string PerkNameAt(int Idx)
     return "DEMOLITIONS";
 }
 
+static function string FormatWaveStatus(bool bInWave, int WaveNum, int FinalWave, int ZedsLeft, int TraderSecs, bool bBoss, int BossPct)
+{
+    if (bBoss) return "BOSS WAVE   PATRIARCH " $ Clamp(BossPct, 0, 100) $ "%";
+    if (!bInWave && TraderSecs > 0) return "TRADER OPEN   " $ TraderSecs $ "s";
+    return "WAVE " $ (WaveNum + 1) $ "/" $ Max(1, FinalWave) $ "   ZEDS: " $ Max(0, ZedsLeft);
+}
+
 simulated function ActivatePad(int Pad)
 {
     local KFPlayerController KFPC;
@@ -93,10 +105,13 @@ simulated function ActivatePad(int Pad)
     }
     else if (Pad == 2)
     {
-        Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
-        if (!Rig.bPhysicalReloadDefault && Rig.ManualReload != None) Rig.ToggleManualReload();
+        Rig.ThrowDosh();
     }
     else if (Pad == 3)
+    {
+        Rig.ToggleFlashlight();
+    }
+    else if (Pad == 4)
     {
         Rig.PC.bBehindView = !Rig.PC.bBehindView;
     }
@@ -114,13 +129,13 @@ simulated function UpdateWristPoke(vector RightAxis, vector UpAxis)
     if (bHidden || (Rig.Tracking.Flags & 2) == 0) { bPokeLatched = False; return; }
     U = Rig.Tracking.UnitsPerMetre;
     FingerPos = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * U);
-    BestD = 0.065 * U;
+    BestD = 0.060 * U;
     Closest = -1;
 
-    for (I = 0; I < 4; I++)
+    for (I = 0; I < 5; I++)
     {
-        PadX = (0.375 - float(I) * 0.25) * DisplayWidthMetres * U;
-        PadY = -0.34 * (DisplayWidthMetres * 0.5) * U;
+        PadX = (0.40 - float(I) * 0.20) * DisplayWidthMetres * U;
+        PadY = -0.35 * (DisplayWidthMetres * 0.5) * U;
         PadPos = Location + RightAxis * PadX + UpAxis * PadY;
         D = VSize(FingerPos - PadPos);
         if (D < BestD) { BestD = D; Closest = I; }
@@ -131,10 +146,56 @@ simulated function UpdateWristPoke(vector RightAxis, vector UpAxis)
         if (VSize(FingerPos - Location) > 0.11 * U) bPokeLatched = False;
         return;
     }
-    if (!bPokeLatched && BestD < 0.048 * U)
+    if (!bPokeLatched && BestD < 0.044 * U)
     {
         bPokeLatched = True;
         ActivatePad(Closest);
+    }
+}
+
+simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
+{
+    local KFGameReplicationInfo KFGRI;
+    local KFMonster M;
+    local int BossPct;
+
+    bBossActive = False;
+    bTraderOpenNow = False;
+    BossFraction = 0.0;
+    WaveLine = "";
+
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    if (KFGRI != None)
+    {
+        foreach DynamicActors(class'KFMonster', M)
+        {
+            if (M.Health > 0 && M.IsA('ZombieBoss'))
+            {
+                bBossActive = True;
+                BossFraction = FClamp(float(M.Health) / FMax(1.0, M.HealthMax), 0.0, 1.0);
+                BossPct = int(BossFraction * 100.0);
+                break;
+            }
+        }
+        bTraderOpenNow = !KFGRI.bWaveInProgress && KFGRI.CurrentShop != None;
+        WaveLine = FormatWaveStatus(KFGRI.bWaveInProgress, KFGRI.WaveNumber, KFGRI.FinalWave,
+            KFGRI.MaxMonsters, KFGRI.TimeToNextWave, bBossActive, BossPct);
+    }
+
+    if (bTraderOpenNow && KFGRI != None && KFGRI.CurrentShop != None && Rig != None && (Rig.Tracking.Flags & 1) != 0)
+    {
+        if (TraderArrow == None)
+        {
+            TraderArrow = Spawn(class'KFVRTraderArrow', self);
+            if (TraderArrow != None) TraderArrow.Initialize();
+        }
+        if (TraderArrow != None)
+            TraderArrow.UpdateBeacon(True, Rig.Tracking.LeftPosition + UpAxis * (0.14 * Rig.Tracking.UnitsPerMetre),
+                KFGRI.CurrentShop.Location, Rig.Tracking.UnitsPerMetre);
+    }
+    else if (TraderArrow != None)
+    {
+        TraderArrow.bHidden = True;
     }
 }
 
@@ -153,6 +214,8 @@ simulated function UpdateDisplay()
     Right = Normal(Z cross Front); Up = Normal(Front cross Right);
     if (VSize(Right) > 0.1) SetRotation(OrthoRotation(Front, Right, Up));
     AttachmentError = VSize(Location - ExpectedPosition);
+
+    UpdateWaveAndTraderBeacon(Z);
 
     GetAxes(Rig.Tracking.LeftRotation, PalmX, PalmY, PalmZ);
     ToHead = Rig.Tracking.HeadPosition - Rig.Tracking.LeftPosition;
@@ -184,7 +247,7 @@ simulated function UpdateDisplay()
     DisplayedLoaded = Max(0, DisplayedGun.MagAmmoRemaining);
     DisplayedSpare = Max(0, DisplayedGun.AmmoAmount(0) - DisplayedLoaded);
     WeaponLine = DisplayedGun.ItemName;
-    VitalLine = "HP " $ DisplayedHealth $ "   ARMOR " $ DisplayedArmor $ "   " $ Left(PerkNameAt(PerkIndex), 6);
+    VitalLine = "HP " $ DisplayedHealth $ "  AR " $ DisplayedArmor $ "  £" $ int(Rig.PC.PlayerReplicationInfo.Score);
     D = KFVRTrackedDualies(DisplayedGun); bDual = D != None; bMelee = KFMeleeGun(DisplayedGun) != None;
     DisplayedLeft = 0; DisplayedRight = DisplayedLoaded;
     if (D != None)
@@ -197,13 +260,15 @@ simulated function UpdateDisplay()
     else if (bMelee) AmmoLine = "MELEE (SWING TO SLASH)";
     else AmmoLine = "MAG " $ DisplayedLoaded $ "   SPARE " $ DisplayedSpare;
 
-    ActionLine = "READY";
-    if (Rig.bHolstered) ActionLine = "HOLSTERED";
-    else if (DisplayedGun.bIsReloading) ActionLine = "RELOADING";
-    else if (Rig.ManualReload != None) ActionLine = "MAGNETIC RELOAD";
-    else if (D != None && D.Belt != None) ActionLine = "HIP-DIP BELT RELOAD";
+    ActionLine = WaveLine;
+    if (ActionLine == "")
+    {
+        if (Rig.bHolstered) ActionLine = "HOLSTERED";
+        else if (DisplayedGun.bIsReloading) ActionLine = "RELOADING";
+        else ActionLine = "READY";
+    }
 
-    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ Rig.bPhysicalReloadDefault $ "|" $ Rig.PC.bBehindView;
+    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.PC.bBehindView $ "|" $ bBossActive;
     if (Combined != PreviousText)
     { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -212,38 +277,40 @@ simulated event RenderTexture(ScriptedTexture Tex)
 {
     local color Ink, Accent, PadFill;
     local int I;
-    local string Labels[4];
+    local string Labels[5];
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++; Ink = MakeColor(236, 241, 245); Accent = MakeColor(58, 212, 160);
-    if (DisplayedHealth <= 30) Accent = MakeColor(246, 85, 75);
+    if (DisplayedHealth <= 30 || bBossActive) Accent = MakeColor(246, 85, 75);
     Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(12, 19, 26));
     Tex.DrawTile(0, 0, 7, 256, 0, 0, 1, 1, White, Accent);
-    Tex.DrawText(20, 10, Left(WeaponLine, 26), TextFont, Ink);
-    Tex.DrawText(20, 50, VitalLine, TextFont, Ink);
-    Tex.DrawTile(20, 88, 472, 8, 0, 0, 1, 1, White, MakeColor(43, 55, 63));
-    Tex.DrawTile(20, 88, 472 * HealthFraction, 8, 0, 0, 1, 1, White, Accent);
-    Tex.DrawText(20, 108, AmmoLine, TextFont, Ink);
-    Tex.DrawText(20, 148, ActionLine, TextFont, Accent);
+    Tex.DrawText(20, 8, Left(WeaponLine, 26), TextFont, Ink);
+    Tex.DrawText(20, 44, VitalLine, TextFont, Ink);
+    Tex.DrawTile(20, 80, 472, 8, 0, 0, 1, 1, White, MakeColor(43, 55, 63));
+    Tex.DrawTile(20, 80, 472 * HealthFraction, 8, 0, 0, 1, 1, White, Accent);
+    Tex.DrawText(20, 98, AmmoLine, TextFont, Ink);
+    Tex.DrawText(20, 138, ActionLine, TextFont, Accent);
 
-    // 4 physical poke buttons along bottom of Wrist PDA
+    // 5 physical poke buttons along bottom of Wrist PDA
     Labels[0] = "MENU";
     Labels[1] = "PERK";
-    if (Rig != None && Rig.bPhysicalReloadDefault) Labels[2] = "PHYS*";
-    else Labels[2] = "PHYS";
-    if (Rig != None && Rig.PC != None && Rig.PC.bBehindView) Labels[3] = "3RD*";
-    else Labels[3] = "3RD";
+    Labels[2] = "DOSH";
+    if (Rig != None && Rig.bFlashlightOn) Labels[3] = "LIT*";
+    else Labels[3] = "LITE";
+    if (Rig != None && Rig.PC != None && Rig.PC.bBehindView) Labels[4] = "3RD*";
+    else Labels[4] = "3RD";
 
-    for (I = 0; I < 4; I++)
+    for (I = 0; I < 5; I++)
     {
         PadFill = MakeColor(28, 40, 50);
         if (HoverPad == I) PadFill = MakeColor(36, 118, 92);
-        Tex.DrawTile(16 + I * 122, 192, 114, 52, 0, 0, 1, 1, White, PadFill);
-        Tex.DrawText(28 + I * 122, 206, Labels[I], TextFont, Ink);
+        Tex.DrawTile(14 + I * 98, 188, 92, 54, 0, 0, 1, 1, White, PadFill);
+        Tex.DrawText(22 + I * 98, 204, Labels[I], TextFont, Ink);
     }
 }
 
 simulated function Destroyed()
 {
+    if (TraderArrow != None) TraderArrow.Destroy();
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
     if (PanelMaterial != None) PanelMaterial.Material = None;

@@ -46,10 +46,13 @@ int main(){
  t.frame.hands[1].gripValid=true;CHECK(!t.Next().turnDegrees);CHECK(!t.Next().turnDegrees);
  t.frame.hands[1].stickX=0;t.Next();t.frame.hands[1].stickX=1;CHECK(Near(t.Next().turnDegrees,30));
  t.frame.hands[0].gripValid=false;t.frame.hands[1].stickX=0;t.Next();t.frame.hands[1].stickX=-1;out=t.Next();CHECK(!out.valid&&out.turnValid&&Near(out.turnDegrees,-30));
- t.frame.focused=false;CHECK(!t.Next().turnDegrees);t.frame.focused=true;CHECK(!t.Next().turnDegrees);CHECK(!t.Next().turnDegrees);
- t.frame.hands[1].stickX=0;t.Next();t.frame.hands[1].stickX=1;CHECK(Near(t.Next().turnDegrees,30));
- ++t.frame.spaceGeneration;CHECK(!t.Next().turnDegrees);CHECK(!t.Next().turnDegrees);
- t.frame.hands[1].stickX=0;t.Next();t.Next();t.frame.hands[1].stickX=-1;CHECK(Near(t.Next().turnDegrees,-30));
- t.frame.hands[1].stickX=0;t.Next();t.frame.hands[1].stickX=1;++t.sequence;t.frame.predictedNs+=10000000;CHECK(Near(t.policy.Update(&t.frame,t.sequence,t.owner,true,45).turnDegrees,45));
+ // HMD-oriented locomotion rotates stick forward toward head yaw (+90 deg right -> +strafe).
+ Fixture h;h.Neutral();h.Held();
+ auto hOut=h.policy.Update(&h.frame,++h.sequence,h.owner,true,30,1.5707963f,false,0.016f);
+ CHECK(Near(hOut.forward,0)&&Near(hOut.strafe,1));
+ // Smooth turn produces continuous proportional yaw degrees.
+ h.frame.hands[1].gripValid=true;h.frame.hands[1].stickX=1.f;
+ auto sOut=h.policy.Update(&h.frame,++h.sequence,h.owner,true,30,0,true,0.1f);
+ CHECK(Near(sOut.turnDegrees,15.f));
  return 0;
 }

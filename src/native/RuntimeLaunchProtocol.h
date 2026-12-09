@@ -41,6 +41,7 @@ struct LaunchRequest {
     DWORD enableOn12=1;
     DWORD mirrorDesktop=1;
     DWORD enableWeapons=1;
+    DWORD smoothTurn=0;
 };
 #pragma pack(pop)
 static_assert(sizeof(LaunchRequest)<4096 && offsetof(LaunchRequest,stage)==12);

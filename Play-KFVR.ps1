@@ -12,6 +12,7 @@ param(
     [switch]$Sandbox,
     [switch]$Listen,
     [string]$Server = '',
+    [switch]$SmoothTurn,
     [switch]$CpuFallback,
     [switch]$NoMirror
 )
@@ -66,6 +67,7 @@ $launchArgs = @(
     '--scale', "$Scale",
     '--snap-degrees', "$SnapDegrees"
 )
+if ($SmoothTurn) { $launchArgs += '--smooth-turn' }
 if ($CpuFallback) { $launchArgs += '--cpu' }
 if ($NoMirror) { $launchArgs += '--no-mirror' }
 

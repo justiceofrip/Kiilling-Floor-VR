@@ -18,6 +18,7 @@ struct GenericAimState {
 };
 
 void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept;
+float CurrentHeadYawOffsetRadians() noexcept;
 void ResetWeaponRigState() noexcept;
 void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,bool active) noexcept;
 void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexcept;

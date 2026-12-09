@@ -36,8 +36,11 @@ event int Main(string Parms)
         Expect(Len(class'KFVRStatusDisplay'.static.PerkNameAt(I)) > 3, "Perk name idx=" $ I);
     }
 
-    // 3. Physical melee defaults
+    // 3. Physical melee defaults & Wave/Trader/Boss HUD formatting
     Expect(class'KFVRPhysicalMelee'.static.BladeLengthFor(None) > 0.4, "Default blade length");
+    Expect(InStr(class'KFVRStatusDisplay'.static.FormatWaveStatus(True, 2, 7, 34, 0, False, 0), "WAVE 3/7") == 0, "Wave status format");
+    Expect(InStr(class'KFVRStatusDisplay'.static.FormatWaveStatus(False, 2, 7, 0, 45, False, 0), "TRADER OPEN") == 0, "Trader countdown format");
+    Expect(InStr(class'KFVRStatusDisplay'.static.FormatWaveStatus(True, 7, 7, 1, 0, True, 64), "PATRIARCH 64%") > 0, "Boss HP format");
 
     Log("KFVR_FEATURES_TEST_RESULT checks=" $ Checks $ " failures=" $ Failures);
     if (Failures > 0) return 1;

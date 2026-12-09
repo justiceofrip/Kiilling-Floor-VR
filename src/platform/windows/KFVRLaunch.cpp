@@ -224,13 +224,14 @@ int wmain(int argc,wchar_t** argv){
     try{
         if(argc==2&&std::wstring(argv[1])==L"--self-test"){SelfTest();return 0;}
         std::map<std::wstring,std::wstring> opts;
-        bool cpuFallback=false,noMirror=false,noWeapons=false,noHost=false;
+        bool cpuFallback=false,noMirror=false,noWeapons=false,noHost=false,smoothTurn=false;
         for(int i=1;i<argc;++i){
             std::wstring arg=argv[i];
             if(arg==L"--cpu")cpuFallback=true;
             else if(arg==L"--no-mirror")noMirror=true;
             else if(arg==L"--no-weapons")noWeapons=true;
             else if(arg==L"--no-host")noHost=true;
+            else if(arg==L"--smooth-turn")smoothTurn=true;
             else if(i+1<argc){opts[arg]=argv[++i];}
             else throw std::runtime_error("Missing value for argument");
         }
@@ -255,6 +256,7 @@ int wmain(int argc,wchar_t** argv){
         snapshot.enableOn12=cpuFallback?0u:1u;
         snapshot.mirrorDesktop=noMirror?0u:1u;
         snapshot.enableWeapons=noWeapons?0u:1u;
+        snapshot.smoothTurn=smoothTurn?1u:0u;
         snapshot.snapDegrees=snap;
 
         if(!noHost){

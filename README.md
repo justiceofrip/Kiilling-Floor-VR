@@ -14,7 +14,7 @@ Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
   - **Generic 6DoF firearms**: Every other Killing Floor weapon (shotguns, rifles, SMGs, launchers, snipers, medic guns) gets 6DoF aiming, alt-fire on left trigger, automatic two-hand stabilization on long guns, and button reload.
 - **Physical 3D VR Menus (no flat laser spreadsheet required)**:
   - **3D Armory Trader Gun Rack (`KFVRTraderPanel` + `KFVRTraderProp`)**: Rotating 3D KF1 weapon pickup meshes, Metal Ammo Crate, Kevlar Vest, and First Aid Kit float in front of you—reach out and physically grab them to buy/sell/refill.
-  - **Tactile Wrist PDA (`KFVRStatusDisplay`)**: Tilt your left wrist to view vitals/ammo and poke physical buttons with your right index finger (`MENU`, `PERK`, `PHYS`, `3RD`).
+  - **Tactile Wrist PDA (`KFVRStatusDisplay` + `KFVRTraderArrow`)**: Tilt your left wrist to view Health/Armor/Cash, **Wave X/Y & Zeds Left**, **Trader countdown** (plus a glowing **3D Trader waypoint beacon** pointing to the open shop), and **Patriarch Boss HP%**, and poke 5 physical buttons with your right index finger (`MENU`, `PERK`, `DOSH` £50 throw, `LITE` 6DoF flashlight, `3RD` IK mirror).
   - **3D Safe-Room Main Menu (`KFVRMainMenu`)**: Launch with `-Menu` (or poke `MENU` on your wrist anytime) to pick Map, Difficulty, Solo/Co-op/Sandbox Mode, and Perk beside a spinning 3D signature weapon prop, then hit **DEPLOY** right inside VR.
 - **Multiplayer visible VR IK (`KFVRBodyReplica` + `KFVRBodyIKMath`)**: Replicates 6DoF head rotation and both hands at 20 Hz to all nearby players (VR and unmodified flat-screen clients via `bAddToServerPackages=True`). Remote viewers see real-time 2-bone arm IK + head/neck tracking so you can wave, point, nod, and aim together on Listen or Dedicated Servers.
 - **Normal Killing Floor gameplay**: Runs real Zed waves by default; pass `-Sandbox` for god mode and paused Zed spawning.
@@ -46,19 +46,21 @@ Useful launch flags:
 - `-Listen` — host a multiplayer Listen Server so friends (VR or flat-screen) can join and see your VR IK
 - `-Server 192.168.1.50:7707` — join a multiplayer server directly in VR
 - `-Sandbox` — god mode + Zed spawning paused for testing
+- `-SmoothTurn` — continuous smooth turning on the right stick instead of snap turn
 - `-Scale 80` — lower render scale (`25..100`, default `100`)
 - `-CpuFallback` — use plain D3D9 CPU transfer instead of D3D9On12 GPU transfer
 - `-NoMirror` — disable desktop eye mirror
 
 ## Controls
 
-- **Left stick**: Smooth locomotion | **Right stick**: Snap turn (`-SnapDegrees 30`)
-- **Right trigger**: Primary fire | **Left trigger**: Alt-fire on generic weapons (medic darts, M203, double-barrel, heavy swing)
+- **Left stick**: HMD-oriented smooth locomotion | **Right stick**: Snap turn (or `-SmoothTurn`), **Push Up** = Jump, **Push Down** = Crouch toggle (or **physically crouch** in real life!)
+- **Right trigger**: Primary fire | **Left trigger**: Alt-fire on generic weapons (medic darts, M203, double-barrel, heavy melee)
 - **Right grip**: Holster / draw from body slots (hips, shoulders, chest, rear waist)
-- **Left grip**: Two-hand foregrip stabilization, magnetic chest magazine draw/insert, pistol slide rack, rifle mag pull-out
-- **Right A**: Use / open VR Trader (point + right trigger to buy/sell; A or B closes)
-- **Right B**: Reload (or eject magazine in physical reload mode)
-- **Left X**: Cycle weapon | **Left Y**: Toggle physical reload mode
+- **Left grip**: Two-hand foregrip stabilization (long guns **and** two-hand pistol cup-and-saucer stabilization!), magnetic chest magazine draw/insert, pistol slide rack, rifle mag pull-out
+- **Left Menu**: Toggle **6DoF Weapon Flashlight** (`KFVRFlashlight`)
+- **Right A**: Use / open 3D Armory Trader (reach & grab guns/ammo/vest/medkit; A or B closes)
+- **Right B**: Reload (or eject magazine in physical reload mode; dip dual pistols to hip for auto hip-dip reload)
+- **Left X**: Cycle weapon | **Left Y**: Toggle physical reload mode | **Wrist PDA**: Tilt left palm & poke `MENU`, `PERK`, `DOSH`, `LITE`, `3RD`
 
 ## Documentation
 

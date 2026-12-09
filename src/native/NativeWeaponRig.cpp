@@ -54,9 +54,21 @@ std::optional<ue2::Rotator> Rotation(const math::Matrix4& m) noexcept {
 }
 }
 
+float gHeadYawOffsetRad=0.f;
+
 void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept {
     gTracking=frame;gThread=GetCurrentThreadId();gAnchor=frame.headValid&&frame.focused;
+    if(gAnchor){
+        if(const auto rel=math::MakeRelativePose(frame.referenceHead,frame.head)){
+            // OpenXR right-handed Y-up: forward is (0,0,-1); yaw right is positive around -Y.
+            const auto& q=rel->orientation;
+            const float fx=-(2.f*(q.x*q.z+q.w*q.y));
+            const float fz=-(1.f-2.f*(q.x*q.x+q.y*q.y));
+            gHeadYawOffsetRad=std::atan2(fx,-fz);
+        }
+    }else gHeadYawOffsetRad=0.f;
 }
+float CurrentHeadYawOffsetRadians() noexcept { return gHeadYawOffsetRad; }
 
 void ResetWeaponRigState() noexcept {
     gBoundRig=0;gAnchor=false;gControlSpace=0;gGenericAim={};
@@ -98,6 +110,17 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                     packet.headRotation=*headRot;
                     packet.flags|=64; // bit 6: valid tracked HMD head orientation
                 }
+            }
+            // Bit 10 (1024): physical HMD crouch when headset drops >28 cm below standing reference.
+            if(const auto headRel=math::MakeRelativePose(gTracking.referenceHead,gTracking.head)){
+                if(headRel->position.y<-0.28f)packet.flags|=1024;
+            }
+            // Bit 7 (128): left menu button -> 6DoF weapon flashlight toggle.
+            if(controls.hands[0].gripValid&&controls.hands[0].menu)packet.flags|=128;
+            // Bit 8 (256): right stick up -> jump; Bit 9 (512): right stick down -> seated crouch toggle.
+            if(controls.hands[1].gripValid){
+                if(controls.hands[1].stickY>0.72f)packet.flags|=256;
+                if(controls.hands[1].stickY<-0.72f)packet.flags|=512;
             }
             for(unsigned i=0;i<2;++i){
                 const auto& hand=controls.hands[i];

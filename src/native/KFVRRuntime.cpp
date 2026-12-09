@@ -259,7 +259,8 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             kfvr::xr::ControllerFrame controls{};std::uint64_t sequence=0;
             const bool got=ReadEyeBridgeControls(controls,sequence);
             const float snap=gRequest?gRequest->snapDegrees:30.f;
-            const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap);
+            const bool smooth=gRequest&&gRequest->smoothTurn!=0;
+            const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,CurrentHeadYawOffsetRadians(),smooth,gTickDelta);
             if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
             if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe)&&std::abs(out.forward)<=1.001f&&std::abs(out.strafe)<=1.001f){
                 auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);
