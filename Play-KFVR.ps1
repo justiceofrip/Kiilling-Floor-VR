@@ -8,6 +8,7 @@ param(
     [ValidateRange(60,240)][int]$MaxFps = 144,
     [switch]$NativeHands,
     [switch]$PhysicalReloads,
+    [switch]$Menu,
     [switch]$Sandbox,
     [switch]$Listen,
     [string]$Server = '',
@@ -48,6 +49,7 @@ if ($Server) {
     $url = $Server
 } else {
     $url = "$Map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$Difficulty"
+    if ($Menu) { $url += '?KFVRMenu=1' }
     if ($Listen) { $url += '?Listen' }
     if ($NativeHands) { $url += '?KFVRNativeHands=1' }
     if ($PhysicalReloads) { $url += '?KFVRPhysicalReloads=1' }

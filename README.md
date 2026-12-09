@@ -9,8 +9,13 @@ Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
 - **Desktop eye mirror**: Enabled by default so successful stereo frames replace the extra desktop world render (~2.2x faster stereo throughput).
 - **All KF1 weapons supported**:
   - **Specialized VR adapters**: 9mm, Dual 9mm, Deagle, MK23, Bullpup, SCAR (comfy magnetic magazine reload rails, action slides/pull-out, two-handed rifle grip), plus physical knife swings, contact syringe, tracked welder, and throwable frag grenades.
-  - **Generic 6DoF weapon support**: Every other Killing Floor weapon (shotguns, rifles, SMGs, launchers, sniper rifles, medic guns, melee) is tracked automatically—with 6DoF muzzle origin, 6DoF aim direction, alt-fire on left trigger, automatic two-hand stabilization on long guns, suppressed flat overlays/view-shake, and stock button reload.
-- **Full-catalog VR Trader**: Paginated world-space trader reading all buyable weapons from `KFLevelRules`, plus auto-fill ammo, armor, and healing.
+  - **Universal physical Berserker melee (`KFVRPhysicalMelee`)**: Swing any `KFMeleeGun` (Katana, Fire Axe, Claymore, Machete, Dwarf Axe, Scythe, Bat) in VR to slash; two-handed or high-speed chops trigger heavy alt-fire decapitation strikes and turn the blade bloody on hit.
+  - **Comfy hip-dip dual reloads**: Dip any dual pistol (`Dualies`, `DualDeagle`, `DualMK23`, `Dual44Magnum`, `DualFlareRevolver`) down to your hip to auto-reload cleanly.
+  - **Generic 6DoF firearms**: Every other Killing Floor weapon (shotguns, rifles, SMGs, launchers, snipers, medic guns) gets 6DoF aiming, alt-fire on left trigger, automatic two-hand stabilization on long guns, and button reload.
+- **Physical 3D VR Menus (no flat laser spreadsheet required)**:
+  - **3D Armory Trader Gun Rack (`KFVRTraderPanel` + `KFVRTraderProp`)**: Rotating 3D KF1 weapon pickup meshes, Metal Ammo Crate, Kevlar Vest, and First Aid Kit float in front of you—reach out and physically grab them to buy/sell/refill.
+  - **Tactile Wrist PDA (`KFVRStatusDisplay`)**: Tilt your left wrist to view vitals/ammo and poke physical buttons with your right index finger (`MENU`, `PERK`, `PHYS`, `3RD`).
+  - **3D Safe-Room Main Menu (`KFVRMainMenu`)**: Launch with `-Menu` (or poke `MENU` on your wrist anytime) to pick Map, Difficulty, Solo/Co-op/Sandbox Mode, and Perk beside a spinning 3D signature weapon prop, then hit **DEPLOY** right inside VR.
 - **Multiplayer visible VR IK (`KFVRBodyReplica` + `KFVRBodyIKMath`)**: Replicates 6DoF head rotation and both hands at 20 Hz to all nearby players (VR and unmodified flat-screen clients via `bAddToServerPackages=True`). Remote viewers see real-time 2-bone arm IK + head/neck tracking so you can wave, point, nod, and aim together on Listen or Dedicated Servers.
 - **Normal Killing Floor gameplay**: Runs real Zed waves by default; pass `-Sandbox` for god mode and paused Zed spawning.
 
@@ -33,6 +38,7 @@ Launch directly into Killing Floor VR with a single command (SteamVR running, he
 ```
 
 Useful launch flags:
+- `-Menu` — boot straight into the 3D Safe-Room Main Menu to pick Map, Difficulty, Perk, and Solo/Co-op inside VR
 - `-Map KF-BioticsLab` — choose any installed map (default `KF-Offices`)
 - `-Difficulty 2` — set difficulty `1..7` (default `2`)
 - `-PhysicalReloads` — enable magnetic magazine reload rails by default on supported guns

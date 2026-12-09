@@ -19,6 +19,7 @@ TESTS = [
     ('dual-magazine-tests', 'KFVRDualMagazineTests', 'KFVR_DUAL_MAG_TEST_RESULT'),
     ('arm-tests', 'KFVRArmMathTests', 'KFVR_ARM_TEST_RESULT'),
     ('body-ik-tests', 'KFVRBodyIKTests', 'KFVR_BODY_IK_TEST_RESULT'),
+    ('features-tests', 'KFVRFeaturesTests', 'KFVR_FEATURES_TEST_RESULT'),
     ('throw-tests', 'KFVRThrowMotionTests', 'KFVR_THROW_RESULT'),
 ]
 

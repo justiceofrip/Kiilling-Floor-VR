@@ -9,7 +9,7 @@
 | Stereo GPU/CPU transfer & eye mirror | `src/native/NativeEyeBridge.cpp`, `src/graphics/d3d9/D3D9GpuPair.cpp`, `src/graphics/d3d9/D3D9CpuPair.cpp`, `src/graphics/d3d11/D3D11SharedPair.cpp` |
 | x64 OpenXR host & IPC | `src/xr/OpenXrHost.cpp`, `src/platform/windows/OpenXrHostMain.cpp`, `src/platform/windows/FrameChannel.cpp`, `src/ipc/` |
 | Shared math, UE2 camera & locomotion | `src/engine/Ue2Camera.cpp`, `src/math/`, `src/interaction/`, `src/runtime/FrameCoordinator.cpp` |
-| Gameplay mutator, rig, visuals & trader | `unrealscript/KFVRGameplay/Classes/KFVRDevMutator.uc`, `KFVRWeaponRig.uc`, `KFVRWeaponVisual.uc`, `KFVRHandVisual.uc`, `KFVRTraderPanel.uc`, `KFVRStatusDisplay.uc` |
+| Gameplay mutator, rig, visuals & 3D menus | `unrealscript/KFVRGameplay/Classes/KFVRDevMutator.uc`, `KFVRWeaponRig.uc`, `KFVRWeaponVisual.uc`, `KFVRHandVisual.uc`, `KFVRPhysicalMelee.uc`, `KFVRTraderPanel.uc`, `KFVRTraderProp.uc`, `KFVRStatusDisplay.uc`, `KFVRMainMenu.uc` |
 | Multiplayer visible VR IK | `unrealscript/KFVRGameplay/Classes/KFVRBodyReplica.uc`, `KFVRBodyIKMath.uc`, `KFVRBodyIKTests.uc` |
 | Magnetic reload rails & specialized adapters | `KFVRManualReload.uc`, `KFVRMagazineGuide.uc`, `KFVRMagazineState.uc`, `KFVRMagazinePull.uc`, `KFVRActionRail.uc`, `KFVRDualBeltReload.uc`, `KFVRTracked*.uc` |
 | Build & asset scripts | `Build.ps1`, `tools/build_scripts.py`, `tools/stage_dev_package.py`, `tools/prepare_vr_profile.py`, `tools/prepare_native_hands.py` |

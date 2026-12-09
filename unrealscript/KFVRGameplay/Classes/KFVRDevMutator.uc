@@ -3,7 +3,7 @@
 // (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
-var bool bSandbox;
+var bool bSandbox, bSafeRoomMenu;
 var Pawn SandboxPawn;
 
 function PostBeginPlay()
@@ -11,7 +11,8 @@ function PostBeginPlay()
     local string Url;
     Super.PostBeginPlay();
     Url=Caps(Level.GetLocalURL());
-    bSandbox=(Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0);
+    bSafeRoomMenu=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRMENU=1")>=0;
+    bSandbox=bSafeRoomMenu || ((Level.NetMode==NM_Standalone) && (InStr(Url,"KFVRSANDBOX=1")>=0 || InStr(Url,"KFVRUNATTENDED=1")>=0));
     SetTimer(0.25,True);
 }
 
@@ -127,6 +128,7 @@ function Timer()
         if (Rig==None) continue;
         Rig.PC=PC;
         Rig.BodyReplica=Rep;
+        Rig.bSafeRoomAutoMenu=bSafeRoomMenu;
         Rig.bNativeHandTest=InStr(Url,"KFVRNATIVEHANDS=1")>=0;
         Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && InStr(Url,"KFVRPHYSICALRELOADS=1")>=0;
 
@@ -154,6 +156,7 @@ function Timer()
             SandboxPawn=PC.Pawn; Previous=PC.Pawn.Weapon;
             NewGun=Spawn(class'Deagle',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
             NewGun=Spawn(class'Bullpup',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
+            NewGun=Spawn(class'Katana',PC.Pawn); if (NewGun!=None) NewGun.GiveTo(PC.Pawn);
             if (Previous!=None) { PC.Pawn.PendingWeapon=Previous; PC.Pawn.ChangedWeapon(); }
         }
     }

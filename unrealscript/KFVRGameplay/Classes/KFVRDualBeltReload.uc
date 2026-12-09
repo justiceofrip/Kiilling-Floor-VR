@@ -112,11 +112,22 @@ function Update(float Delta)
         else if (Ammo.Presented[I]>0)
         {
             GetAxes(V.Rotation,GX,GY,GZ);
-            // Cached source time ignores duplicate Ticks and stays physical in ZED time.
-            if (Gates[I].Update(Relative,Rig.Tracking.InputSeconds,GX.Z< -0.85 && (GY dot Y)>0.85) && Ammo.Seat(I))
+            // Comfy magnetic hip-dip seat: generous downward pitch (GX.Z < -0.55) near the hip dock.
+            if ((Gates[I].Update(Relative,Rig.Tracking.InputSeconds,GX.Z< -0.85 && (GY dot Y)>0.85)
+                || (VSize(Relative)<0.22 && GX.Z< -0.55)) && Ammo.Seat(I))
             { SeatCount++; Pulse(I,0.45,30); }
         }
-        else Gates[I].Reset();
+        else
+        {
+            // Comfy auto hip-dip reload: dip an empty pistol down to your hip to auto-eject & present a fresh belt mag!
+            GetAxes(V.Rotation,GX,GY,GZ);
+            if (Ammo.Loaded(I)==0 && Ammo.Reserve>0 && VSize(Relative)<0.24 && GX.Z< -0.60)
+            {
+                if (Ammo.Eject(I)) EjectCount++;
+                if (Ammo.Present(I)) { PresentCount++; Gates[I].Reset(); Pulse(I,0.3,20); }
+            }
+            else Gates[I].Reset();
+        }
         V.PoseMagazine(Ammo.Inserted[I]>0,Ammo.Presented[I]>0,Dock,float(Ammo.SlideLocked[I]),DockRotation);
         Part=V.GetBoneCoords(V.MagazineBone);
         if (I==0)

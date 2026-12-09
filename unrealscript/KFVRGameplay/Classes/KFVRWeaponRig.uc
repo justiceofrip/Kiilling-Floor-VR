@@ -43,6 +43,9 @@ var bool bAmmoSupplyFailed;
 var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
 var KFVRBodyReplica BodyReplica;
+var KFVRPhysicalMelee PhysicalMelee;
+var KFVRMainMenu VRMenu;
+var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
@@ -359,10 +362,44 @@ function ParkForTrader()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
 }
+function ToggleVRMenu()
+{
+    if (VRMenu == None)
+    {
+        VRMenu = Spawn(class'KFVRMainMenu', self);
+        if (VRMenu != None && !VRMenu.Initialize(self)) { VRMenu.Destroy(); VRMenu = None; }
+    }
+    if (VRMenu == None) return;
+    if (VRMenu.bOpen) VRMenu.CloseMenu();
+    else { if (Trader != None && Trader.bOpen) Trader.CloseShop(); VRMenu.OpenMenu(bSafeRoomAutoMenu); }
+}
+function UpdateGenericDualHipReload()
+{
+    local vector HipDock, Dir;
+    local float Dist;
+    if (Dualies(Gun) == None || KFVRTrackedDualies(Gun) != None || bHolstered || Gun.bIsReloading) { bDualHipDipLatched = False; return; }
+    if (Gun.MagAmmoRemaining >= Gun.MagCapacity || Gun.AmmoAmount(0) <= Gun.MagAmmoRemaining) { bDualHipDipLatched = False; return; }
+    HipDock = DockPosition(0);
+    Dir = vector(Tracking.RightRotation);
+    Dist = VSize(Tracking.RightPosition - HipDock);
+    if (Dist < 0.26 * Tracking.UnitsPerMetre && Dir.Z < -0.58)
+    {
+        if (!bDualHipDipLatched && Gun.AllowReload())
+        {
+            bDualHipDipLatched = True;
+            Gun.StopFire(0); bFiring = False; bTriggerArmed = False;
+            Gun.ReloadMeNow(); ReloadCount++;
+            PulseRight(0.35, 25); PulseLeft(0.35, 25);
+        }
+    }
+    else if (Dist > 0.34 * Tracking.UnitsPerMetre) bDualHipDipLatched = False;
+}
 function ReleaseInput()
 {
     local int I;
     if (BodyReplica!=None) BodyReplica.ClearLocalPose();
+    if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
+    if (VRMenu!=None && VRMenu.bOpen) VRMenu.CloseMenu();
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
     ResetSupport();
@@ -586,6 +623,16 @@ function UpdateRig(float Delta)
         ResetSupport(); Trader.UpdateDisplay();
         return;
     }
+    if (bSafeRoomAutoMenu && !bSafeRoomMenuShown && (Tracking.Flags & 3)!=0)
+    {
+        bSafeRoomMenuShown=True;
+        ToggleVRMenu();
+    }
+    if (VRMenu!=None && VRMenu.bOpen)
+    {
+        ResetSupport(); VRMenu.UpdateDisplay();
+        return;
+    }
     if (Gun==None) { ReleaseInput(); return; }
     for (I=0;I<InventoryCount;I++)
         if (PC.Pawn.Weapon==InventoryWeapons[I] && Gun!=InventoryWeapons[I])
@@ -729,6 +776,13 @@ function UpdateRig(float Delta)
         KFVRTrackedKnife(Gun).UpdatePhysical(MuzzleLocation);
         if (bFiring) Gun.StopFire(0); bFiring=False; return;
     }
+    if (class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(Gun))
+    {
+        if (PhysicalMelee==None) PhysicalMelee=Spawn(class'KFVRPhysicalMelee',self);
+        if (PhysicalMelee!=None) PhysicalMelee.Update(self, KFMeleeGun(Gun));
+    }
+    else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
+    UpdateGenericDualHipReload();
     if (Tracking.RightTrigger<0.15) bTriggerArmed=True;
     if (bTriggerArmed && !bHolstered && Tracking.RightTrigger>0.75)
     {
@@ -756,6 +810,8 @@ function Destroyed()
     if (StatusDisplay!=None) StatusDisplay.Destroy();
     if (AmmoSupply!=None) AmmoSupply.Destroy();
     if (Trader!=None) Trader.Destroy();
+    if (VRMenu!=None) VRMenu.Destroy();
+    if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
     for (I=0;I<InventoryCount;I++)
     { if (InventoryVisuals[I]!=None) InventoryVisuals[I].Destroy(); if (InventoryManuals[I]!=None) InventoryManuals[I].Destroy(); }
