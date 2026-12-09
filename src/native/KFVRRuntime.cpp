@@ -159,9 +159,8 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const auto renderer=SafeU32(address+4u);
     auto* device=reinterpret_cast<IDirect3DDevice9*>(SafeU32(renderer+0x495cu));
     const auto stack=SafeU32(address+0x59870u),cache=SafeU32(address+0x5940cu);
-    std::array<unsigned char,0x594> before{},after{};
     ComPtr<IDirect3DSurface9> original,depth;D3DVIEWPORT9 viewport{};
-    if(!device||stack>240u||!SafeRead(cache,before.data(),before.size())||
+    if(!device||stack>240u||
        FAILED(device->GetRenderTarget(0,&original))||FAILED(device->GetDepthStencilSurface(&depth))||
        FAILED(device->GetViewport(&viewport))||!viewport.Width||!viewport.Height)
         return EyeRenderResult::FailedRestored;
@@ -196,11 +195,12 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
         pop(ri);gAuxDtor(aux.data());
         for(unsigned i=28;i<aux.size();++i)stateRestored&=aux[i]==0xcd;
         ComPtr<IDirect3DSurface9> restored,restoredDepth;D3DVIEWPORT9 restoredViewport{};
+        // Verify RT, depth, viewport, and RI stack pointer are cleanly restored.
+        // Do not reject legitimate ScriptedTexture/material cache updates inside `cache`.
         stateRestored&=SUCCEEDED(device->GetRenderTarget(0,&restored))&&restored.Get()==original.Get()&&
             SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&restoredDepth.Get()==depth.Get()&&
             SUCCEEDED(device->GetViewport(&restoredViewport))&&std::memcmp(&viewport,&restoredViewport,sizeof(viewport))==0&&
-            SafeU32(address+0x59870u)==stack&&SafeU32(address+0x5940cu)==cache&&
-            SafeRead(cache,after.data(),after.size())&&before==after;
+            SafeU32(address+0x59870u)==stack&&SafeU32(address+0x5940cu)==cache;
     }
     if(!stateRestored)return EyeRenderResult::FailedUnsafe;
     return okay&&surfaces[0]&&surfaces[1]&&surfaces[0].Get()!=surfaces[1].Get()?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
@@ -234,7 +234,9 @@ void __fastcall PlayerRenderHook(void* self,void*,void* ri){
 
 void __fastcall LevelRenderHook(void* self,void*,void* ri){
     const bool root=gNativeDrawValid&&gPlayerDepth&&!gLevelDepth&&!gPrivateEye;
-    if(gRenderUnsafe.load(std::memory_order_relaxed))return;
+    if(gRenderUnsafe.load(std::memory_order_relaxed)){
+        ++gLevelDepth;gLevelRenderOrig(self,ri);--gLevelDepth;return;
+    }
 
     const bool wantMirror=gRequest&&gRequest->mirrorDesktop!=0;
     bool attempted=false;

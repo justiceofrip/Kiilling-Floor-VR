@@ -292,7 +292,7 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
     if(taken==ipc::ChannelResult::Closed){Close();return EyeBridgeResult::NoPair;}
     if(taken!=ipc::ChannelResult::Ok)return EyeBridgeResult::NoPair;
     if(!ipc::Decode(s.request,s.requirements,s.tracking)||s.requirements.width>4096||s.requirements.height>4096||
-       std::uint64_t(s.requirements.width)*s.requirements.height*40>256*1024*1024){Skip();return EyeBridgeResult::NoPair;}
+       std::uint64_t(s.requirements.width)*s.requirements.height*40>512ULL*1024*1024){Skip();return EyeBridgeResult::NoPair;}
     if(!s.device)s.device=device;
     if(std::memcmp(&s.requirements,&s.allocated,sizeof(s.allocated))){s.mirrorReady=false;s.stage=Stage::Prepare;return EyeBridgeResult::NoPair;}
     if(Now()>=s.request.deadlineQpc){Skip();return EyeBridgeResult::NoPair;}
@@ -336,7 +336,7 @@ void EyeBridgePresent(bool worldValid) noexcept {try{
     }
     if(s.suppressDesktop&&s.stage==Stage::Rendered&&(s.desktopReplacedPending||(Now()<s.request.deadlineQpc&&CurrentFocus()))){
         MirrorDesktop();s.desktopReplacedPending=false;
-        if(s.mirrorStateFailures){Close();return;}
+        if(s.mirrorStateFailures){s.suppressDesktop=false;s.mirrorReady=false;s.mirrorStateFailures=0;}
     }
     Reap();if(s.closed.load())return;
     if(s.stage==Stage::Prepare){if(!Prepare()){Close();return;}Skip();return;}

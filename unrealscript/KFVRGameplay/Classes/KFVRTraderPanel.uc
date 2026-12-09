@@ -416,17 +416,19 @@ simulated event RenderTexture(ScriptedTexture Tex)
     local color Ink, Fill;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++; Ink = MakeColor(235, 241, 246);
-    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(10, 15, 20));
-    Tex.DrawText(40, 26, "ARMORY TRADER  (A/B: CLOSE)", TextFont, MakeColor(58, 212, 160));
-    Tex.DrawText(40, 82, HeaderLine, TextFont, Ink);
-    Tex.DrawText(40, 140, HighlightLine, TextFont, MakeColor(255, 232, 120));
+    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
+    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, MakeColor(188, 26, 30));
+    Tex.DrawText(40, 24, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(232, 46, 48));
+    Tex.DrawText(40, 92, HeaderLine, TextFont, Ink);
+    Tex.DrawText(40, 142, HighlightLine, TextFont, MakeColor(255, 232, 120));
     for (I = 0; I < 9; I++)
     {
-        Fill = MakeColor(28, 38, 46); Ink = MakeColor(235, 241, 246);
+        Fill = MakeColor(22, 26, 32); Ink = MakeColor(235, 241, 246);
         if (!StateRows[I].Enabled) Ink = MakeColor(110, 122, 132);
-        if (HoverRow == I) Fill = MakeColor(32, 98, 78);
+        if (HoverRow == I) Fill = MakeColor(146, 26, 30);
         Tex.DrawTile(40, 210 + I * 80, 944, 68, 0, 0, 1, 1, White, Fill);
-        Tex.DrawText(58, 226 + I * 80, Rows[I], TextFont, Ink);
+        Tex.DrawTile(40, 210 + I * 80, 12, 68, 0, 0, 1, 1, White, MakeColor(188, 26, 30));
+        Tex.DrawText(64, 224 + I * 80, Rows[I], KFBodyFont, Ink);
     }
     if (CursorU >= 0) Tex.DrawTile(CursorU * 1024 - 5, CursorV * 1024 - 5, 10, 10, 0, 0, 1, 1, White, MakeColor(255, 235, 120));
 }

@@ -8,7 +8,7 @@ var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
 var ConstantColor White;
 var FinalBlend PanelMaterial;
-var Font TextFont;
+var Font TextFont, TitleFont, KFBodyFont;
 var KFWeapon DisplayedGun;
 var int DisplayedHealth, DisplayedArmor, DisplayedLoaded, DisplayedSpare, DisplayedLeft, DisplayedRight;
 var int TextureUpdates, RenderCalls;
@@ -31,8 +31,13 @@ var int PerkIndex;
 simulated function bool Initialize(KFVRWeaponRig R)
 {
     Rig = R;
-    TextFont = class'HUDKillingFloor'.static.LoadSmallFontStatic(0);
+    TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(0);
+    if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadSmallFontStatic(0);
     if (TextFont == None) return False;
+    TitleFont = Font(DynamicLoadObject("KFFonts.KFBase02DS36", class'Font', True));
+    if (TitleFont == None) TitleFont = TextFont;
+    KFBodyFont = Font(DynamicLoadObject("KFFonts.KFBase02DS24", class'Font', True));
+    if (KFBodyFont == None) KFBodyFont = TextFont;
     Surface = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
     if (Surface == None) return False;
     White = new(None) class'ConstantColor'; White.Color = MakeColor(255, 255, 255);

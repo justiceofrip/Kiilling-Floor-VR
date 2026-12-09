@@ -9,6 +9,8 @@ var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
 var float CursorU, CursorV;
 var KFVRTraderProp PerkProp;
+var KFVRHoloFrame PointerBeam;
+var ConstantColor BeamColor;
 var vector BoardAnchor;
 var rotator BoardRot;
 
@@ -81,7 +83,16 @@ function StaticMesh PerkPropMeshAt(int Idx)
 simulated function bool Initialize(KFVRWeaponRig R)
 {
     if (!Super.Initialize(R)) return False;
-    Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1, 2));
+    Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
+    BeamColor = new(None) class'ConstantColor';
+    BeamColor.Color = MakeColor(225, 42, 46);
+    PointerBeam = Spawn(class'KFVRHoloFrame', self);
+    if (PointerBeam != None)
+    {
+        PointerBeam.bUnlit = True;
+        PointerBeam.Skins[0] = BeamColor;
+        PointerBeam.bHidden = True;
+    }
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; MenuPerkIndex = 0;
     HoverRow = -1; LastHoverRow = -1;
     return True;
@@ -92,20 +103,24 @@ function RefreshPerkProp()
     if (PerkProp == None || PerkProp.bDeleteMe)
         PerkProp = Spawn(class'KFVRTraderProp', self);
     if (PerkProp != None)
-        PerkProp.SetupMesh(PerkPropMeshAt(MenuPerkIndex), 0.55);
+        PerkProp.SetupMesh(PerkPropMeshAt(MenuPerkIndex), 0.70);
 }
 
 function OpenMenu(optional bool SafeRoom)
 {
     local vector X, Y, Z;
+    local rotator Tilt;
     if (Rig == None || Rig.PC == None) return;
     bSafeRoomMode = SafeRoom;
     GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
-    BoardAnchor = Rig.Tracking.HeadPosition + (X * 0.72 - Z * 0.06) * Rig.Tracking.UnitsPerMetre;
+    // Comfortable KF: Incursion Horzine holoconsole distance (1.38m forward, slight ergonomic tilt).
+    BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Rig.Tracking.UnitsPerMetre;
     BoardRot = Rig.Tracking.BodyRotation;
+    Tilt = OrthoRotation(-X, -Y, Z);
+    Tilt.Pitch += 1100;
     SetLocation(BoardAnchor);
-    SetRotation(OrthoRotation(-X, -Y, Z));
-    SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.84 / 100.0);
+    SetRotation(Tilt);
+    SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.94 / 100.0);
     bOpen = True; bHidden = False;
     bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
     HoverRow = -1; LastHoverRow = -1; PreviousText = "";
@@ -118,6 +133,7 @@ function CloseMenu()
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
     if (PerkProp != None) PerkProp.bHidden = True;
+    if (PointerBeam != None) PointerBeam.bHidden = True;
     if (Rig != None) { Rig.bTriggerArmed = False; Rig.bUseArmed = False; }
 }
 
@@ -126,7 +142,7 @@ function vector RowWorldCenter(int Row)
     local vector Front, Right, Up;
     local float U, VNorm, HeightM;
     U = Rig.Tracking.UnitsPerMetre;
-    HeightM = 0.84;
+    HeightM = 0.94;
     GetAxes(Rotation, Front, Right, Up);
     VNorm = (210.0 + float(Row) * 108.0 + 44.0) / 1024.0;
     return Location + Up * ((0.5 - VNorm) * HeightM * U);
@@ -322,24 +338,38 @@ simulated function UpdateDisplay()
         bPokeLatchedMenu = False;
     }
 
-    // 2. Fallback pointer if standing back from the board
-    if (HoverRow < 0 && (Rig.Tracking.Flags & 2) != 0)
+    // 2. Horzine laser pointer aiming from dominant hand (comfortable at 1.38m!)
+    if (PointerBeam != None) PointerBeam.bHidden = True;
+    if (HoverRow < 0 && Rig.DominantTracked())
     {
-        GetAxes(Rotation, Front, Right, Up); Origin = Rig.Tracking.RightPosition; Ray = vector(Rig.Tracking.RightRotation);
+        GetAxes(Rotation, Front, Right, Up);
+        Origin = Rig.DominantHandPosition();
+        Ray = vector(Rig.DominantHandRotation());
         Den = Ray dot Front;
         if (Den < -0.01)
         {
             T = ((Location - Origin) dot Front) / Den;
-            if (T > 0 && T < 2.5 * Units)
+            if (T > 0 && T < 3.5 * Units)
             {
                 Hit = Origin + Ray * T;
-                U = 0.5 - ((Hit - Location) dot Right) / (0.84 * Units);
-                V = 0.5 - ((Hit - Location) dot Up) / (0.84 * Units);
+                U = 0.5 - ((Hit - Location) dot Right) / (1.10 * Units);
+                V = 0.5 - ((Hit - Location) dot Up) / (0.94 * Units);
                 if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
                 {
                     CursorU = U; CursorV = V;
                     if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
                         HoverRow = int((V * 1024 - 210) / 108);
+
+                    // Render crisp 3D Horzine crimson pointer ray from fingertip to console hit point
+                    if (PointerBeam != None)
+                    {
+                        PointerBeam.SetLocation((Origin + Hit) * 0.5);
+                        PointerBeam.SetRotation(OrthoRotation(Right, Ray, Up));
+                        PointerBeam.SetDrawScale(1.0);
+                        NormalHit.X = 0.0025; NormalHit.Y = T / 100.0; NormalHit.Z = 0.0025 * (Units / 50.0);
+                        PointerBeam.SetDrawScale3D(NormalHit);
+                        PointerBeam.bHidden = False;
+                    }
                 }
             }
         }
@@ -348,11 +378,11 @@ simulated function UpdateDisplay()
     if (HoverRow != LastHoverRow && HoverRow >= 0) Rig.PulseRight(0.12, 10);
     LastHoverRow = HoverRow;
 
-    // Spin the 3D signature Perk weapon prop beside the right edge of the Operations Board!
+    // Spin the 3D signature Perk weapon prop beside the Horzine holoconsole!
     if (PerkProp != None)
     {
         GetAxes(BoardRot, BX, BY, BZ);
-        PropPos = BoardAnchor + BY * (0.58 * Units) + BZ * (0.04 * Units);
+        PropPos = BoardAnchor + BY * (0.78 * Units) + BZ * (0.04 * Units);
         PerkProp.UpdateProp(PropPos, BoardRot, 0.016, HoverRow == 3, True);
     }
 
@@ -365,7 +395,7 @@ simulated function UpdateDisplay()
         return;
     }
 
-    Down = Rig.Tracking.RightTrigger > 0.75 || Rig.Tracking.RightGrip > 0.75;
+    Down = Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75;
     CloseDown = (Rig.Tracking.Flags & 32) != 0;
     if (!Down) bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
@@ -377,29 +407,77 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I;
-    local color Ink, Fill;
+    local int I, YPos;
+    local color Ink, Fill, Accent, BorderRed, PanelBg;
     if (Tex != Surface || White == None || TextFont == None) return;
-    RenderCalls++; Ink = MakeColor(235, 241, 246);
-    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(14, 10, 12));
-    Tex.DrawTile(0, 0, 1024, 12, 0, 0, 1, 1, White, MakeColor(196, 38, 42));
-    Tex.DrawText(40, 34, TitleLine, TextFont, MakeColor(238, 72, 68));
-    Tex.DrawText(40, 96, HintLine, TextFont, MakeColor(200, 212, 220));
+    RenderCalls++;
+
+    // Killing Floor: Incursion Horzine dark-steel & blood-crimson tactical console styling
+    PanelBg = MakeColor(10, 11, 14);
+    BorderRed = MakeColor(188, 26, 30);
+    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, PanelBg);
+
+    // Subtle Horzine horizontal industrial grid header band
+    Tex.DrawTile(0, 0, 1024, 178, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
+    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(0, 174, 1024, 4, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
+    Tex.DrawTile(0, 1016, 1024, 8, 0, 0, 1, 1, White, BorderRed);
+
+    // Tactical L-brackets in all 4 corners (Horzine Holoterminal framing)
+    Tex.DrawTile(16, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(954, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(1004, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
+
+    // Horzine ops header watermark + authentic distressed KF1 title font (KFBase02DS36)
+    Tex.DrawText(44, 24, "HORZINE BIOTECH // VR TACTICAL TERMINAL", TextFont, MakeColor(145, 152, 160));
+    Tex.DrawText(44, 58, TitleLine, TitleFont, MakeColor(232, 46, 48));
+    Tex.DrawText(44, 130, HintLine, TextFont, MakeColor(185, 192, 200));
+
     for (I = 0; I < 7; I++)
     {
-        Fill = MakeColor(32, 34, 40); Ink = MakeColor(235, 241, 246);
-        if (I == 5) Fill = MakeColor(24, 92, 62);
-        if (HoverRow == I) Fill = MakeColor(186, 48, 52);
-        if (HoverRow == 5 && I == 5) Fill = MakeColor(44, 168, 108);
-        Tex.DrawTile(40, 210 + I * 108, 944, 88, 0, 0, 1, 1, White, Fill);
-        Tex.DrawText(64, 236 + I * 108, Rows[I], TextFont, Ink);
+        YPos = 210 + I * 108;
+        Fill = MakeColor(22, 24, 29);
+        Accent = MakeColor(118, 26, 30);
+        Ink = MakeColor(230, 232, 236);
+
+        if (!bSettingsTab && I == 5)
+        {
+            Fill = MakeColor(18, 58, 38);
+            Accent = MakeColor(54, 210, 128);
+        }
+        if (HoverRow == I)
+        {
+            Fill = MakeColor(146, 26, 30);
+            Accent = MakeColor(255, 210, 110);
+            Ink = MakeColor(255, 255, 255);
+            if (!bSettingsTab && I == 5) Fill = MakeColor(32, 138, 84);
+        }
+
+        // Outer beveled metal border + row body + glowing left indicator tab
+        Tex.DrawTile(38, YPos - 2, 948, 92, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+        Tex.DrawTile(40, YPos, 944, 88, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(40, YPos, 14, 88, 0, 0, 1, 1, White, Accent);
+        Tex.DrawText(74, YPos + 24, Rows[I], KFBodyFont, Ink);
     }
-    if (CursorU >= 0) Tex.DrawTile(CursorU * 1024 - 5, CursorV * 1024 - 5, 10, 10, 0, 0, 1, 1, White, MakeColor(255, 235, 120));
+
+    // Crisp Horzine crosshair reticle at pointer hit
+    if (CursorU >= 0)
+    {
+        Tex.DrawTile(CursorU * 1024 - 14, CursorV * 1024 - 2, 28, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 14, 4, 28, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 4, CursorV * 1024 - 4, 8, 8, 0, 0, 1, 1, White, MakeColor(255, 240, 160));
+    }
 }
 
 function Destroyed()
 {
     CloseMenu();
     if (PerkProp != None) PerkProp.Destroy();
+    if (PointerBeam != None) PointerBeam.Destroy();
     Super.Destroyed();
 }
