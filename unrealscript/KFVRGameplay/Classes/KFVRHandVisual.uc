@@ -129,13 +129,19 @@ simulated function bool InitializeGlove(Weapon Source)
     local float RollLength;
     local string NativeName;
     SourceWeapon=Source; bStandaloneGlove=True; ModelUnitsPerMetre=100.0;
-    if (KFVRWeaponRig(Owner)!=None && KFVRWeaponRig(Owner).bNativeHandTest)
+    // Automatically use the authentic in-game Killing Floor gloved hands whenever
+    // KFVRLocalHands.u is installed in KillingFloor\System (falling back cleanly
+    // to the standalone tactical glove mesh only if KFVRLocalHands.u is absent).
+    NativeName="KFVRLocalHands.NativeHandRight";
+    if (bLeftHand) NativeName="KFVRLocalHands.NativeHandLeft";
+    NativeMesh=SkeletalMesh(DynamicLoadObject(NativeName,class'SkeletalMesh',True));
+    if (NativeMesh!=None)
     {
-        NativeName="KFVRLocalHands.NativeHandRight";
-        if (bLeftHand) NativeName="KFVRLocalHands.NativeHandLeft";
-        NativeMesh=SkeletalMesh(DynamicLoadObject(NativeName,class'SkeletalMesh',True));
-        if (NativeMesh==None) { Log("KFVR_NATIVE_HAND_ERROR missing local hand package"); return False; }
         LinkMesh(NativeMesh); bNativeHandMesh=True; ModelUnitsPerMetre=60.0;
+    }
+    else if (KFVRWeaponRig(Owner)!=None && KFVRWeaponRig(Owner).bNativeHandTest)
+    {
+        Log("KFVR_NATIVE_HAND_ERROR missing local hand package"); return False;
     }
     else if (bLeftHand) LinkMesh(SkeletalMesh'KFVRGloveLeft');
     else LinkMesh(SkeletalMesh'KFVRGloveRight');

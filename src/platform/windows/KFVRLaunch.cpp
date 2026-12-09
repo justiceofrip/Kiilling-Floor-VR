@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -58,10 +59,13 @@ struct OwnedChild {
 
 struct HostProcess {
     Handle process,stderrRead;
+    std::thread stderrDrainer;
     ~HostProcess(){
         if(process.h&&WaitForSingleObject(process.h,0)==WAIT_TIMEOUT){
             TerminateProcess(process.h,0);WaitForSingleObject(process.h,3000);
         }
+        if(stderrRead.h){CloseHandle(stderrRead.h);stderrRead.h=nullptr;}
+        if(stderrDrainer.joinable())stderrDrainer.join();
     }
 };
 
@@ -190,6 +194,12 @@ std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,HostProcess& out
                     if(end!=std::string::npos){
                         const auto tok=buffer.substr(pos+14,end-(pos+14));
                         Require(tok.size()==32,"Invalid OpenXR frame channel token");
+                        // Continuously drain KFVRXrHost stderr so the 4 KB Windows pipe never fills & deadlocks the XR thread!
+                        HANDLE drainHandle=outHost.stderrRead.h;
+                        outHost.stderrDrainer=std::thread([drainHandle](){
+                            char sink[1024];DWORD n=0;
+                            while(drainHandle&&ReadFile(drainHandle,sink,sizeof(sink),&n,nullptr)&&n>0){}
+                        });
                         return std::wstring(tok.begin(),tok.end());
                     }
                 }

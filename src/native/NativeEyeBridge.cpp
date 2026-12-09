@@ -242,7 +242,7 @@ void Reap(){
     const auto outcome=s.channel.PollOutcome();
     if(outcome==ipc::Outcome::Pending)return;
     const bool consumed=outcome==ipc::Outcome::Consumed;
-    if(!s.transfer.PairConsumed(s.ticket,consumed)){Close();return;}
+    if(!s.transfer.PairConsumed(s.ticket,consumed)){ReleaseDeviceResources();return;}
     s.stage=Stage::Idle;
 }
 
@@ -339,7 +339,7 @@ void EyeBridgePresent(bool worldValid) noexcept {try{
         if(s.mirrorStateFailures){s.suppressDesktop=false;s.mirrorReady=false;s.mirrorStateFailures=0;}
     }
     Reap();if(s.closed.load())return;
-    if(s.stage==Stage::Prepare){if(!Prepare()){Close();return;}Skip();return;}
+    if(s.stage==Stage::Prepare){if(!Prepare()){ReleaseDeviceResources();Skip();return;}Skip();return;}
     if(s.stage==Stage::Skip){Skip();return;}
     if(s.stage==Stage::Rendered){
         if(Now()>=s.request.deadlineQpc){for(auto& eye:s.eyes)eye.Reset();Skip();return;}
@@ -347,7 +347,7 @@ void EyeBridgePresent(bool worldValid) noexcept {try{
         const auto result=s.transfer.Publish({s.eyes[0].Get(),s.eyes[1].Get()},metadata,s.ticket);
         for(auto& eye:s.eyes)eye.Reset();
         if(result==graphics::TransferResult::Busy){Skip();return;}
-        if(result!=graphics::TransferResult::Ok){Close();return;}
+        if(result!=graphics::TransferResult::Ok){ReleaseDeviceResources();Skip();return;}
         s.stage=Stage::Publish;
     }
     if(s.stage==Stage::Publish){

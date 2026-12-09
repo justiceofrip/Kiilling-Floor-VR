@@ -306,6 +306,7 @@ simulated function UpdateDisplay()
     if (Rig == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1) { return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
+    if (Units < 1.0) return;
     HoverRow = -1; CursorU = -1; CursorV = -1;
     PokeRow = -1; Poked = False;
     BestD = 0.095 * Units;
@@ -361,7 +362,7 @@ simulated function UpdateDisplay()
                         HoverRow = int((V * 1024 - 210) / 108);
 
                     // Render crisp 3D Horzine crimson pointer ray from fingertip to console hit point
-                    if (PointerBeam != None)
+                    if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
                     {
                         PointerBeam.SetLocation((Origin + Hit) * 0.5);
                         PointerBeam.SetRotation(OrthoRotation(Right, Ray, Up));
@@ -435,7 +436,8 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     // Horzine ops header watermark + authentic distressed KF1 title font (KFBase02DS36)
     Tex.DrawText(44, 24, "HORZINE BIOTECH // VR TACTICAL TERMINAL", TextFont, MakeColor(145, 152, 160));
-    Tex.DrawText(44, 58, TitleLine, TitleFont, MakeColor(232, 46, 48));
+    if (TitleFont != None) Tex.DrawText(44, 58, TitleLine, TitleFont, MakeColor(232, 46, 48));
+    else Tex.DrawText(44, 58, TitleLine, TextFont, MakeColor(232, 46, 48));
     Tex.DrawText(44, 130, HintLine, TextFont, MakeColor(185, 192, 200));
 
     for (I = 0; I < 7; I++)
@@ -462,7 +464,8 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(38, YPos - 2, 948, 92, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
         Tex.DrawTile(40, YPos, 944, 88, 0, 0, 1, 1, White, Fill);
         Tex.DrawTile(40, YPos, 14, 88, 0, 0, 1, 1, White, Accent);
-        Tex.DrawText(74, YPos + 24, Rows[I], KFBodyFont, Ink);
+        if (KFBodyFont != None) Tex.DrawText(74, YPos + 24, Rows[I], KFBodyFont, Ink);
+        else Tex.DrawText(74, YPos + 24, Rows[I], TextFont, Ink);
     }
 
     // Crisp Horzine crosshair reticle at pointer hit

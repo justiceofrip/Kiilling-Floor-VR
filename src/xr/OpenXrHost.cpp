@@ -68,7 +68,7 @@ struct Host {
     std::array<XrCompositionLayerProjectionView,2> retainedViews{};
     std::uint64_t emptyRun=0;
     HostReport& report;
-    bool running=false,exit=false,frameOpen=false,referenceValid=false;
+    bool running=false,exit=false,frameOpen=false,referenceValid=false,logPoses=true;
     XrTime frameTime=0;
     std::vector<XrTime> spaceChanges;
     math::Pose referenceHead{};
@@ -224,7 +224,7 @@ struct Host {
                 tracking.headValid=valid;trackingEligible=valid&&tracking.focused;if(valid)++report.validTrackingFrames;
                 // Bounded incremental evidence survives a game exit before the
                 // final report. Same predicted time/reference for head and hands.
-                if(trackingEligible&&poseLogSamples<60&&(poseLogSamples==0||tracking.generation%30==0)){
+                if(logPoses&&trackingEligible&&poseLogSamples<60&&(poseLogSamples==0||tracking.generation%30==0)){
                     auto pose=[](const math::Pose& p){std::cerr<<'['<<p.position.x<<','<<p.position.y<<','<<p.position.z<<','<<p.orientation.x<<','<<p.orientation.y<<','<<p.orientation.z<<','<<p.orientation.w<<']';};
                     std::cerr<<"tracking_pose={\"generation\":"<<tracking.generation<<",\"space\":"<<tracking.spaceGeneration<<",\"reference\":";pose(tracking.referenceHead);
                     std::cerr<<",\"head\":";pose(tracking.head);
@@ -293,6 +293,7 @@ struct Host {
         } cleanup{watched,ctrlHandler};
         const auto start=std::chrono::steady_clock::now();bool requested=false,firstPair=false;auto shutdown=start,visibleStart=start;
         const bool unlimited=options.persistent||options.seconds==0;
+        logPoses=!unlimited;
         while(!exit){Events();if(exit)break;const auto now=std::chrono::steady_clock::now();
             if(!firstPair&&report.submittedPairs){firstPair=true;visibleStart=now;}
             const bool watchedExited=watched&&WaitForSingleObject(watched,0)==WAIT_OBJECT_0;
