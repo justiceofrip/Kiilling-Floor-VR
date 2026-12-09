@@ -7,8 +7,8 @@
 #include <cstring>
 #include <string>
 
-namespace kfvr::on12 {
-constexpr DWORD Magic=0x3231394b,Version=3;
+namespace kfvr::launch {
+constexpr DWORD Magic=0x5256464bu,Version=4;
 constexpr DWORD ImageBase=0x10900000,EntryRva=0x18a20;
 constexpr DWORD LoadLibraryWIat=0x1b3c8,GetProcAddressIat=0x1b3c4,SleepIat=0x1b41c;
 constexpr DWORD CoreLoadA=0x72044,CoreLoadW=0x72048,CoreLoadExW=0x72058;
@@ -17,32 +17,33 @@ constexpr char ExeHash[]="e4110d7c2b4971a764fc2ff0af457fff362aaf38d38f16f58e1cac
 constexpr char CoreHash[]="570c6edc97a61d3f8ae8096e30b1ec8860d1239d05f4f532e65965cd1660953c";
 constexpr char RendererHash[]="13e554b730f246d5361742348eb1c1409cf5068d027374121ee4d3d61cb79690";
 constexpr std::array<BYTE,16> EntryBytes={0x6a,0x74,0x68,0x98,0x2f,0x92,0x10,0xe8,0xd8,0x03,0,0,0x33,0xdb,0x89,0x5d};
-enum Stage:LONG {Allocated=0,Entered=1,Ready=2,Running=3,FactoryCreated=4,Failed=-1};
+
+enum Stage:LONG {Allocated=0,Entered=1,Ready=2,Running=3,HooksInstalled=4,FactoryCreated=5,Failed=-1};
 enum Command:LONG {Wait=0,Continue=1,Abort=2};
 enum Error:LONG {None=0,BadRequest=1,WrongImage=2,WrongCore=3,MissingRuntime=4,
-    ImportMismatch=5,PatchFailed=6,HandshakeTimeout=7,WrongRenderer=8,FactoryFailed=9,EntryMismatch=10,GateFailure=11};
-enum RuntimeStep:LONG {RuntimeNotStarted=0,RuntimeWow64=1,RuntimeDirectory=2,
-    RuntimeLoad=3,RuntimeModulePath=4,RuntimeVerifyPath=5,RuntimeResolveOn12=6,
-    RuntimeResolveOriginal=7,RuntimeReady=8,RuntimeVerifyMachine=9};
+    ImportMismatch=5,PatchFailed=6,HandshakeTimeout=7,WrongRenderer=8,FactoryFailed=9,
+    EntryMismatch=10,GateFailure=11,HooksFailed=12};
+
 struct FileIdentity {DWORD volume=0,indexHigh=0,indexLow=0;};
+
 #pragma pack(push,4)
-struct Request {
-    DWORD magic=Magic,bytes=sizeof(Request),version=Version;
+struct LaunchRequest {
+    DWORD magic=Magic,bytes=sizeof(LaunchRequest),version=Version;
     volatile LONG stage=Allocated,command=Wait,error=None;
-    DWORD imageBase=ImageBase,gateAddress=0,startupMs=12000;
-    volatile LONG factoryCalls=0,rendererPatches=0,factoryExResult=0;
-    wchar_t executable[MAX_PATH]{},renderer[MAX_PATH]{},bootstrap[MAX_PATH]{};
-    char exportName[32]="KfvrInitializeD3D9On12";
-    // Startup diagnosis is separate from the launcher thread's GetLastError.
-    volatile LONG runtimeStep=RuntimeNotStarted;
-    DWORD runtimeWin32Error=0,runtimeWow64=0,runtimeModule=0;
-    DWORD runtimeOn12=0,runtimeOriginal=0;
-    wchar_t runtimeExpectedPath[MAX_PATH]{},runtimeActualPath[MAX_PATH]{};
-    DWORD runtimeIdentityVerified=0,runtimeMachine=0,runtimePeMagic=0;
-    FileIdentity runtimeExpectedIdentity{},runtimeActualIdentity{};
+    DWORD imageBase=ImageBase,gateAddress=0,startupMs=15000;
+    volatile LONG factoryCalls=0,rendererPatches=0,hooksReady=0;
+    wchar_t executable[MAX_PATH]{},renderer[MAX_PATH]{},runtimeDll[MAX_PATH]{};
+    char exportName[32]="KfvrInitializeRuntime";
+    // Persistent VR runtime options (no session duration cap).
+    wchar_t channelToken[36]{};
+    float unitsPerMetre=50.0f;
+    float snapDegrees=30.0f;
+    DWORD enableOn12=1;
+    DWORD mirrorDesktop=1;
+    DWORD enableWeapons=1;
 };
 #pragma pack(pop)
-static_assert(sizeof(Request)<4096 && offsetof(Request,stage)==12);
+static_assert(sizeof(LaunchRequest)<4096 && offsetof(LaunchRequest,stage)==12);
 
 inline bool FileHash(const wchar_t* path,const char* expected) noexcept {
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -63,8 +64,6 @@ inline bool ReadLocal(const void* source,void* destination,SIZE_T size) noexcept
 }
 inline bool ReadFileIdentity(const wchar_t* path,FileIdentity& identity,DWORD& error) noexcept {
     error=ERROR_SUCCESS;
-    // Keep normal per-process WOW64 redirection: System32 and SysWOW64 can
-    // name the same x86 image. Directory-name equality cannot establish this.
     HANDLE file=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE){error=GetLastError();return false;}
     BY_HANDLE_FILE_INFORMATION info{};const bool okay=GetFileInformationByHandle(file,&info)!=0;

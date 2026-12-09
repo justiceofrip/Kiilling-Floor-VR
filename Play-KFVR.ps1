@@ -1,21 +1,66 @@
 [CmdletBinding()]
 param(
- [string]$Game='F:\SteamLibrary\steamapps\common\KillingFloor',
- [ValidateRange(25,100)][int]$Scale=100,
- [ValidateRange(15,180)][int]$Seconds=120,
- [ValidateRange(15,90)][int]$SnapDegrees=30,
- [switch]$Weapons,
- [switch]$Mirror
+    [string]$Game = 'F:\SteamLibrary\steamapps\common\KillingFloor',
+    [ValidatePattern('^KF-[A-Za-z0-9_-]+$')][string]$Map = 'KF-Offices',
+    [ValidateRange(1,7)][int]$Difficulty = 2,
+    [ValidateRange(25,100)][int]$Scale = 100,
+    [ValidateRange(15,90)][int]$SnapDegrees = 30,
+    [ValidateRange(60,240)][int]$MaxFps = 144,
+    [switch]$NativeHands,
+    [switch]$PhysicalReloads,
+    [switch]$Sandbox,
+    [switch]$CpuFallback,
+    [switch]$NoMirror
 )
-$ErrorActionPreference='Stop'
-$kfExe=[IO.Path]::GetFullPath((Join-Path $Game 'System\KillingFloor.exe'))
-$kfProcesses=@(Get-Process KillingFloor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $kfExe })
-if($kfProcesses.Count -ne 1){throw 'Start Killing Floor and join a solo match before launching KFVR.'}
-$kfScript=Join-Path $PSScriptRoot 'tools\native_headset_trial.py'
-Write-Host "KFVR: left-stick movement, $SnapDegrees degree right-stick snaps, $Scale% headset resolution, $Seconds seconds."
-$kfWeaponArgs=@()
-if($Weapons){$kfWeaponArgs=@('--weapons');Write-Host 'Tracked 9mm/dual 9mm/Deagle/Bullpup/knife/syringe/welder/grenade, capacitive hands and inventory holsters enabled; the KFVR development mutator must be loaded.';Write-Host 'Right A: use / open trader. In trader: point + trigger; A or B closes. Right B: eject magazine in physical mode. Left grip at chest: replacement magazine; guide it into the well. Left grip on pistol slide: pull and release. Left grip at rifle magazine: pull it out. Left X: cycle weapon. Left Y with 9mm/Deagle: physical reload mode. Left grip at Bullpup foregrip: support hand. Knife: left shoulder draw, then physical swings. Dual 9mm: each trigger fires its own pistol.';Write-Host 'Chest slots: syringe left, welder right. Syringe: touch chest and squeeze. Welder: right trigger at closed door; hold left trigger before pressing right to unweld.';Write-Host 'Grenade: rear-right waist draw, hold grip and press trigger to arm, release grip to throw. Trader includes grenade refills.'}
-$kfRendererArgs=@()
-if($Mirror){$kfRendererArgs=@('--suppress-desktop');Write-Host 'Experimental eye mirror enabled: successful stereo frames replace the extra desktop world render.'}
-& py -3.12 $kfScript --pid $kfProcesses[0].Id --game $Game --movement --scale $Scale --seconds $Seconds --snap-degrees $SnapDegrees @kfWeaponArgs @kfRendererArgs
-if($LASTEXITCODE -ne 0){throw 'KFVR session ended with an error. See the latest reports/native-headset and native-trace folders.'}
+$ErrorActionPreference = 'Stop'
+
+$kfGame = [IO.Path]::GetFullPath($Game).TrimEnd('\')
+$kfExe = Join-Path $kfGame 'System\KillingFloor.exe'
+if (!(Test-Path -LiteralPath $kfExe)) { throw "KillingFloor.exe not found under $kfGame" }
+if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$Map.rom"))) { throw "Map not found: $Map.rom" }
+if (@(Get-Process KillingFloor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $kfExe }).Count) {
+    throw 'Close the existing KillingFloor.exe process before launching KFVR.'
+}
+
+$launcher = Join-Path $PSScriptRoot 'build\x86\KFVRLaunch.exe'
+$runtimeDll = Join-Path $PSScriptRoot 'build\x86\KFVRRuntime.dll'
+$xrHost = Join-Path $PSScriptRoot 'build\x64\KFVRXrHost.exe'
+$loaderDll = Join-Path $PSScriptRoot 'build\x64\runtime\openxr\win64\openxr_loader.dll'
+foreach ($req in @($launcher, $runtimeDll, $xrHost, $loaderDll)) {
+    if (!(Test-Path -LiteralPath $req)) { throw "Missing build artifact: $req (run Build.ps1 -Architecture x86 and x64 first)" }
+}
+
+$stageArgs = @('--game', $kfGame)
+if ($NativeHands) { $stageArgs += '--native-hands' }
+& py -3.12 (Join-Path $PSScriptRoot 'tools\stage_dev_package.py') @stageArgs
+if ($LASTEXITCODE -ne 0) { throw 'Failed to stage KFVRGameplay.u' }
+
+$profileJson = & py -3.12 (Join-Path $PSScriptRoot 'tools\prepare_vr_profile.py') --game $kfGame --output (Join-Path $PSScriptRoot 'local\play-profile') --max-fps $MaxFps
+if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare separate VR INI profile.' }
+$profile = $profileJson | ConvertFrom-Json
+if ($profile.engine_ini -match '[\s"]' -or $profile.user_ini -match '[\s"]') {
+    throw 'The project checkout path must not contain spaces or quotes (e.g. C:\KFVR).'
+}
+
+$url = "$Map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$Difficulty"
+if ($NativeHands) { $url += '?KFVRNativeHands=1' }
+if ($PhysicalReloads) { $url += '?KFVRPhysicalReloads=1' }
+if ($Sandbox) { $url += '?KFVRSandbox=1' }
+
+$launchArgs = @(
+    '--game', $kfGame,
+    '--dll', $runtimeDll,
+    '--host', $xrHost,
+    '--url', $url,
+    '--engine-ini', $profile.engine_ini,
+    '--user-ini', $profile.user_ini,
+    '--scale', "$Scale",
+    '--snap-degrees', "$SnapDegrees"
+)
+if ($CpuFallback) { $launchArgs += '--cpu' }
+if ($NoMirror) { $launchArgs += '--no-mirror' }
+
+Write-Host "Launching Killing Floor VR ($Map, Difficulty $Difficulty, Scale $Scale%, Snap ${SnapDegrees}deg)..."
+if ($Sandbox) { Write-Host 'Sandbox mode enabled: god mode on, Zed spawning paused.' }
+& $launcher @launchArgs
+if ($LASTEXITCODE -ne 0) { throw "KFVR exited with code $LASTEXITCODE" }

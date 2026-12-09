@@ -20,15 +20,17 @@ int wmain(int argc,wchar_t** argv){
         for(int i=1;i<argc;++i){const std::wstring arg=argv[i];if(arg==L"--probe")options.probeOnly=true;else if(arg==L"--session")options.probeOnly=false;else if(arg==L"--test-scene"){options.probeOnly=false;testScene=true;options.provider=&diagnostic;}
             else if(arg==L"--input-test"){options.probeOnly=false;testScene=true;inputTest=true;options.provider=&diagnostic;options.inputConsumer=&inputDiagnostic;}
             else if(arg==L"--ipc"){options.probeOnly=false;ipcMode=true;options.provider=&remote;options.inputConsumer=&remote;}
+            else if(arg==L"--persistent"){options.persistent=true;options.seconds=0;}
+            else if(arg==L"--watch-pid"&&i+1<argc){options.watchPid=std::stoul(argv[++i]);}
             else if(arg==L"--wait-first-pair")options.waitForFirstPair=true;
             else if(arg==L"--frame-budget"&&i+1<argc){if(!remote.SetBudget(std::stoul(argv[++i])))throw std::runtime_error("Frame budget must be 1..50 ms");}
             else if(arg==L"--render-scale"&&i+1<argc){options.renderScalePercent=std::stoul(argv[++i]);if(options.renderScalePercent<25||options.renderScalePercent>100)throw std::runtime_error("Render scale must be 25..100 percent");}
-            else if(arg==L"--seconds"&&i+1<argc){options.seconds=std::stoul(argv[++i]);if(!options.seconds||options.seconds>300)throw std::runtime_error("Seconds must be 1..300");}
+            else if(arg==L"--seconds"&&i+1<argc){options.seconds=std::stoul(argv[++i]);if(options.seconds==0)options.persistent=true;}
             else if(arg==L"--loader"&&i+1<argc)options.loaderPath=std::filesystem::absolute(argv[++i]);
-            else throw std::runtime_error("Usage: KFVRXrHost [--probe | --session | --test-scene | --input-test | --ipc] [--seconds 15] [--loader path] [--frame-budget 8] [--render-scale 100] [--wait-first-pair]");}
+            else throw std::runtime_error("Usage: KFVRXrHost [--probe | --session | --test-scene | --input-test | --ipc] [--persistent | --seconds N] [--watch-pid PID] [--loader path] [--frame-budget 50] [--render-scale 100]");}
         if(testScene&&options.probeOnly)throw std::runtime_error("A visible test cannot be combined with probe mode");
         if(ipcMode){if(testScene||options.probeOnly)throw std::runtime_error("IPC mode cannot be combined with probe/test-scene");
-            if(!remote.Create())throw std::runtime_error("Cannot create frame channel");std::wcerr<<L"frame_channel="<<remote.Token()<<L'\n';}
+            if(!remote.Create())throw std::runtime_error("Cannot create frame channel");std::wcerr<<L"frame_channel="<<remote.Token()<<std::endl;}
         const auto report=kfvr::xr::RunOpenXrHost(options);
         std::cout<<std::boolalpha<<"{\n  \"state\":"<<Json(report.okay?(options.probeOnly?"runtime_ready":"session_observed"):"runtime_unavailable")
             <<",\n  \"runtime\":"<<Json(report.runtimeName)<<",\n  \"system\":"<<Json(report.systemName)<<",\n  \"error\":"<<Json(report.error)

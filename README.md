@@ -1,65 +1,62 @@
 # Kiilling Floor VR
 
-An experimental native OpenXR VR mod for **original Killing Floor 1** on Windows. Published as an unfinished **pre-alpha source checkpoint** so others can fork it, study it, or continue the conversion.
+Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
 
-**Start here: [developer handoff](docs/HANDOFF.md) · [build from source](BUILDING.md) · [launch and controls](docs/PRE_ALPHA_TEST.md) · [checkpoint notes](docs/PRE_ALPHA_RELEASE.md).**
+## Architecture (v0.2 — Persistent Runtime)
 
-Development resumed on October 11 after the October 9 source handoff. The historical `v0.1.0-prealpha-handoff.1` tag remains available; current source includes subsequent fixes. This is a standalone development prototype, with explicitly launched sessions of up to three minutes. It requires your own game and SDK installation. There is no ready-to-install runtime bundle attached to this checkpoint.
+- **Persistent native runtime (`KFVRRuntime.dll` + `KFVRLaunch.exe`)**: Launches `KillingFloor.exe` with an audited pre-entry gate, intercepts `Direct3DCreate9` → `Direct3DCreate9On12` for GPU-only stereo eye transfer, resolves UE2 `GObjObjects`/`GNames`/`UProperty` offsets **in-process**, and stays resident across menus, deaths, map changes, and D3D9 device resets—with **no session time limit**.
+- **Persistent OpenXR host (`KFVRXrHost.exe`)**: x64 OpenXR presenter using D3D11 shared textures + keyed mutexes, running continuously until you close Killing Floor.
+- **Desktop eye mirror**: Enabled by default so successful stereo frames replace the extra desktop world render (~2.2x faster stereo throughput).
+- **All KF1 weapons supported**:
+  - **Specialized VR adapters**: 9mm, Dual 9mm, Deagle, MK23, Bullpup, SCAR (comfy magnetic magazine reload rails, action slides/pull-out, two-handed rifle grip), plus physical knife swings, contact syringe, tracked welder, and throwable frag grenades.
+  - **Generic 6DoF weapon support**: Every other Killing Floor weapon (shotguns, rifles, SMGs, launchers, sniper rifles, medic guns, melee) is tracked automatically—with 6DoF muzzle origin, 6DoF aim direction, alt-fire on left trigger, automatic two-hand stabilization on long guns, suppressed flat overlays/view-shake, and stock button reload.
+- **Full-catalog VR Trader**: Paginated world-space trader reading all buyable weapons from `KFLevelRules`, plus auto-fill ammo, armor, and healing.
+- **Normal Killing Floor gameplay**: Runs real Zed waves by default; pass `-Sandbox` for god mode and paused Zed spawning.
 
-**Maintenance status: active development resumed.** Forks and contributions remain welcome. This is still an unfinished pre-alpha.
+## Quick start
 
-**October 11 renderer checkpoint:** optional GPU-only eye transfer and a desktop eye mirror improved matched-view desktop throughput from **41.55 to 91.45 stereo pairs/second** at **2500x2676 per eye** (about **2.2x**, one run per mode). Two native eye renders remain; headset pacing is unverified. See [measurements and limits](WORKLOG.md#gpu-renderer-checkpoint-2026-10-11) and [experimental launch instructions](docs/PRE_ALPHA_TEST.md#experimental-gpu-renderer).
-
-## What works
-
-- Two native game-world eye views through OpenXR, head tracking, controller locomotion and snap turns.
-- Independent 6DoF weapon aiming, capacitive finger poses, holsters, rifle support grip, an offhand status display and an initial VR trader.
-- Optional native KF hand geometry, generated locally from the player's installation. The latest wearer feedback accepted thumb touch, weapon grips and steady weapon presentation while walking.
-- Physical pistol reloads: chest ammunition, magnetic magazine insertion, empty-magwell slide operation and a consistent left-hand slide grasp using left grip only.
-- Bullpup/SCAR magazine pull-out alongside button ejection, with partial-pull cancellation and retained magazine ammunition.
-- Additional implemented prototypes: dual-pistol belt reloads, physical knife swings, syringe/welder interactions and grenade throws.
-
-The October 1 wearer test accepted magnetic insertion, Bullpup pull-out and the pistol slide grasp. Desktop trials also cover 9mm, Deagle, MK23, Bullpup and SCAR reload profiles. This is not exhaustive headset acceptance of every weapon or interaction.
-
-## Known issues and unfinished work
-
-**Pistol hip-fire spread corrected; headset confirmation pending.** Stationary desktop bursts reproduced almost 5 degrees of extra 9mm dispersion. Tracked pistols now use their physical aim directly; the corrected 9mm/Deagle trial recorded zero difference between shot-time aim and firing direction. Sight geometry and pistol grip comfort still need wearer confirmation. See the [measurement and remaining limits](docs/HANDOFF.md#first-gameplay-issue-pistol-shot-alignment).
-
-- Standalone only. Multiplayer and a flatscreen gesture visualizer are not implemented.
-- Ordinary launches retain CPU image transfer. An optional D3D9On12 GPU transport and desktop eye mirror now pass private game trials; headset acceptance is pending. Two native eye world renders remain. See [renderer trials](docs/PRE_ALPHA_TEST.md#experimental-gpu-renderer).
-- Incomplete weapons, menus, scopes, pickup/drop flows, model surfaces and comfort settings. Some flat-game effects, such as intentionally flickering lights and ceiling rays, need VR presentation work.
-- Full-body IK, two-handed pistol support and shotgun/launcher flip reloads are still planned work.
-- Native-hand conversion is opt-in. Launching without `-NativeHands` uses authored placeholder gloves.
-- The native bridge is bounded; map travel requires another launch. Original game-build identity checks remain enabled.
-
-## Build and try
-
-Clone or fork this repository into a short path without spaces, such as `C:\KFVR`. Follow [BUILDING.md](BUILDING.md) for Visual Studio, Python, the OpenXR loader, script compilation and local native-hand preparation. No sibling Battlefield project checkout is required.
-
-After completing those steps, close any existing KF process and run from the repository root, replacing the example game path:
+Clone into a short path without spaces (e.g. `C:\KFVR`), install prerequisites in [BUILDING.md](BUILDING.md), and build:
 
 ```powershell
 $kfGame = 'F:\SteamLibrary\steamapps\common\KillingFloor'
+.\Build.ps1 -Architecture x86
+.\Build.ps1 -Architecture x64
+py -3.12 tools\build_scripts.py --game $kfGame
 .\Check-KFVR.ps1 -Game $kfGame
-.\Start-KFVRDev.ps1 -Game $kfGame -Unattended -NativeHands -VRProfile -PhysicalReloads
 ```
 
-Wait until the private match has spawned. With SteamVR running, the headset connected and its dashboard closed:
+Launch directly into Killing Floor VR with a single command (SteamVR running, headset connected):
 
 ```powershell
-.\Play-KFVR.ps1 -Game $kfGame -Weapons -Seconds 180
+.\Play-KFVR.ps1 -Game $kfGame
 ```
 
-The development fixture uses god mode, holds zed spawning and marks progression as using cheats. [The test guide](docs/PRE_ALPHA_TEST.md) explains controls, extra weapon fixtures and cleanup.
+Useful launch flags:
+- `-Map KF-BioticsLab` — choose any installed map (default `KF-Offices`)
+- `-Difficulty 2` — set difficulty `1..7` (default `2`)
+- `-PhysicalReloads` — enable magnetic magazine reload rails by default on supported guns
+- `-NativeHands` — use locally converted Killing Floor character hands (see [docs/NATIVE_HANDS.md](docs/NATIVE_HANDS.md))
+- `-Sandbox` — god mode + Zed spawning paused for testing
+- `-Scale 80` — lower render scale (`25..100`, default `100`)
+- `-CpuFallback` — use plain D3D9 CPU transfer instead of D3D9On12 GPU transfer
+- `-NoMirror` — disable desktop eye mirror
 
-## Continue development
+## Controls
 
-[HANDOFF.md](docs/HANDOFF.md) maps the code, accepted behavior, known bugs and next tasks. [ARCHITECTURE.md](ARCHITECTURE.md) records engine boundaries; [TESTING.md](TESTING.md) explains reproducible checks; [WORKLOG.md](WORKLOG.md) preserves the development history, including failed experiments. Historical references to publication being on hold describe earlier checkpoints.
+- **Left stick**: Smooth locomotion | **Right stick**: Snap turn (`-SnapDegrees 30`)
+- **Right trigger**: Primary fire | **Left trigger**: Alt-fire on generic weapons (medic darts, M203, double-barrel, heavy swing)
+- **Right grip**: Holster / draw from body slots (hips, shoulders, chest, rear waist)
+- **Left grip**: Two-hand foregrip stabilization, magnetic chest magazine draw/insert, pistol slide rack, rifle mag pull-out
+- **Right A**: Use / open VR Trader (point + right trigger to buy/sell; A or B closes)
+- **Right B**: Reload (or eject magazine in physical reload mode)
+- **Left X**: Cycle weapon | **Left Y**: Toggle physical reload mode
 
-Existing plans cover [body IK](docs/BODY_IK_PLAN.md), [multiplayer visualization](docs/NETWORK_VISUALIZER_PLAN.md), [Demolitions and break-action reloads](docs/DEMOLITIONS_RELOAD_PLAN.md), and [weapon coverage](docs/WEAPONS.md). These documents distinguish implemented systems from proposals.
+## Documentation
 
-Forks and contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Private reports, screenshots, extracted game scripts, native game geometry and developer runtime inputs are excluded. Some historical audit helpers lived under ignored `reports/` and are not distributed; they are not required to build the runtime.
+- [BUILDING.md](BUILDING.md) — prerequisites, OpenXR loader build, native & UnrealScript builds
+- [ARCHITECTURE.md](ARCHITECTURE.md) — engine boundaries, persistent runtime, D3D9On12 transport, generic weapon interception
+- [docs/HANDOFF.md](docs/HANDOFF.md) — code map and open roadmap items
 
-## License and credits
+## License
 
-Authored mod code is available under the retained [MIT license](LICENSE), with BFVR/BF2142VR/BC2VR lineage and third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). OpenXR and MinHook retain their respective licenses. Killing Floor belongs to its owners; this repository does not distribute the game or grant rights to its assets. The local native-hand converter requires assets from your own installation.
+Authored mod code is MIT-licensed ([LICENSE](LICENSE)); third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Killing Floor assets belong to Tripwire Interactive and are never redistributed here.

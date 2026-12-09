@@ -24,6 +24,7 @@ var vector MeasuredMagazinePosition,MeasuredMagazineX,MeasuredMagazineY,Measured
 var bool bCalibrated,bTranslationCalibrated,bTranslationProbe,bPhysicalProfile;
 var bool bMagazineProfile,bActionProfile;
 var bool bFeedOnSeat,bHiddenTranslationCalibrated;
+var bool bGenericTipFallback,bGenericOffhandSupport;
 var name MagazineBone,ActionBone;
 var float ActionTravelMetres;
 var vector ActionPalmOffset,ActionPullAxis;
@@ -56,7 +57,12 @@ simulated function bool Initialize(Weapon Source)
     SetDrawScale(1.0); SetDrawScale3D(vect(1,1,1));
     PoseSequence='Idle';
     if (Source.Class==class'Frag') PoseSequence=Frag(Source).TossAnim;
-    if (!HasAnim(PoseSequence)) return false;
+    if (!HasAnim(PoseSequence))
+    {
+        if (HasAnim('Select')) PoseSequence='Select';
+        else if (HasAnim('Idle_Iron')) PoseSequence='Idle_Iron';
+        else return false;
+    }
     PlayAnim(PoseSequence,0.0,0.0); SetAnimFrame(0.0); StopAnimating(); BoneRefresh();
     TipBone='tip';
     if (Source.Class==class'Frag') TipBone='Frag';
@@ -65,10 +71,28 @@ simulated function bool Initialize(Weapon Source)
     if (KFVRTrackedWelder(Source)!=None) TipBone='flame_tip';
     if (KFVRTrackedDualies(Source)!=None) { if (bOffhandGun) TipBone='Tip_Left'; else TipBone='Tip_Right'; }
     Palm=GetBoneCoords('Hands_RArmPalm'); Tip=GetBoneCoords(TipBone);
+    if (VSize(Tip.Origin)<1.0)
+    {
+        Tip=GetBoneCoords('Muzzle'); if (VSize(Tip.Origin)>=1.0) TipBone='Muzzle';
+    }
+    if (VSize(Tip.Origin)<1.0)
+    {
+        Tip=GetBoneCoords('Tip_Right'); if (VSize(Tip.Origin)>=1.0) TipBone='Tip_Right';
+    }
+    if (VSize(Tip.Origin)<1.0)
+    {
+        Tip=GetBoneCoords('Barrel'); if (VSize(Tip.Origin)>=1.0) TipBone='Barrel';
+    }
     // KF's toss animation begins with the grenade in the authored left palm.
     // The world proxy may attach that measured offset to either VR controller.
     if (bOffhandGun || Source.Class==class'Frag') Palm=GetBoneCoords('Hands_LArmPalm');
     PalmLocal=Palm.Origin; TipLocal=Tip.Origin;
+    if (VSize(TipLocal)<1.0 || VSize(TipLocal-PalmLocal)<10.0)
+    {
+        // Generic fallback for melee / exotic / mod weapons without an authored tip bone.
+        bGenericTipFallback=True;
+        TipLocal=PalmLocal+vect(60.0,0.0,0.0);
+    }
     // Capture the installed idle grasp before hiding the stock arm hierarchy.
     bLeftGripPose=CaptureGripPose(True); bRightGripPose=CaptureGripPose(False);
     // Toss starts in the left hand facing back toward the player. Bring its
@@ -101,6 +125,12 @@ simulated function bool Initialize(Weapon Source)
         ToolFrameZ=Normal(ToolFrameX cross ToolFrameY); bToolAligned=True;
     }
     Part=GetBoneCoords('Hands_LArmPalm'); SupportLocal=Part.Origin;
+    bGenericOffhandSupport=(VSize(SupportLocal)>1.0 && VSize(SupportLocal-PalmLocal)>=35.0
+        && VSize(SupportLocal-PalmLocal)<=240.0
+        && KFVRTrackedDualies(Source)==None && KFVRTrackedKnife(Source)==None
+        && KFVRTrackedSyringe(Source)==None && KFVRTrackedWelder(Source)==None
+        && Source.Class!=class'Frag'
+        && KFVRTrackedSingle(Source)==None && KFVRTrackedDeagle(Source)==None && KFVRTrackedMK23(Source)==None);
     MagazineBone=class'KFVRWeaponProfile'.static.MagazineBone(KFWeapon(Source));
     ActionBone=class'KFVRWeaponProfile'.static.ActionBone(KFWeapon(Source));
     ActionTravelMetres=class'KFVRWeaponProfile'.static.ActionTravel(KFWeapon(Source));

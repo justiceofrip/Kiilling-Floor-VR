@@ -1,0 +1,512 @@
+#include "RuntimeLaunchProtocol.h"
+#include "Ue2Reflection.h"
+#include "NativeCamera.h"
+#include "NativeEyeBridge.h"
+#include "NativeWeaponRig.h"
+#include "kfvr/interaction/ControllerLocomotion.h"
+#include <MinHook.h>
+#include <d3d9.h>
+#include <d3d9on12.h>
+#include <wrl/client.h>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+
+namespace {
+using namespace kfvr::launch;
+using namespace kfvr::native;
+using Microsoft::WRL::ComPtr;
+
+// Loader / D3D9On12 bootstrap state
+using LoadA=HMODULE(WINAPI*)(LPCSTR);
+using LoadW=HMODULE(WINAPI*)(LPCWSTR);
+using LoadExW=HMODULE(WINAPI*)(LPCWSTR,HANDLE,DWORD);
+LaunchRequest* gRequest=nullptr;
+HMODULE gD3d9Runtime=nullptr;
+PFN_Direct3DCreate9On12 gCreateOn12=nullptr;
+FARPROC gCreateOriginal=nullptr;
+LoadA gLoadA=nullptr;LoadW gLoadW=nullptr;LoadExW gLoadExW=nullptr;
+struct IatPatch {void** slot=nullptr;void* original=nullptr;void* replacement=nullptr;bool active=false;};
+std::array<IatPatch,3> gLoaderPatches{};
+SRWLOCK gPatchLock=SRWLOCK_INIT;
+LONG gHooksAttempted=0;
+
+// Runtime hooks & UE2 engine handles
+using DrawFn=void(__thiscall*)(void*,void*,int,unsigned char*,int*);
+using RenderFn=void(__thiscall*)(void*,void*);
+using PresentFn=void(__thiscall*)(void*,void*);
+using ReadInputFn=void(__thiscall*)(void*,float);
+using ProcessEventFn=void(__thiscall*)(void*,void*,void*,void*);
+using CallFunctionFn=void(__thiscall*)(void*,void*,void*,void*);
+using AuxCtorFn=void(__thiscall*)(void*,int,int,int);
+using SimpleCallFn=void(__thiscall*)(void*);
+
+DrawFn gDrawOrig=nullptr;
+RenderFn gPlayerRenderOrig=nullptr,gLevelRenderOrig=nullptr;
+PresentFn gPresentOrig=nullptr;
+ReadInputFn gReadInputOrig=nullptr;
+ProcessEventFn gProcessEventOrig=nullptr;
+CallFunctionFn gCallFunctionOrig=nullptr;
+AuxCtorFn gAuxCtor=nullptr;
+SimpleCallFn gAuxDtor=nullptr;
+std::array<void*,5> gTargetMethods{};
+
+Ue2Reflection gRefl;
+ActiveWorld gWorld{};
+kfvr::interaction::ControllerLocomotion gLocomotion;
+std::atomic<bool> gRenderUnsafe{false};
+
+thread_local unsigned gPlayerDepth=0,gLevelDepth=0;
+thread_local bool gPrivateEye=false,gNativeDrawValid=false;
+thread_local bool gTickReady=false,gTickOwned=false,gMoveApplied=false,gTurning=false;
+thread_local float gSavedAxes[2]{};
+thread_local float gTickDelta=0,gQueuedTurn=0;
+thread_local int gGenericFireDepth=0;
+
+bool SafeRead(std::uint32_t at,void* data,std::size_t bytes) noexcept {
+    SIZE_T got=0;return at>=0x10000u&&bytes<=4096u&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(at),data,bytes,&got)&&got==bytes;
+}
+std::uint32_t SafeU32(std::uint32_t at) noexcept {std::uint32_t v=0;SafeRead(at,&v,4);return v;}
+
+void Fail(Error error) noexcept {
+    if(gRequest){InterlockedCompareExchange(&gRequest->error,error,None);InterlockedExchange(&gRequest->stage,Failed);}
+}
+
+bool ExchangeIat(IatPatch& patch,void** slot,void* expected,void* replacement) noexcept {
+    DWORD protection=0;if(!VirtualProtect(slot,sizeof(void*),PAGE_READWRITE,&protection))return false;
+    const bool exchanged=InterlockedCompareExchangePointer(slot,replacement,expected)==expected;
+    DWORD discarded=0;const bool restored=VirtualProtect(slot,sizeof(void*),protection,&discarded)!=0;
+    if(exchanged)patch={slot,expected,replacement,true};
+    return exchanged&&restored;
+}
+
+void UndoLoaders() noexcept {
+    for(auto& patch:gLoaderPatches)if(patch.active){
+        DWORD protection=0;if(VirtualProtect(patch.slot,sizeof(void*),PAGE_READWRITE,&protection)){
+            InterlockedCompareExchangePointer(patch.slot,patch.original,patch.replacement);
+            DWORD discarded=0;VirtualProtect(patch.slot,sizeof(void*),protection,&discarded);patch.active=false;
+        }
+    }
+}
+
+bool RelocatedCode(HMODULE module,DWORD rva,const BYTE* expected,SIZE_T size,unsigned relocation,DWORD preferred) noexcept {
+    std::array<BYTE,16> wanted{},actual{};if(size>wanted.size())return false;
+    std::memcpy(wanted.data(),expected,size);DWORD value=0;std::memcpy(&value,wanted.data()+relocation,4);
+    value+=DWORD(reinterpret_cast<std::uintptr_t>(module))-preferred;std::memcpy(wanted.data()+relocation,&value,4);
+    return ReadLocal(reinterpret_cast<BYTE*>(module)+rva,actual.data(),size)&&!std::memcmp(actual.data(),wanted.data(),size);
+}
+
+// ---------- Stereo Eye Rendering ----------
+EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
+    const kfvr::runtime::TrackingFrame& tracking,NativeSurfaces& surfaces){
+    if(!tracking.headValid||!tracking.focused||!ReadTrackedBody(gRefl,gWorld))return EyeRenderResult::FailedRestored;
+    CaptureWeaponAnchor(tracking);
+
+    const auto address=reinterpret_cast<std::uint32_t>(ri);
+    const auto renderer=SafeU32(address+4u);
+    auto* device=reinterpret_cast<IDirect3DDevice9*>(SafeU32(renderer+0x495cu));
+    const auto stack=SafeU32(address+0x59870u),cache=SafeU32(address+0x5940cu);
+    std::array<unsigned char,0x594> before{},after{};
+    ComPtr<IDirect3DSurface9> original,depth;D3DVIEWPORT9 viewport{};
+    if(!device||stack>240u||!SafeRead(cache,before.data(),before.size())||
+       FAILED(device->GetRenderTarget(0,&original))||FAILED(device->GetDepthStencilSurface(&depth))||
+       FAILED(device->GetViewport(&viewport))||!viewport.Width||!viewport.Height)
+        return EyeRenderResult::FailedRestored;
+
+    const auto push=reinterpret_cast<SimpleCallFn>(gTargetMethods[0]);
+    const auto pop=reinterpret_cast<SimpleCallFn>(gTargetMethods[1]);
+    const auto bind=reinterpret_cast<int(__thiscall*)(void*,void*)>(gTargetMethods[2]);
+    const auto setViewport=reinterpret_cast<void(__thiscall*)(void*,int,int,int,int)>(gTargetMethods[3]);
+    const auto clear=reinterpret_cast<void(__thiscall*)(void*,int,unsigned,int,float,int,unsigned)>(gTargetMethods[4]);
+
+    bool okay=true,stateRestored=true;
+    const float units=gRequest?gRequest->unitsPerMetre:50.f;
+    for(unsigned eye=0;eye<2&&okay&&stateRestored;++eye){
+        alignas(16) std::array<unsigned char,64> aux;aux.fill(0xcd);
+        gAuxCtor(aux.data(),int(requirements.width),int(requirements.height),5);
+        push(ri);
+        if(!bind(ri,aux.data()))okay=false;
+        else {
+            setViewport(ri,0,0,int(requirements.width),int(requirements.height));
+            clear(ri,1,0xff000000,1,1.f,1,0);
+            const bool prevEye=gPrivateEye;gPrivateEye=true;
+            okay=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units);
+            gPrivateEye=prevEye;
+            if(!okay)stateRestored=false;
+            if(okay)okay=SUCCEEDED(device->GetRenderTarget(0,&surfaces[eye]));
+            if(okay){
+                D3DSURFACE_DESC desc{};
+                okay=SUCCEEDED(surfaces[eye]->GetDesc(&desc))&&desc.Width==requirements.width&&desc.Height==requirements.height&&
+                     desc.MultiSampleType==D3DMULTISAMPLE_NONE&&desc.Format==D3DFMT_A8R8G8B8&&surfaces[eye].Get()!=original.Get();
+            }
+        }
+        pop(ri);gAuxDtor(aux.data());
+        for(unsigned i=28;i<aux.size();++i)stateRestored&=aux[i]==0xcd;
+        ComPtr<IDirect3DSurface9> restored,restoredDepth;D3DVIEWPORT9 restoredViewport{};
+        stateRestored&=SUCCEEDED(device->GetRenderTarget(0,&restored))&&restored.Get()==original.Get()&&
+            SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&restoredDepth.Get()==depth.Get()&&
+            SUCCEEDED(device->GetViewport(&restoredViewport))&&std::memcmp(&viewport,&restoredViewport,sizeof(viewport))==0&&
+            SafeU32(address+0x59870u)==stack&&SafeU32(address+0x5940cu)==cache&&
+            SafeRead(cache,after.data(),after.size())&&before==after;
+    }
+    if(!stateRestored)return EyeRenderResult::FailedUnsafe;
+    return okay&&surfaces[0]&&surfaces[1]&&surfaces[0].Get()!=surfaces[1].Get()?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
+}
+
+EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) noexcept {
+    const auto address=reinterpret_cast<std::uint32_t>(ri);
+    const auto table=SafeU32(address);
+    for(unsigned slot=0;slot<5;++slot)if(SafeU32(table+slot*4u)!=reinterpret_cast<std::uint32_t>(gTargetMethods[slot]))return EyeBridgeResult::NoPair;
+    auto* device=reinterpret_cast<IDirect3DDevice9*>(SafeU32(SafeU32(address+4u)+0x495cu));
+    if(!device)return EyeBridgeResult::NoPair;
+    return EyeBridgeLevel(scene,ri,device,RenderBridgePair,replaceDesktop);
+}
+
+// ---------- Engine Hooks (Zero per-call ReadProcessMemory telemetry bloat) ----------
+void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char* hit,int* size){
+    const bool prevValid=gNativeDrawValid;
+    gNativeDrawValid=false;
+    if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsStandalone(gWorld)){
+        gNativeDrawValid=true;
+    }
+    gDrawOrig(self,viewport,blit,hit,size);
+    gNativeDrawValid=prevValid;
+}
+
+void __fastcall PlayerRenderHook(void* self,void*,void* ri){
+    ++gPlayerDepth;
+    gPlayerRenderOrig(self,ri);
+    --gPlayerDepth;
+}
+
+void __fastcall LevelRenderHook(void* self,void*,void* ri){
+    const bool root=gNativeDrawValid&&gPlayerDepth&&!gLevelDepth&&!gPrivateEye;
+    if(gRenderUnsafe.load(std::memory_order_relaxed))return;
+
+    const bool wantMirror=gRequest&&gRequest->mirrorDesktop!=0;
+    bool attempted=false;
+    if(root&&wantMirror&&EyeBridgeDesktopReady()){
+        attempted=true;
+        const auto outcome=BridgeLevel(self,ri,true);
+        if(outcome==EyeBridgeResult::FailedUnsafe){gRenderUnsafe=true;return;}
+        if(outcome==EyeBridgeResult::DesktopReplaced)return;
+    }
+    ++gLevelDepth;
+    gLevelRenderOrig(self,ri);
+    --gLevelDepth;
+    if(root&&!attempted){
+        if(BridgeLevel(self,ri,false)==EyeBridgeResult::FailedUnsafe)gRenderUnsafe=true;
+    }
+}
+
+void __fastcall PresentHook(void* self,void*,void* viewport){
+    const bool worldValid=gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsStandalone(gWorld);
+    EyeBridgePresent(worldValid);
+    if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
+    gPresentOrig(self,viewport);
+    EyeBridgePresent(worldValid);
+    if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
+}
+
+void __fastcall ReadInputHook(void* self,void*,float dt){
+    const bool local=gWorld.valid&&reinterpret_cast<std::uint32_t>(self)==gWorld.viewport;
+    if(local)gTickReady=false;
+    gReadInputOrig(self,dt);
+    if(local&&gRefl.IsStandalone(gWorld))gTickReady=std::isfinite(dt)&&dt>0.f&&dt<=0.25f;
+}
+
+void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,void* result){
+    const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
+    const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
+    const auto& o=gRefl.Offsets();
+
+    // 1. KFVRWeaponRig.Tick: push controller tracking + read haptics, then cache generic 6DoF aim after Tick runs.
+    if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig&&fnName==o.fnRigTick){
+        const bool weaponsOn=!gRequest||gRequest->enableWeapons!=0;
+        if(weaponsOn&&gRefl.IsWorldAlive(gWorld)){
+            UpdateWeaponRig(gRefl,gWorld,gRequest?gRequest->unitsPerMetre:50.f,gRefl.IsStandalone(gWorld));
+        }
+        gProcessEventOrig(self,function,params,result);
+        if(weaponsOn&&gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
+        return;
+    }
+
+    // 2. Generic stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
+    const auto& aim=CurrentGenericAim();
+    if(aim.active&&selfAddr==aim.weapon){
+        if(fnName==o.fnRenderOverlays)return;
+        if(fnName==o.fnClientStopFire&&aim.wantsFire&&params&&*reinterpret_cast<const int*>(params)==0)return;
+    }
+
+    // 3. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
+    if(aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
+        ++gGenericFireDepth;
+        gProcessEventOrig(self,function,params,result);
+        --gGenericFireDepth;
+        return;
+    }
+
+    // 4. Local PlayerController.PlayerTick: apply left-stick VR locomotion cleanly & restore raw axes afterward.
+    if(gWorld.valid&&selfAddr==gWorld.controller&&fnName==o.fnPlayerTick&&!gTickOwned&&gRefl.IsStandalone(gWorld)){
+        gTickOwned=true;
+        gTickDelta=params?*reinterpret_cast<const float*>(params):0.f;
+        gQueuedTurn=0.f;
+        gMoveApplied=false;
+        std::uint32_t pawn=0;
+        if(gTickReady&&gRefl.IsLivingLocalPawn(gWorld,pawn)){
+            kfvr::xr::ControllerFrame controls{};std::uint64_t sequence=0;
+            const bool got=ReadEyeBridgeControls(controls,sequence);
+            const float snap=gRequest?gRequest->snapDegrees:30.f;
+            const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap);
+            if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
+            if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe)&&std::abs(out.forward)<=1.001f&&std::abs(out.strafe)<=1.001f){
+                auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);
+                auto* strafe=reinterpret_cast<float*>(gWorld.controller+o.pcInput[7]);
+                if(std::isfinite(*baseY)&&std::isfinite(*strafe)){
+                    gSavedAxes[0]=*baseY;gSavedAxes[1]=*strafe;
+                    *baseY=6000.f*out.forward;*strafe=6000.f*out.strafe;
+                    gMoveApplied=true;
+                }
+            }
+        }
+        gProcessEventOrig(self,function,params,result);
+        if(gMoveApplied&&gRefl.IsWorldAlive(gWorld)){
+            *reinterpret_cast<float*>(gWorld.controller+o.pcInput[1])=gSavedAxes[0];
+            *reinterpret_cast<float*>(gWorld.controller+o.pcInput[7])=gSavedAxes[1];
+        }
+        gMoveApplied=false;gQueuedTurn=0.f;gTickDelta=0.f;gTickReady=false;gTickOwned=false;
+        return;
+    }
+
+    gProcessEventOrig(self,function,params,result);
+}
+
+void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void* function){
+    const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
+    const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
+    const auto& o=gRefl.Offsets();
+
+    // 1. Right-stick snap turning during KFPlayerController.UpdateRotation
+    if(gTickOwned&&!gTurning&&gQueuedTurn!=0.f&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
+        const float degrees=gQueuedTurn;gQueuedTurn=0.f;
+        if(gRefl.IsStandalone(gWorld)&&std::isfinite(gTickDelta)&&gTickDelta>=0.001f&&gTickDelta<=0.25f){
+            auto* turnAxis=reinterpret_cast<float*>(gWorld.controller+o.pcInput[6]);
+            const float oldAxis=*turnAxis;
+            if(std::isfinite(oldAxis)){
+                *turnAxis=oldAxis+(degrees*(65536.f/360.f))/(32.f*gTickDelta);
+                gTurning=true;
+                gCallFunctionOrig(self,frame,result,function);
+                gTurning=false;
+                if(gRefl.IsWorldAlive(gWorld))*turnAxis=oldAxis;
+                return;
+            }
+        }
+    }
+
+    // 2. Generic 6DoF weapon aiming/muzzle overrides (stack-safe: always calls original first, overwrites *result)
+    const auto& aim=CurrentGenericAim();
+    if(aim.active){
+        if(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1]){
+            if(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect){
+                ++gGenericFireDepth;
+                gCallFunctionOrig(self,frame,result,function);
+                --gGenericFireDepth;
+                return;
+            }
+            if(fnName==o.fnAdjustAim&&result){
+                gCallFunctionOrig(self,frame,result,function);
+                *reinterpret_cast<kfvr::ue2::Rotator*>(result)=aim.aimRotation;
+                return;
+            }
+            if(fnName==o.fnGetFireStart&&result){
+                gCallFunctionOrig(self,frame,result,function);
+                *reinterpret_cast<kfvr::math::Vec3*>(result)=aim.muzzleLocation;
+                return;
+            }
+        }
+        if(gGenericFireDepth>0&&selfAddr==aim.pawn&&fnName==o.fnEyePosition&&result){
+            gCallFunctionOrig(self,frame,result,function);
+            *reinterpret_cast<kfvr::math::Vec3*>(result)={
+                aim.muzzleLocation.x-aim.pawnLocation.x,
+                aim.muzzleLocation.y-aim.pawnLocation.y,
+                aim.muzzleLocation.z-aim.pawnLocation.z};
+            return;
+        }
+    }
+
+    gCallFunctionOrig(self,frame,result,function);
+}
+
+// ---------- Hook Installation (runs once when D3D9Drv.dll loads) ----------
+bool InstallRuntimeHooks(HMODULE renderer) noexcept {
+    if(InterlockedCompareExchange(&gHooksAttempted,1,0))return true;
+    const auto engine=GetModuleHandleW(L"Engine.dll");
+    const auto core=GetModuleHandleW(L"Core.dll");
+    if(!engine||!core||!renderer)return false;
+    if(!gRefl.Initialize())return false;
+
+    // Resolve verified D3D9Drv internal render-interface vtable methods + FAuxRenderTarget + FCameraSceneNode.
+    constexpr unsigned rvas[]={0x18860,0x1b240,0x189d0,0x17150,0x19100};
+    for(unsigned i=0;i<5;++i)gTargetMethods[i]=reinterpret_cast<unsigned char*>(renderer)+rvas[i];
+    gAuxCtor=reinterpret_cast<AuxCtorFn>(GetProcAddress(engine,"??0FAuxRenderTarget@@QAE@HHW4ETextureFormat@@@Z"));
+    gAuxDtor=reinterpret_cast<SimpleCallFn>(GetProcAddress(engine,"??1FAuxRenderTarget@@QAE@XZ"));
+    auto* camCtor=reinterpret_cast<void*>(GetProcAddress(engine,"??0FCameraSceneNode@@QAE@PAVUViewport@@PAVFRenderTarget@@PAVAActor@@VFVector@@VFRotator@@M@Z"));
+    auto* camDtor=reinterpret_cast<void*>(GetProcAddress(engine,"??1FCameraSceneNode@@UAE@XZ"));
+    auto* camRender=reinterpret_cast<void*>(GetProcAddress(engine,"?Render@FCameraSceneNode@@UAEXPAVFRenderInterface@@@Z"));
+    if(!gAuxCtor||!gAuxDtor||!camCtor||!camDtor||!camRender)return false;
+    SetCameraMethods(camCtor,camDtor,camRender);
+
+    void* tDraw=reinterpret_cast<void*>(GetProcAddress(engine,"?Draw@UGameEngine@@UAEXPAVUViewport@@HPAEPAH@Z"));
+    void* tPlayer=reinterpret_cast<void*>(GetProcAddress(engine,"?Render@FPlayerSceneNode@@UAEXPAVFRenderInterface@@@Z"));
+    void* tLevel=reinterpret_cast<void*>(GetProcAddress(engine,"?Render@FLevelSceneNode@@UAEXPAVFRenderInterface@@@Z"));
+    void* tPresent=reinterpret_cast<void*>(GetProcAddress(renderer,"?Present@UD3D9RenderDevice@@UAEXPAVUViewport@@@Z"));
+    void* tReadInput=reinterpret_cast<void*>(GetProcAddress(engine,"?ReadInput@UViewport@@UAEXM@Z"));
+    void* tProcessEvent=reinterpret_cast<void*>(GetProcAddress(core,"?ProcessEvent@UObject@@UAEXPAVUFunction@@PAX1@Z"));
+    void* tCallFunction=reinterpret_cast<void*>(GetProcAddress(core,"?CallFunction@UObject@@UAEXAAUFFrame@@QAXPAVUFunction@@@Z"));
+    if(!tDraw||!tPlayer||!tLevel||!tPresent||!tReadInput||!tProcessEvent||!tCallFunction)return false;
+
+    if(gRequest&&gRequest->channelToken[0]){
+        if(!StartEyeBridge(gRequest->channelToken,gRequest->mirrorDesktop!=0))return false;
+    }
+
+    if(MH_Initialize()!=MH_OK)return false;
+    if(MH_CreateHook(tDraw,reinterpret_cast<void*>(&DrawHook),reinterpret_cast<void**>(&gDrawOrig))!=MH_OK||
+       MH_CreateHook(tPlayer,reinterpret_cast<void*>(&PlayerRenderHook),reinterpret_cast<void**>(&gPlayerRenderOrig))!=MH_OK||
+       MH_CreateHook(tLevel,reinterpret_cast<void*>(&LevelRenderHook),reinterpret_cast<void**>(&gLevelRenderOrig))!=MH_OK||
+       MH_CreateHook(tPresent,reinterpret_cast<void*>(&PresentHook),reinterpret_cast<void**>(&gPresentOrig))!=MH_OK||
+       MH_CreateHook(tReadInput,reinterpret_cast<void*>(&ReadInputHook),reinterpret_cast<void**>(&gReadInputOrig))!=MH_OK||
+       MH_CreateHook(tProcessEvent,reinterpret_cast<void*>(&ProcessEventHook),reinterpret_cast<void**>(&gProcessEventOrig))!=MH_OK||
+       MH_CreateHook(tCallFunction,reinterpret_cast<void*>(&CallFunctionHook),reinterpret_cast<void**>(&gCallFunctionOrig))!=MH_OK)
+        return false;
+    if(MH_EnableHook(MH_ALL_HOOKS)!=MH_OK)return false;
+
+    if(gRequest){
+        InterlockedExchange(&gRequest->hooksReady,1);
+        if(gRequest->stage==Running)InterlockedExchange(&gRequest->stage,HooksInstalled);
+    }
+    return true;
+}
+
+// ---------- D3D9On12 Factory Interception ----------
+IDirect3D9* WINAPI Create9On12(UINT sdk){
+    if(!gRequest||gRequest->stage<Running||gRequest->stage==Failed||sdk!=D3D_SDK_VERSION){Fail(FactoryFailed);return nullptr;}
+    InterlockedIncrement(&gRequest->factoryCalls);
+    D3D9ON12_ARGS args{};args.Enable9On12=TRUE;
+    auto* result=gCreateOn12(sdk,&args,1);
+    if(!result){Fail(FactoryFailed);return nullptr;}
+    InterlockedExchange(&gRequest->stage,FactoryCreated);
+    return result;
+}
+
+bool InspectRenderer(HMODULE module) noexcept {try {
+    if(!module)return true;
+    const auto path=ModulePath(module);
+    const auto filename=std::filesystem::path(path).filename().wstring();
+    if(_wcsicmp(filename.c_str(),L"D3D9Drv.dll"))return true;
+    if(!SamePath(path,gRequest->renderer)||!FileHash(path.c_str(),RendererHash)){Fail(WrongRenderer);return false;}
+    const BYTE prologue[]={0x55,0x8b,0xec,0x6a,0xff,0x68,0x11,0x3a,0x02,0x10,0x64,0xa1,0,0,0,0};
+    if(!RelocatedCode(module,0x14520,prologue,sizeof(prologue),6,0x10000000)){Fail(WrongRenderer);return false;}
+
+    if(gRequest->enableOn12){
+        const auto base=reinterpret_cast<BYTE*>(module);std::array<BYTE,6> thunk{};
+        if(!ReadLocal(base+RendererThunk,thunk.data(),thunk.size())||thunk[0]!=0xff||thunk[1]!=0x25){Fail(ImportMismatch);return false;}
+        DWORD target=0;std::memcpy(&target,thunk.data()+2,4);
+        if(target!=DWORD(reinterpret_cast<std::uintptr_t>(base+RendererCreateIat))){Fail(ImportMismatch);return false;}
+        AcquireSRWLockExclusive(&gPatchLock);
+        auto** slot=reinterpret_cast<void**>(base+RendererCreateIat);void* current=nullptr;
+        bool okay=ReadLocal(slot,&current,sizeof(current));
+        if(okay&&current!=reinterpret_cast<void*>(&Create9On12)){
+            IatPatch patch;
+            okay=current==reinterpret_cast<void*>(gCreateOriginal)&&ExchangeIat(patch,slot,current,reinterpret_cast<void*>(&Create9On12));
+            if(okay)InterlockedIncrement(&gRequest->rendererPatches);
+        }
+        ReleaseSRWLockExclusive(&gPatchLock);
+        if(!okay){Fail(ImportMismatch);return false;}
+    }
+
+    if(!InstallRuntimeHooks(module)){Fail(HooksFailed);return false;}
+    return true;
+}catch(...){Fail(WrongRenderer);return false;}}
+
+HMODULE WINAPI LoadLibraryAIntercept(LPCSTR name){const auto m=gLoadA(name);const auto e=GetLastError();if(m&&!InspectRenderer(m)){SetLastError(ERROR_BAD_EXE_FORMAT);return nullptr;}SetLastError(e);return m;}
+HMODULE WINAPI LoadLibraryWIntercept(LPCWSTR name){const auto m=gLoadW(name);const auto e=GetLastError();if(m&&!InspectRenderer(m)){SetLastError(ERROR_BAD_EXE_FORMAT);return nullptr;}SetLastError(e);return m;}
+HMODULE WINAPI LoadLibraryExWIntercept(LPCWSTR name,HANDLE file,DWORD flags){
+    const auto m=gLoadExW(name,file,flags);const auto e=GetLastError();
+    if(m&&!(flags&(DONT_RESOLVE_DLL_REFERENCES|LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE|LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE))&&!InspectRenderer(m)){SetLastError(ERROR_BAD_EXE_FORMAT);return nullptr;}
+    SetLastError(e);return m;
+}
+
+bool RestoreEntry() noexcept {
+    auto* entry=reinterpret_cast<BYTE*>(gRequest->imageBase+EntryRva);
+    auto expected=EntryBytes;expected[0]=0xe9;
+    const DWORD displacement=gRequest->gateAddress-(gRequest->imageBase+EntryRva+5);
+    std::memcpy(expected.data()+1,&displacement,4);
+    std::array<BYTE,16> actual{};
+    if(!ReadLocal(entry,actual.data(),actual.size())||actual!=expected)return false;
+    DWORD protection=0;if(!VirtualProtect(entry,5,PAGE_EXECUTE_READWRITE,&protection))return false;
+    std::memcpy(entry,EntryBytes.data(),5);FlushInstructionCache(GetCurrentProcess(),entry,5);
+    DWORD discarded=0;return VirtualProtect(entry,5,protection,&discarded)!=0;
+}
+}
+
+extern "C" __declspec(dllexport) DWORD WINAPI KfvrInitializeRuntime(void* argument){
+    static_assert(sizeof(void*)==4);
+    if(gRequest)return 0;
+    auto* r=static_cast<LaunchRequest*>(argument);LaunchRequest header{};
+    if(!ReadLocal(r,&header,sizeof(header))||header.magic!=Magic||header.bytes!=sizeof(LaunchRequest)||header.version!=Version||
+       header.imageBase!=ImageBase||header.startupMs<1000||header.startupMs>30000||!header.gateAddress||
+       header.executable[MAX_PATH-1]||header.renderer[MAX_PATH-1]||header.runtimeDll[MAX_PATH-1]||header.channelToken[35])return 0;
+    gRequest=r;InterlockedExchange(&r->stage,Entered);
+    try {
+        const auto image=GetModuleHandleW(nullptr);
+        if(reinterpret_cast<std::uintptr_t>(image)!=r->imageBase||!SamePath(ModulePath(image),r->executable)||!FileHash(r->executable,ExeHash)){Fail(WrongImage);return 0;}
+        const auto core=GetModuleHandleW(L"Core.dll");
+        const auto corePath=std::filesystem::path(r->executable).parent_path()/L"Core.dll";
+        const BYTE corePrologue[]={0x55,0x8b,0xec,0x6a,0xff,0x68,0x1b,0x90,0x16,0x10,0x64,0xa1,0,0,0,0};
+        if(!core||!SamePath(ModulePath(core),corePath.c_str())||!FileHash(corePath.c_str(),CoreHash)||
+           !RelocatedCode(core,0x62790,corePrologue,sizeof(corePrologue),6,0x10100000)){Fail(WrongCore);return 0;}
+
+        if(r->enableOn12){
+            BOOL wow64=FALSE;if(!IsWow64Process(GetCurrentProcess(),&wow64)){Fail(MissingRuntime);return 0;}
+            wchar_t system[MAX_PATH]{};
+            const auto systemLen=wow64?GetSystemWow64DirectoryW(system,MAX_PATH):GetSystemDirectoryW(system,MAX_PATH);
+            if(!systemLen||systemLen>=MAX_PATH){Fail(MissingRuntime);return 0;}
+            const auto systemD3D=std::filesystem::path(system)/L"d3d9.dll";
+            gD3d9Runtime=LoadLibraryExW(systemD3D.c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if(!gD3d9Runtime){Fail(MissingRuntime);return 0;}
+            FileIdentity expId{},actId{};DWORD idErr=0;
+            const auto actualPath=ModulePath(gD3d9Runtime);
+            if(!ReadFileIdentity(systemD3D.c_str(),expId,idErr)||!ReadFileIdentity(actualPath.c_str(),actId,idErr)||!SameFileIdentity(expId,actId)){Fail(MissingRuntime);return 0;}
+            gCreateOn12=reinterpret_cast<PFN_Direct3DCreate9On12>(GetProcAddress(gD3d9Runtime,"Direct3DCreate9On12"));
+            gCreateOriginal=GetProcAddress(gD3d9Runtime,"Direct3DCreate9");
+            if(!gCreateOn12||!gCreateOriginal){Fail(MissingRuntime);return 0;}
+        }
+
+        const auto kernel=GetModuleHandleW(L"kernel32.dll");
+        gLoadA=reinterpret_cast<LoadA>(GetProcAddress(kernel,"LoadLibraryA"));
+        gLoadW=reinterpret_cast<LoadW>(GetProcAddress(kernel,"LoadLibraryW"));
+        gLoadExW=reinterpret_cast<LoadExW>(GetProcAddress(kernel,"LoadLibraryExW"));
+        auto* base=reinterpret_cast<BYTE*>(core);
+        bool okay=gLoadA&&gLoadW&&gLoadExW;
+        if(okay)okay=ExchangeIat(gLoaderPatches[0],reinterpret_cast<void**>(base+CoreLoadA),reinterpret_cast<void*>(gLoadA),reinterpret_cast<void*>(&LoadLibraryAIntercept));
+        if(okay)okay=ExchangeIat(gLoaderPatches[1],reinterpret_cast<void**>(base+CoreLoadW),reinterpret_cast<void*>(gLoadW),reinterpret_cast<void*>(&LoadLibraryWIntercept));
+        if(okay)okay=ExchangeIat(gLoaderPatches[2],reinterpret_cast<void**>(base+CoreLoadExW),reinterpret_cast<void*>(gLoadExW),reinterpret_cast<void*>(&LoadLibraryExWIntercept));
+        if(okay&&GetModuleHandleW(L"D3D9Drv.dll")){UndoLoaders();Fail(WrongRenderer);return 0;}
+        if(!okay){UndoLoaders();Fail(ImportMismatch);return 0;}
+        if(!RestoreEntry()){UndoLoaders();Fail(EntryMismatch);return 0;}
+
+        InterlockedExchange(&r->stage,Ready);
+        const auto start=GetTickCount64();
+        while(InterlockedCompareExchange(&r->command,Wait,Wait)==Wait&&GetTickCount64()-start<r->startupMs)Sleep(1);
+        if(r->command!=Continue){UndoLoaders();Fail(HandshakeTimeout);return 0;}
+        InterlockedExchange(&r->stage,Running);
+        return 1;
+    }catch(...){UndoLoaders();Fail(BadRequest);return 0;}
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
+    if(reason==DLL_PROCESS_ATTACH)DisableThreadLibraryCalls(instance);
+    return TRUE;
+}

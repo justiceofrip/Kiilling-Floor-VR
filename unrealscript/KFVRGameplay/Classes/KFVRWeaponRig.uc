@@ -27,11 +27,11 @@ var FeedbackPacket Feedback;
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
 var Pawn BoundPawn;
-var KFWeapon InventoryWeapons[8];
-var KFVRWeaponVisual InventoryVisuals[8];
-var int InventorySlots[8];
+var KFWeapon InventoryWeapons[16];
+var KFVRWeaponVisual InventoryVisuals[16];
+var int InventorySlots[16];
 var int DoorUseCount;
-var byte InventoryVisualFailed[8];
+var byte InventoryVisualFailed[16];
 var int InventoryCount, ActiveIndex, SwitchCount, ReloadCount;
 var bool bReloadArmed, bReloadPrevious, bCycleArmed, bCyclePrevious;
 var KFVRWeaponVisual Visual;
@@ -43,10 +43,11 @@ var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
-var KFVRManualReload InventoryManuals[8];
+var KFVRManualReload InventoryManuals[16];
 var bool bManualArmed,bManualPrevious,bUseArmed,bUsePrevious;
 var int UseCount;
 var bool bMeleeTest,bArmTest,bNativeHandTest,bPhysicalReloadDefault;
+var bool bGenericAimActive,bGenericWantsFire,bAltFiring,bAltTriggerArmed;
 var KFVRMeleeTarget MeleeTarget;
 var KFVRSupportGripState SupportGrip;
 var bool bSupportHeld,bSupportArmed,bSupportPrevious;
@@ -171,9 +172,9 @@ function RegisterWeapon(KFWeapon W, int Slot)
         BoundPawn=Pawn(W.Owner);
     }
     PruneInventory();
-    if (KFVRTrackedSingle(W)!=None || KFVRTrackedDualies(W)!=None) HandSource=W;
+    if (KFVRTrackedSingle(W)!=None || KFVRTrackedDualies(W)!=None || HandSource==None) HandSource=W;
     for (I=0;I<InventoryCount;I++) if (InventoryWeapons[I]==W) return;
-    if (InventoryCount>=8) return;
+    if (InventoryCount>=16) return;
     InventoryWeapons[InventoryCount]=W; InventorySlots[InventoryCount]=Slot; InventoryVisualFailed[InventoryCount]=0;
     InventoryCount++;
     if (Gun==None) { Gun=W; ActiveIndex=InventoryCount-1; }
@@ -292,7 +293,7 @@ function rotator SupportedRotation()
     local int PreviousGrabs;
     Result=Tracking.RightRotation;
     Down=Tracking.LeftGrip>0.7;
-    ValidSupport=class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) && !bHolstered && (Tracking.Flags & 3)==3;
+    ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
     if (SupportGrip==None) SupportGrip=new class'KFVRSupportGripState';
     if (ValidSupport && !Reserved)
@@ -374,9 +375,11 @@ function ReleaseInput()
         InventoryVisuals[I].bHidden=True;
         if (InventoryVisuals[I].MagazineGrip!=None) InventoryVisuals[I].MagazineGrip.bHidden=True;
     }
-    bTracking=False; bTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
+    bTracking=False; bTriggerArmed=False; bAltTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
+    bGenericAimActive=False; bGenericWantsFire=False;
     if (bFiring && Gun!=None) Gun.StopFire(0);
-    bFiring=False;
+    if (bAltFiring && Gun!=None) Gun.StopFire(1);
+    bFiring=False; bAltFiring=False;
     if (Visual!=None) Visual.bHidden=True;
     if (LeftHand!=None) LeftHand.bHidden=True;
     if (RightHand!=None) RightHand.bHidden=True;
@@ -501,6 +504,14 @@ function UpdateHands()
         if (!RightHand.bHidden) RightHand.PoseHand(Tracking.RightPosition,Tracking.RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
     }
 }
+function bool IsSpecializedWeapon(KFWeapon W)
+{
+    if (W==None) return False;
+    return W.Class==class'Frag'
+        || KFVRTrackedSingle(W)!=None || KFVRTrackedDeagle(W)!=None || KFVRTrackedMK23(W)!=None
+        || KFVRTrackedBullpup(W)!=None || KFVRTrackedSCAR(W)!=None || KFVRTrackedDualies(W)!=None
+        || KFVRTrackedKnife(W)!=None || KFVRTrackedSyringe(W)!=None || KFVRTrackedWelder(W)!=None;
+}
 function UpdateRig(float Delta)
 {
     local vector X,Y,Z,Position;
@@ -510,8 +521,11 @@ function UpdateRig(float Delta)
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
+    bGenericAimActive=False; bGenericWantsFire=False;
     if (Level.NetMode!=NM_Standalone || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
     { ReleaseInput(); return; }
+    // Prevent flat desktop view-shake from snapping the VR horizon on generic weapons.
+    PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
     EnsureHandVisuals(); EnsureInventoryVisuals();
     if (Tracking.Serial!=LastSerial)
     {
@@ -629,13 +643,20 @@ function UpdateRig(float Delta)
     Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
     if (ManualReload!=None) ManualReload.Update(Delta);
-    Visual.BoneRefresh(); Visual.SampleMagazinePose(); Muzzle=Visual.GetBoneCoords(Visual.TipBone);
-    MuzzleLocation=Muzzle.Origin; AimRotation=GunRotation;
+    Visual.BoneRefresh(); Visual.SampleMagazinePose();
+    if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
+    else { Muzzle=Visual.GetBoneCoords(Visual.TipBone); MuzzleLocation=Muzzle.Origin; }
+    AimRotation=GunRotation;
     if (KFVRTrackedKnife(Gun)!=None || KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
     // A missing tip must not silently turn an invalid origin into a shot.
     if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre) { ReleaseInput(); return; }
     AppliedFrames++; Recoil=FMax(0.0,Recoil-Delta*0.25);
+    if (!bHolstered && !IsSpecializedWeapon(Gun))
+    {
+        bGenericAimActive=True;
+        bGenericWantsFire=bTriggerArmed && Tracking.RightTrigger>0.75;
+    }
     for (I=0;I<InventoryCount;I++)
         if (KFVRTrackedDualies(InventoryWeapons[I])!=None) KFVRTrackedDualies(InventoryWeapons[I]).PoseLeft(InventoryWeapons[I]==Gun,Delta);
     if (KFVRTrackedDualies(Gun)!=None)
@@ -664,9 +685,21 @@ function UpdateRig(float Delta)
     if (Tracking.RightTrigger<0.15) bTriggerArmed=True;
     if (bTriggerArmed && !bHolstered && Tracking.RightTrigger>0.75)
     {
-        if (!bFiring) { bFiring=Gun.StartFire(0); }
+        if (!bFiring) { bFiring=Gun.StartFire(0); if (bFiring && bGenericAimActive) PulseRight(0.35,28); }
     }
     else if (bFiring) { Gun.StopFire(0); bFiring=False; }
+    // Left trigger drives stock alt-fire (medic darts, underbarrel M203, double-barrel, heavy melee)
+    // on generic weapons when the offhand isn't busy reloading.
+    if (bGenericAimActive && (Tracking.Flags & 1)!=0 && ManualReload==None)
+    {
+        if (Tracking.LeftTrigger<0.15) bAltTriggerArmed=True;
+        if (bAltTriggerArmed && Tracking.LeftTrigger>0.75)
+        {
+            if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) PulseRight(0.4,30); }
+        }
+        else if (bAltFiring) { Gun.StopFire(1); bAltFiring=False; }
+    }
+    else if (bAltFiring) { Gun.StopFire(1); bAltFiring=False; }
 }
 function Destroyed()
 {

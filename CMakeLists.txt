@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(KFVR VERSION 0.1.0 LANGUAGES C CXX)
+project(KFVR VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -8,99 +8,99 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 include(CTest)
+
 add_library(KFVRCore STATIC
- src/math/StereoMath.cpp src/math/StereoCulling.cpp src/math/WeaponPoseMath.cpp
- src/math/UiPointerMath.cpp src/math/UiPointerSmoothing.cpp src/math/ArmPoleVectorMath.cpp
- src/interaction/TrackingMath.cpp src/interaction/ComfortCamera.cpp
- src/interaction/ComfortControls.cpp src/interaction/WeaponGrip.cpp src/interaction/ReloadGestures.cpp src/interaction/BeltReloadSession.cpp src/interaction/TrackedWeapon.cpp
- src/interaction/ActionPolicy.cpp src/interaction/ControllerLocomotion.cpp src/interaction/RigPose.cpp
- src/runtime/FrameCoordinator.cpp src/ipc/FrameProtocol.cpp src/ipc/InputProtocol.cpp
- src/engine/Ue2Camera.cpp src/gameplay/AmmoMachine.cpp src/gameplay/PhysicalReload.cpp src/gameplay/MeleeGate.cpp src/gameplay/PoseWire.cpp)
+  src/math/StereoMath.cpp
+  src/math/StereoCulling.cpp
+  src/math/WeaponPoseMath.cpp
+  src/interaction/TrackingMath.cpp
+  src/interaction/ComfortControls.cpp
+  src/interaction/TrackedWeapon.cpp
+  src/interaction/ActionPolicy.cpp
+  src/interaction/ControllerLocomotion.cpp
+  src/runtime/FrameCoordinator.cpp
+  src/ipc/FrameProtocol.cpp
+  src/ipc/InputProtocol.cpp
+  src/engine/Ue2Camera.cpp)
 target_include_directories(KFVRCore PUBLIC include include/kfvr/interaction include/kfvr/math)
-add_executable(KFVRAmmoParity tools/AmmoParityMain.cpp)
-target_link_libraries(KFVRAmmoParity PRIVATE KFVRCore)
+
 if(BUILD_TESTING)
- foreach(name StereoCulling FrameProtocol PresentationPolicy SharedTextureProtocol CoreMath FrameCoordinator ActionPolicy ControllerLocomotion RigPose UiPointerSmoothing ArmPoleVectorMath AmmoMachine PhysicalReload ReloadGestures BeltReloadSession TrackedWeapon MeleeGate PoseWire Ue2Camera InputProtocol FingerPose TrackingReference ControllerSampleClock)
-  add_executable(${name}Tests tests/${name}Tests.cpp)
-  target_link_libraries(${name}Tests PRIVATE KFVRCore)
-  add_test(NAME ${name} COMMAND ${name}Tests)
- endforeach()
+  foreach(name StereoCulling FrameProtocol PresentationPolicy SharedTextureProtocol CoreMath FrameCoordinator ActionPolicy ControllerLocomotion TrackedWeapon Ue2Camera InputProtocol FingerPose TrackingReference ControllerSampleClock)
+    add_executable(${name}Tests tests/${name}Tests.cpp)
+    target_link_libraries(${name}Tests PRIVATE KFVRCore)
+    add_test(NAME ${name} COMMAND ${name}Tests)
+  endforeach()
 endif()
+
 if(WIN32)
- add_library(KFVRD3D11 STATIC src/graphics/d3d11/D3D11SharedPair.cpp)
- target_include_directories(KFVRD3D11 PUBLIC include)
- target_compile_definitions(KFVRD3D11 PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
- target_link_libraries(KFVRD3D11 PUBLIC d3d11 dxgi ole32)
- add_library(KFVRD3D9Cpu STATIC src/graphics/d3d9/D3D9CpuPair.cpp)
- target_link_libraries(KFVRD3D9Cpu PUBLIC KFVRD3D11 d3d9)
- add_library(KFVRD3D9Gpu STATIC src/graphics/d3d9/D3D9GpuPair.cpp)
- target_link_libraries(KFVRD3D9Gpu PUBLIC KFVRD3D11 d3d9 d3d12 d3dcompiler dxguid)
- add_executable(KFVRD3D9GpuBridgeProbe src/platform/windows/D3D9GpuBridgeProbe.cpp)
- target_link_libraries(KFVRD3D9GpuBridgeProbe PRIVATE KFVRD3D9Gpu user32 ole32)
- add_executable(KFVRD3D9Probe src/platform/windows/D3D9BridgeProbe.cpp)
- target_link_libraries(KFVRD3D9Probe PRIVATE KFVRD3D9Cpu)
- add_executable(KFVRD3D9On12Probe src/platform/windows/D3D9On12Probe.cpp)
- target_compile_definitions(KFVRD3D9On12Probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
- target_link_libraries(KFVRD3D9On12Probe PRIVATE d3d9 d3d12 d3d11 dxgi dxguid user32 ole32)
- add_library(KFVRFrameChannel STATIC src/platform/windows/FrameChannel.cpp src/ipc/RemoteFrameProvider.cpp)
- target_link_libraries(KFVRFrameChannel PUBLIC KFVRCore ole32)
- target_compile_definitions(KFVRFrameChannel PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
- add_library(KFVRDiagnosticScene STATIC src/xr/DiagnosticScene.cpp)
- target_link_libraries(KFVRDiagnosticScene PUBLIC KFVRCore KFVRD3D11 d3dcompiler)
- add_executable(KFVRBridgeProbe src/platform/windows/D3D11BridgeProbe.cpp)
- target_link_libraries(KFVRBridgeProbe PRIVATE KFVRD3D11)
- add_executable(KFVRInputProbe src/platform/windows/InputIpcProbe.cpp)
- target_link_libraries(KFVRInputProbe PRIVATE KFVRFrameChannel)
- add_executable(KFVRIpcProbe src/platform/windows/IpcBridgeProbe.cpp)
- target_link_libraries(KFVRIpcProbe PRIVATE KFVRFrameChannel KFVRDiagnosticScene)
- if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-  add_executable(KFVRNativeBridgeProbe src/platform/windows/NativeBridgeProbe.cpp)
-  target_link_libraries(KFVRNativeBridgeProbe PRIVATE KFVRFrameChannel KFVRD3D11)
-  add_library(KFVROpenXR STATIC src/xr/OpenXrHost.cpp)
-  target_include_directories(KFVROpenXR PRIVATE third_party/openxr-1.1.61/include)
-  target_link_libraries(KFVROpenXR PUBLIC KFVRCore KFVRD3D11)
-  add_executable(KFVRXrHost src/platform/windows/OpenXrHostMain.cpp)
-  target_link_libraries(KFVRXrHost PRIVATE KFVROpenXR KFVRDiagnosticScene KFVRFrameChannel)
-  add_executable(KFVRSceneProbe src/platform/windows/SceneProbe.cpp)
-  target_link_libraries(KFVRSceneProbe PRIVATE KFVROpenXR KFVRDiagnosticScene)
-  if(EXISTS "${CMAKE_SOURCE_DIR}/runtime/openxr/win64/openxr_loader.dll")
-   add_custom_command(TARGET KFVRXrHost POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:KFVRXrHost>/runtime/openxr/win64"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/runtime/openxr/win64/openxr_loader.dll" "$<TARGET_FILE_DIR:KFVRXrHost>/runtime/openxr/win64/openxr_loader.dll")
+  add_library(KFVRD3D11 STATIC src/graphics/d3d11/D3D11SharedPair.cpp)
+  target_include_directories(KFVRD3D11 PUBLIC include)
+  target_compile_definitions(KFVRD3D11 PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(KFVRD3D11 PUBLIC d3d11 dxgi ole32)
+
+  add_library(KFVRD3D9Cpu STATIC src/graphics/d3d9/D3D9CpuPair.cpp)
+  target_link_libraries(KFVRD3D9Cpu PUBLIC KFVRD3D11 d3d9)
+
+  add_library(KFVRD3D9Gpu STATIC src/graphics/d3d9/D3D9GpuPair.cpp)
+  target_link_libraries(KFVRD3D9Gpu PUBLIC KFVRD3D11 d3d9 d3d12 d3dcompiler dxguid)
+
+  add_library(KFVRFrameChannel STATIC src/platform/windows/FrameChannel.cpp src/ipc/RemoteFrameProvider.cpp)
+  target_link_libraries(KFVRFrameChannel PUBLIC KFVRCore ole32)
+  target_compile_definitions(KFVRFrameChannel PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+
+  add_library(KFVRDiagnosticScene STATIC src/xr/DiagnosticScene.cpp)
+  target_link_libraries(KFVRDiagnosticScene PUBLIC KFVRCore KFVRD3D11 d3dcompiler)
+
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_library(KFVROpenXR STATIC src/xr/OpenXrHost.cpp)
+    target_include_directories(KFVROpenXR PRIVATE third_party/openxr-1.1.61/include)
+    target_link_libraries(KFVROpenXR PUBLIC KFVRCore KFVRD3D11)
+
+    add_executable(KFVRXrHost src/platform/windows/OpenXrHostMain.cpp)
+    target_link_libraries(KFVRXrHost PRIVATE KFVROpenXR KFVRDiagnosticScene KFVRFrameChannel)
+
+    if(EXISTS "${CMAKE_SOURCE_DIR}/runtime/openxr/win64/openxr_loader.dll")
+      add_custom_command(TARGET KFVRXrHost POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:KFVRXrHost>/runtime/openxr/win64"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/runtime/openxr/win64/openxr_loader.dll" "$<TARGET_FILE_DIR:KFVRXrHost>/runtime/openxr/win64/openxr_loader.dll")
+    endif()
   endif()
- endif()
-endif()
 
-if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
- add_library(KFVRD3D9On12Bootstrap SHARED src/native/D3D9On12Bootstrap.cpp src/native/D3D9On12Bootstrap.def)
- target_compile_definitions(KFVRD3D9On12Bootstrap PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
- target_link_libraries(KFVRD3D9On12Bootstrap PRIVATE bcrypt)
- add_executable(KFVRD3D9On12Launch src/platform/windows/D3D9On12Launch.cpp)
- target_include_directories(KFVRD3D9On12Launch PRIVATE src/native)
- target_compile_definitions(KFVRD3D9On12Launch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
- target_link_libraries(KFVRD3D9On12Launch PRIVATE bcrypt user32)
- if(BUILD_TESTING)
-  add_test(NAME On12LaunchGate COMMAND KFVRD3D9On12Launch --self-test)
- endif()
- add_library(KFVRMinHook STATIC third_party/minhook-1.3.4/src/buffer.c third_party/minhook-1.3.4/src/hook.c third_party/minhook-1.3.4/src/trampoline.c third_party/minhook-1.3.4/src/hde/hde32.c)
- target_include_directories(KFVRMinHook PUBLIC third_party/minhook-1.3.4/include)
- add_library(KFVRNativeProbe SHARED src/native/NativeProbe.cpp src/native/NativeWeaponRig.cpp src/native/NativeCameraTrial.cpp src/native/NativeEyeBridge.cpp src/native/NativeInputAudit.cpp src/native/NativeProbe.def)
- target_link_libraries(KFVRNativeProbe PRIVATE KFVRCore KFVRMinHook KFVRD3D9Cpu KFVRD3D9Gpu KFVRFrameChannel)
- target_compile_definitions(KFVRNativeProbe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
- add_executable(KFVRNativeTrace src/platform/windows/NativeTraceMain.cpp)
- target_include_directories(KFVRNativeTrace PRIVATE src/native)
- target_compile_definitions(KFVRNativeTrace PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-endif()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_library(KFVRMinHook STATIC
+      third_party/minhook-1.3.4/src/buffer.c
+      third_party/minhook-1.3.4/src/hook.c
+      third_party/minhook-1.3.4/src/trampoline.c
+      third_party/minhook-1.3.4/src/hde/hde32.c)
+    target_include_directories(KFVRMinHook PUBLIC third_party/minhook-1.3.4/include)
 
-if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND BUILD_TESTING)
- add_executable(NativeAbiTests tests/NativeAbiTests.cpp)
- target_link_libraries(NativeAbiTests PRIVATE KFVRMinHook)
- add_test(NAME NativeAbi COMMAND NativeAbiTests)
-endif()
+    add_library(KFVRRuntime SHARED
+      src/native/KFVRRuntime.cpp
+      src/native/Ue2Reflection.cpp
+      src/native/NativeCamera.cpp
+      src/native/NativeEyeBridge.cpp
+      src/native/NativeWeaponRig.cpp
+      src/native/KFVRRuntime.def)
+    target_link_libraries(KFVRRuntime PRIVATE KFVRCore KFVRMinHook KFVRD3D9Cpu KFVRD3D9Gpu KFVRFrameChannel bcrypt)
+    target_compile_definitions(KFVRRuntime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
-if(WIN32 AND BUILD_TESTING)
- add_executable(XrActionsTests tests/XrActionsTests.cpp)
- target_include_directories(XrActionsTests PRIVATE src/xr third_party/openxr-1.1.61/include)
- target_link_libraries(XrActionsTests PRIVATE KFVRCore)
- add_test(NAME XrActions COMMAND XrActionsTests)
+    add_executable(KFVRLaunch src/platform/windows/KFVRLaunch.cpp)
+    target_include_directories(KFVRLaunch PRIVATE src/native)
+    target_compile_definitions(KFVRLaunch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(KFVRLaunch PRIVATE bcrypt user32)
+
+    if(BUILD_TESTING)
+      add_test(NAME LaunchGate COMMAND KFVRLaunch --self-test)
+      add_executable(NativeAbiTests tests/NativeAbiTests.cpp)
+      target_link_libraries(NativeAbiTests PRIVATE KFVRMinHook)
+      add_test(NAME NativeAbi COMMAND NativeAbiTests)
+    endif()
+  endif()
+
+  if(BUILD_TESTING)
+    add_executable(XrActionsTests tests/XrActionsTests.cpp)
+    target_include_directories(XrActionsTests PRIVATE src/xr third_party/openxr-1.1.61/include)
+    target_link_libraries(XrActionsTests PRIVATE KFVRCore)
+    add_test(NAME XrActions COMMAND XrActionsTests)
+  endif()
 endif()

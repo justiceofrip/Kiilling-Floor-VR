@@ -11,6 +11,7 @@
 #include "Actions.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -281,12 +282,23 @@ struct Host {
         if(submit)emptyRun=0;else ++emptyRun;
     }
     void Run(const HostOptions& options){
+        static std::atomic<bool> ctrlStop{false};
+        ctrlStop.store(false,std::memory_order_relaxed);
+        const auto ctrlHandler=[](DWORD) -> BOOL {ctrlStop.store(true,std::memory_order_release);return TRUE;};
+        SetConsoleCtrlHandler(ctrlHandler,TRUE);
+        HANDLE watched=options.watchPid?OpenProcess(SYNCHRONIZE,FALSE,options.watchPid):nullptr;
+        struct Cleanup {
+            HANDLE h=nullptr;PHANDLER_ROUTINE fn=nullptr;
+            ~Cleanup(){if(h)CloseHandle(h);if(fn)SetConsoleCtrlHandler(fn,FALSE);}
+        } cleanup{watched,ctrlHandler};
         const auto start=std::chrono::steady_clock::now();bool requested=false,firstPair=false;auto shutdown=start,visibleStart=start;
+        const bool unlimited=options.persistent||options.seconds==0;
         while(!exit){Events();if(exit)break;const auto now=std::chrono::steady_clock::now();
             if(!firstPair&&report.submittedPairs){firstPair=true;visibleStart=now;}
-            const bool elapsed=options.waitForFirstPair?
+            const bool watchedExited=watched&&WaitForSingleObject(watched,0)==WAIT_OBJECT_0;
+            const bool elapsed=ctrlStop.load(std::memory_order_acquire)||watchedExited||(!unlimited&&(options.waitForFirstPair?
                 (firstPair?now-visibleStart>=std::chrono::seconds(options.seconds):now-start>=std::chrono::seconds(45)):
-                now-start>=std::chrono::seconds(options.seconds);
+                now-start>=std::chrono::seconds(options.seconds)));
             if(!requested&&elapsed){
                 if(!running)break;Check(api.RequestExitSession(session),"Request session exit");requested=true;shutdown=now;
             }

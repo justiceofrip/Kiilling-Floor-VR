@@ -1,3 +1,0 @@
-LIBRARY KFVRNativeProbe
-EXPORTS
- KfvrRunNativeProbe=_KfvrRunNativeProbe@4

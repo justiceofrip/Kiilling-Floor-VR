@@ -8,9 +8,10 @@ namespace kfvr::xr {
 using IFrameProvider=runtime::IFrameProvider;
 struct HostOptions {
     std::filesystem::path loaderPath;
-    bool probeOnly=true,waitForFirstPair=false;
+    bool probeOnly=true,waitForFirstPair=false,persistent=false;
     unsigned seconds=15;
     unsigned renderScalePercent=100;
+    std::uint32_t watchPid=0;
     IFrameProvider* provider=nullptr;
     IInputConsumer* inputConsumer=nullptr;
 };
