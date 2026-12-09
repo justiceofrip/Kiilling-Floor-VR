@@ -269,9 +269,10 @@ void __fastcall ReadInputHook(void* self,void*,float dt){
 }
 
 void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,void* result){
+    const auto& o=gRefl.Offsets();
+    if(!o.coreReady){gProcessEventOrig(self,function,params,result);return;}
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
-    const auto& o=gRefl.Offsets();
 
     // 1. KFVRWeaponRig.Tick: push controller tracking + read haptics, then cache generic 6DoF aim after Tick runs.
     if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig&&fnName==o.fnRigTick){
@@ -344,9 +345,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
 }
 
 void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void* function){
+    const auto& o=gRefl.Offsets();
+    if(!o.coreReady){gCallFunctionOrig(self,frame,result,function);return;}
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
-    const auto& o=gRefl.Offsets();
 
     // 1. Right-stick snap turning during KFPlayerController.UpdateRotation
     if(gTickOwned&&!gTurning&&gQueuedTurn!=0.f&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
@@ -455,6 +457,10 @@ IDirect3D9* WINAPI Create9On12(UINT sdk){
     InterlockedIncrement(&gRequest->factoryCalls);
     D3D9ON12_ARGS args{};args.Enable9On12=TRUE;
     auto* result=gCreateOn12(sdk,&args,1);
+    if(!result&&gCreateOriginal){
+        // Graceful fallback to stock D3D9 (CPU bridge) if D3D9On12 rejects this adapter.
+        result=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(gCreateOriginal)(sdk);
+    }
     if(!result){Fail(FactoryFailed);return nullptr;}
     InterlockedExchange(&gRequest->stage,FactoryCreated);
     return result;

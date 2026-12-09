@@ -25,7 +25,7 @@ bool CheckExportSig(HMODULE core,const char* name,const unsigned char* sig,std::
 }
 
 bool Ue2Reflection::Initialize() noexcept {
-    if(offsets_.coreReady)return true;
+    if(gNamesAddr_&&gObjectsAddr_)return true;
     const auto core=GetModuleHandleW(L"Core.dll");
     if(!core)return false;
     // Verify the exact UE2 Core.dll UObject/FName accessor ABI before reading any fields.
@@ -56,7 +56,10 @@ bool Ue2Reflection::Initialize() noexcept {
 
     gNamesAddr_=namesSym;
     gObjectsAddr_=objsSym;
-    return ResolveCoreOffsets();
+    // KFMod.u / Engine.u classes may not be loaded yet when D3D9Drv.dll first initializes.
+    // Attempt resolution opportunistically now; RefreshWorld() completes it lazily on first Draw.
+    ResolveCoreOffsets();
+    return true;
 }
 
 bool Ue2Reflection::ReadName(std::uint32_t index,wchar_t* out,std::size_t capacity) const noexcept {
@@ -282,7 +285,14 @@ bool Ue2Reflection::IsLivingLocalPawn(const ActiveWorld& w,std::uint32_t& outPaw
 }
 
 bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
-    if(!offsets_.coreReady&&!Initialize())return false;
+    if(!gNamesAddr_&&!Initialize())return false;
+    if(!offsets_.coreReady){
+        if(!allowScan)return false;
+        const auto now=GetTickCount64();
+        if(now-lastScanTick_<200)return false;
+        lastScanTick_=now;
+        if(!ResolveCoreOffsets())return false;
+    }
     if(IsWorldAlive(world)){
         // If the world is alive but we haven't seen a KFVRWeaponRig yet, periodically check for it.
         if(world.rig||!allowScan)return true;
