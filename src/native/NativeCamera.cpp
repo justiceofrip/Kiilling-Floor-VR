@@ -157,10 +157,12 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     if(!viewport||!actor||!level||!model||!U32(model+0xe0)||!U32(level+0x1154)||U32(U32(viewport+kViewportActorOffset)+0x9c)!=level)return false;
 
     // Extract nearZ/farZ in double precision to avoid float32 catastrophic cancellation in (m22 - 1).
+    // Raise nearZ floor from UE2's 1.0 UU (2 cm) to 2.5 UU (5 cm) for 2.5x better 24-bit Z-buffer
+    // precision on outdoor ground shadows/projectors/decals without clipping held VR weapons.
     const auto nativeProjection=Field<math::Matrix4>(before.data(),0x94);
     const double m22=nativeProjection.values[2][2],m32=nativeProjection.values[3][2];
     if(!std::isfinite(m22)||!std::isfinite(m32)||m22<=1.0||m32>=0.0)return false;
-    const float nearZ=static_cast<float>(std::clamp(-m32/m22,1.0,500.0));
+    const float nearZ=static_cast<float>(std::clamp(-m32/m22,2.5,500.0));
     const float farZ=static_cast<float>(std::clamp(-m32/(m22-1.0),double(nearZ)+100.0,131072.0));
     const auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
     if(!body)return false;

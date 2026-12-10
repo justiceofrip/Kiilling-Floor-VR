@@ -48,7 +48,10 @@ def prepare(game,output,max_fps,renderer_test=False):
  # Disable desktop-only TripPostFX bloom & MSAA backbuffer resolve: VR eye FAuxRenderTargets
  # are non-MSAA and do not receive TripPostFX, so leaving these on wastes GPU, forces per-frame
  # D3DSBT_ALL MirrorQuad stateblocks on D3D9On12, and risks D3D9 post-FX state interference.
+ # Also disable UE2 2D screen-space Coronas (shared per-viewport occlusion cache strobes in stereo).
  data=set_value_if_present(data,'WinDrv.WindowsClient','Bloom','False')
+ data=set_value_if_present(data,'WinDrv.WindowsClient','Coronas','False')
+ data=set_value_if_present(data,'SDLDrv.SDLClient','Coronas','False')
  data=set_value_if_present(data,'D3D9Drv.D3D9RenderDevice','MultiSamples','0')
  # Ensure VR profile audio is audible even if desktop KillingFloor.ini was muted (SoundVolume=0).
  if re.search(rb'(?mi)^SoundVolume=0(\.0+)?\r?$',data):

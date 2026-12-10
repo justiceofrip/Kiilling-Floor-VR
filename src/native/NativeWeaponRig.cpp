@@ -102,9 +102,11 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
 
     std::uint32_t pawn=0;
     xr::ControllerFrame controls{};std::uint64_t sequence=0;
-    const bool playing=active&&gAnchor&&gThread==GetCurrentThreadId()&&refl.IsLivingLocalPawn(world,pawn);
+    const bool vrReady=active&&gAnchor&&gThread==GetCurrentThreadId();
+    const bool haveControls=vrReady&&ReadEyeBridgeControls(controls,sequence)&&controls.focused&&controls.spaceGeneration==gTracking.spaceGeneration;
+    const bool playing=vrReady&&refl.IsLivingLocalPawn(world,pawn);
 
-    if(playing&&ReadEyeBridgeControls(controls,sequence)&&controls.focused&&controls.spaceGeneration==gTracking.spaceGeneration){
+    if(playing&&haveControls){
         const auto sample=gInputClock.Update(sequence,controls.predictedNs);
         packet.inputSeconds=sample.seconds;
         if(sample.valid&&sample.fresh)++gInputSerial;
@@ -171,7 +173,9 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
         const bool leftChanged=feedback.leftSerial!=gLeftFeedbackSerial;
         const bool rightChanged=feedback.rightSerial!=gRightFeedbackSerial;
         gFeedbackSerial=feedback.serial;gLeftFeedbackSerial=feedback.leftSerial;gRightFeedbackSerial=feedback.rightSerial;
-        if(playing&&controls.focused&&sequence&&(packet.flags&3)&&
+        // Allow queued feedback (including lethal damage death pulses!) to reach OpenXR
+        // even on the exact frame the local pawn's Health drops to <= 0.
+        if(haveControls&&sequence&&
            std::isfinite(feedback.left)&&std::isfinite(feedback.right)&&
            feedback.left>=0&&feedback.left<=1&&feedback.right>=0&&feedback.right<=1&&
            feedback.leftMs>=0&&feedback.leftMs<=100&&feedback.rightMs>=0&&feedback.rightMs<=100){

@@ -67,7 +67,8 @@ var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch
 var bool bPistolSupportHeld;
 var rotator SmoothedPistolAim;
 var int LastKnownHealth;
-var float NextGrabRumbleTime;
+var float NextGrabRumbleTime, SpawnGraceUntil;
+var bool bLoggedSpawnEquip;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
@@ -228,6 +229,7 @@ function RegisterWeapon(KFWeapon W, int Slot)
         bLeftHandFailed=False; bRightHandFailed=False;
         InventoryCount=0; ActiveIndex=0; Gun=None; Visual=None; HandSource=None;
         bHolstered=False; LastKnownHealth=0;
+        SpawnGraceUntil=Level.TimeSeconds+1.5; bLoggedSpawnEquip=False;
         BoundPawn=Pawn(W.Owner);
     }
     PruneInventory();
@@ -556,8 +558,9 @@ function UpdateVitalHaptics()
     if (LastKnownHealth > 0 && CurHP < LastKnownHealth)
     {
         Lost = LastKnownHealth - CurHP;
-        if (Lost >= 20) { PulseLeft(0.85, 70); PulseRight(0.85, 70); }
-        else { PulseLeft(0.45, 38); PulseRight(0.45, 38); }
+        if (Lost >= 25) { PulseLeft(1.0, 95); PulseRight(1.0, 95); }
+        else if (Lost >= 10) { PulseLeft(0.85, 75); PulseRight(0.85, 75); }
+        else { PulseLeft(0.65, 55); PulseRight(0.65, 55); }
     }
     LastKnownHealth = CurHP;
 
@@ -566,7 +569,7 @@ function UpdateVitalHaptics()
     if (KFP != None && KFP.bMovementDisabled && Level.TimeSeconds >= NextGrabRumbleTime)
     {
         NextGrabRumbleTime = Level.TimeSeconds + 0.35;
-        PulseLeft(0.40, 45); PulseRight(0.40, 45);
+        PulseLeft(0.55, 60); PulseRight(0.55, 60);
     }
 }
 function bool IsOneHandPistol(KFWeapon W)
@@ -839,12 +842,23 @@ function UpdateRig(float Delta)
     PC=PlayerController(Owner);
     bGenericAimActive=False; bGenericWantsFire=False;
     RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.05),0.001,0.1);
+    // Deliver full-strength lethal impact haptics BEFORE ReleaseInput() exits on death!
+    if (Level.NetMode!=NM_DedicatedServer && PC!=None && Level.Pauser==None
+        && LastKnownHealth>0 && (PC.Pawn==None || PC.Pawn.Health<=0))
+    {
+        PulseLeft(1.0,100);
+        PulseRight(1.0,100);
+        LastKnownHealth=0;
+    }
     if (Level.NetMode==NM_DedicatedServer || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
     { ReleaseInput(); return; }
     if (Level.NetMode==NM_Client) SyncClientInventory();
     // Prevent flat desktop view-shake and nauseating FOV iron-sight zoom in VR.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
     if (PC.DesiredFOV!=PC.DefaultFOV) PC.DesiredFOV=PC.DefaultFOV;
+    // Disable local player's own third-person ShadowProjector under feet (eliminates subtle stereo ground Z-plane shadow shift while walking; Zed shadows remain intact).
+    if (xPawn(PC.Pawn)!=None && xPawn(PC.Pawn).PlayerShadow!=None && xPawn(PC.Pawn).PlayerShadow.bShadowActive)
+        xPawn(PC.Pawn).PlayerShadow.bShadowActive=False;
     EnsureHandVisuals(); EnsureInventoryVisuals();
     if (Tracking.Serial!=LastSerial)
     {
@@ -881,6 +895,14 @@ function UpdateRig(float Delta)
     UpdateVitalHaptics();
     PruneInventory();
     if (Gun==None) { ReleaseInput(); return; }
+    // Never default to Frag if a real firearm/weapon is registered on a fresh spawn.
+    if (Gun.Class==class'Frag' && PC.Pawn.Weapon!=Gun && InventoryCount>1)
+    {
+        for (I=0;I<InventoryCount;I++)
+            if (InventoryWeapons[I]!=None && InventoryWeapons[I].Class!=class'Frag' && KFVRTrackedKnife(InventoryWeapons[I])==None
+                && KFVRTrackedSyringe(InventoryWeapons[I])==None && KFVRTrackedWelder(InventoryWeapons[I])==None && InventoryVisualFailed[I]==0)
+            { Gun=InventoryWeapons[I]; ActiveIndex=I; Visual=InventoryVisuals[I]; ManualReload=InventoryManuals[I]; break; }
+    }
     for (I=0;I<InventoryCount;I++)
         if (PC.Pawn.Weapon==InventoryWeapons[I] && Gun!=InventoryWeapons[I])
         {
@@ -891,24 +913,42 @@ function UpdateRig(float Delta)
             if (ManualReload!=None) ManualReload.StoreForSwitch();
             if (GrenadeControl!=None) GrenadeControl.ResetInput();
             ResetSupport();
-            Gun=InventoryWeapons[I]; ActiveIndex=I; ManualReload=InventoryManuals[I]; bFiring=False; bTriggerArmed=False; bHolstered=False;
+            Gun=InventoryWeapons[I]; ActiveIndex=I; Visual=InventoryVisuals[I]; ManualReload=InventoryManuals[I]; bFiring=False; bTriggerArmed=False; bHolstered=False;
         }
-    if (PC.Pawn.Weapon==None && Gun!=None && Gun.Owner==PC.Pawn && InventoryVisualFailed[ActiveIndex]==0)
+    // Reconcile immediately if Pawn.Weapon is missing, stale, or desynced from Gun so the player
+    // never spawns into a mission with empty hands while weapons sit hidden in inventory.
+    if (PC.Pawn.Weapon!=Gun)
     {
-        SanitizeWeaponAudio(Gun);
-        Gun.SetTimer(0.0,False); Gun.ClientState=WS_Hidden;
-        PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
-        bHolstered=False;
+        if (KFWeapon(PC.Pawn.Weapon)!=None && PC.Pawn.Weapon.Owner==PC.Pawn && !PC.Pawn.Weapon.bDeleteMe
+            && Level.NetMode!=NM_Standalone)
+        {
+            RegisterWeapon(KFWeapon(PC.Pawn.Weapon), DefaultSlotFor(KFWeapon(PC.Pawn.Weapon)));
+            EnsureInventoryVisuals();
+            SyncActiveWeapon(KFWeapon(PC.Pawn.Weapon), True);
+        }
+        else if (Gun!=None && Gun.Owner==PC.Pawn && !Gun.bDeleteMe && InventoryVisualFailed[ActiveIndex]==0)
+        {
+            SanitizeWeaponAudio(Gun);
+            Gun.SetTimer(0.0,False); Gun.ClientState=WS_Hidden;
+            PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
+            if (PC.Pawn.Weapon==Gun) { Gun.SetTimer(0.0,False); Gun.ClientState=WS_ReadyToFire; }
+            bHolstered=False;
+        }
     }
     if (PC.Pawn.Weapon!=Gun)
     {
-        // Wait cleanly for an unregistered weapon to be attached rather than permanently latching bHolstered=True.
+        // Still waiting on an unattached weapon class; hide visuals cleanly until ready.
         ResetSupport();
         if (Flashlight!=None) Flashlight.SetLightActive(False);
         if (HoloSight!=None) HoloSight.HideAll();
         if (HolsterProps!=None) HolsterProps.HideAll();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         return;
+    }
+    if (!bLoggedSpawnEquip)
+    {
+        bLoggedSpawnEquip=True;
+        Log("KFVR_SPAWN_EQUIP pawn=" $ PC.Pawn $ " weapon=" $ PC.Pawn.Weapon $ " gun=" $ Gun $ " holstered=" $ bHolstered $ " inv=" $ InventoryCount);
     }
     UpdateInventoryVisuals();
     if (Visual==None)
@@ -961,7 +1001,7 @@ function UpdateRig(float Delta)
         }
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
-    else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && VSize(DominantHandPosition()-HolsterLocation)<0.18*Tracking.UnitsPerMetre)
+    else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil && VSize(DominantHandPosition()-HolsterLocation)<0.18*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;

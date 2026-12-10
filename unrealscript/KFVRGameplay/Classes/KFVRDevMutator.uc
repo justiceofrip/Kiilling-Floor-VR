@@ -40,7 +40,32 @@ function PostBeginPlay()
     Url = Level.GetLocalURL();
     bSafeRoomMenu = (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || UrlFlagEnabled(Url, "KFVRUnattended"));
+    if (Level.NetMode != NM_DedicatedServer)
+        SanitizeStereoLevelActors();
     SetTimer(0.25, True);
+}
+
+// Neutralize UE2 level effects that break stereoscopic VR comfort across eyes:
+// 1. 2D screen-space light coronas share one occlusion/fade cache across both eyes and strobe.
+// 2. LT_Flicker / LT_Strobe / LT_Blink evaluate random/phase jumps per Render call -> Left/Right eye rivalry.
+// 3. Negative ZoneInfo.DistanceFogStart (e.g. -1000 UU on KF-Offices 1F Reception & spawn) pastes
+//    planar D3D9 Z-table fog across walls right in front of the player's face.
+function SanitizeStereoLevelActors()
+{
+    local Light L;
+    local ZoneInfo Z;
+    foreach AllActors(class'Light', L)
+    {
+        if (L.bCorona) L.bCorona = False;
+        if (L.LightType == LT_Flicker || L.LightType == LT_Strobe || L.LightType == LT_Blink)
+            L.LightType = LT_SubtlePulse;
+    }
+    foreach AllActors(class'ZoneInfo', Z)
+    {
+        if (SkyZoneInfo(Z) != None) continue;
+        if (Z.bDistanceFog && Z.DistanceFogStart < 64.0)
+            Z.DistanceFogStart = 64.0;
+    }
 }
 
 // Stock KFWeapon leaves TransientSoundVolume=100.0; melee weapons (Knife, Katana,
@@ -287,7 +312,7 @@ function Timer()
             bReplacedAny=True;
         }
 
-        if (bNewPawn || bReplacedAny || PC.Pawn.Weapon==None)
+        if (bNewPawn || bReplacedAny || PC.Pawn.Weapon==None || (Rig.Gun!=None && PC.Pawn.Weapon!=Rig.Gun && !Rig.bHolstered && PC.Pawn.PendingWeapon==None))
         {
             if (bNewPawn || TargetWeapon==None || TargetWeapon.Owner!=PC.Pawn || TargetWeapon.bDeleteMe)
                 TargetWeapon=PickStarterWeapon(PC.Pawn,TargetWeapon);
@@ -317,11 +342,16 @@ function Timer()
                     PC.Pawn.PendingWeapon=TargetWeapon;
                     PC.Pawn.ChangedWeapon();
                     TargetWeapon.SelectSound=SavedSelect;
+                    if (PC.Pawn.Weapon==TargetWeapon && (bNewPawn || bReplacedAny))
+                    {
+                        TargetWeapon.SetTimer(0.0,False);
+                        TargetWeapon.ClientState=WS_ReadyToFire;
+                    }
                 }
                 else
                 {
                     PC.Pawn.PendingWeapon=None;
-                    if (TargetWeapon.ClientState==WS_PutDown)
+                    if (TargetWeapon.ClientState==WS_PutDown || TargetWeapon.ClientState==WS_Hidden)
                     {
                         TargetWeapon.SetTimer(0.0,False);
                         TargetWeapon.ClientState=WS_ReadyToFire;
