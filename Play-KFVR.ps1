@@ -14,7 +14,8 @@ param(
     [string]$Server = '',
     [switch]$SmoothTurn,
     [switch]$CpuFallback,
-    [switch]$NoMirror
+    [switch]$NoMirror,
+    [ValidateSet('Auto','SteamVR','Oculus')][string]$Runtime = 'Auto'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -34,14 +35,71 @@ foreach ($req in @($launcher, $runtimeDll, $xrHost, $loaderDll)) {
     if (!(Test-Path -LiteralPath $req)) { throw "Missing build artifact: $req (run Build.ps1 -Architecture x86 and x64 first)" }
 }
 
-# Preflight OpenXR headset check so we fail cleanly instead of crashing KF1 with Direct3DCreate8 failed.
-$probeOut = & $xrHost --probe 2>$null
-if ($LASTEXITCODE -ne 0) {
-    $probe = $null
-    try { $probe = $probeOut | ConvertFrom-Json } catch {}
-    $rt = if ($probe -and $probe.runtime) { $probe.runtime } else { 'your OpenXR runtime' }
-    $err = if ($probe -and $probe.error) { $probe.error } else { "exit code $LASTEXITCODE" }
-    throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR first, then re-run Play-KFVR.ps1."
+# Preflight OpenXR headset check with automatic runtime fallback (handles switching
+# between Virtual Desktop VDXR, Steam Link / SteamVR, and Meta Quest Link seamlessly).
+function Find-SteamXrJson {
+    $steamReg = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue).SteamPath
+    $candidates = @()
+    if ($steamReg) { $candidates += Join-Path ($steamReg -replace '/', '\') 'steamapps\common\SteamVR\steamxr_win64.json' }
+    $candidates += @(
+        'C:\Program Files (x86)\Steam\steamapps\common\SteamVR\steamxr_win64.json',
+        'D:\Program Files\Steam\steamapps\common\SteamVR\steamxr_win64.json',
+        'C:\Program Files\Steam\steamapps\common\SteamVR\steamxr_win64.json'
+    )
+    foreach ($p in $candidates) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    return $null
+}
+function Find-OculusXrJson {
+    $oculusBase = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -Name Base -ErrorAction SilentlyContinue).Base
+    $candidates = @()
+    if ($oculusBase) { $candidates += Join-Path $oculusBase 'Support\oculus-runtime\oculus_openxr_64.json' }
+    $candidates += 'C:\Program Files\Oculus\Support\oculus-runtime\oculus_openxr_64.json'
+    foreach ($p in $candidates) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    return $null
+}
+function Test-XrProbe {
+    $out = & $xrHost --probe 2>$null
+    $ok = ($LASTEXITCODE -eq 0)
+    $json = $null
+    try { $json = $out | ConvertFrom-Json } catch {}
+    return [pscustomobject]@{ Ok = $ok; Json = $json; Code = $LASTEXITCODE }
+}
+
+if ($Runtime -eq 'SteamVR') {
+    $sJson = Find-SteamXrJson
+    if (!$sJson) { throw 'SteamVR OpenXR manifest (steamxr_win64.json) not found.' }
+    $env:XR_RUNTIME_JSON = $sJson
+} elseif ($Runtime -eq 'Oculus') {
+    $oJson = Find-OculusXrJson
+    if (!$oJson) { throw 'Oculus OpenXR manifest (oculus_openxr_64.json) not found.' }
+    $env:XR_RUNTIME_JSON = $oJson
+}
+
+$probeRes = Test-XrProbe
+if (!$probeRes.Ok -and $Runtime -eq 'Auto') {
+    # Common PCVR scenario: Virtual Desktop set VDXR as active runtime, then user switched to Steam Link / SteamVR or Oculus Link.
+    $fallbacks = @()
+    if (Get-Process -Name vrserver, vrmonitor -ErrorAction SilentlyContinue) {
+        $sJson = Find-SteamXrJson
+        if ($sJson) { $fallbacks += [pscustomobject]@{ Name = 'SteamVR'; Path = $sJson } }
+    }
+    $oJson = Find-OculusXrJson
+    if ($oJson) { $fallbacks += [pscustomobject]@{ Name = 'Oculus'; Path = $oJson } }
+    foreach ($fb in $fallbacks) {
+        $env:XR_RUNTIME_JSON = $fb.Path
+        $tryRes = Test-XrProbe
+        if ($tryRes.Ok) {
+            $oldRt = if ($probeRes.Json -and $probeRes.Json.runtime) { $probeRes.Json.runtime } else { 'default runtime' }
+            Write-Host "Default OpenXR runtime ($oldRt) has no headset connected; automatically using $($fb.Name) ($($tryRes.Json.runtime))."
+            $probeRes = $tryRes
+            break
+        }
+    }
+}
+if (!$probeRes.Ok) {
+    $rt = if ($probeRes.Json -and $probeRes.Json.runtime) { $probeRes.Json.runtime } else { 'your OpenXR runtime' }
+    $err = if ($probeRes.Json -and $probeRes.Json.error) { $probeRes.Json.error } else { "exit code $($probeRes.Code)" }
+    throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR / Link first, then re-run Play-KFVR.ps1."
 }
 
 $stageArgs = @('--game', $kfGame)
