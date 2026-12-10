@@ -286,6 +286,17 @@ bool Ue2Reflection::IsLivingLocalPawn(const ActiveWorld& w,std::uint32_t& outPaw
     return true;
 }
 
+bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig) noexcept {
+    if(!world.valid||!offsets_.coreReady||candidateRig<0x10000u)return false;
+    if(!offsets_.rigReady&&!ResolveRigOffsets())return false;
+    if(!offsets_.clsKFVRWeaponRig||ObjectClassNameId(candidateRig)!=offsets_.clsKFVRWeaponRig)return false;
+    if(SafeU32(candidateRig+offsets_.actorOwner)!=world.controller||SafeU32(candidateRig+offsets_.actorLevel)!=world.level)return false;
+    world.rig=candidateRig;
+    world.rigIndex=SafeU32(candidateRig+4u);
+    world.rigClass=SafeU32(candidateRig+0x28u);
+    return true;
+}
+
 bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
     if(!gNamesAddr_&&!Initialize())return false;
     if(!offsets_.coreReady){

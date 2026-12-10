@@ -68,7 +68,7 @@ var bool bPistolSupportHeld;
 var rotator SmoothedPistolAim;
 var int LastKnownHealth;
 var float NextGrabRumbleTime, SpawnGraceUntil;
-var bool bLoggedSpawnEquip;
+var bool bLoggedSpawnEquip, bLoggedNoTrack;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
@@ -229,7 +229,7 @@ function RegisterWeapon(KFWeapon W, int Slot)
         bLeftHandFailed=False; bRightHandFailed=False;
         InventoryCount=0; ActiveIndex=0; Gun=None; Visual=None; HandSource=None;
         bHolstered=False; LastKnownHealth=0;
-        SpawnGraceUntil=Level.TimeSeconds+1.5; bLoggedSpawnEquip=False;
+        SpawnGraceUntil=Level.TimeSeconds+1.5; bLoggedSpawnEquip=False; bLoggedNoTrack=False;
         BoundPawn=Pawn(W.Owner);
     }
     PruneInventory();
@@ -866,7 +866,14 @@ function UpdateRig(float Delta)
         bTracking=(Tracking.Flags & 3)!=0;
     }
     if (!bTracking || Level.TimeSeconds-LastInputTime>0.1 || Tracking.UnitsPerMetre<1 || Tracking.UnitsPerMetre>200)
-    { ReleaseInput(); return; }
+    {
+        if (!bLoggedNoTrack && Level.TimeSeconds>=SpawnGraceUntil)
+        {
+            bLoggedNoTrack=True;
+            Log("KFVR_RIG_NO_TRACKING serial=" $ Tracking.Serial $ " flags=" $ Tracking.Flags $ " units=" $ Tracking.UnitsPerMetre $ " age=" $ (Level.TimeSeconds-LastInputTime) $ " gun=" $ Gun $ " pawnW=" $ PC.Pawn.Weapon);
+        }
+        ReleaseInput(); return;
+    }
     if (Trader!=None && Trader.bOpen)
     {
         if (Flashlight!=None) Flashlight.SetLightActive(False);

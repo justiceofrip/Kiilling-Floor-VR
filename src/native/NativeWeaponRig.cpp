@@ -94,6 +94,10 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
         gLeftFeedbackSerial=U32(world.rig+o.rigFeedback+20u);
         gRightFeedbackSerial=U32(world.rig+o.rigFeedback+24u);
         gGenericAim={};
+        // Reset input clock & control space cleanly on map travel / new rig spawn so
+        // pre-travel timestamps or space generations can never stall tracking on the new map.
+        gInputClock.Reset();
+        gControlSpace=0;
     }
 
     Packet packet{};
@@ -164,7 +168,15 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                     packet.leftThumb=curl[0];packet.leftIndex=curl[1];packet.leftCurl=curl[2];
                 }
             }
+            if((packet.flags&3)==0)packet.flags|=0x200000;
+        }else{
+            if(!currentBody)packet.flags|=0x80000;
+            if(changedSpace||!sample.valid||sample.neutralReset)packet.flags|=0x100000;
         }
+    }else{
+        if(!vrReady)packet.flags|=0x10000;
+        if(!haveControls)packet.flags|=0x20000;
+        if(!playing)packet.flags|=0x40000;
     }
     packet.inputSerial=gInputSerial;
 
