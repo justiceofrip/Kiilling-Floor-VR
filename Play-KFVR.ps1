@@ -34,6 +34,16 @@ foreach ($req in @($launcher, $runtimeDll, $xrHost, $loaderDll)) {
     if (!(Test-Path -LiteralPath $req)) { throw "Missing build artifact: $req (run Build.ps1 -Architecture x86 and x64 first)" }
 }
 
+# Preflight OpenXR headset check so we fail cleanly instead of crashing KF1 with Direct3DCreate8 failed.
+$probeOut = & $xrHost --probe 2>$null
+if ($LASTEXITCODE -ne 0) {
+    $probe = $null
+    try { $probe = $probeOut | ConvertFrom-Json } catch {}
+    $rt = if ($probe -and $probe.runtime) { $probe.runtime } else { 'your OpenXR runtime' }
+    $err = if ($probe -and $probe.error) { $probe.error } else { "exit code $LASTEXITCODE" }
+    throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR first, then re-run Play-KFVR.ps1."
+}
+
 $stageArgs = @('--game', $kfGame)
 if ($NativeHands) { $stageArgs += '--native-hands' }
 & py -3.12 (Join-Path $PSScriptRoot 'tools\stage_dev_package.py') @stageArgs
