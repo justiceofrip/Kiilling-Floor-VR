@@ -26,6 +26,7 @@ if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$Map.rom"))) { throw "Map 
 if (@(Get-Process KillingFloor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $kfExe }).Count) {
     throw 'Close the existing KillingFloor.exe process before launching KFVR.'
 }
+Stop-Process -Name KFVRXrHost -Force -ErrorAction SilentlyContinue
 
 $launcher = Join-Path $PSScriptRoot 'build\x86\KFVRLaunch.exe'
 $runtimeDll = Join-Path $PSScriptRoot 'build\x86\KFVRRuntime.dll'
@@ -58,11 +59,18 @@ function Find-OculusXrJson {
     return $null
 }
 function Test-XrProbe {
-    $out = & $xrHost --probe 2>$null
-    $ok = ($LASTEXITCODE -eq 0)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $xrHost --probe 2>&1 | Where-Object { $_ -is [string] }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $ok = ($code -eq 0)
     $json = $null
-    try { $json = $out | ConvertFrom-Json } catch {}
-    return [pscustomobject]@{ Ok = $ok; Json = $json; Code = $LASTEXITCODE }
+    try { $json = ($out -join "`n") | ConvertFrom-Json } catch {}
+    return [pscustomobject]@{ Ok = $ok; Json = $json; Code = $code }
 }
 
 if ($Runtime -eq 'SteamVR') {
