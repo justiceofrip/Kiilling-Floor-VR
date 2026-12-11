@@ -19,21 +19,18 @@ var int CurrentReticle, DrawnReticle;
 var bool bApertureVisible;
 var float LastTargetDistM;
 
+// Authentic KF1 weapons that actually ship with a built-in optical sight/scope.
+// Iron-sight weapons (9mm, Deagle, Pump Shotgun, Lever Action, etc.) return RET_None
+// so they always use their real 3D KF1 iron sights with zero invented geometry.
 static function int ReticleForWeapon(KFWeapon W)
 {
     if (W == None) return RET_None;
-    if (KFMeleeGun(W) != None || Syringe(W) != None || Welder(W) != None || W.Class == class'Frag')
-        return RET_None;
-    if (LAW(W) != None || M79GrenadeLauncher(W) != None || M32GrenadeLauncher(W) != None
-        || SPGrenadeLauncher(W) != None || HuskGun(W) != None || FlameThrower(W) != None)
-        return RET_Launcher;
-    if (Crossbow(W) != None || M14EBRBattleRifle(W) != None || M99SniperRifle(W) != None
-        || Winchester(W) != None || SPSniperRifle(W) != None)
+    if (Crossbow(W) != None || M14EBRBattleRifle(W) != None || M99SniperRifle(W) != None || SPSniperRifle(W) != None)
         return RET_Crosshair;
-    if (Single(W) != None || Deagle(W) != None || MK23Pistol(W) != None
-        || Magnum44Pistol(W) != None || FlareRevolver(W) != None || Dualies(W) != None)
-        return RET_Dot;
-    return RET_Holo;
+    if (Bullpup(W) != None || SCARMK17AssaultRifle(W) != None || M4AssaultRifle(W) != None || M4203AssaultRifle(W) != None
+        || KrissMMedicGun(W) != None || MP5MMedicGun(W) != None || MP7MMedicGun(W) != None)
+        return RET_Holo;
+    return RET_None;
 }
 
 // Rail mount offset in metres (Forward, Up) relative to dominant grip position.
@@ -193,67 +190,14 @@ simulated function UpdateSight(bool bEnabled)
     GetAxes(Rig.AimRotation, BoreDir, SightRight, SightUp);
     RailOffsetsFor(Rig.Gun, FwdM, UpM, ApM);
     ApUU = ApM * Units;
-    HoodLenUU = 0.032 * Units;
 
-    if (CurrentReticle == RET_Dot)
-    {
-        // Pistols use their own physical iron sights — never mount a floating black box
-        // next to a handgun! Seat the subtle collimated dot cleanly right above the bore/slide.
-        LensCenter = Rig.MuzzleLocation - BoreDir * (0.04 * Units) + SightUp * (0.016 * Units);
-        if (VSize(LensCenter - Rig.DominantHandPosition()) > 0.35 * Units)
-            LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
-        if (HoodWalls[0] != None) HoodWalls[0].bHidden = True;
-        if (HoodWalls[1] != None) HoodWalls[1].bHidden = True;
-        if (HoodWalls[2] != None) HoodWalls[2].bHidden = True;
-        if (HoodWalls[3] != None) HoodWalls[3].bHidden = True;
-    }
-    else
-    {
-        LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
+    // Never spawn fake made-up metal box hoods — always use the weapon's real KF1 3D optic housing.
+    if (HoodWalls[0] != None) HoodWalls[0].bHidden = True;
+    if (HoodWalls[1] != None) HoodWalls[1].bHidden = True;
+    if (HoodWalls[2] != None) HoodWalls[2].bHidden = True;
+    if (HoodWalls[3] != None) HoodWalls[3].bHidden = True;
 
-        // Pose slim 3D gunmetal optic hood walls around the open rifle/shotgun/scope aperture.
-        // KFVRStatusPanel native extents are 100 UU along local Y and 50 UU along local Z.
-        if (HoodWalls[0] != None && !HoodWalls[0].bDeleteMe)
-        {
-            WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
-            HoodWalls[0].SetLocation(LensCenter + SightUp * ApUU);
-            HoodWalls[0].SetRotation(WallRot);
-            HoodWalls[0].SetDrawScale(1.0);
-            WallScale.X = 0.002; WallScale.Y = (ApUU * 2.08) / 100.0; WallScale.Z = HoodLenUU / 50.0;
-            HoodWalls[0].SetDrawScale3D(WallScale);
-            HoodWalls[0].bHidden = False;
-        }
-        if (HoodWalls[1] != None && !HoodWalls[1].bDeleteMe)
-        {
-            WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
-            HoodWalls[1].SetLocation(LensCenter - SightUp * ApUU);
-            HoodWalls[1].SetRotation(WallRot);
-            HoodWalls[1].SetDrawScale(1.0);
-            WallScale.X = 0.003; WallScale.Y = (ApUU * 2.14) / 100.0; WallScale.Z = (HoodLenUU * 1.10) / 50.0;
-            HoodWalls[1].SetDrawScale3D(WallScale);
-            HoodWalls[1].bHidden = False;
-        }
-        if (HoodWalls[2] != None && !HoodWalls[2].bDeleteMe)
-        {
-            WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
-            HoodWalls[2].SetLocation(LensCenter - SightRight * ApUU);
-            HoodWalls[2].SetRotation(WallRot);
-            HoodWalls[2].SetDrawScale(1.0);
-            WallScale.X = 0.002; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.02) / 50.0;
-            HoodWalls[2].SetDrawScale3D(WallScale);
-            HoodWalls[2].bHidden = False;
-        }
-        if (HoodWalls[3] != None && !HoodWalls[3].bDeleteMe)
-        {
-            WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
-            HoodWalls[3].SetLocation(LensCenter + SightRight * ApUU);
-            HoodWalls[3].SetRotation(WallRot);
-            HoodWalls[3].SetDrawScale(1.0);
-            WallScale.X = 0.002; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.02) / 50.0;
-            HoodWalls[3].SetDrawScale3D(WallScale);
-            HoodWalls[3].bHidden = False;
-        }
-    }
+    LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
 
     // True optical aperture test: hide the reticle whenever the eye is off-axis!
     bApertureVisible = IsEyeInsideAperture(Rig.Tracking.HeadPosition, LensCenter, BoreDir,

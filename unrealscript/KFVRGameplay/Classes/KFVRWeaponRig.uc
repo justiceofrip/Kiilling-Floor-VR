@@ -1232,7 +1232,7 @@ function Destroyed()
 defaultproperties
 {
     bCfgHeadMove=True
-    bCfgHoloSights=True
+    bCfgHoloSights=False
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
     RemoteRole=ROLE_None
