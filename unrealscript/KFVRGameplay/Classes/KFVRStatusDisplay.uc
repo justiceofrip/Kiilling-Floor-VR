@@ -224,15 +224,17 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
 
 simulated function UpdateDisplay()
 {
-    local vector X, Y, Z, Front, Right, Up, PalmX, PalmY, PalmZ, ToHead;
-    local bool Allowed;
+    local vector X, Y, Z, Front, Right, Up, PalmX, PalmY, PalmZ, ToHead, HeadFwd;
+    local float HeadGazeDot;
+    local bool Allowed, BusyOffhand;
     local KFVRTrackedDualies D;
     local string Combined;
     local int CashAmount;
     if (Rig == None || Rig.PC == None || Surface == None || !Rig.Active() || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0)
     { HideDisplay(); return; }
     GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
-    ExpectedPosition = Rig.OffhandPosition() + (Z * 0.09 - X * 0.03) * Rig.Tracking.UnitsPerMetre;
+    // Tuck compact wristwatch display flush near the inner wrist rather than floating high above the palm.
+    ExpectedPosition = Rig.OffhandPosition() + (Z * 0.055 - X * 0.025) * Rig.Tracking.UnitsPerMetre;
     SetLocation(ExpectedPosition); SetDrawScale(Rig.Tracking.UnitsPerMetre * DisplayWidthMetres / 100.0);
     Front = Normal(Rig.Tracking.HeadPosition - ExpectedPosition);
     Right = Normal(Z cross Front); Up = Normal(Front cross Right);
@@ -247,18 +249,30 @@ simulated function UpdateDisplay()
     HeightFromHeadMetres = (-ToHead dot Z) / Rig.Tracking.UnitsPerMetre;
     if (Rig.bCfgLeftHanded) PalmFacing = -PalmY dot Normal(ToHead);
     else PalmFacing = PalmY dot Normal(ToHead);
-    Allowed = Rig.OffhandGrip() <= 0.2 && Rig.OffhandTrigger() <= 0.2
-        && HeadDistanceMetres >= 0.25 && HeadDistanceMetres <= 0.72
-        && HeightFromHeadMetres >= -0.42 && HeightFromHeadMetres <= 0.28
-        && (-ToHead dot X) > 0.10 * Rig.Tracking.UnitsPerMetre;
 
-    if (!Allowed || PalmFacing < 0.45) HideDisplay();
+    // True VR wristwatch gaze gate: require actually looking at your wrist with the HMD
+    // (within ~32 deg) so the watch NEVER pops up accidentally when aiming or looking away.
+    HeadGazeDot = 1.0;
+    if ((Rig.Tracking.Flags & 64) != 0)
+    {
+        HeadFwd = vector(Rig.Tracking.HeadRotation);
+        HeadGazeDot = HeadFwd dot Normal(-ToHead);
+    }
+    BusyOffhand = Rig.bSupportHeld || Rig.bPistolSupportHeld || Rig.MagazineHandActive();
+
+    Allowed = !BusyOffhand
+        && Rig.OffhandGrip() <= 0.18 && Rig.OffhandTrigger() <= 0.18
+        && HeadDistanceMetres >= 0.22 && HeadDistanceMetres <= 0.52
+        && HeightFromHeadMetres >= -0.30 && HeightFromHeadMetres <= 0.16
+        && (-ToHead dot X) > 0.12 * Rig.Tracking.UnitsPerMetre;
+
+    if (!Allowed || PalmFacing < 0.58 || HeadGazeDot < 0.72) HideDisplay();
     else if (!bWristRequested)
     {
-        if (PalmFacing >= 0.65)
+        if (PalmFacing >= 0.76 && HeadGazeDot >= 0.84)
         {
             if (WristRevealTime < 0) WristRevealTime = Level.TimeSeconds;
-            if (Level.TimeSeconds - WristRevealTime >= 0.15) bWristRequested = True;
+            if (Level.TimeSeconds - WristRevealTime >= 0.22) bWristRequested = True;
         }
         else WristRevealTime = -1.0;
     }
@@ -377,7 +391,7 @@ simulated function Destroyed()
 
 defaultproperties
 {
-    DisplayWidthMetres=0.22
+    DisplayWidthMetres=0.15
     WristRevealTime=-1.0
     DrawType=DT_StaticMesh
     StaticMesh=StaticMesh'KFVRStatusPanel'

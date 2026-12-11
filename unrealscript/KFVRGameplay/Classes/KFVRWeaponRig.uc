@@ -275,13 +275,21 @@ function vector DockPosition(int Slot)
     local float Mirror;
     Mirror=1.0; if (bCfgLeftHanded) Mirror=-1.0;
     GetAxes(Tracking.BodyRotation,X,Y,Z);
-    if (Slot==6) return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.48-X*0.28)*Tracking.UnitsPerMetre;
-    if (Slot==5) return Tracking.HeadPosition+(Y*0.18*Mirror-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
-    if (Slot==4) return Tracking.HeadPosition+(-Y*0.18*Mirror-Z*0.28+X*0.08)*Tracking.UnitsPerMetre;
-    if (Slot==1) return Tracking.HeadPosition+(-Y*0.22*Mirror-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
-    if (Slot==3) return Tracking.HeadPosition+(-Y*0.22*Mirror-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
-    if (Slot==2) return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.15-X*0.18)*Tracking.UnitsPerMetre;
-    return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.62-X*0.05)*Tracking.UnitsPerMetre;
+    // Ergonomic VR tactical rig layout (clearly separated from the lower-left belt mag pouch):
+    // Slot 0: Right hip sidearm (+X slightly forward so seated armrests don't block draw)
+    // Slot 1: Left hip secondary sidearm
+    // Slot 2: Right over-shoulder primary rifle/shotgun
+    // Slot 3: Left over-shoulder melee
+    // Slot 4: Upper-left chest rig (Syringe)
+    // Slot 5: Upper-right chest rig (Welder)
+    // Slot 6: Lower-right waist/chest rig (Frag grenade)
+    if (Slot==6) return Tracking.HeadPosition+(Y*0.13*Mirror-Z*0.46+X*0.16)*Tracking.UnitsPerMetre;
+    if (Slot==5) return Tracking.HeadPosition+(Y*0.16*Mirror-Z*0.30+X*0.15)*Tracking.UnitsPerMetre;
+    if (Slot==4) return Tracking.HeadPosition+(-Y*0.16*Mirror-Z*0.30+X*0.15)*Tracking.UnitsPerMetre;
+    if (Slot==1) return Tracking.HeadPosition+(-Y*0.21*Mirror-Z*0.64+X*0.04)*Tracking.UnitsPerMetre;
+    if (Slot==3) return Tracking.HeadPosition+(-Y*0.22*Mirror-Z*0.14-X*0.14)*Tracking.UnitsPerMetre;
+    if (Slot==2) return Tracking.HeadPosition+(Y*0.22*Mirror-Z*0.14-X*0.14)*Tracking.UnitsPerMetre;
+    return Tracking.HeadPosition+(Y*0.21*Mirror-Z*0.64+X*0.04)*Tracking.UnitsPerMetre;
 }
 function SelectInventoryWeapon(int Index)
 {
@@ -322,19 +330,15 @@ function EnsureInventoryVisuals()
 function UpdateInventoryVisuals()
 {
     local int I;
-    local rotator DockRotation;
     for (I=0;I<InventoryCount;I++)
     {
-        if (InventoryWeapons[I]==None || InventoryWeapons[I].Owner!=PC.Pawn)
-        {
-            if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
-            continue;
-        }
         if (InventoryVisuals[I]==None) continue;
-        if (I!=ActiveIndex || bHolstered)
+        if (InventoryWeapons[I]==None || InventoryWeapons[I].Owner!=PC.Pawn || I!=ActiveIndex || bHolstered)
         {
-            DockRotation=Tracking.BodyRotation; DockRotation.Pitch=-16384;
-            InventoryVisuals[I].PoseAt(DockPosition(InventorySlots[I]),DockRotation,Tracking.UnitsPerMetre);
+            // KFVRHolsterProps renders clean scaled 3D pickup models on body holster docks;
+            // keep non-active / holstered first-person visuals hidden so they never double-overlap.
+            InventoryVisuals[I].bHidden=True;
+            if (InventoryVisuals[I].MagazineGrip!=None) InventoryVisuals[I].MagazineGrip.bHidden=True;
         }
     }
     Visual=InventoryVisuals[ActiveIndex];
@@ -383,18 +387,19 @@ function rotator SupportedRotation()
         SupportDirectionDot=Normal(LocalSupport>>Result) dot Normal(Hands);
     }
     else if (IsOneHandPistol(Gun) && !bHolstered && !Reserved && (Tracking.Flags & 3)==3 && Down
-        && VSize(Tracking.LeftPosition-Tracking.RightPosition)<0.16*Tracking.UnitsPerMetre)
+        && VSize(OffhandPosition()-DominantHandPosition())<(0.20 + float(bPistolSupportHeld)*0.06)*Tracking.UnitsPerMetre)
     {
-        // Two-handed cup-and-saucer pistol stabilization: damps micro-jitter & halves recoil kick!
+        // Native VR two-handed pistol grip: cups offhand around pistol handle,
+        // damps micro-jitter with snappy response, and cuts recoil kick by 60%.
         if (!bPistolSupportHeld)
         {
             bPistolSupportHeld=True;
             SmoothedPistolAim=Result;
-            PulseLeft(0.18,14);
+            PulseLeft(0.22,16); PulseRight(0.14,12);
         }
         else
         {
-            SmoothedPistolAim=class'KFVRBodyIKMath'.static.LerpRotator(SmoothedPistolAim,Result,0.38);
+            SmoothedPistolAim=class'KFVRBodyIKMath'.static.LerpRotator(SmoothedPistolAim,Result,0.62);
             Result=SmoothedPistolAim;
         }
     }
@@ -775,10 +780,11 @@ function UpdateHands()
 {
     local KFVRWeaponVisual LeftGrasp,RightGrasp;
     local int LeftRole,RightRole;
-    local vector LeftPosition;
-    local rotator LeftRotation;
+    local vector LeftPosition,RightPosition,GX,GY,GZ;
+    local rotator LeftRotation,RightRotation;
     local bool GuidedMagazine;
     LeftPosition=Tracking.LeftPosition; LeftRotation=Tracking.LeftRotation;
+    RightPosition=Tracking.RightPosition; RightRotation=Tracking.RightRotation;
     if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && (VRMenu==None || !VRMenu.bOpen))
     {
         RightGrasp=Visual;
@@ -794,6 +800,21 @@ function UpdateHands()
             { LeftPosition=ManualReload.MagazinePalmWorld; LeftRotation=ManualReload.MagazinePalmRotation; }
         }
         else if (bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3) LeftGrasp=Visual;
+        else if (bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            // Snap offhand cleanly onto the pistol handle in a true two-hand cup-and-saucer grip.
+            GetAxes(AimRotation,GX,GY,GZ);
+            if (bCfgLeftHanded)
+            {
+                RightPosition=LeftPosition-(GX*0.014+GZ*0.016)*Tracking.UnitsPerMetre;
+                RightRotation=AimRotation;
+            }
+            else
+            {
+                LeftPosition=RightPosition-(GX*0.014+GZ*0.016)*Tracking.UnitsPerMetre;
+                LeftRotation=AimRotation;
+            }
+        }
         LeftRole=HandGripRole(True); RightRole=HandGripRole(False);
     }
     if (LeftHand!=None)
@@ -819,7 +840,7 @@ function UpdateHands()
     if (RightHand!=None)
     {
         RightHand.bHidden=(Tracking.Flags & 2)==0 || (bCfgFullBodyIK && BodyReplica!=None && BodyReplica.bLocalFullBodyActive);
-        if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(Tracking.RightPosition,Tracking.RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
+        if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(RightPosition,RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
     }
 }
 function bool IsSpecializedWeapon(KFWeapon W)
@@ -1050,16 +1071,19 @@ function UpdateRig(float Delta)
         ResetSupport();
         Position=HolsterLocation; GunRotation=Tracking.BodyRotation; GunRotation.Pitch=-16384;
         bTriggerArmed=False;
+        Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
+        Visual.bHidden=True;
+        if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
     }
     else
     {
         GunRotation=SupportedRotation();
         if (KFVRTrackedDualies(Gun)!=None) Recoil=KFVRTrackedDualies(Gun).RightRecoil;
-        if (bPistolSupportHeld) Recoil*=0.45;
+        if (bPistolSupportHeld) Recoil*=0.40;
         GunRotation.Pitch+=int(Recoil*20000.0);
         Position=DominantHandPosition()-vector(GunRotation)*Recoil*Tracking.UnitsPerMetre;
+        Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
     }
-    Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
     if (ManualReload!=None) ManualReload.Update(RealDelta);
     // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active.

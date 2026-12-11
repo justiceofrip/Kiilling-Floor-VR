@@ -4,5 +4,6 @@ static function vector ChestPosition(vector Head,rotator Body,float Units)
 {
     local vector X,Y,Z;
     GetAxes(Body,X,Y,Z);
-    return Head+(X*0.22-Y*0.10-Z*0.36)*Units;
+    // Lower-left tactical belt/vest magazine pouch (out of sightline & clear of upper-left Syringe).
+    return Head+(X*0.16-Y*0.15-Z*0.50)*Units;
 }

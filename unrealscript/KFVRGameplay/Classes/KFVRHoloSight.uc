@@ -43,19 +43,19 @@ static function RailOffsetsFor(KFWeapon W, out float FwdM, out float UpM, out fl
     R = ReticleForWeapon(W);
     if (R == RET_Dot)
     {
-        FwdM = 0.08; UpM = 0.095; ApertureM = 0.022;
+        FwdM = 0.09; UpM = 0.058; ApertureM = 0.016;
     }
     else if (R == RET_Crosshair)
     {
-        FwdM = 0.14; UpM = 0.115; ApertureM = 0.026;
+        FwdM = 0.13; UpM = 0.072; ApertureM = 0.020;
     }
     else if (R == RET_Launcher)
     {
-        FwdM = 0.15; UpM = 0.125; ApertureM = 0.032;
+        FwdM = 0.14; UpM = 0.082; ApertureM = 0.024;
     }
     else
     {
-        FwdM = 0.13; UpM = 0.112; ApertureM = 0.026;
+        FwdM = 0.12; UpM = 0.068; ApertureM = 0.019;
     }
 }
 
@@ -193,53 +193,66 @@ simulated function UpdateSight(bool bEnabled)
     GetAxes(Rig.AimRotation, BoreDir, SightRight, SightUp);
     RailOffsetsFor(Rig.Gun, FwdM, UpM, ApM);
     ApUU = ApM * Units;
-    HoodLenUU = 0.048 * Units;
+    HoodLenUU = 0.032 * Units;
 
-    LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
+    if (CurrentReticle == RET_Dot)
+    {
+        // Pistols use their own physical iron sights — never mount a floating black box
+        // next to a handgun! Seat the subtle collimated dot cleanly right above the bore/slide.
+        LensCenter = Rig.MuzzleLocation - BoreDir * (0.04 * Units) + SightUp * (0.016 * Units);
+        if (VSize(LensCenter - Rig.DominantHandPosition()) > 0.35 * Units)
+            LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
+        if (HoodWalls[0] != None) HoodWalls[0].bHidden = True;
+        if (HoodWalls[1] != None) HoodWalls[1].bHidden = True;
+        if (HoodWalls[2] != None) HoodWalls[2].bHidden = True;
+        if (HoodWalls[3] != None) HoodWalls[3].bHidden = True;
+    }
+    else
+    {
+        LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
 
-    // Pose the 4 physical 3D gunmetal hood walls around the open optic aperture.
-    // KFVRStatusPanel native extents are 100 UU along local Y and 50 UU along local Z.
-    // Wall 0 (Top hood) & Wall 1 (Bottom rail): X=SightUp, Y=SightRight, Z=-BoreDir.
-    // Wall 2 (Left) & Wall 3 (Right): X=-SightRight, Y=BoreDir, Z=SightUp (det=+1 orthonormal).
-    if (HoodWalls[0] != None && !HoodWalls[0].bDeleteMe)
-    {
-        WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
-        HoodWalls[0].SetLocation(LensCenter + SightUp * ApUU);
-        HoodWalls[0].SetRotation(WallRot);
-        HoodWalls[0].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = (ApUU * 2.15) / 100.0; WallScale.Z = HoodLenUU / 50.0;
-        HoodWalls[0].SetDrawScale3D(WallScale);
-        HoodWalls[0].bHidden = False;
-    }
-    if (HoodWalls[1] != None && !HoodWalls[1].bDeleteMe)
-    {
-        WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
-        HoodWalls[1].SetLocation(LensCenter - SightUp * ApUU);
-        HoodWalls[1].SetRotation(WallRot);
-        HoodWalls[1].SetDrawScale(1.0);
-        WallScale.X = 0.006; WallScale.Y = (ApUU * 2.25) / 100.0; WallScale.Z = (HoodLenUU * 1.15) / 50.0;
-        HoodWalls[1].SetDrawScale3D(WallScale);
-        HoodWalls[1].bHidden = False;
-    }
-    if (HoodWalls[2] != None && !HoodWalls[2].bDeleteMe)
-    {
-        WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
-        HoodWalls[2].SetLocation(LensCenter - SightRight * ApUU);
-        HoodWalls[2].SetRotation(WallRot);
-        HoodWalls[2].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 50.0;
-        HoodWalls[2].SetDrawScale3D(WallScale);
-        HoodWalls[2].bHidden = False;
-    }
-    if (HoodWalls[3] != None && !HoodWalls[3].bDeleteMe)
-    {
-        WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
-        HoodWalls[3].SetLocation(LensCenter + SightRight * ApUU);
-        HoodWalls[3].SetRotation(WallRot);
-        HoodWalls[3].SetDrawScale(1.0);
-        WallScale.X = 0.004; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.05) / 50.0;
-        HoodWalls[3].SetDrawScale3D(WallScale);
-        HoodWalls[3].bHidden = False;
+        // Pose slim 3D gunmetal optic hood walls around the open rifle/shotgun/scope aperture.
+        // KFVRStatusPanel native extents are 100 UU along local Y and 50 UU along local Z.
+        if (HoodWalls[0] != None && !HoodWalls[0].bDeleteMe)
+        {
+            WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
+            HoodWalls[0].SetLocation(LensCenter + SightUp * ApUU);
+            HoodWalls[0].SetRotation(WallRot);
+            HoodWalls[0].SetDrawScale(1.0);
+            WallScale.X = 0.002; WallScale.Y = (ApUU * 2.08) / 100.0; WallScale.Z = HoodLenUU / 50.0;
+            HoodWalls[0].SetDrawScale3D(WallScale);
+            HoodWalls[0].bHidden = False;
+        }
+        if (HoodWalls[1] != None && !HoodWalls[1].bDeleteMe)
+        {
+            WallRot = OrthoRotation(SightUp, SightRight, -BoreDir);
+            HoodWalls[1].SetLocation(LensCenter - SightUp * ApUU);
+            HoodWalls[1].SetRotation(WallRot);
+            HoodWalls[1].SetDrawScale(1.0);
+            WallScale.X = 0.003; WallScale.Y = (ApUU * 2.14) / 100.0; WallScale.Z = (HoodLenUU * 1.10) / 50.0;
+            HoodWalls[1].SetDrawScale3D(WallScale);
+            HoodWalls[1].bHidden = False;
+        }
+        if (HoodWalls[2] != None && !HoodWalls[2].bDeleteMe)
+        {
+            WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
+            HoodWalls[2].SetLocation(LensCenter - SightRight * ApUU);
+            HoodWalls[2].SetRotation(WallRot);
+            HoodWalls[2].SetDrawScale(1.0);
+            WallScale.X = 0.002; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.02) / 50.0;
+            HoodWalls[2].SetDrawScale3D(WallScale);
+            HoodWalls[2].bHidden = False;
+        }
+        if (HoodWalls[3] != None && !HoodWalls[3].bDeleteMe)
+        {
+            WallRot = OrthoRotation(-SightRight, BoreDir, SightUp);
+            HoodWalls[3].SetLocation(LensCenter + SightRight * ApUU);
+            HoodWalls[3].SetRotation(WallRot);
+            HoodWalls[3].SetDrawScale(1.0);
+            WallScale.X = 0.002; WallScale.Y = HoodLenUU / 100.0; WallScale.Z = (ApUU * 2.02) / 50.0;
+            HoodWalls[3].SetDrawScale3D(WallScale);
+            HoodWalls[3].bHidden = False;
+        }
     }
 
     // True optical aperture test: hide the reticle whenever the eye is off-axis!
