@@ -22,7 +22,7 @@ class Actions {
  static void Check(XrResult r,const char* op){if(XR_FAILED(r))throw std::runtime_error(std::string(op)+" XrResult="+std::to_string(r));}
  XrPath Path(const std::string& s){XrPath p=XR_NULL_PATH;Check(StringToPath(instance_,s.c_str(),&p),"Controller path");return p;}
  void Create(XrAction& a,const char* name,const char* label,XrActionType type){XrActionCreateInfo i{XR_TYPE_ACTION_CREATE_INFO};strcpy_s(i.actionName,name);strcpy_s(i.localizedActionName,label);i.actionType=type;i.countSubactionPaths=2;i.subactionPaths=paths_.data();Check(CreateAction(set_,&i,&a),"Create controller action");}
- void Suggest(const char* profile,const char* trigger,const char* squeeze,const char* stick,const char* menu,bool digitalGrab=false,bool simple=false,bool touch=false,bool abBothHands=false,const char* altPrimary=nullptr,const char* altSecondary=nullptr,bool xyabButtons=false){
+ void Suggest(const char* profile,const char* trigger,const char* squeeze,const char* stick,const char* menu,bool digitalGrab=false,bool simple=false,bool touch=false,bool abBothHands=false,const char* altPrimary=nullptr,const char* altSecondary=nullptr,bool xyabButtons=false,bool optionalProfile=false){
   std::vector<XrActionSuggestedBinding> b;
   for(unsigned hand=0;hand<2;++hand){std::string base=hand?"/user/hand/right":"/user/hand/left";auto add=[&](XrAction a,const char* suffix){if(suffix)b.push_back({a,Path(base+suffix)});};
    add(grip_,"/input/grip/pose");add(aim_,"/input/aim/pose");add(haptic_,"/output/haptic");add(simple?select_:trigger_,trigger);add(digitalGrab?grab_:squeeze_,squeeze);add(stick_,stick);if(hand==0&&menu)add(menu_,menu);
@@ -43,7 +43,7 @@ class Actions {
    b.push_back({thumbTouch_,Path(base+std::string(pBtn)+"/touch")});
    b.push_back({thumbTouch_,Path(base+std::string(sBtn)+"/touch")});
   }
-  XrInteractionProfileSuggestedBinding i{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};i.interactionProfile=Path(profile);i.countSuggestedBindings=std::uint32_t(b.size());i.suggestedBindings=b.data();auto result=SuggestInteractionProfileBindings(instance_,&i);if(result==XR_ERROR_PATH_UNSUPPORTED&&touch){i.countSuggestedBindings=std::uint32_t(legacy.size());i.suggestedBindings=legacy.data();result=SuggestInteractionProfileBindings(instance_,&i);}if(result==XR_ERROR_PATH_UNSUPPORTED)return;Check(result,"Suggest controller profile");++suggestedProfiles;
+  XrInteractionProfileSuggestedBinding i{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};i.interactionProfile=Path(profile);i.countSuggestedBindings=std::uint32_t(b.size());i.suggestedBindings=b.data();auto result=SuggestInteractionProfileBindings(instance_,&i);if(result==XR_ERROR_PATH_UNSUPPORTED&&touch){i.countSuggestedBindings=std::uint32_t(legacy.size());i.suggestedBindings=legacy.data();result=SuggestInteractionProfileBindings(instance_,&i);}if(result==XR_ERROR_PATH_UNSUPPORTED||(optionalProfile&&XR_FAILED(result)))return;Check(result,"Suggest controller profile");++suggestedProfiles;
  }
  bool PoseActive(XrAction a,unsigned h){XrActionStateGetInfo i{XR_TYPE_ACTION_STATE_GET_INFO};i.action=a;i.subactionPath=paths_[h];XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};Check(GetActionStatePose(session_,&i,&state),"Read pose action");return state.isActive==XR_TRUE;}
  float Float(XrAction a,unsigned h){XrActionStateGetInfo i{XR_TYPE_ACTION_STATE_GET_INFO};i.action=a;i.subactionPath=paths_[h];XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};Check(GetActionStateFloat(session_,&i,&s),"Read analog action");return s.isActive&&std::isfinite(s.currentState)?std::clamp(s.currentState,0.f,1.f):0;}
@@ -71,11 +71,11 @@ public:
   Suggest("/interaction_profiles/khr/simple_controller","/input/select/click",nullptr,nullptr,"/input/menu/click",false,true);
   Suggest("/interaction_profiles/oculus/touch_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true);
   Suggest("/interaction_profiles/valve/index_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/thumbstick/click",false,false,true,true);
-  Suggest("/interaction_profiles/bytedance/pico4_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true);
-  Suggest("/interaction_profiles/bytedance/pico_neo3_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true);
-  Suggest("/interaction_profiles/hp/mixed_reality_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,false,false,nullptr,nullptr,true);
-  Suggest("/interaction_profiles/htc/vive_focus3_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true);
-  Suggest("/interaction_profiles/htc/vive_cosmos_controller","/input/trigger/value","/input/squeeze/click","/input/thumbstick","/input/menu/click",true,false,false,false,nullptr,nullptr,true);
+  Suggest("/interaction_profiles/bytedance/pico4_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true,false,nullptr,nullptr,false,true);
+  Suggest("/interaction_profiles/bytedance/pico_neo3_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true,false,nullptr,nullptr,false,true);
+  Suggest("/interaction_profiles/hp/mixed_reality_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,false,false,nullptr,nullptr,true,true);
+  Suggest("/interaction_profiles/htc/vive_focus3_controller","/input/trigger/value","/input/squeeze/value","/input/thumbstick","/input/menu/click",false,false,true,false,nullptr,nullptr,false,true);
+  Suggest("/interaction_profiles/htc/vive_cosmos_controller","/input/trigger/value","/input/squeeze/click","/input/thumbstick","/input/menu/click",true,false,false,false,nullptr,nullptr,true,true);
   Suggest("/interaction_profiles/microsoft/motion_controller","/input/trigger/value","/input/squeeze/click","/input/thumbstick","/input/menu/click",true,false,false,false,"/input/trackpad/click","/input/thumbstick/click");
   Suggest("/interaction_profiles/htc/vive_controller","/input/trigger/value","/input/squeeze/click","/input/trackpad","/input/menu/click",true,false,false,false,"/input/trackpad/click",nullptr);
   for(unsigned hand=0;hand<2;++hand){XrActionSpaceCreateInfo s{XR_TYPE_ACTION_SPACE_CREATE_INFO};s.subactionPath=paths_[hand];s.poseInActionSpace.orientation.w=1;s.action=grip_;Check(CreateActionSpace(session_,&s,&gripSpaces_[hand]),"Create grip space");s.action=aim_;Check(CreateActionSpace(session_,&s,&aimSpaces_[hand]),"Create aim space");}

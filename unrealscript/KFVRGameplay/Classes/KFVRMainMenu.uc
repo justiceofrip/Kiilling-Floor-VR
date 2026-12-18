@@ -327,7 +327,7 @@ simulated function UpdateDisplay()
     local int PokeRow, RowCand;
 
     if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; return; }
-    if (Rig == None || Rig.PC == None || Surface == None || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1)
+    if (Rig == None || Rig.PC == None || Surface == None || (!Rig.bTracking && (Rig.Tracking.Flags & 64) == 0) || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { SuspendVisuals(); return; }
     // Re-show console cleanly after taking headset off and putting it back on!
     if (bHidden)

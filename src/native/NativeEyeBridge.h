@@ -18,4 +18,5 @@ bool ReadEyeBridgeControls(xr::ControllerFrame&,std::uint64_t&) noexcept;
 bool SendEyeBridgeHaptics(std::uint64_t,const std::array<xr::HapticPulse,2>&) noexcept;
 void StopEyeBridge() noexcept;
 bool EyeBridgeClosed() noexcept;
+void BridgeLogLine(const char* line) noexcept;
 }

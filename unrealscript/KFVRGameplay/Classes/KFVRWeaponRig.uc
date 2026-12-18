@@ -888,6 +888,23 @@ function UpdateRig(float Delta)
     }
     if (!bTracking || Level.TimeSeconds-LastInputTime>0.1 || Tracking.UnitsPerMetre<1 || Tracking.UnitsPerMetre>200)
     {
+        // Show the 3D Safe-Room Menu as soon as HMD head tracking (bit 64) is live,
+        // even if the user hasn't woken up or picked up their motion controllers yet.
+        if (bSafeRoomAutoMenu && (Tracking.Flags & 64)!=0 && Level.TimeSeconds-LastInputTime<=0.1
+            && Tracking.UnitsPerMetre>=1 && Tracking.UnitsPerMetre<=200)
+        {
+            if (!bSafeRoomMenuShown) { bSafeRoomMenuShown=True; ToggleVRMenu(); }
+            if (VRMenu!=None && VRMenu.bOpen)
+            {
+                if (Flashlight!=None) Flashlight.SetLightActive(False);
+                if (HoloSight!=None) HoloSight.HideAll();
+                if (HolsterProps!=None) HolsterProps.HideAll();
+                if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+                for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
+                ResetSupport(); VRMenu.UpdateDisplay();
+                return;
+            }
+        }
         if (!bLoggedNoTrack && Level.TimeSeconds>=SpawnGraceUntil)
         {
             bLoggedNoTrack=True;

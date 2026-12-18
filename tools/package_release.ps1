@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.0-preview',
+    [string]$Version = 'v0.2.1-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,10 @@ $files = @(
     @{ Src = (Join-Path $root 'build\x64\KFVRXrHost.exe'); Dst = 'bin\x64\KFVRXrHost.exe' },
     @{ Src = (Join-Path $root 'build\x64\runtime\openxr\win64\openxr_loader.dll'); Dst = 'bin\x64\runtime\openxr\win64\openxr_loader.dll' },
     @{ Src = (Join-Path $root 'build\unrealscript\KFVRGameplay.u'); Dst = 'package\KFVRGameplay.u' },
+    @{ Src = (Join-Path $root 'launcher\KFVR-Core.ps1'); Dst = 'launcher\KFVR-Core.ps1' },
+    @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
+    @{ Src = (Join-Path $root 'launcher\KFVR-Launcher.ps1'); Dst = 'launcher\KFVR-Launcher.ps1' },
+    @{ Src = (Join-Path $root 'KFVR-Launcher.bat'); Dst = 'KFVR-Launcher.bat' },
     @{ Src = (Join-Path $root 'LICENSE'); Dst = 'LICENSE.txt' },
     @{ Src = (Join-Path $root 'THIRD_PARTY_NOTICES.md'); Dst = 'THIRD_PARTY_NOTICES.txt' }
 )
@@ -37,6 +41,12 @@ foreach ($f in $files) {
     Copy-Item -LiteralPath $f.Src -Destination $dstPath -Force
 }
 
+# Stamp exact release version into packaged KFVR-Core.ps1
+$coreDst = Join-Path $stageDir 'launcher\KFVR-Core.ps1'
+$coreText = [IO.File]::ReadAllText($coreDst, [Text.Encoding]::UTF8)
+$coreText = [regex]::Replace($coreText, "\`$script:KfvrVersion\s*=\s*'[^']*'", "`$script:KfvrVersion = '$Version'", 1)
+[IO.File]::WriteAllText($coreDst, $coreText, (New-Object Text.UTF8Encoding($false)))
+
 $playPs1 = @'
 [CmdletBinding()]
 param(
@@ -57,213 +67,50 @@ param(
     [ValidateSet('Auto','SteamVR','Oculus')][string]$Runtime = 'Auto'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'launcher\KFVR-Core.ps1')
 
-function Find-KillingFloorInstall {
-    $candidates = New-Object System.Collections.Generic.List[string]
-    $steamReg = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue).SteamPath
-    if ($steamReg) {
-        $steamRoot = $steamReg -replace '/', '\'
-        $candidates.Add((Join-Path $steamRoot 'steamapps\common\KillingFloor'))
-        $vdf = Join-Path $steamRoot 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf) {
-            foreach ($line in (Get-Content -LiteralPath $vdf -ErrorAction SilentlyContinue)) {
-                if ($line -match '"path"\s+"([^"]+)"') {
-                    $lib = $Matches[1] -replace '\\\\', '\'
-                    $candidates.Add((Join-Path $lib 'steamapps\common\KillingFloor'))
-                }
-            }
-        }
-    }
-    foreach ($drive in @('C','D','E','F','G','H')) {
-        $candidates.Add("${drive}:\SteamLibrary\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Program Files (x86)\Steam\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Program Files\Steam\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Games\Steam\steamapps\common\KillingFloor")
-    }
-    foreach ($dir in $candidates) {
-        if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'System\KillingFloor.exe'))) {
-            return [IO.Path]::GetFullPath($dir).TrimEnd('\')
-        }
-    }
-    return $null
+$layout = Get-KfvrLayout -RootDir $PSScriptRoot
+$settings = Read-KfvrSettings -Layout $layout
+if ($Game) { $settings.game_dir = $Game }
+if (!$settings.game_dir) {
+    throw 'Could not auto-detect Killing Floor 1 (Steam). Open KFVR-Launcher.bat to choose your folder, or pass -Game "C:\Path\To\KillingFloor".'
 }
-
-if (!$Game) {
-    $Game = Find-KillingFloorInstall
-    if (!$Game) {
-        throw 'Could not auto-detect Killing Floor 1 (Steam). Re-run with: .\Play-KFVR.ps1 -Game "C:\Path\To\KillingFloor" -Menu -PhysicalReloads'
-    }
-    Write-Host "Detected Killing Floor 1 at: $Game"
-}
-$kfGame = [IO.Path]::GetFullPath($Game).TrimEnd('\')
-$kfExe = Join-Path $kfGame 'System\KillingFloor.exe'
-if (!(Test-Path -LiteralPath $kfExe)) { throw "KillingFloor.exe not found under $kfGame" }
-if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$Map.rom"))) { throw "Map not found: $Map.rom" }
-if (@(Get-Process KillingFloor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $kfExe }).Count) {
-    throw 'Close the existing KillingFloor.exe process before launching KFVR.'
-}
-Stop-Process -Name KFVRXrHost -Force -ErrorAction SilentlyContinue
-
-$launcher = Join-Path $PSScriptRoot 'bin\x86\KFVRLaunch.exe'
-$runtimeDll = Join-Path $PSScriptRoot 'bin\x86\KFVRRuntime.dll'
-$xrHost = Join-Path $PSScriptRoot 'bin\x64\KFVRXrHost.exe'
-$loaderDll = Join-Path $PSScriptRoot 'bin\x64\runtime\openxr\win64\openxr_loader.dll'
-$pkgSrc = Join-Path $PSScriptRoot 'package\KFVRGameplay.u'
-foreach ($req in @($launcher, $runtimeDll, $xrHost, $loaderDll, $pkgSrc)) {
-    if (!(Test-Path -LiteralPath $req)) { throw "Missing release file: $req (extract the full zip before running)" }
-}
-
-# Preflight OpenXR headset check with automatic fallback (VDXR -> SteamVR -> Oculus Link).
-function Find-SteamXrJson {
-    $steamReg = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue).SteamPath
-    $candidates = @()
-    if ($steamReg) { $candidates += Join-Path ($steamReg -replace '/', '\') 'steamapps\common\SteamVR\steamxr_win64.json' }
-    $candidates += @(
-        'C:\Program Files (x86)\Steam\steamapps\common\SteamVR\steamxr_win64.json',
-        'D:\Program Files\Steam\steamapps\common\SteamVR\steamxr_win64.json',
-        'C:\Program Files\Steam\steamapps\common\SteamVR\steamxr_win64.json'
-    )
-    foreach ($p in $candidates) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
-    return $null
-}
-function Find-OculusXrJson {
-    $oculusBase = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -Name Base -ErrorAction SilentlyContinue).Base
-    $candidates = @()
-    if ($oculusBase) { $candidates += Join-Path $oculusBase 'Support\oculus-runtime\oculus_openxr_64.json' }
-    $candidates += 'C:\Program Files\Oculus\Support\oculus-runtime\oculus_openxr_64.json'
-    foreach ($p in $candidates) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
-    return $null
-}
-function Test-XrProbe {
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $out = & $xrHost --probe 2>&1 | Where-Object { $_ -is [string] }
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prev
-    }
-    $ok = ($code -eq 0)
-    $json = $null
-    try { $json = ($out -join "`n") | ConvertFrom-Json } catch {}
-    return [pscustomobject]@{ Ok = $ok; Json = $json; Code = $code }
-}
-
-if ($Runtime -eq 'SteamVR') {
-    $sJson = Find-SteamXrJson
-    if (!$sJson) { throw 'SteamVR OpenXR manifest (steamxr_win64.json) not found.' }
-    $env:XR_RUNTIME_JSON = $sJson
-} elseif ($Runtime -eq 'Oculus') {
-    $oJson = Find-OculusXrJson
-    if (!$oJson) { throw 'Oculus OpenXR manifest (oculus_openxr_64.json) not found.' }
-    $env:XR_RUNTIME_JSON = $oJson
-}
-
-$probeRes = Test-XrProbe
-if (!$probeRes.Ok -and $Runtime -eq 'Auto') {
-    $fallbacks = @()
-    if (Get-Process -Name vrserver, vrmonitor -ErrorAction SilentlyContinue) {
-        $sJson = Find-SteamXrJson
-        if ($sJson) { $fallbacks += [pscustomobject]@{ Name = 'SteamVR'; Path = $sJson } }
-    }
-    $oJson = Find-OculusXrJson
-    if ($oJson) { $fallbacks += [pscustomobject]@{ Name = 'Oculus'; Path = $oJson } }
-    foreach ($fb in $fallbacks) {
-        $env:XR_RUNTIME_JSON = $fb.Path
-        $tryRes = Test-XrProbe
-        if ($tryRes.Ok) {
-            $oldRt = if ($probeRes.Json -and $probeRes.Json.runtime) { $probeRes.Json.runtime } else { 'default runtime' }
-            Write-Host "Default OpenXR runtime ($oldRt) has no headset connected; using $($fb.Name) ($($tryRes.Json.runtime))."
-            $probeRes = $tryRes
-            break
-        }
-    }
-}
-if (!$probeRes.Ok) {
-    $rt = if ($probeRes.Json -and $probeRes.Json.runtime) { $probeRes.Json.runtime } else { 'your OpenXR runtime' }
-    $err = if ($probeRes.Json -and $probeRes.Json.error) { $probeRes.Json.error } else { "exit code $($probeRes.Code)" }
-    throw "VR headset not connected to $rt ($err). Connect your headset in SteamVR / Virtual Desktop / Link first, then re-run."
-}
-
-# Stage KFVRGameplay.u into KillingFloor\System (never modifies any stock KF1 files).
-$pkgDst = Join-Path $kfGame 'System\KFVRGameplay.u'
-Copy-Item -LiteralPath $pkgSrc -Destination $pkgDst -Force
-
-# Prepare separate VR INI profile outside the game install (path must have no spaces for UE2 ini= args).
-if ($PSScriptRoot -notmatch '[\s"]') {
-    $profileDir = Join-Path $PSScriptRoot 'profile'
-} elseif ($env:LOCALAPPDATA -and $env:LOCALAPPDATA -notmatch '[\s"]') {
-    $profileDir = Join-Path $env:LOCALAPPDATA 'KFVR\profile'
-} else {
-    $profileDir = 'C:\KFVR_Profile'
-}
-if (!(Test-Path -LiteralPath $profileDir)) { New-Item -ItemType Directory -Path $profileDir -Force | Out-Null }
-
-function Set-IniValue([string]$text, [string]$section, [string]$key, [string]$value) {
-    $secEsc = [regex]::Escape($section)
-    $keyEsc = [regex]::Escape($key)
-    $secMatch = [regex]::Match($text, "(?mi)^\[$secEsc\][ \t]*\r?$")
-    if (!$secMatch.Success) { return $text }
-    $bodyStart = $secMatch.Index + $secMatch.Length
-    $nextSec = [regex]::Match($text.Substring($bodyStart), '(?m)^\[')
-    $bodyEnd = if ($nextSec.Success) { $bodyStart + $nextSec.Index } else { $text.Length }
-    $body = $text.Substring($bodyStart, $bodyEnd - $bodyStart)
-    $newBody = [regex]::Replace($body, "(?mi)^$keyEsc=[^\r\n]*", "${key}=${value}", 1)
-    return $text.Substring(0, $bodyStart) + $newBody + $text.Substring($bodyEnd)
-}
-
-$engineIni = Join-Path $profileDir 'KFVR.ini'
-$userIni = Join-Path $profileDir 'KFVRUser.ini'
-$srcEngine = Join-Path $kfGame 'System\KillingFloor.ini'
-$srcUser = Join-Path $kfGame 'System\User.ini'
-if (!(Test-Path -LiteralPath $srcEngine) -or !(Test-Path -LiteralPath $srcUser)) {
-    throw 'Launch normal Killing Floor 1 once first so Steam generates KillingFloor.ini and User.ini.'
-}
-$engText = if (Test-Path -LiteralPath $engineIni) { [IO.File]::ReadAllText($engineIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcEngine, [Text.Encoding]::Default) }
-$engText = Set-IniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseVSync' 'False'
-$engText = Set-IniValue $engText 'Engine.LevelInfo' 'MaxClientFrameRate' "$MaxFps.000000"
-$engText = Set-IniValue $engText 'WinDrv.WindowsClient' 'Bloom' 'False'
-$engText = Set-IniValue $engText 'WinDrv.WindowsClient' 'Coronas' 'False'
-$engText = Set-IniValue $engText 'SDLDrv.SDLClient' 'Coronas' 'False'
-$engText = Set-IniValue $engText 'D3D9Drv.D3D9RenderDevice' 'MultiSamples' '0'
-if ($engText -match '(?mi)^SoundVolume=0(\.0+)?\r?$') {
-    $engText = Set-IniValue $engText 'ALAudio.ALAudioSubsystem' 'SoundVolume' '0.800000'
-    $engText = Set-IniValue $engText 'ALAudio.ALAudioSubsystem' 'MusicVolume' '0.350000'
-    $engText = Set-IniValue $engText 'ALAudio.ALAudioSubsystem' 'Use3DSound' 'True'
-}
-[IO.File]::WriteAllText($engineIni, $engText, [Text.Encoding]::Default)
-
-$usrText = if (Test-Path -LiteralPath $userIni) { [IO.File]::ReadAllText($userIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcUser, [Text.Encoding]::Default) }
-$usrText = Set-IniValue $usrText 'ROEngine.ROPlayer' 'bUseBlurEffect' 'False'
-[IO.File]::WriteAllText($userIni, $usrText, [Text.Encoding]::Default)
 
 if ($Server) {
-    $url = $Server
-} else {
-    $url = "$Map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$Difficulty"
-    if ($Menu) { $url += '?KFVRMenu=1' }
-    if ($Listen) { $url += '?Listen' }
-    if ($PhysicalReloads) { $url += '?KFVRPhysicalReloads=1' }
-    if ($Sandbox) { $url += '?KFVRSandbox=1' }
+    # Direct multiplayer server join via CLI
+    Ensure-KfvrDirs $layout
+    $kfGame = [IO.Path]::GetFullPath($settings.game_dir).TrimEnd('\')
+    $kfExe = Join-Path $kfGame 'System\KillingFloor.exe'
+    if (!(Test-Path -LiteralPath $kfExe)) { throw "KillingFloor.exe not found under $kfGame" }
+    Stop-Process -Name KFVRXrHost -Force -ErrorAction SilentlyContinue
+    $probe = Invoke-KfvrXrProbe -XrHostExe $layout.XrHostExe -Runtime $Runtime
+    if (!$probe.Ok) { throw 'VR headset not connected. Connect your headset first.' }
+    $eff = Resolve-KfvrEffectiveScale -Width ([int]$probe.Json.eye_width) -Height ([int]$probe.Json.eye_height) -RequestedScale $Scale -CpuFallback ([bool]$CpuFallback)
+    Copy-Item -LiteralPath $layout.PackageSrc -Destination (Join-Path $kfGame 'System\KFVRGameplay.u') -Force
+    $prof = Prepare-KfvrProfile -Layout $layout -GameDir $kfGame -MaxFps $MaxFps
+    $launchArgs = @('--game', $kfGame, '--dll', $layout.RuntimeDll, '--host', $layout.XrHostExe, '--url', $Server, '--engine-ini', $prof.EngineIni, '--user-ini', $prof.UserIni, '--log-dir', $layout.LogDir, '--scale', "$($eff.Scale)", '--snap-degrees', "$SnapDegrees")
+    if ($SmoothTurn) { $launchArgs += '--smooth-turn' }
+    if ($CpuFallback) { $launchArgs += '--cpu' }
+    if ($NoMirror) { $launchArgs += '--no-mirror' }
+    if ($probe.XrRuntimeEnv) { $env:XR_RUNTIME_JSON = $probe.XrRuntimeEnv }
+    & $layout.LauncherExe @launchArgs
+    if ($LASTEXITCODE -ne 0) { throw "KFVR exited with code $LASTEXITCODE" }
+    return
 }
 
-$launchArgs = @(
-    '--game', $kfGame,
-    '--dll', $runtimeDll,
-    '--host', $xrHost,
-    '--url', $url,
-    '--engine-ini', $engineIni,
-    '--user-ini', $userIni,
-    '--scale', "$Scale",
-    '--snap-degrees', "$SnapDegrees"
-)
-if ($SmoothTurn) { $launchArgs += '--smooth-turn' }
-if ($CpuFallback) { $launchArgs += '--cpu' }
-if ($NoMirror) { $launchArgs += '--no-mirror' }
+$settings.start_mode       = if ($Menu) { 'menu' } elseif ($Sandbox) { 'sandbox' } elseif ($Listen) { 'listen' } else { 'direct' }
+$settings.map              = $Map
+$settings.difficulty       = $Difficulty
+$settings.runtime          = $Runtime
+$settings.scale            = $Scale
+$settings.snap_degrees     = $SnapDegrees
+$settings.max_fps          = $MaxFps
+$settings.physical_reloads = [bool]$PhysicalReloads
+$settings.smooth_turn      = [bool]$SmoothTurn
+$settings.cpu_fallback     = [bool]$CpuFallback
+$settings.no_mirror        = [bool]$NoMirror
 
-Write-Host "Launching Killing Floor VR ($Map, Difficulty $Difficulty, Scale $Scale%, Snap ${SnapDegrees}deg)..."
-& $launcher @launchArgs
-if ($LASTEXITCODE -ne 0) { throw "KFVR exited with code $LASTEXITCODE" }
+Invoke-KfvrLaunch -Layout $layout -Settings $settings
 '@
 
 $playBat = @'
@@ -272,7 +119,7 @@ cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Play-KFVR.ps1" -Menu -PhysicalReloads %*
 if errorlevel 1 (
     echo.
-    echo Launch failed. See the error message above.
+    echo Launch failed. See the error message above, or open KFVR-Launcher.bat and click Save diagnostics.
     pause
 )
 '@
@@ -280,7 +127,7 @@ if errorlevel 1 (
 $uninstallBat = @'
 @echo off
 cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue).SteamPath; $dirs=@(); if($s){$r=$s -replace '/','\'; $dirs+=(Join-Path $r 'steamapps\common\KillingFloor'); $v=Join-Path $r 'steamapps\libraryfolders.vdf'; if(Test-Path $v){foreach($l in Get-Content $v){if($l -match '\"path\"\s+\"([^\"]+)\"'){$dirs+=(Join-Path ($Matches[1] -replace '\\\\','\') 'steamapps\common\KillingFloor')}}}}; foreach($d in @('C','D','E','F','G','H')){$dirs+=\"${d}:\SteamLibrary\steamapps\common\KillingFloor\"}; $found=$false; foreach($p in ($dirs|Select-Object -Unique)){$u=Join-Path $p 'System\KFVRGameplay.u'; if(Test-Path $u){Remove-Item -LiteralPath $u -Force; Write-Host \"Removed $u\"; $found=$true}}; if(!$found){Write-Host 'KFVRGameplay.u not found in detected Steam libraries.'}"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". '%~dp0launcher\KFVR-Core.ps1'; $r = @(Uninstall-KfvrMod ''); if ($r.Count -gt 0) { Write-Host ('Removed: ' + ($r -join ', ')) } else { Write-Host 'KFVRGameplay.u not found in detected Steam libraries.' }"
 pause
 '@
 
@@ -291,28 +138,28 @@ Source: https://github.com/justiceofrip/Kiilling-Floor-VR
 
 REQUIREMENTS
 - Original Killing Floor 1 installed on Steam (build 1065; launch it once in flat mode if freshly installed)
-- Windows 10 / 11 with a connected OpenXR VR headset (SteamVR / Steam Link, Virtual Desktop, or Meta Quest Link)
+- Windows 10 / 11 with a connected OpenXR VR headset (Virtual Desktop / VDXR, Meta Quest Link, or SteamVR / Steam Link)
 - Microsoft Visual C++ 2015-2022 Redistributable (x86 + x64) - already installed on most Steam PCs
 
-HOW TO PLAY
+HOW TO PLAY (DESKTOP LAUNCHER - RECOMMENDED)
 1. Extract this ENTIRE zip to a folder (e.g. C:\KFVR).
-2. Connect your VR headset (SteamVR / Virtual Desktop / Quest Link).
-3. Double-click Play-KFVR.bat!
-   - Automatically finds your Steam Killing Floor 1 install
-   - Stages KFVRGameplay.u (never touches or modifies any stock KF1 files or INIs)
-   - Boots into the 3D Safe-Room Menu with Physical Reloads enabled
+2. Connect your VR headset (Virtual Desktop / Quest Link / SteamVR).
+3. Double-click KFVR-Launcher.bat!
+   - Auto-detects your Steam Killing Floor 1 install (or click Choose folder...)
+   - Click Check setup to verify KF1 1065 hashes, OpenXR headset, eye resolution, and active overlays
+   - Click LAUNCH KILLING FLOOR IN VR (auto-fits high-res Quest 3 / Index resolutions cleanly)
+   - Click Add desktop shortcut to place a Killing Floor VR shortcut on your Desktop
+   - If anything goes wrong, click Save diagnostics to generate KFVR-diagnostics-*.zip for Discord/GitHub
 
-CUSTOM LAUNCH EXAMPLES (PowerShell)
-- Specify KF1 path manually:
-    .\Play-KFVR.ps1 -Game "D:\SteamLibrary\steamapps\common\KillingFloor" -Menu -PhysicalReloads
-- Jump straight into a map without the menu:
+QUICK CLI LAUNCH
+- Double-click Play-KFVR.bat to boot straight into the 3D Safe-Room Menu with Physical Reloads enabled.
+- Custom PowerShell options:
+    .\Play-KFVR.ps1 -Menu -PhysicalReloads -Scale 85
     .\Play-KFVR.ps1 -Map KF-BioticsLab -Difficulty 2 -PhysicalReloads
-- Sandbox mode (god mode + no Zeds, for testing guns/reloads):
     .\Play-KFVR.ps1 -Sandbox -PhysicalReloads
-- Host co-op server (friends in VR or flat-screen can join and see your VR IK):
     .\Play-KFVR.ps1 -Listen -PhysicalReloads
-- Force SteamVR or Oculus runtime:
     .\Play-KFVR.ps1 -Menu -PhysicalReloads -Runtime SteamVR
+    .\Play-KFVR.ps1 -Menu -PhysicalReloads -CpuFallback
 
 CONTROLS
 - Left Stick: Move (head-oriented) | Right Stick: Turn (Push Up = Jump, Push Down = Crouch, or crouch IRL)
@@ -324,7 +171,7 @@ CONTROLS
 - Wrist PDA: Raise left wrist and look directly at it to view Wave/Zeds/HP/Ammo and poke MENU/PERK/DOSH/LITE/3RD
 
 UNINSTALL
-- Double-click Uninstall-KFVR.bat (removes KFVRGameplay.u from KillingFloor\System) and delete this folder.
+- Click Uninstall mod inside KFVR-Launcher.bat (or double-click Uninstall-KFVR.bat) and delete this folder.
 "@
 
 [IO.File]::WriteAllText((Join-Path $stageDir 'Play-KFVR.ps1'), $playPs1, (New-Object Text.UTF8Encoding($false)))

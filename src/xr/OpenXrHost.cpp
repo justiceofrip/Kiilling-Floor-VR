@@ -134,7 +134,18 @@ struct Host {
         Require(options.renderScalePercent>=25&&options.renderScalePercent<=100,"Eye render scale must be 25..100 percent");
         if(options.renderScalePercent!=100){req.width=(std::max)(64u,(req.width*options.renderScalePercent/100)&~3u);req.height=(std::max)(64u,(req.height*options.renderScalePercent/100)&~3u);}
         if(options.probeOnly)return;
-        Require(req.width<=16384&&req.height<=16384,"Runtime eye dimensions exceed the D3D11 bridge limits");
+        const auto unscaledW=req.width,unscaledH=req.height;
+        // Clamp extreme runtime supersampling cleanly to the D3D9/D3D9On12 4096x4096 eye ceiling
+        // instead of letting NativeEyeBridge reject every frame with a silent black screen.
+        if(req.width>4096u||req.height>4096u){
+            const double factor=(std::min)(4096.0/double(req.width),4096.0/double(req.height));
+            req.width=(std::max)(64u,static_cast<unsigned>(double(req.width)*factor)&~3u);
+            req.height=(std::max)(64u,static_cast<unsigned>(double(req.height)*factor)&~3u);
+        }
+        std::cerr<<"xr_runtime="<<report.runtimeName<<" system="<<report.systemName
+                 <<" eye="<<req.width<<"x"<<req.height<<" (requested="<<unscaledW<<"x"<<unscaledH
+                 <<" scale="<<options.renderScalePercent<<"%) luid="<<req.adapterLow<<":"<<req.adapterHigh<<std::endl;
+        Require(req.width<=4096&&req.height<=4096,"Runtime eye dimensions exceed the D3D9 bridge limits");
         std::array<XrEnvironmentBlendMode,16> modes{};
         Check(api.EnumerateEnvironmentBlendModes(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,UINT(modes.size()),&count,modes.data()),"Environment blend modes");
         Require(count<=modes.size()&&std::find(modes.begin(),modes.begin()+count,XR_ENVIRONMENT_BLEND_MODE_OPAQUE)!=modes.begin()+count,"Opaque HMD presentation required");
@@ -312,8 +323,8 @@ struct Host {
 HostReport RunOpenXrHost(const HostOptions& options)noexcept {
     HostReport report;
     try {Host host(report);host.Initialize(options);if(!options.probeOnly)host.Run(options);report.okay=true;}
-    catch(const std::exception& error){report.error=error.what();}
-    catch(...){report.error="Unknown OpenXR host failure";}
+    catch(const std::exception& error){report.error=error.what();std::cerr<<"xr_host_error="<<report.error<<std::endl;}
+    catch(...){report.error="Unknown OpenXR host failure";std::cerr<<"xr_host_error="<<report.error<<std::endl;}
     return report;
 }
 }

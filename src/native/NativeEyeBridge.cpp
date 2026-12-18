@@ -3,14 +3,68 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <string>
 
 namespace kfvr::native {
 namespace {
 using Microsoft::WRL::ComPtr;
 using Reset=HRESULT(WINAPI*)(IDirect3DDevice9*,D3DPRESENT_PARAMETERS*);
 enum class Stage {Idle,Prepare,Rendered,Publish,Feedback,Skip};
+
+SRWLOCK gLogLock=SRWLOCK_INIT;
+bool gLogInit=false;
+std::wstring gLogPath;
+std::string gLastDiagMsg;
+ULONGLONG gLastDiagTick=0;
+
+void InitBridgeLogPath() noexcept {
+    if(gLogInit)return;
+    gLogInit=true;
+    wchar_t dir[MAX_PATH]{};
+    DWORD n=GetEnvironmentVariableW(L"KFVR_LOG_DIR",dir,MAX_PATH);
+    if(!n||n>=MAX_PATH){
+        n=GetEnvironmentVariableW(L"LOCALAPPDATA",dir,MAX_PATH);
+        if(n&&n+16<MAX_PATH){
+            wcscat_s(dir,L"\\KFVR");
+            CreateDirectoryW(dir,nullptr);
+            wcscat_s(dir,L"\\logs");
+        }else return;
+    }
+    CreateDirectoryW(dir,nullptr);
+    gLogPath=std::wstring(dir)+L"\\kfvr_bridge.log";
+    HANDLE f=CreateFileW(gLogPath.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f!=INVALID_HANDLE_VALUE)CloseHandle(f);
+}
+
+void WriteBridgeLog(const char* text) noexcept {
+    if(!text||!*text)return;
+    AcquireSRWLockExclusive(&gLogLock);
+    InitBridgeLogPath();
+    if(!gLogPath.empty()){
+        HANDLE f=CreateFileW(gLogPath.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f!=INVALID_HANDLE_VALUE){
+            SYSTEMTIME st{};GetLocalTime(&st);
+            char prefix[64]{};
+            const int pn=std::snprintf(prefix,sizeof(prefix),"[%02u:%02u:%02u.%03u] ",st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);
+            DWORD written=0;
+            if(pn>0)WriteFile(f,prefix,DWORD(pn),&written,nullptr);
+            WriteFile(f,text,DWORD(std::strlen(text)),&written,nullptr);
+            WriteFile(f,"\r\n",2,&written,nullptr);
+            CloseHandle(f);
+        }
+    }
+    ReleaseSRWLockExclusive(&gLogLock);
+}
+
+void WriteBridgeDiagThrottled(const std::string& msg) noexcept {
+    const auto now=GetTickCount64();
+    if(msg==gLastDiagMsg&&now-gLastDiagTick<5000)return;
+    gLastDiagMsg=msg;gLastDiagTick=now;
+    WriteBridgeLog(msg.c_str());
+}
 
 struct State {
     ipc::FrameChannel channel;
@@ -27,7 +81,7 @@ struct State {
     DWORD thread=0;
     void* resetTarget=nullptr;
     Reset resetOriginal=nullptr;
-    bool resetEnabled=false;
+    bool resetEnabled=false,resetAttempted=false,loggedFirstPublish=false,loggedFirstMirror=false;
     bool suppressDesktop=false,mirrorReady=false,desktopReplacedPending=false;
     D3DSURFACE_DESC mirrorDescription{},mirrorTextureDescription{};
     D3DTEXTUREFILTERTYPE mirrorFilter=D3DTEXF_NONE;
@@ -56,18 +110,21 @@ void ReleaseDeviceResources() noexcept {
 
 void Close() noexcept {
     if(s.closed.load(std::memory_order_relaxed))return;
+    WriteBridgeLog("EyeBridge closing.");
     s.stop=true;
     ReleaseDeviceResources();
     s.d11.Reset();
     s.device.Reset();
     s.channel.Close();
     if(s.resetEnabled){MH_DisableHook(s.resetTarget);s.resetEnabled=false;}
+    s.resetAttempted=false;
     s.closed.store(true,std::memory_order_release);
 }
 
 HRESULT WINAPI ResetHook(IDirect3DDevice9* device,D3DPRESENT_PARAMETERS* parameters){
     if(device==s.device.Get()){
         if(GetCurrentThreadId()!=s.thread)return D3DERR_INVALIDCALL;
+        WriteBridgeLog("IDirect3DDevice9::Reset intercepted; releasing default-pool eye resources.");
         // Release default-pool eye/mirror resources before D3D9 Reset, keep IPC alive.
         ReleaseDeviceResources();
     }
@@ -75,37 +132,104 @@ HRESULT WINAPI ResetHook(IDirect3DDevice9* device,D3DPRESENT_PARAMETERS* paramet
 }
 
 bool ProtectReset(){
-    if(s.resetEnabled)return true;
+    if(s.resetEnabled||s.resetAttempted)return true;
+    s.resetAttempted=true;
     void** table=nullptr;
-    if(!Read(s.device.Get(),&table,sizeof(table))||!Read(table+16,&s.resetTarget,sizeof(void*)))return false;
+    if(!Read(s.device.Get(),&table,sizeof(table))||!Read(table+16,&s.resetTarget,sizeof(void*))){
+        WriteBridgeLog("WARN: Could not read IDirect3DDevice9::Reset vtable entry; continuing without Reset hook.");
+        return true;
+    }
     MEMORY_BASIC_INFORMATION info{};
-    if(!VirtualQuery(s.resetTarget,&info,sizeof(info))||info.AllocationBase!=GetModuleHandleW(L"d3d9.dll")||
-       !(info.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE)))return false;
-    if(MH_CreateHook(s.resetTarget,reinterpret_cast<void*>(&ResetHook),reinterpret_cast<void**>(&s.resetOriginal))!=MH_OK)return false;
-    if(MH_EnableHook(s.resetTarget)!=MH_OK)return false;
+    constexpr DWORD kExecMask=PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY;
+    if(!VirtualQuery(s.resetTarget,&info,sizeof(info))||!(info.Protect&kExecMask)){
+        WriteBridgeLog("WARN: IDirect3DDevice9::Reset vtable target is not executable memory; continuing without Reset hook.");
+        return true;
+    }
+    HMODULE d3d9Mod=GetModuleHandleW(L"d3d9.dll");
+    if(info.AllocationBase!=d3d9Mod){
+        wchar_t modPath[MAX_PATH]{};
+        char modUtf8[MAX_PATH]{};
+        if(info.AllocationBase&&GetModuleFileNameW(static_cast<HMODULE>(info.AllocationBase),modPath,MAX_PATH)){
+            WideCharToMultiByte(CP_UTF8,0,modPath,-1,modUtf8,sizeof(modUtf8),nullptr,nullptr);
+        }
+        char buf[384]{};
+        std::snprintf(buf,sizeof(buf),"INFO: IDirect3DDevice9::Reset is hooked by another module (%s) — chaining hook.",modUtf8[0]?modUtf8:"unknown");
+        WriteBridgeLog(buf);
+    }
+    const auto cr=MH_CreateHook(s.resetTarget,reinterpret_cast<void*>(&ResetHook),reinterpret_cast<void**>(&s.resetOriginal));
+    if(cr!=MH_OK&&cr!=MH_ERROR_ALREADY_CREATED){
+        char buf[160]{};
+        std::snprintf(buf,sizeof(buf),"WARN: MH_CreateHook on Reset returned %d (likely overlay conflict); continuing without Alt+Tab Reset hook.",int(cr));
+        WriteBridgeLog(buf);
+        return true;
+    }
+    const auto en=MH_EnableHook(s.resetTarget);
+    if(en!=MH_OK&&en!=MH_ERROR_ENABLED){
+        char buf[160]{};
+        std::snprintf(buf,sizeof(buf),"WARN: MH_EnableHook on Reset returned %d; continuing without Alt+Tab Reset hook.",int(en));
+        WriteBridgeLog(buf);
+        return true;
+    }
     s.resetEnabled=true;
     return true;
 }
 
 bool Prepare(){
     LUID luid{};
-    if(FAILED(graphics::D3D9CpuPair::AdapterLuid(s.device.Get(),luid))||
-       luid.LowPart!=s.requirements.adapterLow||luid.HighPart!=s.requirements.adapterHigh)return false;
-    if(!ProtectReset())return false;
+    const HRESULT luidHr=graphics::D3D9CpuPair::AdapterLuid(s.device.Get(),luid);
+    if(FAILED(luidHr)){
+        char buf[192]{};
+        std::snprintf(buf,sizeof(buf),"Prepare FAIL: AdapterLuid failed hr=0x%08lX (xr luid=%lu:%ld)",static_cast<unsigned long>(luidHr),static_cast<unsigned long>(s.requirements.adapterLow),static_cast<long>(s.requirements.adapterHigh));
+        WriteBridgeDiagThrottled(buf);
+        return false;
+    }
+    if(luid.LowPart!=s.requirements.adapterLow||luid.HighPart!=s.requirements.adapterHigh){
+        char buf[224]{};
+        std::snprintf(buf,sizeof(buf),"Prepare FAIL: GPU adapter LUID mismatch (game=%lu:%ld vs openxr=%lu:%ld)",
+            static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart),
+            static_cast<unsigned long>(s.requirements.adapterLow),static_cast<long>(s.requirements.adapterHigh));
+        WriteBridgeDiagThrottled(buf);
+        return false;
+    }
+    ProtectReset();
     if(!s.d11){
-        ComPtr<IDXGIFactory1> factory;if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))return false;
+        ComPtr<IDXGIFactory1> factory;
+        HRESULT hr=CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        if(FAILED(hr)){
+            char buf[128]{};std::snprintf(buf,sizeof(buf),"Prepare FAIL: CreateDXGIFactory1 hr=0x%08lX",static_cast<unsigned long>(hr));
+            WriteBridgeDiagThrottled(buf);return false;
+        }
         ComPtr<IDXGIAdapter1> chosen;
         for(UINT i=0;;++i){
             ComPtr<IDXGIAdapter1> adapter;if(factory->EnumAdapters1(i,&adapter)!=S_OK)break;
             DXGI_ADAPTER_DESC1 desc{};
             if(SUCCEEDED(adapter->GetDesc1(&desc))&&desc.AdapterLuid.LowPart==luid.LowPart&&desc.AdapterLuid.HighPart==luid.HighPart){chosen=adapter;break;}
         }
-        if(!chosen)return false;
+        if(!chosen){
+            WriteBridgeDiagThrottled("Prepare FAIL: No DXGI adapter matched game/OpenXR LUID.");
+            return false;
+        }
         const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0};D3D_FEATURE_LEVEL level{};
-        if(FAILED(D3D11CreateDevice(chosen.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels,1,D3D11_SDK_VERSION,&s.d11,&level,nullptr)))return false;
+        hr=D3D11CreateDevice(chosen.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels,1,D3D11_SDK_VERSION,&s.d11,&level,nullptr);
+        if(FAILED(hr)){
+            char buf[128]{};std::snprintf(buf,sizeof(buf),"Prepare FAIL: D3D11CreateDevice hr=0x%08lX",static_cast<unsigned long>(hr));
+            WriteBridgeDiagThrottled(buf);return false;
+        }
     }
-    if(s.transfer.Create(s.device.Get(),s.d11.Get(),s.requirements.width,s.requirements.height,D3DFMT_A8R8G8B8,DXGI_FORMAT(s.requirements.format),++s.epoch)!=graphics::TransferResult::Ok)return false;
+    const auto tr=s.transfer.Create(s.device.Get(),s.d11.Get(),s.requirements.width,s.requirements.height,D3DFMT_A8R8G8B8,DXGI_FORMAT(s.requirements.format),++s.epoch);
+    if(tr!=graphics::TransferResult::Ok){
+        char buf[256]{};
+        std::snprintf(buf,sizeof(buf),"Prepare FAIL: transfer.Create(%s) %ux%u fmt=%u returned %d hr=0x%08lX",
+            s.transfer.Backend(),s.requirements.width,s.requirements.height,s.requirements.format,int(tr),static_cast<unsigned long>(s.transfer.LastError()));
+        WriteBridgeDiagThrottled(buf);
+        return false;
+    }
     s.allocated=s.requirements;
+    char okBuf[224]{};
+    std::snprintf(okBuf,sizeof(okBuf),"Prepare OK: backend=%s eye=%ux%u dxgi_fmt=%u luid=%lu:%ld",
+        s.transfer.Backend(),s.requirements.width,s.requirements.height,s.requirements.format,
+        static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart));
+    WriteBridgeLog(okBuf);
     return true;
 }
 
@@ -248,7 +372,15 @@ void MirrorDesktop(bool useCached=false){
         if(!s.mirrorTexture||FAILED(s.mirrorTexture->GetSurfaceLevel(0,&srcSurf))){s.mirrorReady=false;return;}
         s.mirrorReady=SUCCEEDED(s.device->StretchRect(srcSurf.Get(),&crop,back.Get(),nullptr,s.mirrorFilter));
     }
-    if(s.mirrorReady)s.mirrorDescription=desc;
+    if(s.mirrorReady){
+        s.mirrorDescription=desc;
+        if(!s.loggedFirstMirror){
+            s.loggedFirstMirror=true;
+            char buf[160]{};
+            std::snprintf(buf,sizeof(buf),"Desktop mirror active (%ux%u msaa=%u).",desc.Width,desc.Height,unsigned(desc.MultiSampleType));
+            WriteBridgeLog(buf);
+        }
+    }
 }
 
 void Reap(){
@@ -269,9 +401,16 @@ void Skip(){
 }
 
 bool StartEyeBridge(const wchar_t* token,bool suppressDesktop){
-    if(!s.channel.ConnectProducer(token))return false;
-    s.suppressDesktop=suppressDesktop;s.stop=false;s.closed=false;return true;
+    WriteBridgeLog("StartEyeBridge connecting to KFVRXrHost IPC channel...");
+    if(!s.channel.ConnectProducer(token)){
+        WriteBridgeLog("StartEyeBridge FAIL: ConnectProducer returned false.");
+        return false;
+    }
+    s.suppressDesktop=suppressDesktop;s.stop=false;s.closed=false;
+    WriteBridgeLog("StartEyeBridge connected.");
+    return true;
 }
+void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
 bool EyeBridgeDesktopReady() noexcept {return s.suppressDesktop&&s.mirrorReady&&!s.closed.load(std::memory_order_acquire)&&!s.stop.load(std::memory_order_acquire);}
 
@@ -299,6 +438,7 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
         // Device recreated (e.g. renderer restart): release old resources and bind new device.
         ReleaseDeviceResources();
         if(s.resetEnabled){MH_DisableHook(s.resetTarget);s.resetEnabled=false;}
+        s.resetAttempted=false;
         s.device=device;
     }
     Reap();if(s.closed.load())return EyeBridgeResult::NoPair;
@@ -314,7 +454,12 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
         return EyeBridgeResult::NoPair;
     }
     if(!ipc::Decode(s.request,s.requirements,s.tracking)||s.requirements.width>4096||s.requirements.height>4096||
-       std::uint64_t(s.requirements.width)*s.requirements.height*40>512ULL*1024*1024){Skip();return EyeBridgeResult::NoPair;}
+       std::uint64_t(s.requirements.width)*s.requirements.height*40>768ULL*1024*1024){
+        char buf[192]{};
+        std::snprintf(buf,sizeof(buf),"EyeBridgeLevel SKIP: rejected frame request (%ux%u fmt=%u)",s.request.width,s.request.height,s.request.format);
+        WriteBridgeDiagThrottled(buf);
+        Skip();return EyeBridgeResult::NoPair;
+    }
     if(!s.device)s.device=device;
     if(std::memcmp(&s.requirements,&s.allocated,sizeof(s.allocated))){s.mirrorReady=false;s.stage=Stage::Prepare;return EyeBridgeResult::NoPair;}
     if(Now()>=s.request.deadlineQpc){Skip();return EyeBridgeResult::NoPair;}
@@ -372,7 +517,18 @@ void EyeBridgePresent(bool worldValid) noexcept {try{
         const auto result=s.transfer.Publish({s.eyes[0].Get(),s.eyes[1].Get()},metadata,s.ticket);
         for(auto& eye:s.eyes)eye.Reset();
         if(result==graphics::TransferResult::Busy){Skip();return;}
-        if(result!=graphics::TransferResult::Ok){ReleaseDeviceResources();Skip();return;}
+        if(result!=graphics::TransferResult::Ok){
+            char buf[192]{};
+            std::snprintf(buf,sizeof(buf),"Publish FAIL: transfer.Publish(%s) returned %d hr=0x%08lX",s.transfer.Backend(),int(result),static_cast<unsigned long>(s.transfer.LastError()));
+            WriteBridgeDiagThrottled(buf);
+            ReleaseDeviceResources();Skip();return;
+        }
+        if(!s.loggedFirstPublish){
+            s.loggedFirstPublish=true;
+            char buf[160]{};
+            std::snprintf(buf,sizeof(buf),"First stereo eye pair published to OpenXR (%ux%u via %s).",s.allocated.width,s.allocated.height,s.transfer.Backend());
+            WriteBridgeLog(buf);
+        }
         s.stage=Stage::Publish;
     }
     if(s.stage==Stage::Publish){

@@ -70,7 +70,7 @@ TransferResult D3D9GpuPair::Create(IDirect3DDevice9* d9,ID3D11Device* d11,UINT w
  if(!Reset())return TransferResult::Faulted;
  const bool rgba=destination==DXGI_FORMAT_R8G8B8A8_UNORM||destination==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
  const bool bgra=destination==DXGI_FORMAT_B8G8R8A8_UNORM||destination==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
- if(!d9||!d11||!width||!height||width>4096||height>4096||std::uint64_t(width)*height*40>256*1024*1024||!epoch||(!rgba&&!bgra)||source!=D3DFMT_A8R8G8B8){error_=E_INVALIDARG;return TransferResult::Invalid;}
+ if(!d9||!d11||!width||!height||width>4096||height>4096||std::uint64_t(width)*height*40>768ULL*1024*1024||!epoch||(!rgba&&!bgra)||source!=D3DFMT_A8R8G8B8){error_=E_INVALIDARG;return TransferResult::Invalid;}
  try{
   auto next=std::make_unique<State>();auto& s=*next;s.d9=d9;s.d11=d11;s.width=width;s.height=height;s.format=destination;s.epoch=epoch;
   Check(d9->QueryInterface(IID_PPV_ARGS(&s.interop)));Check(s.interop->GetD3D12Device(IID_PPV_ARGS(&s.d12)));

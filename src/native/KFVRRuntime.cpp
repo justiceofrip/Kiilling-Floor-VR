@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -225,7 +226,10 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
             SUCCEEDED(device->GetViewport(&restoredViewport))&&std::memcmp(&viewport,&restoredViewport,sizeof(viewport))==0&&
             SafeU32(address+0x59870u)==stack&&SafeU32(address+0x5940cu)==cache;
     }
-    if(!stateRestored)return EyeRenderResult::FailedUnsafe;
+    if(!stateRestored){
+        BridgeLogLine("RenderBridgePair FAIL: stateRestored=false (D3D9 RT/depth/viewport/stack mismatch); disabling stereo bridge.");
+        return EyeRenderResult::FailedUnsafe;
+    }
     return okay&&surfaces[0]&&surfaces[1]&&surfaces[0].Get()!=surfaces[1].Get()?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
 }
 
@@ -477,6 +481,7 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
         return false;
     if(MH_EnableHook(MH_ALL_HOOKS)!=MH_OK)return false;
 
+    BridgeLogLine("InstallRuntimeHooks OK: all 7 UE2/D3D9Drv hooks active.");
     if(gRequest){
         InterlockedExchange(&gRequest->hooksReady,1);
         if(gRequest->stage==Running)InterlockedExchange(&gRequest->stage,HooksInstalled);
@@ -486,15 +491,24 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
 
 // ---------- D3D9On12 Factory Interception ----------
 IDirect3D9* WINAPI Create9On12(UINT sdk){
-    if(!gRequest||gRequest->stage<Running||gRequest->stage==Failed||sdk!=D3D_SDK_VERSION){Fail(FactoryFailed);return nullptr;}
+    if(!gRequest||gRequest->stage<Running||gRequest->stage==Failed||sdk!=D3D_SDK_VERSION){
+        BridgeLogLine("Create9On12 FAIL: invalid runtime stage or D3D SDK version.");
+        Fail(FactoryFailed);return nullptr;
+    }
     InterlockedIncrement(&gRequest->factoryCalls);
     D3D9ON12_ARGS args{};args.Enable9On12=TRUE;
     auto* result=gCreateOn12(sdk,&args,1);
-    if(!result&&gCreateOriginal){
+    if(result){
+        BridgeLogLine("Create9On12 OK: Direct3DCreate9On12 succeeded.");
+    }else if(gCreateOriginal){
+        BridgeLogLine("Create9On12 WARN: Direct3DCreate9On12 returned null; falling back to stock Direct3DCreate9 (CPU bridge).");
         // Graceful fallback to stock D3D9 (CPU bridge) if D3D9On12 rejects this adapter.
         result=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(gCreateOriginal)(sdk);
     }
-    if(!result){Fail(FactoryFailed);return nullptr;}
+    if(!result){
+        BridgeLogLine("Create9On12 FAIL: both Direct3DCreate9On12 and stock Direct3DCreate9 returned null.");
+        Fail(FactoryFailed);return nullptr;
+    }
     InterlockedExchange(&gRequest->stage,FactoryCreated);
     return result;
 }

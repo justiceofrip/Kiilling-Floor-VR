@@ -165,7 +165,7 @@ struct Gate {
     }
 };
 
-std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,HostProcess& outHost){
+std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,const fs::path& logDir,HostProcess& outHost){
     SECURITY_ATTRIBUTES sa{};sa.nLength=sizeof(sa);sa.bInheritHandle=TRUE;
     HANDLE rPipe=nullptr,wPipe=nullptr;
     Require(CreatePipe(&rPipe,&wPipe,&sa,0)!=0,"Create XR host pipe");
@@ -180,6 +180,7 @@ std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,HostProcess& out
     CloseHandle(pi.hThread);outHost.process.h=pi.hProcess;
     CloseHandle(writeEnd.h);writeEnd.h=nullptr;
 
+    const fs::path xrLogPath=logDir.empty()?fs::path{}:(logDir/L"kfvr_xrhost.log");
     std::string buffer;
     const auto deadline=GetTickCount64()+15000;
     while(GetTickCount64()<deadline){
@@ -194,18 +195,34 @@ std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,HostProcess& out
                     if(end!=std::string::npos){
                         const auto tok=buffer.substr(pos+14,end-(pos+14));
                         Require(tok.size()==32,"Invalid OpenXR frame channel token");
-                        // Continuously drain KFVRXrHost stderr so the 4 KB Windows pipe never fills & deadlocks the XR thread!
+                        // Continuously drain KFVRXrHost stderr so the 4 KB Windows pipe never fills & deadlocks,
+                        // and persist diagnostics to kfvr_xrhost.log for troubleshooting.
                         HANDLE drainHandle=outHost.stderrRead.h;
-                        outHost.stderrDrainer=std::thread([drainHandle](){
+                        std::string initialBuf=buffer;
+                        outHost.stderrDrainer=std::thread([drainHandle,xrLogPath,initialBuf](){
+                            std::ofstream logFile;
+                            if(!xrLogPath.empty()){
+                                std::error_code ec;
+                                fs::create_directories(xrLogPath.parent_path(),ec);
+                                logFile.open(xrLogPath,std::ios::binary|std::ios::trunc);
+                                if(logFile&&!initialBuf.empty()){logFile.write(initialBuf.data(),std::streamsize(initialBuf.size()));logFile.flush();}
+                            }
                             char sink[1024];DWORD n=0;
-                            while(drainHandle&&ReadFile(drainHandle,sink,sizeof(sink),&n,nullptr)&&n>0){}
+                            while(drainHandle&&ReadFile(drainHandle,sink,sizeof(sink),&n,nullptr)&&n>0){
+                                if(logFile){logFile.write(sink,std::streamsize(n));logFile.flush();}
+                            }
                         });
                         return std::wstring(tok.begin(),tok.end());
                     }
                 }
             }
         }else if(WaitForSingleObject(outHost.process.h,0)==WAIT_OBJECT_0){
-            throw std::runtime_error("KFVRXrHost exited before opening OpenXR channel (is SteamVR running and headset connected?):\n"+buffer);
+            if(!xrLogPath.empty()){
+                std::error_code ec;fs::create_directories(xrLogPath.parent_path(),ec);
+                std::ofstream logFile(xrLogPath,std::ios::binary|std::ios::trunc);
+                if(logFile)logFile.write(buffer.data(),std::streamsize(buffer.size()));
+            }
+            throw std::runtime_error("KFVRXrHost exited before opening OpenXR channel (is your VR runtime running and headset connected?):\n"+buffer);
         }else Sleep(20);
     }
     throw std::runtime_error("Timed out waiting for KFVRXrHost OpenXR channel");
@@ -269,10 +286,22 @@ int wmain(int argc,wchar_t** argv){
         snapshot.smoothTurn=smoothTurn?1u:0u;
         snapshot.snapDegrees=snap;
 
+        fs::path logDir;
+        if(opts.count(L"--log-dir"))logDir=fs::weakly_canonical(opts[L"--log-dir"]);
+        else {
+            wchar_t localApp[MAX_PATH]{};
+            const DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",localApp,MAX_PATH);
+            if(n&&n<MAX_PATH)logDir=fs::path(localApp)/L"KFVR"/L"logs";
+        }
+        if(!logDir.empty()){
+            std::error_code ec;fs::create_directories(logDir,ec);
+            SetEnvironmentVariableW(L"KFVR_LOG_DIR",logDir.c_str());
+        }
+
         if(!noHost){
             Require(opts.count(L"--host")==1,"Missing --host path to KFVRXrHost.exe");
             const auto hostExe=Canonical(opts[L"--host"]);
-            const auto token=StartXrHost(hostExe,scale,host);
+            const auto token=StartXrHost(hostExe,scale,logDir,host);
             wcscpy_s(snapshot.channelToken,token.c_str());
         }
 
@@ -327,7 +356,19 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"KFVR active (PID="<<child.pid<<", backend="<<(cpuFallback?"D3D9-CPU":"D3D9On12-GPU")
                  <<", mirror="<<(noMirror?"off":"on")<<"). Play as long as you like; close Killing Floor to exit.\n"<<std::flush;
 
-        WaitForSingleObject(child.process.h,INFINITE);
+        if(host.process.h){
+            HANDLE waits[2]={child.process.h,host.process.h};
+            const DWORD w=WaitForMultipleObjects(2,waits,FALSE,INFINITE);
+            if(w==WAIT_OBJECT_0+1){
+                DWORD hostCode=0;GetExitCodeProcess(host.process.h,&hostCode);
+                std::cerr<<"WARNING: KFVRXrHost exited while Killing Floor is still running (exit code="<<hostCode<<").";
+                if(!logDir.empty())std::cerr<<" See "<<(logDir/L"kfvr_xrhost.log").string()<<" and "<<(logDir/L"kfvr_bridge.log").string()<<".";
+                std::cerr<<'\n'<<std::flush;
+                WaitForSingleObject(child.process.h,INFINITE);
+            }
+        }else{
+            WaitForSingleObject(child.process.h,INFINITE);
+        }
         DWORD exitCode=0;GetExitCodeProcess(child.process.h,&exitCode);
         if(host.process.h){
             WaitForSingleObject(host.process.h,2000);

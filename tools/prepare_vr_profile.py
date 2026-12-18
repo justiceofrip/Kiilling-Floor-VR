@@ -15,18 +15,25 @@ def set_value(data,section,key,value):
  if count!=1:raise ValueError('Ambiguous profile setting '+key)
  return data[:found.end()]+body+data[end:]
 
-def set_value_if_present(data,section,key,value):
+def set_value_upsert(data,section,key,value):
+ # Update existing key inside section, or insert key/section cleanly so fresh-install INIs
+ # (where Bloom, MultiSamples, or [ROEngine.ROPlayer] may be absent) always receive VR settings.
+ nl=b'\r\n' if b'\r\n' in data else b'\n'
  header=re.compile(rb'(?mi)^\['+re.escape(section.encode('ascii'))+rb'\][ \t]*\r?$',re.M)
  found=header.search(data)
- if not found:return data
+ if not found:
+  prefix=b'' if (not data or data.endswith(b'\n')) else nl
+  return data+prefix+b'['+section.encode('ascii')+b']'+nl+key.encode('ascii')+b'='+value.encode('ascii')+nl
  next_section=re.search(rb'(?m)^\[',data[found.end():])
  end=found.end()+next_section.start() if next_section else len(data)
  body=data[found.end():end]
  setting=re.compile(rb'(?mi)^'+re.escape(key.encode('ascii'))+rb'=[^\r\n]*')
- if not setting.search(body):return data
- body,count=setting.subn(key.encode('ascii')+b'='+value.encode('ascii'),body)
- if count!=1:return data
- return data[:found.end()]+body+data[end:]
+ if setting.search(body):
+  body,_=setting.subn(key.encode('ascii')+b'='+value.encode('ascii'),body,count=1)
+  return data[:found.end()]+body+data[end:]
+ insert_line=key.encode('ascii')+b'='+value.encode('ascii')+nl
+ lead=b'' if (not body or body.startswith((b'\r',b'\n'))) else nl
+ return data[:found.end()]+lead+insert_line+body+data[end:]
 
 def prepare(game,output,max_fps,renderer_test=False):
  game=game.resolve();output=output.resolve()
@@ -43,25 +50,29 @@ def prepare(game,output,max_fps,renderer_test=False):
   if hashlib.sha256(backup.read_bytes()).hexdigest()!=hashes[name]:raise RuntimeError('Original backup hash mismatch')
  engine=output/'KFVR.ini';user=output/'KFVRUser.ini'
  data=engine.read_bytes() if engine.exists() else originals['KillingFloor.ini'].read_bytes()
- data=set_value(data,'D3D9Drv.D3D9RenderDevice','UseVSync','False')
- data=set_value(data,'Engine.LevelInfo','MaxClientFrameRate',str(max_fps)+'.000000')
- # Disable desktop-only TripPostFX bloom & MSAA backbuffer resolve: VR eye FAuxRenderTargets
- # are non-MSAA and do not receive TripPostFX, so leaving these on wastes GPU, forces per-frame
- # D3DSBT_ALL MirrorQuad stateblocks on D3D9On12, and risks D3D9 post-FX state interference.
+ data=set_value_upsert(data,'Engine.Engine','RenderDevice','D3D9Drv.D3D9RenderDevice')
+ data=set_value_upsert(data,'D3D9Drv.D3D9RenderDevice','UseVSync','False')
+ data=set_value_upsert(data,'D3D9Drv.D3D9RenderDevice','MultiSamples','0')
+ data=set_value_upsert(data,'D3D9Drv.D3D9RenderDevice','Use16bit','False')
+ data=set_value_upsert(data,'D3D9Drv.D3D9RenderDevice','Use16bitTextures','False')
+ data=set_value_upsert(data,'Engine.LevelInfo','MaxClientFrameRate',str(max_fps)+'.000000')
+ # Disable desktop-only TripPostFX bloom, fullscreen mode, & MSAA backbuffer resolve: VR eye
+ # FAuxRenderTargets are non-MSAA and do not receive TripPostFX, so leaving these on wastes GPU,
+ # risks overwriting the desktop mirror with a black BloomRT, and hurts D3D9On12 stability.
  # Also disable UE2 2D screen-space Coronas (shared per-viewport occlusion cache strobes in stereo).
- data=set_value_if_present(data,'WinDrv.WindowsClient','Bloom','False')
- data=set_value_if_present(data,'WinDrv.WindowsClient','Coronas','False')
- data=set_value_if_present(data,'SDLDrv.SDLClient','Coronas','False')
- data=set_value_if_present(data,'D3D9Drv.D3D9RenderDevice','MultiSamples','0')
+ data=set_value_upsert(data,'WinDrv.WindowsClient','StartupFullscreen','False')
+ data=set_value_upsert(data,'WinDrv.WindowsClient','Bloom','False')
+ data=set_value_upsert(data,'WinDrv.WindowsClient','Coronas','False')
+ data=set_value_upsert(data,'SDLDrv.SDLClient','Coronas','False')
  # Ensure VR profile audio is audible even if desktop KillingFloor.ini was muted (SoundVolume=0).
  if re.search(rb'(?mi)^SoundVolume=0(\.0+)?\r?$',data):
-  data=set_value(data,'ALAudio.ALAudioSubsystem','SoundVolume','0.800000')
-  data=set_value(data,'ALAudio.ALAudioSubsystem','MusicVolume','0.350000')
-  data=set_value(data,'ALAudio.ALAudioSubsystem','Use3DSound','True')
+  data=set_value_upsert(data,'ALAudio.ALAudioSubsystem','SoundVolume','0.800000')
+  data=set_value_upsert(data,'ALAudio.ALAudioSubsystem','MusicVolume','0.350000')
+  data=set_value_upsert(data,'ALAudio.ALAudioSubsystem','Use3DSound','True')
  engine.write_bytes(data)
  user_data=user.read_bytes() if user.exists() else originals['User.ini'].read_bytes()
  # Disable KF1 screen-space hit/motion blur overlay (desktop-sized feedback quad, stereo-hostile).
- user_data=set_value_if_present(user_data,'ROEngine.ROPlayer','bUseBlurEffect','False')
+ user_data=set_value_upsert(user_data,'ROEngine.ROPlayer','bUseBlurEffect','False')
  user.write_bytes(user_data)
  if renderer_test:
   # The renderer benchmark alone disables desktop mouse look. Never overwrite

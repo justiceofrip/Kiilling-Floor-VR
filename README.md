@@ -28,9 +28,15 @@ Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
   - **3D Safe-Room Main Menu & Live VR Settings (`KFVRMainMenu`)**: Launch with `-Menu` (or poke `MENU` on your wrist anytime) to pick Map, Difficulty, Solo/Co-op/Sandbox Mode, and Perk—or open the 2-page **VR SETTINGS & ACCESSIBILITY** menu to live-configure **Left-Handed Dominant Mode**, **Snap vs Smooth Turn**, **Snap Angle / Smooth Speed**, **Head vs Body Move Direction**, **Stereo Comfort Vignette (`OFF` / `LOW` / `HIGH`)**, **Body Mode (`HANDS ONLY` / `FULL BODY IK`)**, **3D VR Holo Sights (`ON` / `OFF`)**, **Standing vs Seated Posture**, **One-Poke Height Auto-Calibration**, **Swap Thumbsticks**, and **Physical Reloads**—all auto-saved to `KFVRUser.ini` with zero restart.
 - **Normal Killing Floor gameplay**: Runs real Zed waves by default; pass `-Sandbox` for god mode and paused Zed spawning.
 
-## Plug-and-play preview download
+## Plug-and-play preview download & Desktop Launcher
 
-Don't want to compile from source? Download the latest zip from [GitHub Releases](https://github.com/justiceofrip/Kiilling-Floor-VR/releases), extract it (e.g. `C:\KFVR`), connect your VR headset, and double-click **`Play-KFVR.bat`** (auto-detects your Steam Killing Floor 1 install, requires no Python or Visual Studio, and never edits stock KF1 files).
+Don't want to compile from source? Download the latest zip from [GitHub Releases](https://github.com/justiceofrip/Kiilling-Floor-VR/releases), extract it (e.g. `C:\KFVR`), connect your VR headset, and double-click **`KFVR-Launcher.bat`** (or **`Play-KFVR.bat`** for instant launch).
+
+The built-in **Desktop Launcher** (Windows PowerShell + WPF, no Python or Visual Studio required):
+- Auto-detects your Steam Killing Floor 1 install (with a manual **Choose folder...** browser)
+- Runs **Check setup** (verifies KF1 1065 hashes, OpenXR headset/resolution, auto-scale clamping, and active overlay warnings)
+- Lets you pick Start Mode (3D Safe-Room Menu / Direct Solo / Sandbox / Listen Co-op), Map, Difficulty, OpenXR Runtime (`Auto` / `SteamVR` / `Oculus`), Render Scale, Physical Reloads, Smooth Turn, and CPU Fallback
+- Includes one-click **Save diagnostics** (`KFVR-diagnostics-*.zip` with `kfvr_bridge.log`, `kfvr_xrhost.log`, `KillingFloor.log`, and OpenXR probe output), **Stop VR**, **Add desktop shortcut**, **Check for updates**, and **Uninstall mod** — never editing any stock KF1 files or INIs.
 
 ## Build from source
 

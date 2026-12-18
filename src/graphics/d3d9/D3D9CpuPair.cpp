@@ -1,4 +1,6 @@
 #include "kfvr/graphics/D3D9CpuPair.h"
+#include <d3d12.h>
+#include <d3d9on12.h>
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <cstring>
@@ -22,19 +24,49 @@ double D3D9CpuPair::LastTransferMs()const noexcept{return lastMs_;}
 D3D9TransferTiming D3D9CpuPair::LastTiming()const noexcept{return timing_;}
 TextureDescriptor D3D9CpuPair::Descriptor()const noexcept{return state_?state_->producer.Descriptor():TextureDescriptor{};}
 HRESULT D3D9CpuPair::AdapterLuid(IDirect3DDevice9* device,LUID& out)noexcept{
- out={};if(!device)return E_INVALIDARG;D3DDEVICE_CREATION_PARAMETERS creation{};auto hr=device->GetCreationParameters(&creation);if(FAILED(hr))return hr;
+ out={};if(!device)return E_INVALIDARG;
+ // On D3D9On12, query the underlying D3D12 device LUID directly. Comparing
+ // D3DADAPTER_IDENTIFIER9::DeviceIdentifier across D3D9On12 vs native D3D9Ex
+ // can mismatch on NVIDIA drivers or virtual displays (e.g. Virtual Desktop).
+ ComPtr<IDirect3DDevice9On12> interop;
+ if(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&interop)))){
+  ComPtr<ID3D12Device> d12;
+  if(SUCCEEDED(interop->GetD3D12Device(IID_PPV_ARGS(&d12)))){
+   out=d12->GetAdapterLuid();
+   return S_OK;
+  }
+ }
+ D3DDEVICE_CREATION_PARAMETERS creation{};auto hr=device->GetCreationParameters(&creation);if(FAILED(hr))return hr;
  ComPtr<IDirect3D9> original;hr=device->GetDirect3D(&original);if(FAILED(hr))return hr;
  ComPtr<IDirect3D9Ex> enumerator;hr=Direct3DCreate9Ex(D3D_SDK_VERSION,&enumerator);if(FAILED(hr))return hr;
  D3DADAPTER_IDENTIFIER9 a{},b{};hr=original->GetAdapterIdentifier(creation.AdapterOrdinal,0,&a);if(FAILED(hr))return hr;
- hr=enumerator->GetAdapterIdentifier(creation.AdapterOrdinal,0,&b);if(FAILED(hr))return hr;
- if(a.DeviceIdentifier!=b.DeviceIdentifier||a.VendorId!=b.VendorId||a.DeviceId!=b.DeviceId)return E_NOINTERFACE;
- return enumerator->GetAdapterLUID(creation.AdapterOrdinal,&out);
+ if(SUCCEEDED(enumerator->GetAdapterIdentifier(creation.AdapterOrdinal,0,&b))&&
+    a.DeviceIdentifier==b.DeviceIdentifier&&a.VendorId==b.VendorId&&a.DeviceId==b.DeviceId){
+  return enumerator->GetAdapterLUID(creation.AdapterOrdinal,&out);
+ }
+ // Fallback: scan all D3D9Ex adapters by DeviceIdentifier first, then by exact PCI identity.
+ const UINT count=enumerator->GetAdapterCount();
+ for(UINT i=0;i<count;++i){
+  if(SUCCEEDED(enumerator->GetAdapterIdentifier(i,0,&b))&&
+     a.DeviceIdentifier==b.DeviceIdentifier&&a.VendorId==b.VendorId&&a.DeviceId==b.DeviceId){
+   return enumerator->GetAdapterLUID(i,&out);
+  }
+ }
+ UINT pciMatch=UINT(-1),pciMatches=0;
+ for(UINT i=0;i<count;++i){
+  if(SUCCEEDED(enumerator->GetAdapterIdentifier(i,0,&b))&&
+     a.VendorId==b.VendorId&&a.DeviceId==b.DeviceId&&a.SubSysId==b.SubSysId&&a.Revision==b.Revision){
+   pciMatch=i;++pciMatches;
+  }
+ }
+ if(pciMatches==1)return enumerator->GetAdapterLUID(pciMatch,&out);
+ return E_NOINTERFACE;
 }
 TransferResult D3D9CpuPair::Create(IDirect3DDevice9* d9,ID3D11Device* d11,UINT width,UINT height,D3DFORMAT source,DXGI_FORMAT destination,std::uint64_t epoch)noexcept{
  Reset();const bool format=destination==DXGI_FORMAT_R8G8B8A8_UNORM||destination==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||destination==DXGI_FORMAT_B8G8R8A8_UNORM||destination==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
- // Conservative aggregate working resource budget: staging, resolve, CPU pixels,
- // upload and shared pair. Driver bookkeeping and caller's source RTs are extra.
- if(!d9||!d11||!width||!height||width>4096||height>4096||std::uint64_t(width)*height*40>256*1024*1024||!epoch||!format||(source!=D3DFMT_X8R8G8B8&&source!=D3DFMT_A8R8G8B8)){error_=E_INVALIDARG;return TransferResult::Invalid;}
+ // Aggregate working resource budget: staging, resolve, CPU pixels,
+ // upload and shared pair. 512 MiB accommodates high-res headsets like Quest 3 Godlike (3072x3216).
+ if(!d9||!d11||!width||!height||width>4096||height>4096||std::uint64_t(width)*height*40>512ULL*1024*1024||!epoch||!format||(source!=D3DFMT_X8R8G8B8&&source!=D3DFMT_A8R8G8B8)){error_=E_INVALIDARG;return TransferResult::Invalid;}
  try{
   LUID luid{};error_=AdapterLuid(d9,luid);if(FAILED(error_))return TransferResult::Unavailable;
   ComPtr<IDXGIDevice> dxgi;error_=d11->QueryInterface(IID_PPV_ARGS(&dxgi));if(FAILED(error_))return TransferResult::Unavailable;

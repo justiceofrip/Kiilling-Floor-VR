@@ -110,6 +110,27 @@ if (!$probeRes.Ok) {
     throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR / Link first, then re-run Play-KFVR.ps1."
 }
 
+$effectiveScale = $Scale
+if ($probeRes.Json -and $probeRes.Json.eye_width -gt 0 -and $probeRes.Json.eye_height -gt 0) {
+    $rawW = [int]$probeRes.Json.eye_width
+    $rawH = [int]$probeRes.Json.eye_height
+    $budgetBytes = if ($CpuFallback) { [int64]512 * 1024 * 1024 } else { [int64]768 * 1024 * 1024 }
+    for ($cand = $Scale; $cand -ge 25; $cand--) {
+        $cw = if ($cand -eq 100) { $rawW } else { [Math]::Max(64, (([int][Math]::Floor($rawW * $cand / 100)) -band (-bnot 3))) }
+        $ch = if ($cand -eq 100) { $rawH } else { [Math]::Max(64, (([int][Math]::Floor($rawH * $cand / 100)) -band (-bnot 3))) }
+        if ($cw -le 4096 -and $ch -le 4096 -and ([int64]$cw * $ch * 40) -le $budgetBytes) {
+            $effectiveScale = $cand
+            break
+        }
+    }
+    if ($effectiveScale -ne $Scale) {
+        Write-Host "Auto-adjusted render scale from ${Scale}% to ${effectiveScale}% to fit native bridge budget (runtime recommended ${rawW}x${rawH})."
+    }
+}
+
+$logDir = Join-Path $PSScriptRoot 'reports\session-logs'
+if (!(Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+
 $stageArgs = @('--game', $kfGame)
 if ($NativeHands) { $stageArgs += '--native-hands' }
 & py -3.12 (Join-Path $PSScriptRoot 'tools\stage_dev_package.py') @stageArgs
@@ -140,14 +161,15 @@ $launchArgs = @(
     '--url', $url,
     '--engine-ini', $profile.engine_ini,
     '--user-ini', $profile.user_ini,
-    '--scale', "$Scale",
+    '--log-dir', $logDir,
+    '--scale', "$effectiveScale",
     '--snap-degrees', "$SnapDegrees"
 )
 if ($SmoothTurn) { $launchArgs += '--smooth-turn' }
 if ($CpuFallback) { $launchArgs += '--cpu' }
 if ($NoMirror) { $launchArgs += '--no-mirror' }
 
-Write-Host "Launching Killing Floor VR ($Map, Difficulty $Difficulty, Scale $Scale%, Snap ${SnapDegrees}deg)..."
+Write-Host "Launching Killing Floor VR ($Map, Difficulty $Difficulty, Scale $effectiveScale%, Snap ${SnapDegrees}deg)..."
 if ($Sandbox) { Write-Host 'Sandbox mode enabled: god mode on, Zed spawning paused.' }
 & $launcher @launchArgs
 if ($LASTEXITCODE -ne 0) { throw "KFVR exited with code $LASTEXITCODE" }
