@@ -26,7 +26,8 @@ var bool bMagazineProfile,bActionProfile;
 var bool bFeedOnSeat,bHiddenTranslationCalibrated;
 var bool bGenericTipFallback,bGenericOffhandSupport;
 var name MagazineBone,ActionBone;
-var float ActionTravelMetres;
+var float ActionTravelMetres, FireBlowback;
+var bool bBlowbackActive;
 var vector ActionPalmOffset,ActionPullAxis;
 simulated function bool CaptureGripPose(bool Left)
 {
@@ -352,6 +353,40 @@ simulated function Destroyed()
     if (MagazineSocket!=None) MagazineSocket.Destroy();
     Super.Destroyed();
 }
+simulated function TriggerFireBlowback()
+{
+    FireBlowback=1.0;
+    bBlowbackActive=True;
+}
+simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
+{
+    local float Travel;
+    if (!bActionProfile || !bTranslationCalibrated) return;
+    if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
+    if (!bBlowbackActive) return;
+    Travel=FClamp(FireBlowback*1.35,0.0,1.0);
+    SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*Travel,True),1.0);
+    FireBlowback=FMax(0.0,FireBlowback-RealDelta*12.0);
+    if (FireBlowback<=0.0)
+    {
+        SetBoneLocation(ActionBone,vect(0,0,0),1.0);
+        bBlowbackActive=False;
+    }
+}
+simulated function vector ShellEjectWorld(vector MuzzlePos, rotator ShotRot, float Units, optional name ShellBone)
+{
+    local coords C;
+    local vector X,Y,Z;
+    local float Dist, SideSign;
+    if (ShellBone=='') ShellBone='Shell_eject';
+    C=GetBoneCoords(ShellBone);
+    Dist=VSize(C.Origin-MuzzlePos);
+    if (VSize(C.Origin-Location)>0.5 && Dist>0.02*Units && Dist<0.85*Units)
+        return C.Origin;
+    GetAxes(ShotRot,X,Y,Z);
+    SideSign=1.0; if (bOffhandGun) SideSign=-1.0;
+    return MuzzlePos-X*(0.14*Units)+Y*(SideSign*0.025*Units)+Z*(0.015*Units);
+}
 // Queue removal of every mechanical override before the next evaluation.
 // Leaving an absolute magazine direction active would lock it to world space
 // after physical mode exits, even as the gun follows subsequent wrist turns.
@@ -411,7 +446,11 @@ simulated function PoseMagazine(bool Inserted, bool Held, vector HandPosition, f
     else SetBoneDirection(MagazineBone,rot(0,0,0),,0.0,1);
     SetBoneLocation(MagazineBone,MechanicalOffset(Offset),1.0);
     if (bActionProfile)
+    {
+        if (SlideTravel<=0.001 && FireBlowback>0.001 && bTranslationCalibrated)
+            SlideTravel=FClamp(FireBlowback*1.35,0.0,1.0);
         SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*SlideTravel,True),1.0);
+    }
     BoneRefresh();
 }
 defaultproperties

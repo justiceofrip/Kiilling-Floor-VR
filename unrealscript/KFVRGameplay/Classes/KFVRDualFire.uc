@@ -35,6 +35,7 @@ function DoFireEffect()
     { D.RightShots++; D.RightTraceStart=Position; D.RightTraceDirection=vector(Aim); R.PulseRight(0.45,35); }
     R.TraceCount++; R.LastTraceStart=Position; R.LastTraceDirection=vector(Aim);
     R.RecordShot(Weapon,ThisModeNum,Position,IntendedAim,Aim,Spread,0.0);
+    R.NotifyShotFired(KFWeapon(Weapon),Position,Aim,1.0,ThisModeNum==1);
     DoTrace(Position,Aim);
 }
 function rotator AdjustAim(vector Start,float InAimError)

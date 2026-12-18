@@ -110,7 +110,7 @@ function OpenMenu(optional bool SafeRoom)
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
-    GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
+    GetAxes(Rig.GetViewForwardRotation(), X, Y, Z);
     // Comfortable KF: Incursion Horzine holoconsole distance (1.38m forward, slight ergonomic tilt).
     BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Rig.Tracking.UnitsPerMetre;
     Tilt = OrthoRotation(-X, -Y, Z);
@@ -180,56 +180,56 @@ function Snapshot()
     {
         if (SettingsPage == 0)
         {
-            TitleLine = "VR SETTINGS 1/2 - CONTROLS";
-            HintLine = "POKE TO CHANGE LIVE  -  AUTO-SAVED TO KFVRUser.ini";
-            if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT-HANDED";
-            else Rows[0] = "DOMINANT HAND:  RIGHT-HANDED";
-            if (Rig != None && Rig.bCfgSmoothTurn) Rows[1] = "TURN MODE:  SMOOTH TURN";
-            else Rows[1] = "TURN MODE:  SNAP TURN";
-            if (Rig != None && Rig.bCfgSmoothTurn) Rows[2] = "SMOOTH SPEED:  " $ int(Rig.CfgSmoothSpeed) $ " DEG/SEC";
-            else if (Rig != None) Rows[2] = "SNAP ANGLE:  " $ int(Rig.CfgSnapDegrees) $ " DEGREES";
-            else Rows[2] = "SNAP ANGLE:  30 DEGREES";
-            if (Rig != None && !Rig.bCfgHeadMove) Rows[3] = "MOVE DIRECTION:  BODY-ORIENTED";
-            else Rows[3] = "MOVE DIRECTION:  HEAD-ORIENTED (HMD)";
+            TitleLine = "VR SETTINGS  (1/2)";
+            HintLine = "CHANGES SAVE LIVE TO KFVRUser.ini";
+            if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT";
+            else Rows[0] = "DOMINANT HAND:  RIGHT";
+            if (Rig != None && Rig.bCfgSmoothTurn) Rows[1] = "TURN MODE:  SMOOTH";
+            else Rows[1] = "TURN MODE:  SNAP";
+            if (Rig != None && Rig.bCfgSmoothTurn) Rows[2] = "SMOOTH SPEED:  " $ int(Rig.CfgSmoothSpeed) $ " DEG/S";
+            else if (Rig != None) Rows[2] = "SNAP ANGLE:  " $ int(Rig.CfgSnapDegrees) $ " DEG";
+            else Rows[2] = "SNAP ANGLE:  30 DEG";
+            if (Rig != None && !Rig.bCfgHeadMove) Rows[3] = "MOVE DIRECTION:  BODY";
+            else Rows[3] = "MOVE DIRECTION:  HEAD (HMD)";
             if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[4] = "COMFORT VIGNETTE:  LOW";
             else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[4] = "COMFORT VIGNETTE:  HIGH";
             else Rows[4] = "COMFORT VIGNETTE:  OFF";
-            Rows[5] = "NEXT:  BODY IK / VR SIGHTS / HEIGHT  >>>";
-            Rows[6] = "<<<  BACK TO MATCH OPS";
+            Rows[5] = "OPTICS & BODY  >";
+            Rows[6] = "<  BACK TO OPS";
         }
         else
         {
-            TitleLine = "VR SETTINGS 2/2 - OPTICS & BODY";
-            HintLine = "STAND OR SIT NORMALLY, THEN POKE CALIBRATE HEIGHT";
-            if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK (FIRST PERSON)";
+            TitleLine = "OPTICS & BODY  (2/2)";
+            HintLine = "STAND OR SIT NORMALLY, THEN CALIBRATE";
+            if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
             else Rows[0] = "BODY MODE:  HANDS ONLY";
-            if (Rig != None && !Rig.bCfgHoloSights) Rows[1] = "3D VR HOLO SIGHTS:  OFF (IRON SIGHTS)";
-            else Rows[1] = "3D VR HOLO SIGHTS:  ON (COLLIMATED 3D)";
+            if (Rig != None && !Rig.bCfgHoloSights) Rows[1] = "HOLO SIGHTS:  OFF (IRONS)";
+            else Rows[1] = "HOLO SIGHTS:  ON (3D)";
             if (Rig != None && Rig.bCfgSeatedMode) Rows[2] = "POSTURE:  SEATED (+35cm)";
-            else Rows[2] = "POSTURE:  STANDING (PHYSICAL CROUCH)";
-            if (Rig != None) Rows[3] = "CALIBRATE MY HEIGHT NOW  (" $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm)";
-            else Rows[3] = "CALIBRATE MY HEIGHT NOW";
-            if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP THUMBSTICKS:  ON";
-            else Rows[4] = "SWAP THUMBSTICKS:  OFF";
+            else Rows[2] = "POSTURE:  STANDING";
+            if (Rig != None) Rows[3] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
+            else Rows[3] = "CALIBRATE HEIGHT";
+            if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
+            else Rows[4] = "SWAP STICKS:  OFF";
             if (Rig != None && Rig.bPhysicalReloadDefault) Rows[5] = "PHYSICAL RELOADS:  ON";
             else Rows[5] = "PHYSICAL RELOADS:  OFF";
-            Rows[6] = "<<<  BACK TO CONTROLS & COMFORT";
+            Rows[6] = "<  CONTROLS & COMFORT";
         }
     }
     else
     {
-        if (bSafeRoomMode) TitleLine = "KILLING FLOOR VR - SAFE ROOM";
-        else TitleLine = "KILLING FLOOR VR - OPS MENU";
-        HintLine = "POKE BUTTONS WITH FINGER  (OR POINT + TRIGGER)";
+        if (bSafeRoomMode) TitleLine = "SAFE ROOM";
+        else TitleLine = "OPS MENU";
+        HintLine = "POKE BUTTONS OR POINT + TRIGGER";
 
         Rows[0] = "MAP:  " $ MapAt(MapIndex);
         Rows[1] = "DIFFICULTY:  " $ DifficultyNameAt(DiffIndex);
         Rows[2] = "MODE:  " $ ModeNameAt(ModeIndex);
         Rows[3] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
-        if (Rig != None && Rig.bCfgFullBodyIK) Rows[4] = "VR SETTINGS & ACCESSIBILITY  (FULL BODY)";
-        else Rows[4] = "VR SETTINGS & ACCESSIBILITY  (HANDS)";
-        Rows[5] = ">>>  DEPLOY MATCH  <<<";
-        if (bSafeRoomMode) Rows[6] = "TEST WEAPONS IN SAFE ROOM";
+        if (Rig != None && Rig.bCfgFullBodyIK) Rows[4] = "VR SETTINGS:  FULL BODY";
+        else Rows[4] = "VR SETTINGS:  HANDS";
+        Rows[5] = "DEPLOY MATCH";
+        if (bSafeRoomMode) Rows[6] = "TEST WEAPONS";
         else Rows[6] = "RESUME MATCH";
     }
 
@@ -431,8 +431,8 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos;
-    local color Ink, Fill, Accent, BorderRed, PanelBg;
+    local int I, YPos, SplitPos;
+    local color Ink, ValInk, Fill, Accent, BorderRed, PanelBg;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
@@ -457,29 +457,31 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
 
-    // Horzine ops header watermark + authentic distressed KF1 title font (KFBase02DS36)
-    Tex.DrawText(44, 24, "HORZINE BIOTECH // VR TACTICAL TERMINAL", TextFont, MakeColor(145, 152, 160));
-    if (TitleFont != None) Tex.DrawText(44, 58, TitleLine, TitleFont, MakeColor(232, 46, 48));
-    else Tex.DrawText(44, 58, TitleLine, TextFont, MakeColor(232, 46, 48));
-    Tex.DrawText(44, 130, HintLine, TextFont, MakeColor(185, 192, 200));
+    // Crisp auto-fitted Horzine header
+    DrawFittedText(Tex, 48, 22, 928, 28, "HORZINE BIOTECH // KILLING FLOOR VR", SmallFont, MakeColor(145, 152, 160));
+    DrawFittedText(Tex, 48, 54, 928, 60, TitleLine, TitleFont, MakeColor(238, 56, 58));
+    DrawFittedText(Tex, 48, 122, 928, 38, HintLine, TextFont, MakeColor(180, 188, 198));
 
     for (I = 0; I < 7; I++)
     {
         YPos = 210 + I * 108;
         Fill = MakeColor(22, 24, 29);
         Accent = MakeColor(118, 26, 30);
-        Ink = MakeColor(230, 232, 236);
+        Ink = MakeColor(196, 202, 212);
+        ValInk = MakeColor(248, 248, 252);
 
         if (!bSettingsTab && I == 5)
         {
-            Fill = MakeColor(18, 58, 38);
+            Fill = MakeColor(18, 62, 40);
             Accent = MakeColor(54, 210, 128);
+            Ink = MakeColor(242, 255, 246);
         }
         if (HoverRow == I)
         {
             Fill = MakeColor(146, 26, 30);
             Accent = MakeColor(255, 210, 110);
             Ink = MakeColor(255, 255, 255);
+            ValInk = MakeColor(255, 232, 150);
             if (!bSettingsTab && I == 5) Fill = MakeColor(32, 138, 84);
         }
 
@@ -487,8 +489,17 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(38, YPos - 2, 948, 92, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
         Tex.DrawTile(40, YPos, 944, 88, 0, 0, 1, 1, White, Fill);
         Tex.DrawTile(40, YPos, 14, 88, 0, 0, 1, 1, White, Accent);
-        if (KFBodyFont != None) Tex.DrawText(74, YPos + 24, Rows[I], KFBodyFont, Ink);
-        else Tex.DrawText(74, YPos + 24, Rows[I], TextFont, Ink);
+
+        SplitPos = InStr(Rows[I], ":  ");
+        if (SplitPos > 0)
+        {
+            DrawFittedText(Tex, 76, YPos, 400, 88, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+            DrawFittedText(Tex, 488, YPos, 472, 88, Mid(Rows[I], SplitPos + 3), KFBodyFont, ValInk, False, True);
+        }
+        else
+        {
+            DrawFittedText(Tex, 76, YPos, 884, 88, Rows[I], TitleFont, Ink, True);
+        }
     }
 
     // Crisp Horzine crosshair reticle at pointer hit

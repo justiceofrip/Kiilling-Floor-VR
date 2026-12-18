@@ -5,7 +5,7 @@ var KFVRDualBeltReload Belt;
 var KFVRWeaponVisual LeftVisual;
 var bool bLeftArmed,bRightArmed,bLeftFiring,bRightFiring,bLeftVisualFailed;
 var int LeftLoaded,RightLoaded,LeftShots,RightShots,VRTotalAmmo,ReloadCompletions;
-var float LeftRecoil,RightRecoil;
+var float LeftRecoil,RightRecoil,LeftPitchDeg,LeftKickM,LeftYawDeg;
 var vector LeftMuzzle,LeftTraceStart,RightTraceStart,LeftTraceDirection,RightTraceDirection;
 var rotator LeftAim;
 function EnsureFeed()
@@ -89,18 +89,28 @@ simulated event ClientStopFire(int Mode)
     if (WantsFire(Mode)) return;
     Super.ClientStopFire(Mode);
 }
+function AddOffhandKick(float Scale)
+{
+    LeftPitchDeg=FMin(LeftPitchDeg+7.5*Scale,24.0);
+    LeftKickM=FMin(LeftKickM+0.026*Scale,0.085);
+    LeftYawDeg=FClamp(LeftYawDeg+(FRand()-0.5)*2.2*Scale,-5.0,5.0);
+    LeftRecoil=FMax(LeftRecoil,FMin(LeftKickM,0.05));
+}
 function ResetInput(optional bool KeepVisual)
 {
     if (Belt!=None) Belt.Suspend();
     bLeftArmed=False; bRightArmed=False; bLeftFiring=False; bRightFiring=False;
     StopFire(0); StopFire(1); LeftRecoil=0; RightRecoil=0;
+    LeftPitchDeg=0; LeftKickM=0; LeftYawDeg=0;
     if (!KeepVisual && LeftVisual!=None) LeftVisual.bHidden=True;
 }
 function PoseLeft(bool Equipped,float Delta)
 {
     local vector Position,X,Y,Z;
     local rotator R;
+    local float RealDelta, Decay;
     if (VRRig==None) return;
+    RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.05),0.001,0.1);
     if (LeftVisual==None && !bLeftVisualFailed)
     {
         LeftVisual=Spawn(class'KFVRWeaponVisual',self);
@@ -111,17 +121,32 @@ function PoseLeft(bool Equipped,float Delta)
         }
     }
     if (LeftVisual==None) return;
-    GetAxes(VRRig.Tracking.BodyRotation,X,Y,Z);
+    GetAxes(VRRig.GetTorsoRotation(),X,Y,Z);
     if (Equipped && !VRRig.bHolstered)
     {
-        R=VRRig.Tracking.LeftRotation; R.Pitch+=int(LeftRecoil*20000);
-        Position=VRRig.Tracking.LeftPosition-vector(R)*LeftRecoil*VRRig.Tracking.UnitsPerMetre;
+        R=VRRig.Tracking.LeftRotation;
+        if (LeftPitchDeg>0.01 || LeftKickM>0.0005)
+        {
+            R.Pitch+=int(LeftPitchDeg*182.044);
+            R.Yaw+=int(LeftYawDeg*182.044);
+            Position=VRRig.Tracking.LeftPosition-vector(R)*(LeftKickM*VRRig.Tracking.UnitsPerMetre);
+        }
+        else
+        {
+            R.Pitch+=int(LeftRecoil*20000);
+            Position=VRRig.Tracking.LeftPosition-vector(R)*LeftRecoil*VRRig.Tracking.UnitsPerMetre;
+        }
     }
     else
-    { R=VRRig.Tracking.BodyRotation; R.Pitch=-16384; Position=VRRig.DockPosition(1)+X*0.2*VRRig.Tracking.UnitsPerMetre; }
+    { R=VRRig.GetTorsoRotation(); R.Pitch=-16384; Position=VRRig.DockPosition(1); }
     LeftVisual.PoseAt(Position,R,VRRig.Tracking.UnitsPerMetre);
-    LeftVisual.bHidden=Equipped && (VRRig.Tracking.Flags & 1)==0;
+    LeftVisual.UpdateFireBlowback(RealDelta, Belt!=None);
+    LeftVisual.bHidden=!Equipped || VRRig.bHolstered || (VRRig.Tracking.Flags & 1)==0;
     LeftMuzzle=LeftVisual.Location+((LeftVisual.TipLocal*LeftVisual.DrawScale)>>R); LeftAim=R;
+    Decay=FClamp(RealDelta*9.5,0.0,0.85);
+    LeftPitchDeg=FMax(0.0,LeftPitchDeg*(1.0-Decay)-RealDelta*14.0);
+    LeftKickM=FMax(0.0,LeftKickM*(1.0-Decay)-RealDelta*0.05);
+    LeftYawDeg*=(1.0-Decay); if (Abs(LeftYawDeg)<0.05) LeftYawDeg=0.0;
     LeftRecoil=FMax(0,LeftRecoil-Delta*0.25); RightRecoil=FMax(0,RightRecoil-Delta*0.25);
 }
 function UpdateControls()

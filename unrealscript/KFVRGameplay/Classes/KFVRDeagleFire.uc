@@ -30,10 +30,11 @@ function DoFireEffect()
     // cadence, perk/damage handling and bloom state for stock fallback, but
     // do not add desktop hip-fire dispersion to the controller's aim.
     Aim=R.AimRotation;
-    R.TraceCount++; R.PulseRight(0.45,35);
+    R.TraceCount++; R.PulseRight(0.65,45);
     R.LastTraceStart=R.MuzzleLocation;
     R.LastTraceDirection=vector(Aim);
     R.RecordShot(Weapon,ThisModeNum,R.MuzzleLocation,R.AimRotation,Aim,Spread,0.0);
+    R.NotifyShotFired(KFWeapon(Weapon),R.MuzzleLocation,Aim,1.35,False);
     DoTrace(R.MuzzleLocation, Aim);
 }
 function rotator AdjustAim(vector Start, float InAimError)

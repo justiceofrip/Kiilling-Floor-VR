@@ -12,18 +12,18 @@ var int LastHoverIndex;
 static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
 {
     local StaticMesh SM;
-    OutScale = 0.72;
+    OutScale = 0.56;
     if (W == None) return None;
     if (W.PickupClass != None)
     {
         SM = W.PickupClass.default.StaticMesh;
         if (W.PickupClass.default.DrawScale > 0.05)
-            OutScale = FClamp(W.PickupClass.default.DrawScale * 0.72, 0.25, 1.15);
+            OutScale = FClamp(W.PickupClass.default.DrawScale * 0.56, 0.22, 0.78);
     }
     if (SM == None && W.Class == class'Frag')
     {
         SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
-        OutScale = 0.70;
+        OutScale = 0.58;
     }
     return SM;
 }
@@ -53,9 +53,9 @@ static function rotator HolsterRotationFor(int Slot, rotator BodyRot, bool bLeft
     }
     else if (Slot == 4 || Slot == 5)
     {
-        // Chest gadgets (Syringe / Welder) mounted upright on chest rig
+        // Chest gadgets (Syringe / Welder) tucked flat & angled down on chest vest
         R.Yaw = (BodyRot.Yaw + int(16384.0 * Mirror)) & 65535;
-        R.Pitch = 14000;
+        R.Pitch = -11000;
     }
     else
     {
@@ -93,10 +93,11 @@ function UpdateHolsters(KFVRWeaponRig R)
     }
 
     Units = R.Tracking.UnitsPerMetre;
-    GetAxes(R.Tracking.BodyRotation, BX, BY, BZ);
+    DockRot = R.GetTorsoRotation();
+    GetAxes(DockRot, BX, BY, BZ);
     HandPos = R.DominantHandPosition();
     HoverIdx = -1;
-    BestD = 0.18 * Units;
+    BestD = 0.22 * Units;
 
     // Identify which holstered weapon the dominant hand is hovering closest to
     if (R.DominantTracked())
@@ -164,7 +165,7 @@ function UpdateHolsters(KFVRWeaponRig R)
             DockPos += BZ * (0.045 * Units * float(SlotUsed[Slot]));
         SlotUsed[Slot]++;
 
-        DockRot = HolsterRotationFor(Slot, R.Tracking.BodyRotation, R.bCfgLeftHanded);
+        DockRot = HolsterRotationFor(Slot, R.GetTorsoRotation(), R.bCfgLeftHanded);
         Props[I].SetLocation(DockPos);
         Props[I].SetRotation(DockRot);
         if (I == HoverIdx)

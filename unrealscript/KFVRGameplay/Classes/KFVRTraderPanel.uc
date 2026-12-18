@@ -151,10 +151,10 @@ function bool OpenShop(ShopVolume S)
     if (!Eligible()) return False;
     BuildCatalog();
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
-    GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
+    RackRot = Rig.GetViewForwardRotation();
+    GetAxes(RackRot, X, Y, Z);
     // Physical 3D gun rack floats right in arm's reach (0.64m forward); info board sits cleanly behind it (1.05m).
     RackAnchor = Rig.Tracking.HeadPosition + (X * 0.64 - Z * 0.16) * Rig.Tracking.UnitsPerMetre;
-    RackRot = Rig.Tracking.BodyRotation;
     SetLocation(Rig.Tracking.HeadPosition + (X * 1.08 - Z * 0.04) * Rig.Tracking.UnitsPerMetre);
     SetRotation(OrthoRotation(-X, -Y, Z)); SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.92 / 100.0);
     bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = False; bClosePrevious = False;
@@ -488,8 +488,8 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos;
-    local color Ink, Fill, Accent, BorderRed;
+    local int I, YPos, SplitPos;
+    local color Ink, PriceInk, Fill, Accent, BorderRed;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     BorderRed = MakeColor(188, 26, 30);
@@ -511,10 +511,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
 
-    if (TitleFont != None) Tex.DrawText(40, 26, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(232, 46, 48));
-    else Tex.DrawText(40, 26, "TRADER ARMORY  (A/B: CLOSE)", TextFont, MakeColor(232, 46, 48));
-    Tex.DrawText(40, 96, HeaderLine, TextFont, MakeColor(232, 236, 240));
-    Tex.DrawText(40, 144, HighlightLine, TextFont, MakeColor(255, 224, 118));
+    DrawFittedText(Tex, 44, 22, 936, 56, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(238, 56, 58));
+    DrawFittedText(Tex, 44, 86, 936, 40, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
+    DrawFittedText(Tex, 44, 134, 936, 40, HighlightLine, TextFont, MakeColor(255, 224, 118));
 
     for (I = 0; I < 9; I++)
     {
@@ -522,9 +521,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Fill = MakeColor(22, 24, 29);
         Accent = MakeColor(118, 26, 30);
         Ink = MakeColor(232, 236, 240);
+        PriceInk = MakeColor(255, 214, 118);
         if (!StateRows[I].Enabled)
         {
             Ink = MakeColor(106, 114, 124);
+            PriceInk = MakeColor(106, 114, 124);
             Accent = MakeColor(58, 60, 68);
         }
         if (HoverRow == I)
@@ -532,12 +533,21 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Fill = MakeColor(146, 26, 30);
             Accent = MakeColor(255, 210, 110);
             Ink = MakeColor(255, 255, 255);
+            PriceInk = MakeColor(255, 242, 168);
         }
         Tex.DrawTile(38, YPos - 2, 948, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
         Tex.DrawTile(40, YPos, 944, 68, 0, 0, 1, 1, White, Fill);
         Tex.DrawTile(40, YPos, 12, 68, 0, 0, 1, 1, White, Accent);
-        if (KFBodyFont != None) Tex.DrawText(68, YPos + 16, Rows[I], KFBodyFont, Ink);
-        else Tex.DrawText(68, YPos + 18, Rows[I], TextFont, Ink);
+        SplitPos = InStr(Rows[I], "   ");
+        if (SplitPos > 0)
+        {
+            DrawFittedText(Tex, 68, YPos, 692, 68, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+            DrawFittedText(Tex, 768, YPos, 194, 68, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+        }
+        else
+        {
+            DrawFittedText(Tex, 68, YPos, 894, 68, Rows[I], KFBodyFont, Ink, I == 8);
+        }
     }
     if (CursorU >= 0)
     {

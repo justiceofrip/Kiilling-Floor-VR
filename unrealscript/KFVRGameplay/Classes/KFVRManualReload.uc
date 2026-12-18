@@ -187,7 +187,7 @@ function UpdateActionPalm()
 function vector CurrentSupplyLocation()
 {
     return class'KFVRAmmoSupplyState'.static.ChestPosition(Rig.Tracking.HeadPosition,
-        Rig.Tracking.BodyRotation,Rig.Tracking.UnitsPerMetre);
+        Rig.GetTorsoRotation(),Rig.Tracking.UnitsPerMetre);
 }
 function bool NearSupply(vector Point)
 {
@@ -197,7 +197,7 @@ function bool NearSupply(vector Point)
 function vector CurrentBeltLocation()
 {
     local vector X,Y,Z;
-    GetAxes(Rig.Tracking.BodyRotation,X,Y,Z);
+    GetAxes(Rig.GetTorsoRotation(),X,Y,Z);
     return Rig.Tracking.HeadPosition+(-Y*0.2-Z*0.60+X*0.12)*Rig.Tracking.UnitsPerMetre;
 }
 // Read-only: support must yield before it can rotate the weapon or choose a hand

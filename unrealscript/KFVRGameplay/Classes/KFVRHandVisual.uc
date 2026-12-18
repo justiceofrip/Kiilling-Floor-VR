@@ -19,7 +19,7 @@ var bool bStandaloneGlove,bNativeHandMesh;
 var float NativeFingerRollCos[15],NativeFingerRollSin[15];
 var coords NativeBind[15],FingerWorld[15];
 var KFVRWeaponVisual GripVisual;
-var bool bGripPose,bGripSourceLeft;
+var bool bGripPose,bPalmSnap,bGripSourceLeft;
 var float ThumbPoseBlend,LastPoseTime,ControllerPalmError;
 var vector TrackedPalmPosition,GripPalmTarget;
 var ConstantColor GloveMaterial,PadMaterial;
@@ -177,9 +177,9 @@ simulated function bool InitializeGlove(Weapon Source)
     else
     {
         GloveMaterial=new(None) class'ConstantColor';
-        GloveMaterial.Color.R=115; GloveMaterial.Color.G=124; GloveMaterial.Color.B=118; GloveMaterial.Color.A=255;
+        GloveMaterial.Color.R=58; GloveMaterial.Color.G=62; GloveMaterial.Color.B=66; GloveMaterial.Color.A=255;
         PadMaterial=new(None) class'ConstantColor';
-        PadMaterial.Color.R=47; PadMaterial.Color.G=52; PadMaterial.Color.B=49; PadMaterial.Color.A=255;
+        PadMaterial.Color.R=28; PadMaterial.Color.G=30; PadMaterial.Color.B=33; PadMaterial.Color.A=255;
         Skins[0]=GloveMaterial; Skins[1]=PadMaterial;
     }
     C=GetBoneCoords(PalmBone);
@@ -197,7 +197,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     local coords C,Closed;
     TrackedPalmPosition=Position;
     if (bActionAttached) { Position=ActionPalmTarget; HandRotation=ActionPalmRotation; }
-    if (bGripPose)
+    if (bPalmSnap)
     {
         if (!bGripSourceLeft) GripBase=16;
         C=GripVisual.GripBone(GripBase);
@@ -206,6 +206,11 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
         // The converter rebases the right palm with a 180-degree X turn.
         if (!bLeftHand) { Y=-Y; Z=-Z; }
         HandRotation=OrthoRotation(X,Y,Z);
+        // NativeHand origin is at the wrist cut (X=0); fallback KFVRGlove origin is at
+        // mid-palm (wrist at X=-5.8 cm), so shift forward ~5.2 cm along palm +X so the
+        // fallback glove palm and fingers wrap squarely around the weapon handle & trigger.
+        if (!bNativeHandMesh)
+            Position += X * (0.052 * Units);
     }
     GripPalmTarget=Position;
     // Do not call the weapon PoseAt/BoneRefresh here: that evaluates the
@@ -222,20 +227,48 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
         for (Joint=0;Joint<3;Joint++)
         {
             if (bGripPose && (Finger==0 || (Finger==1 && GripRole==1))) Curl=0;
-            if (Joint==0) Angle=1.3*Curl;
-            else if (Joint==1) Angle=2.8*Curl;
-            else Angle=3.7*Curl;
+            if (!bNativeHandMesh && bPalmSnap && GripRole>0)
+            {
+                // Tailored ergonomic weapon wrap for fallback gloves so middle/ring/little
+                // form a clean C-grip around the handle and index rests on / pulls the trigger.
+                if (Finger==1 && GripRole==1)
+                {
+                    if (Joint==0) Angle=0.25+0.70*Curl;
+                    else if (Joint==1) Angle=0.55+1.15*Curl;
+                    else Angle=0.85+1.35*Curl;
+                }
+                else
+                {
+                    if (Joint==0) Angle=0.88*FMax(Curl,0.90);
+                    else if (Joint==1) Angle=1.90*FMax(Curl,0.90);
+                    else Angle=2.62*FMax(Curl,0.90);
+                }
+            }
+            else
+            {
+                if (Joint==0) Angle=1.3*Curl;
+                else if (Joint==1) Angle=2.8*Curl;
+                else Angle=3.7*Curl;
+            }
             // Mesh fingers extend along weapon-forward X, thumb side is Z.
             // Bend toward the palm while retaining the controller origin.
             DesiredX=X*Cos(Angle)-Y*(Sign*Sin(Angle));
             DesiredY=Y*Cos(Angle)+X*(Sign*Sin(Angle)); DesiredZ=Z;
             if (Finger==0)
             {
-                // Separate joint arcs: released thumb rises above the grasp.
-                // Touch settles to the measured native rest/weapon thumb pose.
-                Angle=0.95-float(Joint)*0.23;
-                DesiredX=Normal(X*Cos(Angle)+Z*Sin(Angle)-Y*Sign*0.10);
-                if (!bNativeHandMesh) DesiredX=Normal(DesiredX*(1-Curl)+(X*0.55-Y*Sign*0.7-Z*(float(Joint)*0.15))*Curl);
+                if (!bNativeHandMesh && bPalmSnap && GripRole>0)
+                {
+                    // Tuck thumb naturally over the tang/side of the grip instead of sticking up.
+                    DesiredX=Normal(X*(0.58-float(Joint)*0.08)-Y*(Sign*(0.62+float(Joint)*0.10))+Z*(0.42-float(Joint)*0.24));
+                }
+                else
+                {
+                    // Separate joint arcs: released thumb rises above the grasp.
+                    // Touch settles to the measured native rest/weapon thumb pose.
+                    Angle=0.95-float(Joint)*0.23;
+                    DesiredX=Normal(X*Cos(Angle)+Z*Sin(Angle)-Y*Sign*0.10);
+                    if (!bNativeHandMesh) DesiredX=Normal(DesiredX*(1-Curl)+(X*0.55-Y*Sign*0.7-Z*(float(Joint)*0.15))*Curl);
+                }
                 DesiredY=Normal(Y-DesiredX*(Y dot DesiredX));
                 DesiredZ=Normal(DesiredX cross DesiredY);
             }
@@ -369,8 +402,8 @@ simulated function PoseHand(vector Position, rotator HandRotation, float Units, 
     InputThumbCurl=ThumbCurl; InputIndexCurl=IndexCurl; InputGripCurl=GripCurl;
     GripRole=Clamp(GripKind,0,3);
     GripVisual=Grasp; bGripSourceLeft=SourceLeft;
-    bGripPose=bNativeHandMesh && Grasp!=None && !Grasp.bHidden;
-    if (bGripPose) bGripPose=(SourceLeft && Grasp.bLeftGripPose) || (!SourceLeft && Grasp.bRightGripPose);
+    bPalmSnap=Grasp!=None && !Grasp.bHidden && ((SourceLeft && Grasp.bLeftGripPose) || (!SourceLeft && Grasp.bRightGripPose));
+    bGripPose=bNativeHandMesh && bPalmSnap;
     PoseDelta=Level.TimeSeconds-LastPoseTime;
     if (PoseFrames==0 || PoseDelta>0.1) ThumbPoseBlend=ThumbCurl;
     else ThumbPoseBlend+=(ThumbCurl-ThumbPoseBlend)*FClamp(PoseDelta*24,0,1);

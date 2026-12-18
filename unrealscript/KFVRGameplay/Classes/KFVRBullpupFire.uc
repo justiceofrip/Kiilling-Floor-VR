@@ -30,10 +30,12 @@ function DoFireEffect()
     if (R.bSupportHeld) VRSpread=FMin(Spread*0.25,0.006);
     else VRSpread=FMin(Spread*0.5,0.012);
     Aim=rotator(vector(R.AimRotation) + VRand()*FRand()*VRSpread);
-    R.TraceCount++; R.PulseRight(0.45,35);
+    R.TraceCount++; R.PulseRight(0.45,32);
+    if (R.bSupportHeld) R.PulseLeft(0.28,24);
     R.LastTraceStart=R.MuzzleLocation;
     R.LastTraceDirection=vector(Aim);
     R.RecordShot(Weapon,ThisModeNum,R.MuzzleLocation,R.AimRotation,Aim,Spread,VRSpread);
+    R.NotifyShotFired(KFWeapon(Weapon),R.MuzzleLocation,Aim,0.85,False);
     DoTrace(R.MuzzleLocation, Aim);
 }
 function rotator AdjustAim(vector Start, float InAimError)

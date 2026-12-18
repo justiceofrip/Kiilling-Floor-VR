@@ -34,6 +34,7 @@ function DoFireEffect()
     R.LastTraceStart=R.MuzzleLocation;
     R.LastTraceDirection=vector(Aim);
     R.RecordShot(Weapon,ThisModeNum,R.MuzzleLocation,R.AimRotation,Aim,Spread,0.0);
+    R.NotifyShotFired(KFWeapon(Weapon),R.MuzzleLocation,Aim,1.0,False);
     DoTrace(R.MuzzleLocation, Aim);
 }
 function rotator AdjustAim(vector Start, float InAimError)

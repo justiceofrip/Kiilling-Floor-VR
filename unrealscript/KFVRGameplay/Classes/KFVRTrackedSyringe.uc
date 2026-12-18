@@ -15,7 +15,7 @@ function bool TouchingSelf()
 {
     local vector X,Y,Z,ToBody;
     if (!ContactClear()) return False;
-    GetAxes(VRRig.Tracking.BodyRotation,X,Y,Z);
+    GetAxes(VRRig.GetTorsoRotation(),X,Y,Z);
     ChestPoint=VRRig.Tracking.HeadPosition+(X*0.05-Z*0.32)*VRRig.Tracking.UnitsPerMetre;
     NeedlePoint=VRRig.MuzzleLocation; ToBody=ChestPoint-NeedlePoint;
     ContactDistance=VSize(ToBody)/VRRig.Tracking.UnitsPerMetre;

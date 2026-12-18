@@ -8,7 +8,7 @@ var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
 var ConstantColor White;
 var FinalBlend PanelMaterial;
-var Font TextFont, TitleFont, KFBodyFont;
+var Font TextFont, TitleFont, KFBodyFont, SmallFont, TinyFont;
 var KFWeapon DisplayedGun;
 var int DisplayedHealth, DisplayedArmor, DisplayedLoaded, DisplayedSpare, DisplayedLeft, DisplayedRight;
 var int TextureUpdates, RenderCalls;
@@ -31,13 +31,19 @@ var int PerkIndex;
 simulated function bool Initialize(KFVRWeaponRig R)
 {
     Rig = R;
-    TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(0);
+    TitleFont = Font(DynamicLoadObject("ROFontsTwo.ROArial24DS", class'Font', True));
+    KFBodyFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr18", class'Font', True));
+    TextFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr14", class'Font', True));
+    SmallFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr12", class'Font', True));
+    TinyFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr9", class'Font', True));
+    if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(1);
+    if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(0);
     if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadSmallFontStatic(0);
     if (TextFont == None) return False;
-    TitleFont = Font(DynamicLoadObject("KFFonts.KFBase02DS36", class'Font', True));
     if (TitleFont == None) TitleFont = TextFont;
-    KFBodyFont = Font(DynamicLoadObject("KFFonts.KFBase02DS24", class'Font', True));
     if (KFBodyFont == None) KFBodyFont = TextFont;
+    if (SmallFont == None) SmallFont = TextFont;
+    if (TinyFont == None) TinyFont = SmallFont;
     Surface = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
     if (Surface == None) return False;
     White = new(None) class'ConstantColor'; White.Color = MakeColor(255, 255, 255);
@@ -53,6 +59,61 @@ simulated function color MakeColor(byte R, byte G, byte B)
 {
     local color C;
     C.R = R; C.G = G; C.B = B; C.A = 255; return C;
+}
+
+simulated function Font PickFittingFont(ScriptedTexture Tex, string Text, int MaxW, Font Preferred, out int OutW, out int OutH)
+{
+    local Font Candidates[5];
+    local int I, StartIdx;
+    Candidates[0] = TitleFont;
+    Candidates[1] = KFBodyFont;
+    Candidates[2] = TextFont;
+    Candidates[3] = SmallFont;
+    Candidates[4] = TinyFont;
+    StartIdx = 2;
+    if (Preferred == TitleFont) StartIdx = 0;
+    else if (Preferred == KFBodyFont) StartIdx = 1;
+    else if (Preferred == TextFont) StartIdx = 2;
+    else if (Preferred == SmallFont) StartIdx = 3;
+    else if (Preferred == TinyFont) StartIdx = 4;
+    for (I = StartIdx; I < 5; I++)
+    {
+        if (Candidates[I] == None) continue;
+        Tex.TextSize(Text, Candidates[I], OutW, OutH);
+        if (OutW <= MaxW) return Candidates[I];
+    }
+    for (I = 4; I >= 0; I--)
+    {
+        if (Candidates[I] != None)
+        {
+            Tex.TextSize(Text, Candidates[I], OutW, OutH);
+            return Candidates[I];
+        }
+    }
+    OutW = 0; OutH = 16;
+    return TextFont;
+}
+
+simulated function DrawFittedText(ScriptedTexture Tex, int X, int Y, int MaxW, int BoxH, string Text, Font Preferred, color Ink, optional bool bCenter, optional bool bRight)
+{
+    local Font F;
+    local int W, H, DrawX, DrawY;
+    local string OutText;
+    if (Tex == None || Text == "") return;
+    OutText = Text;
+    F = PickFittingFont(Tex, OutText, MaxW, Preferred, W, H);
+    if (F == None) return;
+    while (W > MaxW && Len(OutText) > 4)
+    {
+        OutText = Left(OutText, Len(OutText) - 2);
+        Tex.TextSize(OutText $ "...", F, W, H);
+        if (W <= MaxW) { OutText = OutText $ "..."; break; }
+    }
+    if (bCenter) DrawX = X + Max(0, (MaxW - W) / 2);
+    else if (bRight) DrawX = X + Max(0, MaxW - W);
+    else DrawX = X;
+    DrawY = Y + Max(0, (BoxH - H) / 2);
+    Tex.DrawText(DrawX, DrawY, OutText, F, Ink);
 }
 
 simulated function HideDisplay()
@@ -232,7 +293,7 @@ simulated function UpdateDisplay()
     local int CashAmount;
     if (Rig == None || Rig.PC == None || Surface == None || !Rig.Active() || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0)
     { HideDisplay(); return; }
-    GetAxes(Rig.Tracking.BodyRotation, X, Y, Z);
+    GetAxes(Rig.GetTorsoRotation(), X, Y, Z);
     // Tuck compact wristwatch display flush near the inner wrist rather than floating high above the palm.
     ExpectedPosition = Rig.OffhandPosition() + (Z * 0.055 - X * 0.025) * Rig.Tracking.UnitsPerMetre;
     SetLocation(ExpectedPosition); SetDrawScale(Rig.Tracking.UnitsPerMetre * DisplayWidthMetres / 100.0);
@@ -344,14 +405,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(0, 0, 7, 256, 0, 0, 1, 1, White, Accent);
     Tex.DrawTile(0, 252, 512, 4, 0, 0, 1, 1, White, BorderRed);
 
-    if (KFBodyFont != None) Tex.DrawText(18, 9, Left(WeaponLine, 22), KFBodyFont, Ink);
-    else Tex.DrawText(18, 11, Left(WeaponLine, 26), TextFont, Ink);
+    DrawFittedText(Tex, 18, 4, 476, 38, WeaponLine, KFBodyFont, Ink);
 
-    Tex.DrawText(18, 48, VitalLine, TextFont, Ink);
+    DrawFittedText(Tex, 18, 46, 476, 28, VitalLine, TextFont, Ink);
     Tex.DrawTile(18, 78, 476, 8, 0, 0, 1, 1, White, MakeColor(36, 40, 48));
     Tex.DrawTile(18, 78, 476 * HealthFraction, 8, 0, 0, 1, 1, White, Accent);
-    Tex.DrawText(18, 96, AmmoLine, TextFont, MakeColor(210, 218, 226));
-    Tex.DrawText(18, 134, ActionLine, TextFont, Accent);
+    DrawFittedText(Tex, 18, 92, 476, 34, AmmoLine, TextFont, MakeColor(210, 218, 226));
+    DrawFittedText(Tex, 18, 130, 476, 36, ActionLine, TextFont, Accent);
     Tex.DrawTile(14, 174, 484, 2, 0, 0, 1, 1, White, MakeColor(62, 26, 30));
 
     // 5 physical poke buttons along bottom of Wrist PDA
@@ -375,7 +435,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(14 + I * 98, 186, 92, 56, 0, 0, 1, 1, White, MakeColor(52, 56, 64));
         Tex.DrawTile(16 + I * 98, 188, 88, 52, 0, 0, 1, 1, White, PadFill);
         Tex.DrawTile(16 + I * 98, 188, 6, 52, 0, 0, 1, 1, White, PadEdge);
-        Tex.DrawText(28 + I * 98, 204, Labels[I], TextFont, Ink);
+        DrawFittedText(Tex, 24 + I * 98, 188, 78, 52, Labels[I], SmallFont, Ink, True);
     }
 }
 

@@ -57,6 +57,13 @@ function int Main(string Parms)
     RRight = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), False);
     RLeft  = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), True);
     Check(RRight.Pitch < -8000 && RRight.Roll == -RLeft.Roll, "Hip sidearm angles muzzle-down and mirrors roll for left-handed mode");
+    RRight = class'KFVRHolsterProps'.static.HolsterRotationFor(4, rot(0, 0, 0), False);
+    Check(RRight.Pitch < 0, "Chest gadget tucks downward instead of pointing toward chin");
+
+    // 4. World-space VR firing effects defaults
+    Check(class'KFVRWeaponEffects'.static.IsNoFlashWeapon(None), "None weapon skips muzzle flash");
+    Check(class'KFVRWeaponEffects'.static.ShouldSkipShells(None), "None weapon skips shell eject");
+    Check(class'KFVRWeaponEffects'.static.RecoilScaleFor(None) > 0.5, "Default weapon recoil scale is positive");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
