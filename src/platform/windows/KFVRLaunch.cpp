@@ -165,14 +165,14 @@ struct Gate {
     }
 };
 
-std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,const fs::path& logDir,HostProcess& outHost){
+std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,unsigned casSharpness,const fs::path& logDir,HostProcess& outHost){
     SECURITY_ATTRIBUTES sa{};sa.nLength=sizeof(sa);sa.bInheritHandle=TRUE;
     HANDLE rPipe=nullptr,wPipe=nullptr;
     Require(CreatePipe(&rPipe,&wPipe,&sa,0)!=0,"Create XR host pipe");
     Handle writeEnd(wPipe);outHost.stderrRead.h=rPipe;
     Require(SetHandleInformation(rPipe,HANDLE_FLAG_INHERIT,0)!=0,"Configure XR host pipe");
 
-    std::wstring cmd=Quote(hostExe.wstring())+L" --ipc --persistent --frame-budget 50 --render-scale "+std::to_wstring(scale);
+    std::wstring cmd=Quote(hostExe.wstring())+L" --ipc --persistent --frame-budget 50 --render-scale "+std::to_wstring(scale)+L" --cas-sharpness "+std::to_wstring(casSharpness);
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
     si.hStdError=wPipe;si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
     PROCESS_INFORMATION pi{};
@@ -266,8 +266,10 @@ int wmain(int argc,wchar_t** argv){
             Require(opts.count(req)==1,"Usage: KFVRLaunch --game dir --dll KFVRRuntime.dll --host KFVRXrHost.exe --url map-url [--engine-ini ini --user-ini ini] [--scale 100] [--snap-degrees 30] [--cpu] [--no-mirror]");
         }
         const unsigned scale=opts.count(L"--scale")?std::stoul(opts[L"--scale"]):100u;
+        const unsigned casSharpness=opts.count(L"--cas-sharpness")?std::stoul(opts[L"--cas-sharpness"]):50u;
         const float snap=opts.count(L"--snap-degrees")?std::stof(opts[L"--snap-degrees"]):30.f;
         Require(scale>=25&&scale<=100,"Render scale must be 25..100");
+        Require(casSharpness<=100,"CAS sharpness must be 0..100");
         Require(snap>=15.f&&snap<=90.f,"Snap degrees must be 15..90");
 
         const fs::path game=Canonical(opts[L"--game"]),dll=Canonical(opts[L"--dll"]);
@@ -301,7 +303,7 @@ int wmain(int argc,wchar_t** argv){
         if(!noHost){
             Require(opts.count(L"--host")==1,"Missing --host path to KFVRXrHost.exe");
             const auto hostExe=Canonical(opts[L"--host"]);
-            const auto token=StartXrHost(hostExe,scale,logDir,host);
+            const auto token=StartXrHost(hostExe,scale,casSharpness,logDir,host);
             wcscpy_s(snapshot.channelToken,token.c_str());
         }
 

@@ -180,7 +180,7 @@ function Snapshot()
     {
         if (SettingsPage == 0)
         {
-            TitleLine = "VR SETTINGS  (1/2)";
+            TitleLine = "VR SETTINGS  (1/3 CONTROLS)";
             HintLine = "CHANGES SAVE LIVE TO KFVRUser.ini";
             if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT";
             else Rows[0] = "DOMINANT HAND:  RIGHT";
@@ -191,15 +191,14 @@ function Snapshot()
             else Rows[2] = "SNAP ANGLE:  30 DEG";
             if (Rig != None && !Rig.bCfgHeadMove) Rows[3] = "MOVE DIRECTION:  BODY";
             else Rows[3] = "MOVE DIRECTION:  HEAD (HMD)";
-            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[4] = "COMFORT VIGNETTE:  LOW";
-            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[4] = "COMFORT VIGNETTE:  HIGH";
-            else Rows[4] = "COMFORT VIGNETTE:  OFF";
-            Rows[5] = "OPTICS & BODY  >";
+            if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
+            else Rows[4] = "SWAP STICKS:  OFF";
+            Rows[5] = "OPTICS & BODY (2/3)  >";
             Rows[6] = "<  BACK TO OPS";
         }
-        else
+        else if (SettingsPage == 1)
         {
-            TitleLine = "OPTICS & BODY  (2/2)";
+            TitleLine = "OPTICS & BODY  (2/3)";
             HintLine = "STAND OR SIT NORMALLY, THEN CALIBRATE";
             if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
             else Rows[0] = "BODY MODE:  HANDS ONLY";
@@ -209,11 +208,25 @@ function Snapshot()
             else Rows[2] = "POSTURE:  STANDING";
             if (Rig != None) Rows[3] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
             else Rows[3] = "CALIBRATE HEIGHT";
-            if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
-            else Rows[4] = "SWAP STICKS:  OFF";
-            if (Rig != None && Rig.bPhysicalReloadDefault) Rows[5] = "PHYSICAL RELOADS:  ON";
-            else Rows[5] = "PHYSICAL RELOADS:  OFF";
-            Rows[6] = "<  CONTROLS & COMFORT";
+            if (Rig != None && Rig.bPhysicalReloadDefault) Rows[4] = "PHYSICAL RELOADS:  ON";
+            else Rows[4] = "PHYSICAL RELOADS:  OFF";
+            Rows[5] = "COMFORT & FX (3/3)  >";
+            Rows[6] = "<  CONTROLS (1/3)";
+        }
+        else
+        {
+            TitleLine = "COMFORT & FX  (3/3)";
+            HintLine = "VR COMFORT OVERLAYS & HEIGHT RESET";
+            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[0] = "COMFORT VIGNETTE:  LOW";
+            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[0] = "COMFORT VIGNETTE:  HIGH";
+            else Rows[0] = "COMFORT VIGNETTE:  OFF";
+            if (Rig != None && Rig.bCfgHideBileBlood) Rows[1] = "BILE & BLOOD FX:  HIDDEN";
+            else Rows[1] = "BILE & BLOOD FX:  STOCK";
+            Rows[2] = "RESET HEIGHT OFFSET (0 cm)";
+            Rows[3] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
+            Rows[4] = "CONTROLS (1/3)";
+            Rows[5] = "<  OPTICS & BODY (2/3)";
+            Rows[6] = "<  BACK TO OPS";
         }
     }
     else
@@ -268,19 +281,28 @@ function ExecuteRow(int Row)
                 }
             }
             else if (Row == 3) Rig.bCfgHeadMove = !Rig.bCfgHeadMove;
-            else if (Row == 4) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
+            else if (Row == 4) Rig.bCfgSwapSticks = !Rig.bCfgSwapSticks;
             else if (Row == 5) SettingsPage = 1;
             else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }
         }
-        else
+        else if (SettingsPage == 1)
         {
             if (Row == 0) Rig.bCfgFullBodyIK = !Rig.bCfgFullBodyIK;
             else if (Row == 1) Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
             else if (Row == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
             else if (Row == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
-            else if (Row == 4) Rig.bCfgSwapSticks = !Rig.bCfgSwapSticks;
-            else if (Row == 5) Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
+            else if (Row == 4) Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
+            else if (Row == 5) SettingsPage = 2;
             else if (Row == 6) SettingsPage = 0;
+        }
+        else
+        {
+            if (Row == 0) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
+            else if (Row == 1) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
+            else if (Row == 2) { Rig.CfgHeightOffsetM = 0.0; Rig.PulseLeft(0.24, 18); }
+            else if (Row == 4) SettingsPage = 0;
+            else if (Row == 5) SettingsPage = 1;
+            else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }
         }
         Rig.PublishLiveSettings();
         Rig.SaveConfig();

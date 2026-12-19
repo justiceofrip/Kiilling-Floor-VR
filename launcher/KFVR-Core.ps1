@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.2-preview'
+$script:KfvrVersion = 'v0.2.3-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -9,6 +9,15 @@ $script:AuditedHashes = @{
     'Core.dll'         = '570c6edc97a61d3f8ae8096e30b1ec8860d1239d05f4f532e65965cd1660953c'
     'D3D9Drv.dll'      = '13e554b730f246d5361742348eb1c1409cf5068d027374121ee4d3d61cb79690'
 }
+
+$script:StockMaps = @(
+    'KF-Offices', 'KF-BioticsLab', 'KF-WestLondon', 'KF-Farm', 'KF-Manor',
+    'KF-Foundry', 'KF-Bedlam', 'KF-Wyre', 'KF-Hospitalhorrors', 'KF-MountainPass',
+    'KF-Suburbia', 'KF-Waterworks', 'KF-Crash', 'KF-FilthsCross', 'KF-Departed',
+    'KF-Icebreaker', 'KF-Biohazard', 'KF-AbusementPark', 'KF-Deck16', 'KF-Aperture',
+    'KF-Hellride', 'KF-HillbillyHorror', 'KF-MoonBase', 'KF-Stronghold', 'KF-Transit',
+    'KF-FrightYard', 'KF-SirenBelly', 'KF-Steamland', 'KF-ThrillsChills'
+)
 
 function Get-KfvrLayout {
     param([string]$RootDir)
@@ -30,27 +39,35 @@ function Get-KfvrLayout {
         $loaderDll   = Join-Path $root 'build\x64\runtime\openxr\win64\openxr_loader.dll'
         $pkgSrc      = Join-Path $root 'build\unrealscript\KFVRGameplay.u'
     }
-    $dataDir = Join-Path $root 'data'
-    $logDir  = Join-Path $root 'logs'
-    if ($root -notmatch '[\s"]') {
+
+    # Persistent user state in %LOCALAPPDATA%\KFVR survives release-folder upgrades.
+    $persistRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'KFVR' } else { $root }
+    $dataDir = Join-Path $persistRoot 'data'
+    $logDir  = Join-Path $persistRoot 'logs'
+    # UE2 ini= / userini= CLI flags cannot contain whitespace or quotes.
+    if ($persistRoot -notmatch '[\s"]') {
+        $profileDir = Join-Path $persistRoot 'profile'
+    } elseif ($root -notmatch '[\s"]') {
         $profileDir = Join-Path $root 'profile'
-    } elseif ($env:LOCALAPPDATA -and $env:LOCALAPPDATA -notmatch '[\s"]') {
-        $profileDir = Join-Path $env:LOCALAPPDATA 'KFVR\profile'
     } else {
         $profileDir = 'C:\KFVR_Profile'
     }
+
     return [pscustomobject]@{
-        Root        = $root
-        IsRelease   = $isRelease
-        Version     = $script:KfvrVersion
-        LauncherExe = $launcherExe
-        RuntimeDll  = $runtimeDll
-        XrHostExe   = $xrHostExe
-        LoaderDll   = $loaderDll
-        PackageSrc  = $pkgSrc
-        DataDir     = $dataDir
-        LogDir      = $logDir
-        ProfileDir  = $profileDir
+        Root          = $root
+        PersistRoot   = $persistRoot
+        IsRelease     = $isRelease
+        Version       = $script:KfvrVersion
+        LauncherExe   = $launcherExe
+        RuntimeDll    = $runtimeDll
+        XrHostExe     = $xrHostExe
+        LoaderDll     = $loaderDll
+        PackageSrc    = $pkgSrc
+        DataDir       = $dataDir
+        LogDir        = $logDir
+        ProfileDir    = $profileDir
+        LegacyDataDir = (Join-Path $root 'data')
+        LegacyProfDir = (Join-Path $root 'profile')
     }
 }
 
@@ -60,6 +77,17 @@ function Ensure-KfvrDirs {
         if ($d -and !(Test-Path -LiteralPath $d)) {
             New-Item -ItemType Directory -Path $d -Force | Out-Null
         }
+    }
+    # One-time migration of legacy per-folder settings/profile into %LOCALAPPDATA%\KFVR.
+    $dstSettings = Join-Path $Layout.DataDir 'settings.json'
+    $oldSettings = Join-Path $Layout.LegacyDataDir 'settings.json'
+    if (!(Test-Path -LiteralPath $dstSettings) -and ($oldSettings -ne $dstSettings) -and (Test-Path -LiteralPath $oldSettings)) {
+        try { Copy-Item -LiteralPath $oldSettings -Destination $dstSettings -Force } catch {}
+    }
+    $dstUserIni = Join-Path $Layout.ProfileDir 'KFVRUser.ini'
+    $oldUserIni = Join-Path $Layout.LegacyProfDir 'KFVRUser.ini'
+    if (!(Test-Path -LiteralPath $dstUserIni) -and ($oldUserIni -ne $dstUserIni) -and (Test-Path -LiteralPath $oldUserIni)) {
+        try { Copy-Item -LiteralPath $oldUserIni -Destination $dstUserIni -Force } catch {}
     }
 }
 
@@ -93,27 +121,91 @@ function Find-KillingFloorInstall {
     return $null
 }
 
+function Get-KfvrInstalledMaps {
+    param([string]$GameDir)
+    $result = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    if ($GameDir) {
+        $mapsDir = Join-Path $GameDir 'Maps'
+        if (Test-Path -LiteralPath $mapsDir) {
+            $disk = @(Get-ChildItem -LiteralPath $mapsDir -Filter '*.rom' -File -ErrorAction SilentlyContinue |
+                      ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) } |
+                      Where-Object { $_ -match '^KF-' -or $_ -match '^[A-Za-z0-9_-]+$' })
+            $diskSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($m in $disk) { $null = $diskSet.Add($m) }
+            # Stock maps first in familiar order
+            foreach ($sm in $script:StockMaps) {
+                if ($diskSet.Contains($sm) -and $seen.Add($sm)) { $result.Add($sm) }
+            }
+            # Then all custom / Steam Workshop KF-* maps alphabetically
+            foreach ($cm in ($disk | Where-Object { $_ -like 'KF-*' } | Sort-Object)) {
+                if ($seen.Add($cm)) { $result.Add($cm) }
+            }
+        }
+    }
+    if ($result.Count -eq 0) {
+        foreach ($m in @('KF-Offices','KF-BioticsLab','KF-WestLondon','KF-Farm','KF-Manor','KF-Foundry','KF-Bedlam','KF-Wyre','KF-Hospitalhorrors','KF-MountainPass')) {
+            $result.Add($m)
+        }
+    }
+    return @($result)
+}
+
+function Get-KfvrIniValue {
+    param([string]$Text, [string]$Section, [string]$Key)
+    if (!$Text) { return $null }
+    $secEsc = [regex]::Escape($Section)
+    $keyEsc = [regex]::Escape($Key)
+    $secMatch = [regex]::Match($Text, "(?mi)^\[$secEsc\][ \t]*\r?$")
+    if (!$secMatch.Success) { return $null }
+    $bodyStart = $secMatch.Index + $secMatch.Length
+    $nextSec = [regex]::Match($Text.Substring($bodyStart), '(?m)^\[')
+    $bodyEnd = if ($nextSec.Success) { $bodyStart + $nextSec.Index } else { $Text.Length }
+    $body = $Text.Substring($bodyStart, $bodyEnd - $bodyStart)
+    $m = [regex]::Match($body, "(?mi)^$keyEsc=([^\r\n]*)")
+    if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    return $null
+}
+
 function Read-KfvrSettings {
     param($Layout)
     Ensure-KfvrDirs $Layout
     $defaults = [ordered]@{
-        game_dir         = ''
-        start_mode       = 'menu'
-        map              = 'KF-Offices'
-        difficulty       = 2
-        runtime          = 'Auto'
-        scale            = 100
-        snap_degrees     = 30
-        max_fps          = 144
-        physical_reloads = $true
-        smooth_turn      = $false
-        cpu_fallback     = $false
-        no_mirror        = $false
-        prerelease       = $true
+        game_dir            = ''
+        start_mode          = 'menu'
+        map                 = 'KF-Offices'
+        difficulty          = 2
+        runtime             = 'Auto'
+        scale               = 100
+        cas_sharpness       = 50
+        snap_degrees        = 30
+        max_fps             = 144
+        physical_reloads    = $true
+        smooth_turn         = $false
+        left_handed         = $false
+        seated_mode         = $false
+        head_move           = $true
+        full_body_ik        = $false
+        holo_sights         = $false
+        hide_bile_blood     = $true
+        vignette_level      = 0
+        cpu_fallback        = $false
+        no_mirror           = $false
+        desktop_mode        = $false
+        join_target         = ''
+        host_password       = ''
+        host_port           = 7777
+        prerelease          = $true
+        auto_update_check   = $true
+        setup_completed     = $false
+        last_played_summary = ''
+        umodel_path         = ''
     }
     $path = Join-Path $Layout.DataDir 'settings.json'
+    $settingsMtime = [DateTime]::MinValue
     if (Test-Path -LiteralPath $path) {
         try {
+            $settingsMtime = (Get-Item -LiteralPath $path).LastWriteTimeUtc
             $parsed = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
             foreach ($k in @($defaults.Keys)) {
                 if ($parsed.PSObject.Properties.Name -contains $k) {
@@ -122,6 +214,28 @@ function Read-KfvrSettings {
             }
         } catch {}
     }
+
+    # Sync back settings changed inside the 3D headset menu (KFVRUser.ini) if newer.
+    $userIni = Join-Path $Layout.ProfileDir 'KFVRUser.ini'
+    if (Test-Path -LiteralPath $userIni) {
+        try {
+            $iniMtime = (Get-Item -LiteralPath $userIni).LastWriteTimeUtc
+            if ($iniMtime -gt $settingsMtime) {
+                $txt = [IO.File]::ReadAllText($userIni, [Text.Encoding]::Default)
+                $sec = 'KFVRGameplay.KFVRWeaponRig'
+                $v = Get-KfvrIniValue $txt $sec 'bCfgLeftHanded';    if ($null -ne $v) { $defaults['left_handed']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgSmoothTurn';    if ($null -ne $v) { $defaults['smooth_turn']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgSeatedMode';    if ($null -ne $v) { $defaults['seated_mode']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgHeadMove';      if ($null -ne $v) { $defaults['head_move']       = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgFullBodyIK';    if ($null -ne $v) { $defaults['full_body_ik']    = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgHoloSights';    if ($null -ne $v) { $defaults['holo_sights']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgHideBileBlood'; if ($null -ne $v) { $defaults['hide_bile_blood'] = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'CfgVignetteLevel';  if ($v -match '^\d+$') { $defaults['vignette_level'] = [Math]::Max(0, [Math]::Min(2, [int]$v)) }
+                $v = Get-KfvrIniValue $txt $sec 'CfgSnapDegrees';    if ($v -match '^\d+(\.\d+)?$') { $defaults['snap_degrees'] = [Math]::Max(15, [Math]::Min(90, [int][double]$v)) }
+            }
+        } catch {}
+    }
+
     if (!$defaults.game_dir -or !(Test-Path -LiteralPath (Join-Path $defaults.game_dir 'System\KillingFloor.exe'))) {
         $detected = Find-KillingFloorInstall
         if ($detected) { $defaults.game_dir = $detected }
@@ -309,7 +423,6 @@ function Set-KfvrIniValue {
     if ([regex]::IsMatch($body, "(?mi)^$keyEsc=[^\r\n]*")) {
         $newBody = [regex]::Replace($body, "(?mi)^$keyEsc=[^\r\n]*", "${Key}=${Value}", 1)
     } else {
-        $lead = if (!$body -or $body.StartsWith("`r") -or $body.StartsWith("`n")) { $nl } else { $nl }
         $trimmed = $body.TrimStart("`r", "`n")
         $newBody = "$nl${Key}=${Value}$nl$trimmed"
     }
@@ -317,7 +430,7 @@ function Set-KfvrIniValue {
 }
 
 function Prepare-KfvrProfile {
-    param($Layout, [string]$GameDir, [int]$MaxFps = 144)
+    param($Layout, [string]$GameDir, [int]$MaxFps = 144, $Settings = $null, [switch]$RebuildEngineIni)
     Ensure-KfvrDirs $Layout
     $engineIni = Join-Path $Layout.ProfileDir 'KFVR.ini'
     $userIni   = Join-Path $Layout.ProfileDir 'KFVRUser.ini'
@@ -327,7 +440,7 @@ function Prepare-KfvrProfile {
         throw 'Launch normal Killing Floor 1 once first so Steam generates KillingFloor.ini and User.ini.'
     }
 
-    $engText = if (Test-Path -LiteralPath $engineIni) { [IO.File]::ReadAllText($engineIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcEngine, [Text.Encoding]::Default) }
+    $engText = if (!$RebuildEngineIni -and (Test-Path -LiteralPath $engineIni)) { [IO.File]::ReadAllText($engineIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcEngine, [Text.Encoding]::Default) }
     $engText = Set-KfvrIniValue $engText 'Engine.Engine' 'RenderDevice' 'D3D9Drv.D3D9RenderDevice'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseVSync' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'MultiSamples' '0'
@@ -338,6 +451,10 @@ function Prepare-KfvrProfile {
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Bloom' 'False'
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Coronas' 'False'
     $engText = Set-KfvrIniValue $engText 'SDLDrv.SDLClient' 'Coronas' 'False'
+    if ($Settings -and $Settings.host_port) {
+        $port = [Math]::Max(1024, [Math]::Min(65535, [int]$Settings.host_port))
+        $engText = Set-KfvrIniValue $engText 'URL' 'Port' "$port"
+    }
     if ($engText -match '(?mi)^SoundVolume=0(\.0+)?\r?$') {
         $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'SoundVolume' '0.800000'
         $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'MusicVolume' '0.350000'
@@ -347,9 +464,108 @@ function Prepare-KfvrProfile {
 
     $usrText = if (Test-Path -LiteralPath $userIni) { [IO.File]::ReadAllText($userIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcUser, [Text.Encoding]::Default) }
     $usrText = Set-KfvrIniValue $usrText 'ROEngine.ROPlayer' 'bUseBlurEffect' 'False'
+    if ($Settings) {
+        $hideBile = if ($Settings.hide_bile_blood) { 'False' } else { 'True' }
+        $usrText = Set-KfvrIniValue $usrText 'KFMod.KFHumanPawn' 'bUseBlurEffect' $hideBile
+        $sec = 'KFVRGameplay.KFVRWeaponRig'
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgLeftHanded'    ([string][bool]$Settings.left_handed)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgSmoothTurn'    ([string][bool]$Settings.smooth_turn)
+        $usrText = Set-KfvrIniValue $usrText $sec 'CfgSnapDegrees'    ("$([int]$Settings.snap_degrees).000000")
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgSeatedMode'    ([string][bool]$Settings.seated_mode)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHeadMove'      ([string][bool]$Settings.head_move)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgFullBodyIK'    ([string][bool]$Settings.full_body_ik)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHoloSights'    ([string][bool]$Settings.holo_sights)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHideBileBlood' ([string][bool]$Settings.hide_bile_blood)
+        $usrText = Set-KfvrIniValue $usrText $sec 'CfgVignetteLevel'  ("$([int]$Settings.vignette_level)")
+    }
     [IO.File]::WriteAllText($userIni, $usrText, [Text.Encoding]::Default)
 
     return [pscustomobject]@{ EngineIni = $engineIni; UserIni = $userIni }
+}
+
+function Get-KfvrLocalLanIp {
+    try {
+        $addrs = [Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName()) | Where-Object {
+            $_.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and
+            ![Net.IPAddress]::IsLoopback($_) -and
+            $_.ToString() -notlike '169.254.*'
+        }
+        $pick = $addrs | Select-Object -First 1
+        if ($pick) { return $pick.ToString() }
+    } catch {}
+    return '127.0.0.1'
+}
+
+function New-KfvrJoinCode {
+    param(
+        [string]$HostAddress = '',
+        [int]$Port = 7777,
+        [string]$Map = 'KF-Offices',
+        [string]$Password = '',
+        [string]$Version = ''
+    )
+    if (!$HostAddress) { $HostAddress = Get-KfvrLocalLanIp }
+    if (!$Version) { $Version = $script:KfvrVersion }
+    $payload = [ordered]@{
+        v    = $Version
+        host = $HostAddress.Trim()
+        port = [Math]::Max(1024, [Math]::Min(65535, $Port))
+        map  = $Map
+        pw   = $Password
+    }
+    $json = $payload | ConvertTo-Json -Compress
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    return "KFVR1:$b64"
+}
+
+function Parse-KfvrJoinCode {
+    param([string]$InputText)
+    $raw = if ($null -ne $InputText) { $InputText.Trim() } else { '' }
+    if (!$raw) { throw 'Enter a friend join code (KFVR1:...) or server address (IP:port).' }
+    if ($raw -like 'KFVR1:*') {
+        $b64 = $raw.Substring(6).Trim().Replace('-', '+').Replace('_', '/')
+        while (($b64.Length % 4) -ne 0) { $b64 += '=' }
+        try {
+            $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+            $obj = $json | ConvertFrom-Json
+        } catch {
+            throw 'Invalid KFVR join code. Copy the full KFVR1:... code from your host.'
+        }
+        if (!$obj.host) { throw 'Join code is missing the host address.' }
+        $port = if ($obj.PSObject.Properties.Name -contains 'port' -and $obj.port) { [int]$obj.port } else { 7777 }
+        $pw   = if ($obj.PSObject.Properties.Name -contains 'pw' -and $obj.pw) { [string]$obj.pw } else { '' }
+        $ver  = if ($obj.PSObject.Properties.Name -contains 'v' -and $obj.v) { [string]$obj.v } else { '' }
+        $map  = if ($obj.PSObject.Properties.Name -contains 'map' -and $obj.map) { [string]$obj.map } else { '' }
+        $url = "$($obj.host):$port"
+        if ($pw) { $url += "?Password=$pw" }
+        return [pscustomobject]@{
+            IsJoinCode = $true
+            Host       = [string]$obj.host
+            Port       = $port
+            Password   = $pw
+            Version    = $ver
+            Map        = $map
+            Url        = $url
+        }
+    }
+    # Raw host, host:port, or host:port?Password=...
+    if ($raw -match '[\s"]') { throw 'Server address cannot contain spaces or quotes.' }
+    $addrPart = ($raw -split '\?', 2)[0]
+    $hostOnly = $addrPart
+    $port = 7777
+    if ($addrPart -match '^([^:]+):(\d+)$') {
+        $hostOnly = $Matches[1]
+        $port = [int]$Matches[2]
+    }
+    return [pscustomobject]@{
+        IsJoinCode = $false
+        Host       = $hostOnly
+        Port       = $port
+        Password   = ''
+        Version    = ''
+        Map        = ''
+        Url        = $raw
+    }
 }
 
 function Get-KfvrDetectedOverlays {
@@ -367,6 +583,115 @@ function Get-KfvrDetectedOverlays {
         if ($procs -contains $w.Proc) { $found.Add($w.Label) }
     }
     return @($found | Select-Object -Unique)
+}
+
+function Test-KfvrLocalHandsStatus {
+    param([string]$GameDir)
+    $installed = $false
+    $sdkPresent = $false
+    if ($GameDir) {
+        $installed = Test-Path -LiteralPath (Join-Path $GameDir 'System\KFVRLocalHands.u')
+        $sdkPresent = Test-Path -LiteralPath (Join-Path $GameDir 'System\ucc.exe')
+    }
+    return [pscustomobject]@{
+        Installed  = $installed
+        SdkPresent = $sdkPresent
+        Label      = if ($installed) { 'Native KF1 hands installed (KFVRLocalHands.u)' } else { 'Standalone tactical gloves (optional: build local KF1 hands)' }
+    }
+}
+
+function Find-KfvrUmodel {
+    param($Layout, [string]$HintPath = '')
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($HintPath) { $candidates.Add($HintPath) }
+    $candidates.Add((Join-Path $Layout.Root 'tools\umodel.exe'))
+    $candidates.Add((Join-Path $Layout.Root 'local\tools\umodel.exe'))
+    $candidates.Add((Join-Path $Layout.PersistRoot 'tools\umodel.exe'))
+    $cmd = Get-Command umodel.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates.Add($cmd.Source) }
+    foreach ($p in $candidates) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return [IO.Path]::GetFullPath($p) }
+    }
+    return $null
+}
+
+function Build-KfvrLocalHands {
+    param($Layout, $Settings)
+    $kfGame = [IO.Path]::GetFullPath($Settings.game_dir).TrimEnd('\')
+    if (!$kfGame -or !(Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe'))) {
+        throw 'Select a valid Killing Floor 1 install folder first.'
+    }
+    $ucc = Join-Path $kfGame 'System\ucc.exe'
+    if (!(Test-Path -LiteralPath $ucc)) {
+        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
+    }
+    $prepScript = Join-Path $Layout.Root 'tools\prepare_native_hands.py'
+    if (!(Test-Path -LiteralPath $prepScript)) {
+        throw "Local hand builder script missing: $prepScript"
+    }
+    $umodel = Find-KfvrUmodel -Layout $Layout -HintPath ([string]$Settings.umodel_path)
+    if (!$umodel) {
+        throw "UEViewer (umodel.exe) not found. Download umodel_win32 from gildor.org, place umodel.exe in $($Layout.PersistRoot)\tools\umodel.exe (or select it when prompted), and retry."
+    }
+    $pyCmd = $null
+    if (Get-Command py -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'py'; Prefix = @('-3') } }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'python'; Prefix = @() } }
+    if (!$pyCmd) {
+        throw 'Python 3 was not found in PATH. Install Python 3 from python.org (or Microsoft Store) to build local KF1 hands.'
+    }
+
+    # Ensure isolated compiler workspace exists with KFVRMake.ini & KFVRGameplay.u
+    $compSys = Join-Path $Layout.Root 'local\compiler\System'
+    if (!(Test-Path -LiteralPath $compSys)) { New-Item -ItemType Directory -Path $compSys -Force | Out-Null }
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $kfGame 'System') -File -ErrorAction SilentlyContinue)) {
+        if ($f.Extension -in @('.dll','.u','.int') -or $f.Name -ieq 'ucc.exe') {
+            $dst = Join-Path $compSys $f.Name
+            if (!(Test-Path -LiteralPath $dst) -or (Get-Item -LiteralPath $dst).Length -ne $f.Length) {
+                Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+            }
+        }
+    }
+    Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $compSys 'KFVRGameplay.u') -Force
+    $defIni = [IO.File]::ReadAllText((Join-Path $kfGame 'System\Default.ini'), [Text.Encoding]::Default)
+    $iniLines = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ($defIni -split "`r?`n")) {
+        if ($line -match '^(?i)EditPackages=(.+)$') {
+            $pkg = $Matches[1].Trim()
+            if (!(Test-Path -LiteralPath (Join-Path $compSys "$pkg.u"))) { continue }
+        }
+        if ($line -match '^(?i)Paths=(.+)$') {
+            $val = $Matches[1].Trim() -replace '\\', '/'
+            if ($val -match '^(?i)\.\./system/') { $line = 'Paths=../System/*.u' }
+            elseif ($val.StartsWith('../')) { $line = 'Paths=' + (Join-Path $kfGame $val.Substring(3)) }
+        }
+        $iniLines.Add($line)
+    }
+    $lastEdit = -1
+    for ($i = 0; $i -lt $iniLines.Count; $i++) { if ($iniLines[$i] -match '^(?i)EditPackages=') { $lastEdit = $i } }
+    if ($lastEdit -ge 0) { $iniLines.Insert($lastEdit + 1, 'EditPackages=KFVRGameplay') } else { $iniLines.Add('EditPackages=KFVRGameplay') }
+    $cfgText = ($iniLines -join "`r`n") + "`r`n"
+    foreach ($n in @('KFVRMake.ini','Default.ini','KillingFloor.ini')) {
+        [IO.File]::WriteAllText((Join-Path $compSys $n), $cfgText, [Text.Encoding]::ASCII)
+    }
+    Copy-Item -LiteralPath (Join-Path $kfGame 'System\defuser.ini') -Destination (Join-Path $compSys 'User.ini') -Force
+
+    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame, '--umodel', $umodel)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $pyCmd.Exe @args 2>&1
+        $ec = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($ec -ne 0) {
+        throw ("Local native hands build failed (exit $ec):`r`n" + (($out | ForEach-Object { "$_" }) -join "`r`n"))
+    }
+    $built = Join-Path $Layout.Root 'local\native-hands\KFVRLocalHands.u'
+    if (!(Test-Path -LiteralPath $built)) { throw "Expected output missing: $built" }
+    $dstHands = Join-Path $kfGame 'System\KFVRLocalHands.u'
+    Copy-Item -LiteralPath $built -Destination $dstHands -Force
+    return $dstHands
 }
 
 function Test-KfvrGameInstall {
@@ -416,13 +741,16 @@ function Invoke-KfvrSetupCheck {
     # 2. Killing Floor 1 install & KF 1065 hashes
     $gameCheck = Test-KfvrGameInstall -GameDir $Settings.game_dir
     if ($gameCheck.Ok) {
-        $lines.Add("[OK] Killing Floor 1 (build 1065) verified at: $($Settings.game_dir)")
+        $mapsCount = @(Get-KfvrInstalledMaps -GameDir $Settings.game_dir).Count
+        $hands = Test-KfvrLocalHandsStatus -GameDir $Settings.game_dir
+        $lines.Add("[OK] Killing Floor 1 (build 1065) verified ($mapsCount maps) at: $($Settings.game_dir)")
+        $lines.Add("[INFO] Hands: $($hands.Label)")
     } else {
         $ok = $false
         foreach ($iss in $gameCheck.Issues) { $lines.Add("[FAIL] $iss") }
     }
 
-    # 3. OpenXR headset probe
+    # 3. OpenXR headset probe (informational if Desktop Companion mode is toggled)
     $probe = $null
     if (Test-Path -LiteralPath $Layout.XrHostExe) {
         try {
@@ -433,22 +761,24 @@ function Invoke-KfvrSetupCheck {
                 $w = [int]$probe.Json.eye_width
                 $h = [int]$probe.Json.eye_height
                 $eff = Resolve-KfvrEffectiveScale -Width $w -Height $h -RequestedScale ([int]$Settings.scale) -CpuFallback ([bool]$Settings.cpu_fallback)
-                $scaleInfo = if ($eff.Adjusted) { " -> auto-fit $($eff.Scale)% ($($eff.Width)x$($eff.Height))" } else { " at $($eff.Scale)% ($($eff.Width)x$($eff.Height))" }
+                $casInfo = if ([int]$Settings.cas_sharpness -gt 0) { ", AMD CAS $($Settings.cas_sharpness)%" } else { ', AMD CAS Off' }
+                $scaleInfo = if ($eff.Adjusted) { " -> auto-fit $($eff.Scale)% ($($eff.Width)x$($eff.Height)$casInfo)" } else { " at $($eff.Scale)% ($($eff.Width)x$($eff.Height)$casInfo)" }
                 $lines.Add("[OK] OpenXR headset ready: $rt / $sys (${w}x${h} per eye$scaleInfo)")
                 if ($probe.FallbackNote) { $lines.Add("[INFO] $($probe.FallbackNote)") }
             } else {
-                $ok = $false
+                if (!$Settings.desktop_mode) { $ok = $false }
                 $rt = if ($probe.Json -and $probe.Json.runtime) { $probe.Json.runtime } else { $Settings.runtime }
                 $err = if ($probe.Json -and $probe.Json.error) { $probe.Json.error } else { "exit $($probe.Code)" }
-                $lines.Add("[WARN] No active headset detected on $rt ($err). Connect Quest Link / Virtual Desktop / SteamVR before launching.")
+                $lines.Add("[WARN] No active headset detected on $rt ($err). Connect Quest Link / Virtual Desktop / SteamVR before VR launch (or enable Desktop Companion mode).")
             }
         } catch {
-            $ok = $false
+            if (!$Settings.desktop_mode) { $ok = $false }
             $lines.Add("[WARN] OpenXR check error: $($_.Exception.Message)")
         }
     }
 
-    # 4. Running overlays note (advisory only)
+    # 4. Persistent profile & overlays
+    $lines.Add("[INFO] Persistent profile: $($Layout.ProfileDir)")
     $overlays = @(Get-KfvrDetectedOverlays)
     if ($overlays.Count -gt 0) {
         $lines.Add('[NOTE] Active overlay software detected: ' + ($overlays -join ', ') + '. If you hit a black screen or flicker, try disabling overlays for KillingFloor.exe.')
@@ -466,46 +796,92 @@ function Invoke-KfvrSetupCheck {
 function Invoke-KfvrLaunch {
     param($Layout, $Settings)
     Ensure-KfvrDirs $Layout
-    foreach ($req in @($Layout.LauncherExe, $Layout.RuntimeDll, $Layout.XrHostExe, $Layout.LoaderDll, $Layout.PackageSrc)) {
-        if (!(Test-Path -LiteralPath $req)) { throw "Missing required mod file: $req" }
-    }
     $kfGame = [IO.Path]::GetFullPath($Settings.game_dir).TrimEnd('\')
     $kfExe = Join-Path $kfGame 'System\KillingFloor.exe'
     if (!(Test-Path -LiteralPath $kfExe)) { throw "KillingFloor.exe not found under $kfGame" }
     if (@(Get-Process KillingFloor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $kfExe }).Count) {
-        throw 'KillingFloor.exe is already running. Close it (or click Stop VR) before launching.'
+        throw 'KillingFloor.exe is already running. Close it (or click Repair / Stop) before launching.'
     }
     Stop-Process -Name KFVRXrHost -Force -ErrorAction SilentlyContinue
 
-    $map = if ($Settings.start_mode -eq 'menu') { 'KF-Offices' } else { [string]$Settings.map }
-    if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$map.rom"))) { throw "Map not found: $map.rom" }
+    $mode = [string]$Settings.start_mode
+    $diff = [int]$Settings.difficulty
+    $map  = if ($mode -eq 'menu') { 'KF-Offices' } else { [string]$Settings.map }
+    $url  = ''
+    $summaryLabel = ''
+
+    if ($mode -eq 'join') {
+        $parsedJoin = Parse-KfvrJoinCode -InputText ([string]$Settings.join_target)
+        if ($parsedJoin.Version -and $parsedJoin.Version -ne $Layout.Version) {
+            throw "Version mismatch! The host is running $($parsedJoin.Version), but you have $($Layout.Version). Everyone in a co-op match needs the same KFVR version."
+        }
+        $url = $parsedJoin.Url
+        if ($Settings.desktop_mode) {
+            $sep = if ($url -like '*?*') { '?' } else { '?' }
+            $url += "${sep}KFVRDesktop=1"
+        }
+        $summaryLabel = "Join $($parsedJoin.Host):$($parsedJoin.Port)"
+    } else {
+        if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$map.rom"))) { throw "Map not found: $map.rom" }
+        $url = "$map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$diff"
+        if ($Settings.desktop_mode) {
+            $url += '?KFVRDesktop=1'
+            if ($mode -eq 'listen') {
+                $url += '?Listen'
+                if ($Settings.host_password) { $url += "?GamePassword=$($Settings.host_password)" }
+            }
+            if ($mode -eq 'sandbox') { $url += '?KFVRSandbox=1' }
+        } else {
+            if ($mode -eq 'menu')    { $url += '?KFVRMenu=1' }
+            if ($mode -eq 'listen')  {
+                $url += '?Listen'
+                if ($Settings.host_password) { $url += "?GamePassword=$($Settings.host_password)" }
+            }
+            if ($mode -eq 'sandbox') { $url += '?KFVRSandbox=1' }
+            if ($Settings.physical_reloads) { $url += '?KFVRPhysicalReloads=1' }
+        }
+        $modeShort = switch ($mode) { 'menu' { 'Safe Room' } 'listen' { "Host $map" } 'sandbox' { "Sandbox $map" } default { "Solo $map" } }
+        $summaryLabel = if ($Settings.desktop_mode) { "$modeShort (Desktop)" } else { $modeShort }
+    }
+
+    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRGameplay.u and syncing persistent VR INI profile...'
+    if (!(Test-Path -LiteralPath $Layout.PackageSrc)) { throw "Missing required mod file: $($Layout.PackageSrc)" }
+    Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $kfGame 'System\KFVRGameplay.u') -Force
+    $prof = Prepare-KfvrProfile -Layout $Layout -GameDir $kfGame -MaxFps ([int]$Settings.max_fps) -Settings $Settings
+
+    $Settings.last_played_summary = $summaryLabel
+    Save-KfvrSettings -Layout $Layout -Settings $Settings
+
+    # Desktop Companion Mode: flat-screen play with VR multiplayer body IK visibility (no headset required)
+    if ($Settings.desktop_mode) {
+        $cli = "$url -windowed ini=$($prof.EngineIni) userini=$($prof.UserIni)"
+        Write-KfvrOperation -Layout $Layout -State 'running' -Message "Killing Floor Desktop Companion active ($summaryLabel). Close Killing Floor to end session."
+        Write-Host "Launching Killing Floor Desktop Companion ($url)..."
+        $proc = Start-Process -FilePath $kfExe -ArgumentList $cli -WorkingDirectory (Join-Path $kfGame 'System') -PassThru
+        $proc.WaitForExit()
+        if ($proc.ExitCode -ne 0) { throw "Killing Floor Desktop Companion exited with code $($proc.ExitCode)." }
+        return
+    }
+
+    foreach ($req in @($Layout.LauncherExe, $Layout.RuntimeDll, $Layout.XrHostExe, $Layout.LoaderDll)) {
+        if (!(Test-Path -LiteralPath $req)) { throw "Missing required mod file: $req" }
+    }
 
     Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Checking OpenXR headset connection...'
     $probe = Invoke-KfvrXrProbe -XrHostExe $Layout.XrHostExe -Runtime $Settings.runtime
     if (!$probe.Ok) {
         $rt = if ($probe.Json -and $probe.Json.runtime) { $probe.Json.runtime } else { 'your OpenXR runtime' }
         $err = if ($probe.Json -and $probe.Json.error) { $probe.Json.error } else { "exit code $($probe.Code)" }
-        throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR / Quest Link first."
+        throw "VR headset not connected to $rt ($err). Connect your headset in Virtual Desktop / SteamVR / Quest Link first (or toggle Desktop Companion mode)."
     }
     if ($probe.FallbackNote) { Write-Host $probe.FallbackNote }
 
     $reqScale = [Math]::Max(25, [Math]::Min(100, [int]$Settings.scale))
+    $casSharp = [Math]::Max(0, [Math]::Min(100, [int]$Settings.cas_sharpness))
     $eff = Resolve-KfvrEffectiveScale -Width ([int]$probe.Json.eye_width) -Height ([int]$probe.Json.eye_height) -RequestedScale $reqScale -CpuFallback ([bool]$Settings.cpu_fallback)
     if ($eff.Adjusted) {
         Write-Host "Auto-adjusted render scale from ${reqScale}% to $($eff.Scale)% ($($eff.Width)x$($eff.Height) per eye) to fit native bridge."
     }
-
-    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRGameplay.u and preparing isolated VR INI profile...'
-    $pkgDst = Join-Path $kfGame 'System\KFVRGameplay.u'
-    Copy-Item -LiteralPath $Layout.PackageSrc -Destination $pkgDst -Force
-    $prof = Prepare-KfvrProfile -Layout $Layout -GameDir $kfGame -MaxFps ([int]$Settings.max_fps)
-
-    $diff = [int]$Settings.difficulty
-    $url = "$map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$diff"
-    if ($Settings.start_mode -eq 'menu')    { $url += '?KFVRMenu=1' }
-    if ($Settings.start_mode -eq 'listen')  { $url += '?Listen' }
-    if ($Settings.start_mode -eq 'sandbox') { $url += '?KFVRSandbox=1' }
-    if ($Settings.physical_reloads)         { $url += '?KFVRPhysicalReloads=1' }
 
     $launchArgs = @(
         '--game', $kfGame,
@@ -516,6 +892,7 @@ function Invoke-KfvrLaunch {
         '--user-ini', $prof.UserIni,
         '--log-dir', $Layout.LogDir,
         '--scale', "$($eff.Scale)",
+        '--cas-sharpness', "$casSharp",
         '--snap-degrees', "$([int]$Settings.snap_degrees)"
     )
     if ($Settings.smooth_turn)  { $launchArgs += '--smooth-turn' }
@@ -526,11 +903,12 @@ function Invoke-KfvrLaunch {
     try {
         if ($probe.XrRuntimeEnv) { $env:XR_RUNTIME_JSON = $probe.XrRuntimeEnv }
         $rtLabel = if ($probe.Json -and $probe.Json.runtime) { $probe.Json.runtime } else { $Settings.runtime }
-        Write-KfvrOperation -Layout $Layout -State 'running' -Message "Killing Floor VR active ($map • $($eff.Width)x$($eff.Height) • $rtLabel). Close Killing Floor to end session."
-        Write-Host "Launching Killing Floor VR ($map, Difficulty $diff, Scale $($eff.Scale)%, $rtLabel)..."
+        $hostNote = if ($mode -eq 'listen') { " | Port $($Settings.host_port) (UDP)" } else { '' }
+        Write-KfvrOperation -Layout $Layout -State 'running' -Message "Killing Floor VR active ($summaryLabel • $($eff.Width)x$($eff.Height) • CAS ${casSharp}% • $rtLabel$hostNote). Close Killing Floor to end session."
+        Write-Host "Launching Killing Floor VR ($summaryLabel, Scale $($eff.Scale)%, CAS ${casSharp}%, $rtLabel)..."
         & $Layout.LauncherExe @launchArgs
         $exitCode = $LASTEXITCODE
-        if ($exitCode -ne 0) { throw "KFVR exited with code $exitCode. Click 'Save diagnostics' to inspect logs." }
+        if ($exitCode -ne 0) { throw "KFVR exited with code $exitCode. Click 'Bug report ZIP' or 'Repair' to recover." }
     } finally {
         if ($null -eq $prevXrEnv) { Remove-Item Env:XR_RUNTIME_JSON -ErrorAction SilentlyContinue }
         else { $env:XR_RUNTIME_JSON = $prevXrEnv }
@@ -541,9 +919,7 @@ function Stop-KfvrSession {
     $closed = 0
     foreach ($p in @(Get-Process -Name KillingFloor -ErrorAction SilentlyContinue)) {
         try {
-            if ($p.CloseMainWindow()) {
-                $p.WaitForExit(4000) | Out-Null
-            }
+            if ($p.CloseMainWindow()) { $p.WaitForExit(4000) | Out-Null }
             if (!$p.HasExited) { $p.Kill() }
             $closed++
         } catch {}
@@ -554,14 +930,67 @@ function Stop-KfvrSession {
     return $closed
 }
 
+function Repair-KfvrAfterCrash {
+    param($Layout, $Settings)
+    Ensure-KfvrDirs $Layout
+    $notes = New-Object System.Collections.Generic.List[string]
+    $killed = Stop-KfvrSession
+    $notes.Add("1. Closed $killed lingering KillingFloor / KFVR process(es).")
+
+    $cleaned = 0
+    foreach ($dir in @($Layout.DataDir, $Layout.ProfileDir)) {
+        foreach ($tmp in @(Get-ChildItem -LiteralPath $dir -Filter '*.tmp' -File -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $tmp.FullName -Force -ErrorAction SilentlyContinue
+            $cleaned++
+        }
+    }
+    $notes.Add("2. Cleared $cleaned temporary lock/staging file(s).")
+
+    $gameCheck = Test-KfvrGameInstall -GameDir $Settings.game_dir
+    if ($gameCheck.Ok) {
+        $notes.Add('3. Verified stock Killing Floor 1 (build 1065) binaries are intact and unmodified.')
+        if (Test-Path -LiteralPath $Layout.PackageSrc) {
+            Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $Settings.game_dir 'System\KFVRGameplay.u') -Force
+            $notes.Add("4. Re-staged fresh KFVRGameplay.u ($($Layout.Version)).")
+        }
+        $prof = Prepare-KfvrProfile -Layout $Layout -GameDir $Settings.game_dir -MaxFps ([int]$Settings.max_fps) -Settings $Settings -RebuildEngineIni
+        $notes.Add("5. Rebuilt clean KFVR.ini while preserving your VR settings & height calibration in KFVRUser.ini.")
+    } else {
+        $notes.Add('3. [WARN] Killing Floor 1 install check reported issues: ' + ($gameCheck.Issues -join '; '))
+    }
+    $notes.Add('Repair complete. Normal Killing Floor and KFVR are ready.')
+    return ($notes -join "`r`n")
+}
+
+function Protect-KfvrLogText {
+    param([string]$Text)
+    if (!$Text) { return '' }
+    $out = $Text
+    if ($env:USERNAME) {
+        $uEsc = [regex]::Escape($env:USERNAME)
+        $out = [regex]::Replace($out, "(?i)([A-Z]:\\Users\\)$uEsc", '$1<USER>')
+        $out = [regex]::Replace($out, "(?i)\b$uEsc\b", '<USER>')
+    }
+    if ($env:COMPUTERNAME) {
+        $cEsc = [regex]::Escape($env:COMPUTERNAME)
+        $out = [regex]::Replace($out, "(?i)\b$cEsc\b", '<PC>')
+    }
+    $out = [regex]::Replace($out, 'KFVR1:[A-Za-z0-9_-]+', 'KFVR1:<redacted>')
+    $out = [regex]::Replace($out, '(?i)(Password|GamePassword)=[^\s?&"]+', '$1=<redacted>')
+    $out = [regex]::Replace($out, 'id=[0-9a-fA-F]{16,}', 'id=<redacted>')
+    $out = [regex]::Replace($out, '\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{2,5})?\b', '<IP>')
+    return $out
+}
+
 function Save-KfvrDiagnosticsZip {
     param($Layout, $Settings)
     Ensure-KfvrDirs $Layout
-    $feedbackDir = Join-Path $Layout.LogDir 'feedback'
-    if (!(Test-Path -LiteralPath $feedbackDir)) { New-Item -ItemType Directory -Path $feedbackDir -Force | Out-Null }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $outDir = if ($desktop -and (Test-Path -LiteralPath $desktop)) { $desktop } else { Join-Path $Layout.LogDir 'feedback' }
+    if (!(Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
     $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss')
-    $stage = Join-Path $feedbackDir "stage-$stamp"
-    $zipPath = Join-Path $feedbackDir "KFVR-diagnostics-$stamp.zip"
+    $stage = Join-Path $Layout.LogDir "diag-stage-$stamp"
+    $zipPath = Join-Path $outDir "KFVR-BugReport-$stamp.zip"
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
     try {
@@ -571,14 +1000,15 @@ function Save-KfvrDiagnosticsZip {
         $cpu = try { (Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Name) } catch { 'Unknown' }
 
         $rep = New-Object System.Collections.Generic.List[string]
-        $rep.Add("Killing Floor 1 VR Diagnostics Report ($($Layout.Version))")
+        $rep.Add("Killing Floor 1 VR Anonymized Bug Report ($($Layout.Version))")
         $rep.Add("Generated UTC: $([DateTime]::UtcNow.ToString('o'))")
         $rep.Add("OS:  $os")
         $rep.Add("CPU: $cpu")
         $rep.Add("GPU: $gpus")
         $rep.Add("Game Dir: $($Settings.game_dir)")
         $rep.Add("Profile Dir: $($Layout.ProfileDir)")
-        $rep.Add("Mode=$($Settings.start_mode) Map=$($Settings.map) Diff=$($Settings.difficulty) Runtime=$($Settings.runtime) Scale=$($Settings.scale)% CpuFallback=$($Settings.cpu_fallback) NoMirror=$($Settings.no_mirror)")
+        $rep.Add("Mode=$($Settings.start_mode) Map=$($Settings.map) Diff=$($Settings.difficulty) Runtime=$($Settings.runtime) Scale=$($Settings.scale)% CAS=$($Settings.cas_sharpness)% Desktop=$($Settings.desktop_mode) CpuFallback=$($Settings.cpu_fallback) NoMirror=$($Settings.no_mirror)")
+        $rep.Add("VR Prefs: LeftHanded=$($Settings.left_handed) Seated=$($Settings.seated_mode) SmoothTurn=$($Settings.smooth_turn) PhysReloads=$($Settings.physical_reloads) FullBodyIK=$($Settings.full_body_ik) HoloSights=$($Settings.holo_sights) HideBileBlood=$($Settings.hide_bile_blood) Vignette=$($Settings.vignette_level)")
         $rep.Add('')
         $rep.Add('=== Setup Check ===')
         $rep.Add($check.Summary)
@@ -596,9 +1026,9 @@ function Save-KfvrDiagnosticsZip {
             }
             foreach ($l in $iniLines) { $rep.Add($l) }
         }
-        [IO.File]::WriteAllText((Join-Path $stage 'Report.txt'), ($rep -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
+        $repText = Protect-KfvrLogText ($rep -join "`r`n")
+        [IO.File]::WriteAllText((Join-Path $stage 'Report.txt'), $repText, (New-Object Text.UTF8Encoding($false)))
 
-        # Copy bounded text logs (max 256 KB each; never include dumps, saves, or game assets)
         $logCandidates = @(
             @{ Src = (Join-Path $Layout.LogDir 'kfvr_bridge.log');   Name = 'kfvr_bridge.log' },
             @{ Src = (Join-Path $Layout.LogDir 'kfvr_xrhost.log');   Name = 'kfvr_xrhost.log' },
@@ -612,7 +1042,7 @@ function Save-KfvrDiagnosticsZip {
             if (Test-Path -LiteralPath $item.Src) {
                 $content = [IO.File]::ReadAllText($item.Src, [Text.Encoding]::UTF8)
                 if ($content.Length -gt 262144) { $content = $content.Substring($content.Length - 262144) }
-                $content = [regex]::Replace($content, 'id=[0-9a-fA-F]{16,}', 'id=<redacted>')
+                $content = Protect-KfvrLogText $content
                 [IO.File]::WriteAllText((Join-Path $stage $item.Name), $content, (New-Object Text.UTF8Encoding($false)))
             }
         }
@@ -625,23 +1055,41 @@ function Save-KfvrDiagnosticsZip {
     }
 }
 
+function Compare-KfvrTagNewer {
+    param([string]$CandidateTag, [string]$CurrentTag)
+    $m1 = [regex]::Match("$CandidateTag", '(\d+)\.(\d+)\.(\d+)')
+    $m2 = [regex]::Match("$CurrentTag", '(\d+)\.(\d+)\.(\d+)')
+    if (!$m1.Success -or !$m2.Success) { return ($CandidateTag -ne $CurrentTag) }
+    $v1 = [Version]::new([int]$m1.Groups[1].Value, [int]$m1.Groups[2].Value, [int]$m1.Groups[3].Value)
+    $v2 = [Version]::new([int]$m2.Groups[1].Value, [int]$m2.Groups[2].Value, [int]$m2.Groups[3].Value)
+    if ($v1 -gt $v2) { return $true }
+    if ($v1 -lt $v2) { return $false }
+    # Same major.minor.patch: stable beats preview/alpha/beta
+    $c1Pre = ($CandidateTag -match '-')
+    $c2Pre = ($CurrentTag -match '-')
+    return (!$c1Pre -and $c2Pre)
+}
+
 function Check-KfvrUpdates {
-    param([bool]$IncludePrerelease = $true)
+    param([bool]$IncludePrerelease = $true, [int]$TimeoutSec = 8)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $uri = "https://api.github.com/repos/$($script:KfvrRepo)/releases?per_page=15"
     $headers = @{ 'User-Agent' = "KFVR-Launcher/$($script:KfvrVersion)"; 'Accept' = 'application/vnd.github+json' }
-    $releases = @(Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 12)
+    $releases = @(Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec $TimeoutSec)
     $filtered = @($releases | Where-Object { !$_.draft -and ($IncludePrerelease -or !$_.prerelease) })
     if ($filtered.Count -eq 0) {
         return [pscustomobject]@{ UpdateAvailable = $false; LatestTag = $script:KfvrVersion; Url = "https://github.com/$($script:KfvrRepo)/releases"; Message = "No published releases found. Current: $($script:KfvrVersion)." }
     }
-    $latest = $filtered[0]
-    $newer = ($latest.tag_name -ne $script:KfvrVersion)
-    $msg = if ($newer) { "New release available: $($latest.tag_name) (installed: $($script:KfvrVersion))." } else { "Up to date ($($script:KfvrVersion))." }
+    $best = $filtered[0]
+    foreach ($rel in $filtered) {
+        if (Compare-KfvrTagNewer -CandidateTag $rel.tag_name -CurrentTag $best.tag_name) { $best = $rel }
+    }
+    $newer = Compare-KfvrTagNewer -CandidateTag $best.tag_name -CurrentTag $script:KfvrVersion
+    $msg = if ($newer) { "New release available: $($best.tag_name) (installed: $($script:KfvrVersion))." } else { "Up to date ($($script:KfvrVersion))." }
     return [pscustomobject]@{
         UpdateAvailable = $newer
-        LatestTag       = $latest.tag_name
-        Url             = $latest.html_url
+        LatestTag       = $best.tag_name
+        Url             = $best.html_url
         Message         = $msg
     }
 }
@@ -654,10 +1102,12 @@ function Uninstall-KfvrMod {
     if ($auto) { $dirs.Add($auto) }
     $removed = @()
     foreach ($d in ($dirs | Select-Object -Unique)) {
-        $u = Join-Path $d 'System\KFVRGameplay.u'
-        if (Test-Path -LiteralPath $u) {
-            Remove-Item -LiteralPath $u -Force
-            $removed += $u
+        foreach ($pkg in @('KFVRGameplay.u', 'KFVRLocalHands.u')) {
+            $u = Join-Path $d "System\$pkg"
+            if (Test-Path -LiteralPath $u) {
+                Remove-Item -LiteralPath $u -Force
+                $removed += $u
+            }
         }
     }
     return $removed

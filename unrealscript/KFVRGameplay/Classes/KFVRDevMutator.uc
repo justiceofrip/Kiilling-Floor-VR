@@ -3,7 +3,7 @@
 // (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
-var bool bSandbox, bSafeRoomMenu;
+var bool bSandbox, bSafeRoomMenu, bDesktopCompanion;
 var Pawn SandboxPawn, InitializedPawn;
 
 // Parse the LAST ?Key=Val occurrence so explicit overrides (e.g. ?KFVRMenu=0)
@@ -38,9 +38,10 @@ function PostBeginPlay()
     local string Url;
     Super.PostBeginPlay();
     Url = Level.GetLocalURL();
-    bSafeRoomMenu = (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
+    bDesktopCompanion = UrlFlagEnabled(Url, "KFVRDesktop");
+    bSafeRoomMenu = !bDesktopCompanion && (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || UrlFlagEnabled(Url, "KFVRUnattended"));
-    if (Level.NetMode != NM_DedicatedServer)
+    if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
     SetTimer(0.25, True);
 }
@@ -136,7 +137,7 @@ function GiveWeaponSilently(Pawn P, KFWeapon W, optional bool bRestoreAmmo, opti
 // retain 100% stock behavior while VR players get generic 6DoF + visible IK.
 function class<KFWeapon> Replacement(KFWeapon W)
 {
-    if (Level.NetMode!=NM_Standalone) return None;
+    if (Level.NetMode!=NM_Standalone || bDesktopCompanion) return None;
     if (W.Class==class'Welder') return class'KFVRTrackedWelder';
     if (W.Class==class'Syringe') return class'KFVRTrackedSyringe';
     if (W.Class==class'Dualies') return class'KFVRTrackedDualies';
@@ -228,6 +229,9 @@ function Timer()
 
         // Local player setup (Standalone or ListenServer host)
         if (Viewport(PC.Player)==None) continue;
+        // Desktop companion mode: keep flat-screen play completely stock while still
+        // hosting/viewing replicated KFVRBodyReplica arms & heads for VR teammates.
+        if (bDesktopCompanion) continue;
 
         if (bSandbox || bSafeRoomMenu)
         {

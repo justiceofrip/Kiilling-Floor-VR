@@ -174,7 +174,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const float extraEyeHeightUU=liveCfg.valid?(liveCfg.heightOffsetMetres*units):0.f;
     const float vigTarget=(liveCfg.valid&&liveCfg.vignetteLevel>0)?(gVignetteMotion*(liveCfg.vignetteLevel==1?0.58f:0.92f)):0.f;
     gVignetteAlpha+=(vigTarget-gVignetteAlpha)*0.18f;
-    if(!tracking.headValid||!tracking.focused||!ReadTrackedBody(gRefl,gWorld,extraEyeHeightUU))return EyeRenderResult::FailedRestored;
+    if(!tracking.headValid||!tracking.focused||(!ReadTrackedBody(gRefl,gWorld,extraEyeHeightUU)&&!ReadLeveledFallbackCamera(gRefl,gWorld,scene)))return EyeRenderResult::FailedRestored;
     CaptureWeaponAnchor(tracking);
 
     const auto address=reinterpret_cast<std::uint32_t>(ri);

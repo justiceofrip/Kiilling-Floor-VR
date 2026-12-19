@@ -33,7 +33,7 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgHideBileBlood;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var PlayerController PC;
@@ -1044,6 +1044,24 @@ function UpdateRig(float Delta)
     // Prevent flat desktop view-shake and nauseating FOV iron-sight zoom in VR.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
     if (PC.DesiredFOV!=PC.DefaultFOV) PC.DesiredFOV=PC.DefaultFOV;
+    // Personal VR comfort option: suppress full-screen Bloat bile blur & blinding
+    // blood/damage FlashFog overlays without altering damage, DoT, or achievements.
+    if (bCfgHideBileBlood)
+    {
+        PC.FlashFog=vect(0,0,0);
+        if (KFPlayerController(PC)!=None) KFPlayerController(PC).SetBlur(0.0);
+        if (KFHumanPawn(PC.Pawn)!=None)
+        {
+            KFHumanPawn(PC.Pawn).bUseBlurEffect=False;
+            KFHumanPawn(PC.Pawn).BlurFadeOutTime=0.0;
+            KFHumanPawn(PC.Pawn).CurrentBlurIntensity=0.0;
+        }
+        if (HUDKillingFloor(PC.myHUD)!=None)
+        {
+            HUDKillingFloor(PC.myHUD).VomitHudTimer=0.0;
+            HUDKillingFloor(PC.myHUD).WhiteFlashTime=0.0;
+        }
+    }
     // Disable local player's own third-person ShadowProjector under feet (eliminates subtle stereo ground Z-plane shadow shift while walking; Zed shadows remain intact).
     if (xPawn(PC.Pawn)!=None && xPawn(PC.Pawn).PlayerShadow!=None && xPawn(PC.Pawn).PlayerShadow.bShadowActive)
         xPawn(PC.Pawn).PlayerShadow.bShadowActive=False;
@@ -1457,6 +1475,7 @@ defaultproperties
 {
     bCfgHeadMove=True
     bCfgHoloSights=False
+    bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
     RemoteRole=ROLE_None

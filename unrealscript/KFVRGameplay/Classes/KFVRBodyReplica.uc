@@ -8,8 +8,11 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
+const KFVR_NET_VERSION = "v0.2.3-preview";
 
 var Pawn BoundPawn;
+var string ServerModVersion;
+var bool bVersionChecked;
 var int PoseSeq;
 var byte PoseFlags;
 var int NetBodyYaw;
@@ -46,7 +49,7 @@ var vector RPalmBindX, RPalmBindY, RPalmBindZ;
 replication
 {
     reliable if (bNetDirty && Role == ROLE_Authority)
-        BoundPawn, PoseSeq, PoseFlags, NetBodyYaw,
+        BoundPawn, ServerModVersion, PoseSeq, PoseFlags, NetBodyYaw,
         NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot;
 
     unreliable if (Role < ROLE_Authority)
@@ -54,6 +57,18 @@ replication
 
     reliable if (Role < ROLE_Authority)
         ServerClearVRPose;
+}
+
+static function string GetModVersion()
+{
+    return KFVR_NET_VERSION;
+}
+
+simulated function PostBeginPlay()
+{
+    Super.PostBeginPlay();
+    if (Role == ROLE_Authority)
+        ServerModVersion = KFVR_NET_VERSION;
 }
 
 function ServerSendVRPose(byte Flags, int BodyYaw, vector HeadLocal, rotator HeadRot, vector LeftLocal, rotator LeftRot, vector RightLocal, rotator RightRot)
@@ -342,12 +357,32 @@ simulated function bool ShouldSkipFirstPersonSelf(Pawn P)
     return LocalPC.Pawn == P && !LocalPC.bBehindView;
 }
 
+simulated function CheckServerVersionMatch()
+{
+    local PlayerController LocalPC;
+    if (bVersionChecked || Role == ROLE_Authority || ServerModVersion == "") return;
+    LocalPC = Level.GetLocalPlayerController();
+    if (LocalPC == None || LocalPC != PlayerController(Owner)) return;
+    bVersionChecked = True;
+    if (ServerModVersion != KFVR_NET_VERSION)
+    {
+        Log("KFVR_VERSION_MISMATCH server=" $ ServerModVersion $ " local=" $ KFVR_NET_VERSION);
+        LocalPC.ClientMessage("[KFVR] VERSION MISMATCH: Host is " $ ServerModVersion $ ", your mod is " $ KFVR_NET_VERSION $ ". Update so everyone matches.");
+    }
+    else
+    {
+        Log("KFVR_VERSION_OK version=" $ ServerModVersion);
+    }
+}
+
 // On remote multiplayer clients, ensure the owning local PlayerController has a
 // local KFVRWeaponRig wired to this replica (dormant on flat clients, active on VR clients).
 simulated function EnsureClientLocalRig()
 {
     local PlayerController LocalPC;
     if (Level.NetMode != NM_Client) return;
+    CheckServerVersionMatch();
+    if (class'KFVRDevMutator'.static.UrlFlagEnabled(Level.GetLocalURL(), "KFVRDesktop")) return;
     LocalPC = Level.GetLocalPlayerController();
     if (LocalPC == None || LocalPC != PlayerController(Owner) || LocalPC.Pawn == None || LocalPC.Pawn.Health <= 0)
         return;

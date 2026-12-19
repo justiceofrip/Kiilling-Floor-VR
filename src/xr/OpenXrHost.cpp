@@ -9,6 +9,8 @@
 #define XR_USE_GRAPHICS_API_D3D11
 #include <openxr/openxr_platform.h>
 #include "Actions.h"
+#include "LoadingPlate.h"
+#include "CasUpscaler.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -60,6 +62,11 @@ struct Host {
     std::array<XrSwapchain,2> swapchains{};
     std::array<std::vector<XrSwapchainImageD3D11KHR>,2> images;
     std::array<bool,2> acquired{},waited{};
+    XrSwapchain loadingSwapchain=XR_NULL_HANDLE;
+    XrPosef loadingQuadPose{{0,0,0,1},{0,0,-2.2f}};
+    bool loadingQuadAnchored=false;
+    unsigned swapWidth=0,swapHeight=0,casSharpness=50;
+    CasUpscaler casUpscaler;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     graphics::D3D11PairConsumer consumer;
@@ -76,8 +83,9 @@ struct Host {
     unsigned poseLogSamples=0;
     explicit Host(HostReport& r):report(r){}
     ~Host(){
-        AbortFrame();consumer.Reset();
+        AbortFrame();casUpscaler.Reset();consumer.Reset();
         if(inputConsumer)inputConsumer->Input({});actions.Reset();
+        if(loadingSwapchain&&api.DestroySwapchain)api.DestroySwapchain(loadingSwapchain);
         for(auto chain:swapchains)if(chain&&api.DestroySwapchain)api.DestroySwapchain(chain);
         if(headSpace&&api.DestroySpace)api.DestroySpace(headSpace);
         if(local&&api.DestroySpace)api.DestroySpace(local);
@@ -132,6 +140,13 @@ struct Host {
         req.height=(std::max)(viewInfo[0].recommendedImageRectHeight,viewInfo[1].recommendedImageRectHeight);
         for(const auto& view:viewInfo)Require(req.width&&req.height&&req.width<=view.maxImageRectWidth&&req.height<=view.maxImageRectHeight,"Incompatible per-eye image sizes");
         Require(options.renderScalePercent>=25&&options.renderScalePercent<=100,"Eye render scale must be 25..100 percent");
+        casSharpness=(std::min)(100u,options.casSharpnessPercent);
+        auto nativeW=req.width,nativeH=req.height;
+        if(nativeW>4096u||nativeH>4096u){
+            const double factor=(std::min)(4096.0/double(nativeW),4096.0/double(nativeH));
+            nativeW=(std::max)(64u,static_cast<unsigned>(double(nativeW)*factor)&~3u);
+            nativeH=(std::max)(64u,static_cast<unsigned>(double(nativeH)*factor)&~3u);
+        }
         if(options.renderScalePercent!=100){req.width=(std::max)(64u,(req.width*options.renderScalePercent/100)&~3u);req.height=(std::max)(64u,(req.height*options.renderScalePercent/100)&~3u);}
         if(options.probeOnly)return;
         const auto unscaledW=req.width,unscaledH=req.height;
@@ -144,7 +159,8 @@ struct Host {
         }
         std::cerr<<"xr_runtime="<<report.runtimeName<<" system="<<report.systemName
                  <<" eye="<<req.width<<"x"<<req.height<<" (requested="<<unscaledW<<"x"<<unscaledH
-                 <<" scale="<<options.renderScalePercent<<"%) luid="<<req.adapterLow<<":"<<req.adapterHigh<<std::endl;
+                 <<" native="<<nativeW<<"x"<<nativeH<<" scale="<<options.renderScalePercent
+                 <<"% cas="<<casSharpness<<"%) luid="<<req.adapterLow<<":"<<req.adapterHigh<<std::endl;
         Require(req.width<=4096&&req.height<=4096,"Runtime eye dimensions exceed the D3D9 bridge limits");
         std::array<XrEnvironmentBlendMode,16> modes{};
         Check(api.EnumerateEnvironmentBlendModes(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,UINT(modes.size()),&count,modes.data()),"Environment blend modes");
@@ -175,14 +191,63 @@ struct Host {
         for(std::size_t i=0;i<formats.size();++i){if(i)std::cerr<<',';std::cerr<<formats[i];}
         std::cerr<<"],\"selected\":"<<req.format<<'}'<<std::endl;
         Require(req.format!=0,"Runtime has no supported RGBA8/BGRA8 swapchain format");
+        const bool wantCas=(casSharpness>0)||(req.width!=nativeW)||(req.height!=nativeH);
+        if(wantCas){
+            if(!casUpscaler.Initialize(device.Get(),req.width,req.height,DXGI_FORMAT(req.format))){
+                std::cerr<<"cas_init=fallback_raw_copy"<<std::endl;
+            }
+        }
+        swapWidth=casUpscaler.Ready()?nativeW:req.width;
+        swapHeight=casUpscaler.Ready()?nativeH:req.height;
+        report.outputWidth=swapWidth;
+        report.outputHeight=swapHeight;
+        report.casActive=casUpscaler.Ready();
+        std::cerr<<"cas_active="<<(report.casActive?"true":"false")<<" output="<<swapWidth<<"x"<<swapHeight<<std::endl;
         for(unsigned eye=0;eye<2;++eye){
             XrSwapchainCreateInfo chain{XR_TYPE_SWAPCHAIN_CREATE_INFO};chain.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-            chain.format=req.format;chain.sampleCount=1;chain.width=req.width;chain.height=req.height;chain.faceCount=chain.arraySize=chain.mipCount=1;
+            chain.format=req.format;chain.sampleCount=1;chain.width=swapWidth;chain.height=swapHeight;chain.faceCount=chain.arraySize=chain.mipCount=1;
             Check(api.CreateSwapchain(session,&chain,&swapchains[eye]),"Create eye swapchain");
             Check(api.EnumerateSwapchainImages(swapchains[eye],0,&count,nullptr),"Eye image count");Require(count&&count<=64,"Invalid eye image count");
             images[eye].resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
             Check(api.EnumerateSwapchainImages(swapchains[eye],count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(images[eye].data())),"Eye images");
         }
+        if(options.enableLoadingPlate){
+            InitLoadingPlate(req.format);
+        }
+    }
+    void InitLoadingPlate(std::uint32_t format) noexcept {
+        try {
+            constexpr std::uint32_t plateW=1024u,plateH=512u;
+            const bool isBgra=(format==87u||format==91u);
+            const auto plate=GenerateLoadingPlate(plateW,plateH,isBgra);
+            if(plate.pixels.empty())return;
+            XrSwapchainCreateInfo chain{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            chain.createFlags=XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+            chain.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+            chain.format=format;chain.sampleCount=1;chain.width=plateW;chain.height=plateH;chain.faceCount=chain.arraySize=chain.mipCount=1;
+            XrSwapchain sc=XR_NULL_HANDLE;
+            if(XR_FAILED(api.CreateSwapchain(session,&chain,&sc))){
+                // Some runtimes dislike STATIC_IMAGE_BIT; retry as ordinary swapchain.
+                chain.createFlags=0;
+                if(XR_FAILED(api.CreateSwapchain(session,&chain,&sc)))return;
+            }
+            uint32_t cnt=0;
+            if(XR_FAILED(api.EnumerateSwapchainImages(sc,0,&cnt,nullptr))||!cnt||cnt>64){api.DestroySwapchain(sc);return;}
+            std::vector<XrSwapchainImageD3D11KHR> scImgs(cnt,{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+            if(XR_FAILED(api.EnumerateSwapchainImages(sc,cnt,&cnt,reinterpret_cast<XrSwapchainImageBaseHeader*>(scImgs.data())))){api.DestroySwapchain(sc);return;}
+            uint32_t idx=0;XrSwapchainImageAcquireInfo acq{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            XrSwapchainImageWaitInfo wt{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wt.timeout=50000000;
+            if(XR_FAILED(api.AcquireSwapchainImage(sc,&acq,&idx))||idx>=scImgs.size()){api.DestroySwapchain(sc);return;}
+            if(XR_FAILED(api.WaitSwapchainImage(sc,&wt))){
+                XrSwapchainImageReleaseInfo rel{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};api.ReleaseSwapchainImage(sc,&rel);api.DestroySwapchain(sc);return;
+            }
+            context->UpdateSubresource(scImgs[idx].texture,0,nullptr,plate.pixels.data(),plateW*4u,0);
+            context->Flush();
+            XrSwapchainImageReleaseInfo rel{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            if(XR_FAILED(api.ReleaseSwapchainImage(sc,&rel))){api.DestroySwapchain(sc);return;}
+            loadingSwapchain=sc;
+            std::cerr<<"loading_plate=ready (1024x512)"<<std::endl;
+        }catch(...){}
     }
     void Events(){
         while(true){XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};const auto result=api.PollEvent(instance,&event);
@@ -212,7 +277,9 @@ struct Host {
         actions.Feedback(controls,inputConsumer?inputConsumer->Input(controls):std::array<HapticPulse,2>{});
         std::array<XrCompositionLayerProjectionView,2> projectionViews{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=local;layer.viewCount=2;layer.views=projectionViews.data();
-        bool submit=false,fresh=false,trackingEligible=false;
+        XrCompositionLayerQuad loadingQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        bool submit=false,fresh=false,trackingEligible=false,haveHeadPose=false,submitLoadingPlate=false;
+        XrPosef latestHeadPose{{0,0,0,1},{0,0,0}};
         if(frame.shouldRender){
             std::array<XrView,2> views{{{XR_TYPE_VIEW},{XR_TYPE_VIEW}}};XrViewState viewState{XR_TYPE_VIEW_STATE};
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=frameTime;locate.space=local;uint32_t count=0;
@@ -221,6 +288,7 @@ struct Host {
             constexpr auto validViews=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
             constexpr auto validHead=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
             if(count==2&&(viewState.viewStateFlags&validViews)==validViews&&(head.locationFlags&validHead)==validHead){
+                haveHeadPose=true;latestHeadPose=head.pose;
                 runtime::TrackingFrame tracking{};tracking.generation=++trackingGeneration;tracking.spaceGeneration=spaceGeneration;tracking.predictedNs=frameTime;
                 tracking.focused=sessionState==XR_SESSION_STATE_FOCUSED;tracking.headValid=true;tracking.head=Pose(head.pose);
                 if(!referenceValid&&tracking.focused){
@@ -260,15 +328,26 @@ struct Host {
                             // A failed partial copy must never be reused as complete stereo.
                             retained.Clear();
                             std::array<graphics::TextureSlice,2> destinations{};
+                            std::array<ID3D11Texture2D*,2> swapTextures{};
                             for(unsigned eye=0;eye<2;++eye){uint32_t index=0;XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
                                 Check(api.AcquireSwapchainImage(swapchains[eye],&acquire,&index),"Acquire eye image");acquired[eye]=true;
                                 XrSwapchainImageWaitInfo imageWait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};imageWait.timeout=50000000;
                                 const auto ready=api.WaitSwapchainImage(swapchains[eye],&imageWait);Check(ready,"Wait eye image");Require(ready!=XR_TIMEOUT_EXPIRED,"OpenXR eye image wait timed out");waited[eye]=true;
-                                Require(index<images[eye].size(),"Invalid acquired eye index");destinations[eye]={images[eye][index].texture,0};
+                                Require(index<images[eye].size(),"Invalid acquired eye index");
+                                swapTextures[eye]=images[eye][index].texture;
+                                destinations[eye]=casUpscaler.Ready()?graphics::TextureSlice{casUpscaler.StagingTexture(eye),0}:graphics::TextureSlice{swapTextures[eye],0};
                                 auto& projection=projectionViews[eye];projection.pose=views[eye].pose;projection.fov=views[eye].fov;
-                                projection.subImage.swapchain=swapchains[eye];projection.subImage.imageRect.extent={std::int32_t(report.requirements.width),std::int32_t(report.requirements.height)};
+                                projection.subImage.swapchain=swapchains[eye];projection.subImage.imageRect.extent={std::int32_t(swapWidth),std::int32_t(swapHeight)};
                             }
-                            submit=consumer.Copy(ticket,destinations)==graphics::TransferResult::Ok;feedback.consumed=submit;
+                            submit=consumer.Copy(ticket,destinations)==graphics::TransferResult::Ok;
+                            if(submit&&casUpscaler.Ready()){
+                                bool casOk=true;
+                                for(unsigned eye=0;eye<2;++eye)
+                                    casOk&=casUpscaler.Apply(device.Get(),context.Get(),eye,swapTextures[eye],DXGI_FORMAT(report.requirements.format),swapWidth,swapHeight,casSharpness);
+                                if(casOk)context->Flush();
+                                else submit=false;
+                            }
+                            feedback.consumed=submit;
                             for(unsigned eye=0;eye<2;++eye){XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};Check(api.ReleaseSwapchainImage(swapchains[eye],&release),"Release eye image");waited[eye]=acquired[eye]=false;}
                         }
                     }
@@ -283,13 +362,48 @@ struct Host {
             }
         }
         if(!trackingEligible)retained.Clear();
-        const auto* base=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+        if(submit){loadingQuadAnchored=false;}
+        else if(frame.shouldRender&&loadingSwapchain!=XR_NULL_HANDLE){
+            loadingQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+            loadingQuad.subImage.swapchain=loadingSwapchain;
+            loadingQuad.subImage.imageArrayIndex=0;
+            loadingQuad.subImage.imageRect={{0,0},{1024,512}};
+            loadingQuad.size={1.90f,0.95f};
+            if(haveHeadPose){
+                const auto& q=latestHeadPose.orientation;
+                const float fx=-(2.f*(q.x*q.z+q.w*q.y));
+                const float fz=-(1.f-2.f*(q.x*q.x+q.y*q.y));
+                const float hLen=std::hypot(fx,fz);
+                const float dirX=hLen>0.01f?(fx/hLen):0.f;
+                const float dirZ=hLen>0.01f?(fz/hLen):-1.f;
+                bool recenter=!loadingQuadAnchored;
+                if(loadingQuadAnchored){
+                    const float dx=loadingQuadPose.position.x-latestHeadPose.position.x;
+                    const float dz=loadingQuadPose.position.z-latestHeadPose.position.z;
+                    const float qLen=std::hypot(dx,dz);
+                    if(qLen<0.5f||qLen>4.0f||((dx*dirX+dz*dirZ)/qLen)<0.55f)recenter=true;
+                }
+                if(recenter){
+                    const float yaw=std::atan2(-dirX,-dirZ);
+                    loadingQuadPose.orientation={0.f,std::sin(yaw*0.5f),0.f,std::cos(yaw*0.5f)};
+                    loadingQuadPose.position={latestHeadPose.position.x+dirX*2.2f,latestHeadPose.position.y,latestHeadPose.position.z+dirZ*2.2f};
+                    loadingQuadAnchored=true;
+                }
+                loadingQuad.space=local;
+                loadingQuad.pose=loadingQuadPose;
+            }else{
+                loadingQuad.space=headSpace;
+                loadingQuad.pose={{0,0,0,1},{0,0,-2.2f}};
+            }
+            submitLoadingPlate=true;
+        }
+        const auto* base=submit?reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer):reinterpret_cast<const XrCompositionLayerBaseHeader*>(&loadingQuad);
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=frameTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        if(submit){end.layerCount=1;end.layers=&base;}
+        if(submit||submitLoadingPlate){end.layerCount=1;end.layers=&base;}
         const auto result=api.EndFrame(session,&end);frameOpen=false;Check(result,"End frame");++report.endedFrames;
         if(fresh){if(report.submittedPairs)report.maxEmptyBetweenFresh=(std::max)(report.maxEmptyBetweenFresh,emptyRun);++report.submittedPairs;}
         else if(submit)++report.reprojectedFrames;
-        else ++report.emptyFrames;
+        else {if(submitLoadingPlate)++report.loadingPlateFrames;++report.emptyFrames;}
         if(submit)emptyRun=0;else ++emptyRun;
     }
     void Run(const HostOptions& options){

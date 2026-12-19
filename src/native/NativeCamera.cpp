@@ -144,6 +144,69 @@ std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const Activ
     return result;
 }
 
+// Horizon-leveled stereo viewpoint for death, spectating, and Patriarch boss intros
+// (when Pawn is dead or ViewTarget is another actor). Keeps Pitch=0, Roll=0 so forced
+// camera rolls/tilts never induce VR motion sickness while allowing full HMD head-look.
+std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,const ActiveWorld& world,const void* originalScene) noexcept {
+    if(!world.valid||world.controller<0x10000u)return {};
+    const auto& o=refl.Offsets();
+    if(!o.actorLocation||!o.actorRotation)return {};
+
+    math::Vec3 camOrigin{};
+    bool haveOrigin=false;
+    if(originalScene){
+        // FLevelSceneNode embeds SceneViewData at +0x14; origin sits after 6 Matrix4s (+0x180 -> +0x194).
+        math::Vec3 sceneOrigin{};
+        if(Read(reinterpret_cast<std::uint32_t>(originalScene)+0x194u,&sceneOrigin,12)&&FiniteVec3(sceneOrigin)&&
+           (std::abs(sceneOrigin.x)>0.01f||std::abs(sceneOrigin.y)>0.01f||std::abs(sceneOrigin.z)>0.01f)){
+            camOrigin=sceneOrigin;
+            haveOrigin=true;
+        }
+    }
+    if(!haveOrigin){
+        math::Vec3 calcLoc{};
+        if(Read(world.controller+kPcCalcViewLocOffset,&calcLoc,12)&&FiniteVec3(calcLoc)&&
+           (std::abs(calcLoc.x)>0.01f||std::abs(calcLoc.y)>0.01f||std::abs(calcLoc.z)>0.01f)){
+            camOrigin=calcLoc;
+            haveOrigin=true;
+        }
+    }
+    if(!haveOrigin){
+        const std::uint32_t target=o.pcViewTarget?U32(world.controller+o.pcViewTarget):0u;
+        const std::uint32_t anchor=(target>=0x10000u)?target:world.controller;
+        if(!Read(anchor+o.actorLocation,&camOrigin,12)||!FiniteVec3(camOrigin))return {};
+        camOrigin.z+=44.f;
+    }
+
+    ue2::Rotator rotation{};
+    if(!Read(world.controller+o.actorRotation,&rotation,12))rotation={0,0,0};
+    // If watching another ViewTarget (e.g. Patriarch boss intro or spectator target),
+    // orient the horizon-leveled anchor toward that target horizontally.
+    if(o.pcViewTarget){
+        const std::uint32_t target=U32(world.controller+o.pcViewTarget);
+        if(target>=0x10000u&&target!=world.controller){
+            math::Vec3 targetLoc{};
+            if(Read(target+o.actorLocation,&targetLoc,12)&&FiniteVec3(targetLoc)){
+                const double dx=double(targetLoc.x)-double(camOrigin.x);
+                const double dy=double(targetLoc.y)-double(camOrigin.y);
+                if(dx*dx+dy*dy>16.0){
+                    const double yawRad=std::atan2(dy,dx);
+                    rotation.yaw=static_cast<std::int32_t>(std::lround(yawRad*65536.0/(2.0*3.14159265358979323846)));
+                }
+            }
+        }
+    }
+    const ue2::Rotator levelRot{0,rotation.yaw,0};
+    auto camera=ue2::CameraWorld(camOrigin,levelRot);
+    if(!camera)return {};
+    TrackedBody result{};
+    result.pawnLocation=camOrigin;
+    result.eyeHeight=0.f;
+    result.heading=levelRot;
+    result.camera=*camera;
+    return result;
+}
+
 bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void* original,void* target,void* ri,
     const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU) noexcept {
     if(eye>1||!tracking.headValid||!tracking.focused||!construct||!destroy||!render)return false;
@@ -164,7 +227,8 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     if(!std::isfinite(m22)||!std::isfinite(m32)||m22<=1.0||m32>=0.0)return false;
     const float nearZ=static_cast<float>(std::clamp(-m32/m22,2.5,500.0));
     const float farZ=static_cast<float>(std::clamp(-m32/(m22-1.0),double(nearZ)+100.0,131072.0));
-    const auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
+    auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
+    if(!body)body=ReadLeveledFallbackCamera(refl,world,before.data());
     if(!body)return false;
 
     auto eyeMatrices=ue2::BuildEye(body->camera,tracking.referenceHead,tracking.eyes[eye],tracking.fov[eye],units,nearZ,farZ);

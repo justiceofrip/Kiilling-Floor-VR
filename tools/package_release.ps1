@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.2-preview',
+    [string]$Version = 'v0.2.3-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +19,8 @@ $files = @(
     @{ Src = (Join-Path $root 'launcher\KFVR-Core.ps1'); Dst = 'launcher\KFVR-Core.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Launcher.ps1'); Dst = 'launcher\KFVR-Launcher.ps1' },
+    @{ Src = (Join-Path $root 'tools\prepare_native_hands.py'); Dst = 'tools\prepare_native_hands.py' },
+    @{ Src = (Join-Path $root 'tools\generate_hand_mesh.py'); Dst = 'tools\generate_hand_mesh.py' },
     @{ Src = (Join-Path $root 'KFVR-Launcher.bat'); Dst = 'KFVR-Launcher.bat' },
     @{ Src = (Join-Path $root 'LICENSE'); Dst = 'LICENSE.txt' },
     @{ Src = (Join-Path $root 'THIRD_PARTY_NOTICES.md'); Dst = 'THIRD_PARTY_NOTICES.txt' }
@@ -54,12 +56,14 @@ param(
     [ValidatePattern('^KF-[A-Za-z0-9_-]+$')][string]$Map = 'KF-Offices',
     [ValidateRange(1,7)][int]$Difficulty = 2,
     [ValidateRange(25,100)][int]$Scale = 100,
+    [ValidateRange(0,100)][int]$CasSharpness = 50,
     [ValidateRange(15,90)][int]$SnapDegrees = 30,
     [ValidateRange(60,240)][int]$MaxFps = 144,
     [switch]$PhysicalReloads,
     [switch]$Menu,
     [switch]$Sandbox,
     [switch]$Listen,
+    [switch]$Desktop,
     [string]$Server = '',
     [switch]$SmoothTurn,
     [switch]$CpuFallback,
@@ -77,24 +81,18 @@ if (!$settings.game_dir) {
 }
 
 if ($Server) {
-    # Direct multiplayer server join via CLI
-    Ensure-KfvrDirs $layout
-    $kfGame = [IO.Path]::GetFullPath($settings.game_dir).TrimEnd('\')
-    $kfExe = Join-Path $kfGame 'System\KillingFloor.exe'
-    if (!(Test-Path -LiteralPath $kfExe)) { throw "KillingFloor.exe not found under $kfGame" }
-    Stop-Process -Name KFVRXrHost -Force -ErrorAction SilentlyContinue
-    $probe = Invoke-KfvrXrProbe -XrHostExe $layout.XrHostExe -Runtime $Runtime
-    if (!$probe.Ok) { throw 'VR headset not connected. Connect your headset first.' }
-    $eff = Resolve-KfvrEffectiveScale -Width ([int]$probe.Json.eye_width) -Height ([int]$probe.Json.eye_height) -RequestedScale $Scale -CpuFallback ([bool]$CpuFallback)
-    Copy-Item -LiteralPath $layout.PackageSrc -Destination (Join-Path $kfGame 'System\KFVRGameplay.u') -Force
-    $prof = Prepare-KfvrProfile -Layout $layout -GameDir $kfGame -MaxFps $MaxFps
-    $launchArgs = @('--game', $kfGame, '--dll', $layout.RuntimeDll, '--host', $layout.XrHostExe, '--url', $Server, '--engine-ini', $prof.EngineIni, '--user-ini', $prof.UserIni, '--log-dir', $layout.LogDir, '--scale', "$($eff.Scale)", '--snap-degrees', "$SnapDegrees")
-    if ($SmoothTurn) { $launchArgs += '--smooth-turn' }
-    if ($CpuFallback) { $launchArgs += '--cpu' }
-    if ($NoMirror) { $launchArgs += '--no-mirror' }
-    if ($probe.XrRuntimeEnv) { $env:XR_RUNTIME_JSON = $probe.XrRuntimeEnv }
-    & $layout.LauncherExe @launchArgs
-    if ($LASTEXITCODE -ne 0) { throw "KFVR exited with code $LASTEXITCODE" }
+    $settings.start_mode    = 'join'
+    $settings.join_target   = $Server
+    $settings.desktop_mode  = [bool]$Desktop
+    $settings.runtime       = $Runtime
+    $settings.scale         = $Scale
+    $settings.cas_sharpness = $CasSharpness
+    $settings.snap_degrees  = $SnapDegrees
+    $settings.max_fps       = $MaxFps
+    $settings.smooth_turn   = [bool]$SmoothTurn
+    $settings.cpu_fallback  = [bool]$CpuFallback
+    $settings.no_mirror     = [bool]$NoMirror
+    Invoke-KfvrLaunch -Layout $layout -Settings $settings
     return
 }
 
@@ -103,12 +101,14 @@ $settings.map              = $Map
 $settings.difficulty       = $Difficulty
 $settings.runtime          = $Runtime
 $settings.scale            = $Scale
+$settings.cas_sharpness    = $CasSharpness
 $settings.snap_degrees     = $SnapDegrees
 $settings.max_fps          = $MaxFps
 $settings.physical_reloads = [bool]$PhysicalReloads
 $settings.smooth_turn      = [bool]$SmoothTurn
 $settings.cpu_fallback     = [bool]$CpuFallback
 $settings.no_mirror        = [bool]$NoMirror
+$settings.desktop_mode     = [bool]$Desktop
 
 Invoke-KfvrLaunch -Layout $layout -Settings $settings
 '@
@@ -142,14 +142,14 @@ REQUIREMENTS
 - Microsoft Visual C++ 2015-2022 Redistributable (x86 + x64) - already installed on most Steam PCs
 
 HOW TO PLAY (DESKTOP LAUNCHER - RECOMMENDED)
-1. Extract this ENTIRE zip to a folder (e.g. C:\KFVR).
-2. Connect your VR headset (Virtual Desktop / Quest Link / SteamVR).
+1. Extract this ENTIRE zip to a fresh folder (e.g. C:\KFVR). Your settings live in %LOCALAPPDATA%\KFVR and carry over automatically across updates!
+2. Connect your VR headset (Virtual Desktop / Quest Link / SteamVR) — or toggle Desktop Companion mode to play flat-screen alongside VR friends.
 3. Double-click KFVR-Launcher.bat!
-   - Auto-detects your Steam Killing Floor 1 install (or click Choose folder...)
-   - Click Check setup to verify KF1 1065 hashes, OpenXR headset, eye resolution, and active overlays
-   - Click LAUNCH KILLING FLOOR IN VR (auto-fits high-res Quest 3 / Index resolutions cleanly)
-   - Click Add desktop shortcut to place a Killing Floor VR shortcut on your Desktop
-   - If anything goes wrong, click Save diagnostics to generate KFVR-diagnostics-*.zip for Discord/GitHub
+   - First launch runs a short Setup Wizard (hand, posture, turning, reloads, AMD CAS graphics)
+   - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
+   - Click Repair after crash if KF1 ever closed unexpectedly
+   - Click Bug report ZIP to drop an anonymized diagnostics archive onto your Desktop for Discord/GitHub
+   - Optional: under Graphics & Tools, click Build local KF1 hands... (requires Steam KF SDK + umodel.exe) to generate native Killing Floor hands locally
 
 QUICK CLI LAUNCH
 - Double-click Play-KFVR.bat to boot straight into the 3D Safe-Room Menu with Physical Reloads enabled.

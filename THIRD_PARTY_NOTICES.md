@@ -7,6 +7,7 @@ Portable math, interaction policies, frame coordination, D3D11 transport, IPC an
 - MIT license retained in LICENSE and licenses/BFVR-MIT.txt.
 - Khronos OpenXR 1.1.61 headers/loader: Apache 2.0, licenses/OpenXR-Apache-2.0.txt.
 - MinHook 1.3.4: retained BSD notices in licenses/MinHook-BSD.txt and upstream dependency LICENSE.txt.
+- AMD FidelityFX Contrast Adaptive Sharpening (CAS) algorithm: MIT License (Copyright (c) 2020 Advanced Micro Devices, Inc.), implemented in `src/xr/CasUpscaler.h`.
 
 The portable-source manifest records original copied-file hashes and initial destination hashes. Subsequent modifications belong to the KFVR git history. The generic process-bootstrap launcher is adapted from the existing BC2 native launcher; all KF identity checks, script/object audit, camera conversion and gameplay modules are project-specific.
 
