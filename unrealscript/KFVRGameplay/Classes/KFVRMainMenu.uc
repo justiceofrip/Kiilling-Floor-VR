@@ -215,16 +215,17 @@ function Snapshot()
         }
         else
         {
-            TitleLine = "COMFORT & FX  (3/3)";
-            HintLine = "VR COMFORT OVERLAYS & HEIGHT RESET";
+            TitleLine = "COMFORT & HOLSTERS  (3/3)";
+            HintLine = "GRAB & DRAG CHEST RIG HOLSTERS LIVE IN VR";
             if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[0] = "COMFORT VIGNETTE:  LOW";
             else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[0] = "COMFORT VIGNETTE:  HIGH";
             else Rows[0] = "COMFORT VIGNETTE:  OFF";
             if (Rig != None && Rig.bCfgHideBileBlood) Rows[1] = "BILE & BLOOD FX:  HIDDEN";
             else Rows[1] = "BILE & BLOOD FX:  STOCK";
-            Rows[2] = "RESET HEIGHT OFFSET (0 cm)";
-            Rows[3] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
-            Rows[4] = "CONTROLS (1/3)";
+            if (Rig != None && Rig.bRigEditMode) Rows[2] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
+            else Rows[2] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
+            Rows[3] = "RESET HOLSTERS & HEIGHT TO DEFAULTS";
+            Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
             Rows[5] = "<  OPTICS & BODY (2/3)";
             Rows[6] = "<  BACK TO OPS";
         }
@@ -299,8 +300,18 @@ function ExecuteRow(int Row)
         {
             if (Row == 0) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
             else if (Row == 1) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
-            else if (Row == 2) { Rig.CfgHeightOffsetM = 0.0; Rig.PulseLeft(0.24, 18); }
-            else if (Row == 4) SettingsPage = 0;
+            else if (Row == 2)
+            {
+                Rig.ToggleRigEditMode();
+                CloseMenu();
+                return;
+            }
+            else if (Row == 3)
+            {
+                Rig.CfgHeightOffsetM = 0.0;
+                Rig.ResetHolsterPositions();
+                Rig.PulseLeft(0.28, 20);
+            }
             else if (Row == 5) SettingsPage = 1;
             else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }
         }

@@ -13,7 +13,8 @@ function Check(bool Cond, string Msg)
 function int Main(string Parms)
 {
     local float Du, Dv, SNear, SFar;
-    local rotator RRight, RLeft;
+    local rotator RRight, RLeft, SyrRot;
+    local vector ClampedOff, NeedleWorld;
     local bool Vis;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -76,6 +77,21 @@ function int Main(string Parms)
     Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(1.6, False) == 0, "Slow pistol movement never triggers bash");
     Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(2.5, False) >= 28, "Pistol whip deals solid bash damage");
     Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(2.2, True) >= 42, "Two-handed rifle shove deals heavy bash damage");
+
+    // 6. Wrist PDA trader compass, syringe needle alignment, left-temple flashlight & customizable holster bounds
+    Check(InStr(class'KFVRStatusDisplay'.static.FormatTraderCompass(5.0, 24, True), "SHOP OPEN 24m [^ AHEAD]") == 0, "Trader compass ahead format");
+    Check(InStr(class'KFVRStatusDisplay'.static.FormatTraderCompass(85.0, 42, False), "NEXT SHOP 42m [> RIGHT]") == 0, "Trader compass right format");
+    Check(InStr(class'KFVRStatusDisplay'.static.FormatTraderCompass(-90.0, 18, False), "[< LEFT]") > 0, "Trader compass left format");
+    Check(InStr(class'KFVRStatusDisplay'.static.FormatTraderCompass(175.0, 55, True), "[v BEHIND]") > 0, "Trader compass behind format");
+
+    SyrRot = class'KFVROffhandTools'.static.AlignSyringePickupRotation(rot(0, 0, 0));
+    NeedleWorld = vect(-0.7400, -0.6726, 0.0) >> SyrRot;
+    Check(NeedleWorld.X > 0.98 && Abs(NeedleWorld.Y) < 0.05 && Abs(NeedleWorld.Z) < 0.05, "Offhand syringe needle points straight forward along controller +X");
+
+    ClampedOff = class'KFVRWeaponRig'.static.ClampSlotOffset(vect(2.0, -2.0, 0.5));
+    Check(ClampedOff.X <= 0.381 && ClampedOff.Y >= -0.381 && ClampedOff.Z <= -0.079, "Custom holster offsets clamp safely around torso");
+    Check(class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Left hand near left temple triggers headlamp zone");
+    Check(!class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, 12.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Far right-side hand does not trigger left temple zone");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -4,6 +4,7 @@ var bool bVRControlled,bHealArmed,bHealPressed,bHealApproved,bHealFiring,bPendin
 var int SelectedHealMode,PendingHealMode,HealBegins,SelfHeals,OtherHeals,CancelledHeals,ChargeSpent,VRTotalAmmo;
 var vector ChestPoint,NeedlePoint;
 var float ContactDistance,NextAutoJabTime,FireLatchUntil;
+var Sound SelfHealSound,TeamHealSound;
 function bool ContactClear()
 {
     local vector HitLocation,HitNormal;
@@ -70,14 +71,30 @@ function bool CanComplete(int Mode,optional KFHumanPawn Target)
 }
 function CompleteHeal(int Mode)
 {
+    local Sound S;
     bPendingHeal=False;
     bHealApproved=False;
     bHealFiring=False;
-    if (Mode==1) SelfHeals++; else OtherHeals++;
+    if (Mode==1)
+    {
+        SelfHeals++;
+        if (SelfHealSound==None)
+            SelfHealSound=Sound(DynamicLoadObject("KF_InventorySnd.Injector_AltFire",class'Sound',True));
+        S=SelfHealSound;
+    }
+    else
+    {
+        OtherHeals++;
+        if (TeamHealSound==None)
+            TeamHealSound=Sound(DynamicLoadObject("KF_InventorySnd.Injector_Fire",class'Sound',True));
+        S=TeamHealSound;
+    }
+    if (S!=None && Instigator!=None)
+        Instigator.PlaySound(S,SLOT_Interact,1.6,,120.0);
     if (VRRig!=None)
     {
-        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.50,42);
-        else VRRig.PulseRight(0.50,42);
+        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.55,48);
+        else VRRig.PulseRight(0.55,48);
     }
 }
 function CancelHeal()

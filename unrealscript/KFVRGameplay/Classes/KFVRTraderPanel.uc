@@ -22,20 +22,45 @@ var float CashBefore, CashAfter, LastPrice;
 var int AmmoBefore, AmmoAfter;
 var float LastSellValue;
 
-// 3D physical rack props: 0..4 = 5 guns on current page, 5 = Ammo Box, 6 = Vest, 7 = Medkit
+// 3D showcase prop beside the board + crisp 3D laser pointer beam
 var KFVRTraderProp RackProps[8];
 var StaticMesh AmmoBoxMesh, VestMesh, MedkitMesh;
+var KFVRHoloFrame PointerBeam;
+var ConstantColor BeamColor;
+var FinalBlend BeamMaterial;
+var Sound ClickSound, CashSound, AmmoSound, VestSound, MedSound;
 var vector RackAnchor;
 var rotator RackRot;
+var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
     if (!Super.Initialize(R)) return False;
-    Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1, 2));
+    Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
     AmmoBoxMesh = StaticMesh(DynamicLoadObject("kf_generic_sm.pickups.Metal_Ammo_Box", class'StaticMesh', True));
     VestMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.Vest", class'StaticMesh', True));
     MedkitMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.FirstAidKit", class'StaticMesh', True));
-    HoverRow = -1; LastHoverRow = -1; PageIndex = 0;
+    ClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    CashSound = Sound(DynamicLoadObject("KF_InventorySnd.Cash_Pickup", class'Sound', True));
+    AmmoSound = Sound(DynamicLoadObject("KF_InventorySnd.Ammo_GenericPickup", class'Sound', True));
+    VestSound = Sound(DynamicLoadObject("KF_InventorySnd.Vest_Pickup", class'Sound', True));
+    MedSound = Sound(DynamicLoadObject("KF_InventorySnd.Medkit_Pickup", class'Sound', True));
+    BeamColor = new(None) class'ConstantColor';
+    BeamColor.Color = MakeColor(235, 48, 52);
+    BeamMaterial = new(None) class'FinalBlend';
+    BeamMaterial.Material = BeamColor;
+    BeamMaterial.FrameBufferBlending = FB_Translucent;
+    BeamMaterial.ZTest = True;
+    BeamMaterial.ZWrite = False;
+    BeamMaterial.TwoSided = True;
+    PointerBeam = Spawn(class'KFVRHoloFrame', self);
+    if (PointerBeam != None)
+    {
+        PointerBeam.bUnlit = True;
+        PointerBeam.Skins[0] = BeamMaterial;
+        PointerBeam.bHidden = True;
+    }
+    HoverRow = -1; LastHoverRow = -1; PageIndex = 0; BottomSubButton = 1;
     return True;
 }
 
@@ -113,25 +138,12 @@ function HideRackProps()
 function vector PropSlotPosition(int Slot)
 {
     local vector Fwd, Right, Up;
-    local float U, XOff, YOff, ZOff;
+    local float U;
     if (Rig == None) return RackAnchor;
     U = Rig.Tracking.UnitsPerMetre;
     GetAxes(RackRot, Fwd, Right, Up);
-    if (Slot < 5)
-    {
-        // Top physical weapon shelf: 5 guns laid out left-to-right at chest/eye reach!
-        XOff = 0.0;
-        YOff = (float(Slot) - 2.0) * 0.24 * U;
-        ZOff = 0.06 * U;
-    }
-    else
-    {
-        // Bottom utility shelf: Ammo Crate (5), Kevlar Vest (6), First Aid Kit (7)
-        XOff = -0.04 * U;
-        YOff = (float(Slot - 5) - 1.0) * 0.26 * U;
-        ZOff = -0.22 * U;
-    }
-    return RackAnchor + Fwd * XOff + Right * YOff + Up * ZOff;
+    // Clean rotating 3D showcase floats cleanly beside the right edge of the Trader board (never blocks pointer!)
+    return Location + Right * (0.82 * U) - Up * (0.04 * U) - Fwd * (0.06 * U);
 }
 
 function bool Eligible()
@@ -146,6 +158,7 @@ function bool Eligible()
 function bool OpenShop(ShopVolume S)
 {
     local vector X, Y, Z;
+    local rotator Tilt;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return False;
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
     if (!Eligible()) return False;
@@ -153,13 +166,16 @@ function bool OpenShop(ShopVolume S)
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
     GetAxes(RackRot, X, Y, Z);
-    // Physical 3D gun rack floats right in arm's reach (0.64m forward); info board sits cleanly behind it (1.05m).
-    RackAnchor = Rig.Tracking.HeadPosition + (X * 0.64 - Z * 0.16) * Rig.Tracking.UnitsPerMetre;
-    SetLocation(Rig.Tracking.HeadPosition + (X * 1.08 - Z * 0.04) * Rig.Tracking.UnitsPerMetre);
-    SetRotation(OrthoRotation(-X, -Y, Z)); SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.92 / 100.0);
-    bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = False; bClosePrevious = False;
-    OpenCount++; HoverRow = -1; LastHoverRow = -1; PreviousText = "";
+    // Comfortable Horzine Armory terminal distance (1.22m forward, slight upward tilt for crisp laser aiming).
+    RackAnchor = Rig.Tracking.HeadPosition + (X * 1.22 - Z * 0.06) * Rig.Tracking.UnitsPerMetre;
+    Tilt = OrthoRotation(-X, -Y, Z);
+    Tilt.Pitch += 900;
+    SetLocation(RackAnchor);
+    SetRotation(Tilt); SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.96 / 100.0);
+    bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = True; bClosePrevious = True;
+    OpenCount++; HoverRow = -1; LastHoverRow = -1; BottomSubButton = 1; PreviousText = "";
     RefreshRackMeshes();
+    if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.18, 18);
     else Rig.PulseRight(0.18, 18);
     return True;
@@ -170,12 +186,14 @@ function CloseShop()
     if (!bOpen) return;
     bOpen = False; bHidden = True; CloseCount++; HoverRow = -1; LastHoverRow = -1;
     bSelectArmed = False; bCloseArmed = False;
+    if (PointerBeam != None) PointerBeam.bHidden = True;
     HideRackProps();
     if (Rig != None)
     {
         Rig.RestoreTraderWeapon(PreviousGun);
         Rig.bHolstered = bWasHolstered;
         Rig.bTriggerArmed = False;
+        Rig.bAltTriggerArmed = False;
         Rig.bUseArmed = False;
         Rig.bUsePrevious = True;
         Rig.bGripArmed = False;
@@ -322,13 +340,19 @@ function Snapshot()
     Rows[7] = "FIRST AID KIT " $ Customer.Health $ "%   " $ class'FirstAidKit'.default.ItemCost;
     StateRows[7].Enabled = Customer.Health + Customer.healthToGive < 100 && DisplayedCash >= class'FirstAidKit'.default.ItemCost;
     if (Customer.healthToGive > 0) Rows[7] = "HEALING   " $ Customer.Health $ "%";
-    Rows[8] = "NEXT GUN RACK (" $ ((PageIndex + 1) % Pages + 1) $ "/" $ Pages $ ")";
-    StateRows[8].Enabled = Pages > 1;
+    Rows[8] = "< PREV  |  NEXT RACK (" $ (PageIndex + 1) $ "/" $ Pages $ ")  |  CLOSE";
+    StateRows[8].Enabled = True;
 
-    if (HoverRow >= 0 && HoverRow < 9) HighlightLine = ">> " $ Rows[HoverRow] $ " <<";
-    else HighlightLine = "REACH & GRAB 3D GUNS / AMMO / VEST  |  X: NEXT RACK";
+    if (HoverRow >= 0 && HoverRow < 8) HighlightLine = "TRIGGER TO SELECT:  " $ Rows[HoverRow];
+    else if (HoverRow == 8)
+    {
+        if (BottomSubButton == 0) HighlightLine = "TRIGGER: PREVIOUS WEAPON RACK";
+        else if (BottomSubButton == 2) HighlightLine = "TRIGGER: CLOSE TRADER";
+        else HighlightLine = "TRIGGER: NEXT WEAPON RACK";
+    }
+    else HighlightLine = "POINT LASER + PULL TRIGGER TO BUY/SELL  |  B: CLOSE";
 
-    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ HoverRow $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -372,10 +396,16 @@ function ExecuteRow(int Row)
     local KFWeapon W;
     local class<KFWeapon> Kind;
     local class<KFWeaponPickup> P;
-    local int Idx;
+    local int Idx, Pages;
     if (!Eligible() || Customer.PlayerReplicationInfo == None || Row < 0 || Row > 8) { RejectedCount++; return; }
     Snapshot();
-    if (!StateRows[Row].Enabled) { RejectedCount++; return; }
+    if (!StateRows[Row].Enabled)
+    {
+        RejectedCount++;
+        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 12);
+        else Rig.PulseRight(0.12, 12);
+        return;
+    }
     LastAction = Row; CashBefore = Customer.PlayerReplicationInfo.Score;
     if (Row < 5)
     {
@@ -392,96 +422,164 @@ function ExecuteRow(int Row)
             Customer.ServerBuyWeapon(Kind, P.default.Weight);
             BuyCount++;
         }
+        if (CashSound != None) Customer.PlaySound(CashSound, SLOT_Interact, 0.9, , 90.0);
     }
-    else if (Row == 5) { LastPrice = TotalAmmoPrice(); FillAllAmmo(); }
-    else if (Row == 6) { LastPrice = ArmorPrice(); Customer.ServerBuyKevlar(); ArmorCount++; }
-    else if (Row == 7) { LastPrice = class'FirstAidKit'.default.ItemCost; Customer.ServerBuyFirstAid(); HealCount++; }
-    else if (Row == 8) { PageIndex = (PageIndex + 1) % TotalPages(); RefreshRackMeshes(); }
+    else if (Row == 5)
+    {
+        LastPrice = TotalAmmoPrice(); FillAllAmmo();
+        if (AmmoSound != None) Customer.PlaySound(AmmoSound, SLOT_Interact, 0.9, , 90.0);
+    }
+    else if (Row == 6)
+    {
+        LastPrice = ArmorPrice(); Customer.ServerBuyKevlar(); ArmorCount++;
+        if (VestSound != None) Customer.PlaySound(VestSound, SLOT_Interact, 0.9, , 90.0);
+    }
+    else if (Row == 7)
+    {
+        LastPrice = class'FirstAidKit'.default.ItemCost; Customer.ServerBuyFirstAid(); HealCount++;
+        if (MedSound != None) Customer.PlaySound(MedSound, SLOT_Interact, 0.9, , 90.0);
+    }
+    else if (Row == 8)
+    {
+        if (BottomSubButton == 2)
+        {
+            if (ClickSound != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
+            CloseShop();
+            return;
+        }
+        Pages = TotalPages();
+        if (BottomSubButton == 0) PageIndex = (PageIndex + Pages - 1) % Pages;
+        else PageIndex = (PageIndex + 1) % Pages;
+        RefreshRackMeshes();
+        if (ClickSound != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
+    }
     CashAfter = Customer.PlayerReplicationInfo.Score; ActionCount++;
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.28, 22);
     else Rig.PulseRight(0.28, 22);
 }
 
+simulated function bool CastLaserPointer(vector Origin, vector Ray, vector Front, vector Right, vector Up, float Units, out float OutU, out float OutV, out vector OutHit, out float OutT)
+{
+    local float Den, T, U, V, PanelWidthM, PanelHeightM;
+    local vector Hit;
+    Den = Ray dot Front;
+    if (Den >= -0.02) return False;
+    T = ((Location - Origin) dot Front) / Den;
+    if (T <= 0.0 || T >= 3.6 * Units) return False;
+    Hit = Origin + Ray * T;
+    PanelWidthM = 0.96 * 1.18;
+    PanelHeightM = 0.96;
+    U = 0.5 - ((Hit - Location) dot Right) / (PanelWidthM * Units);
+    V = 0.5 - ((Hit - Location) dot Up) / (PanelHeightM * Units);
+    if (U < 0.0 || U > 1.0 || V < 0.0 || V > 1.0) return False;
+    OutU = U; OutV = V; OutHit = Hit; OutT = T;
+    return True;
+}
+
 simulated function UpdateDisplay()
 {
-    local vector Front, Right, Up, Ray, Hit, NormalHit, Origin, SlotPos;
-    local float Den, T, U, V, BestDist, D, GrabRadius;
-    local bool Down, CloseDown, PageDown;
-    local int I, HandHover;
+    local vector Front, Right, Up, Ray, Hit, Origin, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
+    local float T, U, V, Units;
+    local bool Down, CloseDown, PageDown, bLaserHit, bPointerFromOffhand;
+    local int I, ShowcaseIdx;
 
-    if (!bOpen) { bHidden = True; HideRackProps(); return; }
+    if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; HideRackProps(); return; }
     if (Rig == None || Surface == None || !Eligible() || !Rig.bTracking
         || Rig.Tracking.UnitsPerMetre < 1.0 || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { CloseShop(); return; }
 
+    Units = Rig.Tracking.UnitsPerMetre;
+    GetAxes(Rotation, Front, Right, Up);
     HoverRow = -1; CursorU = -1; CursorV = -1;
-    GrabRadius = 0.17 * Rig.Tracking.UnitsPerMetre;
-    BestDist = GrabRadius;
-    HandHover = -1;
+    bLaserHit = False; bPointerFromOffhand = False;
+    if (PointerBeam != None) PointerBeam.bHidden = True;
 
-    // 1. Primary VR interaction: physically reach out and touch/grab any 3D weapon or utility prop!
-    for (I = 0; I < 8; I++)
+    // 1. Primary interaction: crisp visible 3D laser pointer from dominant hand (automatic fallback to offhand!)
+    if (Rig.DominantTracked())
     {
-        SlotPos = PropSlotPosition(I);
-        if ((Rig.Tracking.Flags & 2) != 0)
-        {
-            D = VSize(Rig.Tracking.RightPosition - SlotPos);
-            if (D < BestDist) { BestDist = D; HandHover = I; }
-        }
-        if ((Rig.Tracking.Flags & 1) != 0)
-        {
-            D = VSize(Rig.Tracking.LeftPosition - SlotPos);
-            if (D < BestDist) { BestDist = D; HandHover = I; }
-        }
-    }
-    if (HandHover >= 0) HoverRow = HandHover;
-
-    // 2. Fallback pointer interaction from dominant hand if standing back from the rack
-    if (HoverRow < 0 && Rig.DominantTracked())
-    {
-        GetAxes(Rotation, Front, Right, Up);
         Origin = Rig.DominantHandPosition();
         Ray = vector(Rig.DominantHandRotation());
-        Den = Ray dot Front;
-        if (Den < -0.01 && Customer.Trace(Hit, NormalHit, Origin, Rig.Tracking.HeadPosition, True) == None)
+        bLaserHit = CastLaserPointer(Origin, Ray, Front, Right, Up, Units, U, V, Hit, T);
+    }
+    if (!bLaserHit && Rig.OffhandTracked())
+    {
+        Origin = Rig.OffhandPosition();
+        Ray = vector(Rig.OffhandRotation());
+        bLaserHit = CastLaserPointer(Origin, Ray, Front, Right, Up, Units, U, V, Hit, T);
+        if (bLaserHit) bPointerFromOffhand = True;
+    }
+
+    if (bLaserHit)
+    {
+        CursorU = U; CursorV = V;
+        if (U >= 0.03 && U <= 0.97 && V * 1024 >= 206 && V * 1024 < 936)
         {
-            T = ((Location - Origin) dot Front) / Den;
-            if (T > 0 && T < 2.5 * Rig.Tracking.UnitsPerMetre)
+            HoverRow = Clamp(int((V * 1024 - 206) / 80), 0, 8);
+            if (HoverRow == 8)
             {
-                Hit = Origin + Ray * T;
-                U = 0.5 - ((Hit - Location) dot Right) / (0.92 * Rig.Tracking.UnitsPerMetre);
-                V = 0.5 - ((Hit - Location) dot Up) / (0.92 * Rig.Tracking.UnitsPerMetre);
-                if (U >= 0 && U <= 1 && V >= 0 && V <= 1 && Customer.Trace(Origin, NormalHit, Hit, Rig.DominantHandPosition(), True) == None)
-                {
-                    CursorU = U; CursorV = V;
-                    if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 930 && int(V * 1024 - 210) % 80 < 68)
-                        HoverRow = int((V * 1024 - 210) / 80);
-                }
+                if (U < 0.34) BottomSubButton = 0;
+                else if (U > 0.68) BottomSubButton = 2;
+                else BottomSubButton = 1;
             }
+        }
+        // Render bright 3D Horzine crimson laser beam straight from controller to cursor dot!
+        if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+        {
+            BeamFwd = Normal(Hit - Origin);
+            ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+            BeamUp = Normal(ToEye cross BeamFwd);
+            if (VSize(BeamUp) < 0.1) BeamUp = Up;
+            BeamNormal = Normal(BeamFwd cross BeamUp);
+            PointerBeam.SetLocation((Origin + Hit) * 0.5);
+            PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+            PointerBeam.SetDrawScale(1.0);
+            BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.0045 * Units) / 50.0;
+            PointerBeam.SetDrawScale3D(BeamScale);
+            PointerBeam.bHidden = False;
         }
     }
 
     if (HoverRow != LastHoverRow && HoverRow >= 0)
     {
-        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 10);
-        else Rig.PulseRight(0.12, 10);
+        if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.30, , 60.0);
+        if (bPointerFromOffhand)
+        {
+            if (Rig.bCfgLeftHanded) Rig.PulseRight(0.11, 9);
+            else Rig.PulseLeft(0.11, 9);
+        }
+        else
+        {
+            if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.11, 9);
+            else Rig.PulseRight(0.11, 9);
+        }
     }
     LastHoverRow = HoverRow;
 
     Snapshot();
-    for (I = 0; I < 8; I++)
-        if (RackProps[I] != None && !RackProps[I].bDeleteMe)
-            RackProps[I].UpdateProp(PropSlotPosition(I), RackRot, 0.016, HoverRow == I, StateRows[I].Enabled);
 
-    // Grab (Grip or Trigger) buys/sells/uses the highlighted 3D prop; Left X flips to next gun rack; A/B closes.
-    Down = (Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75 || (HandHover >= 0 && (Rig.OffhandGrip() > 0.75 || Rig.OffhandTrigger() > 0.75)));
-    CloseDown = (Rig.Tracking.Flags & 8) != 0 || (Rig.Tracking.Flags & 32) != 0;
+    // Display one clean, large rotating 3D preview beside the Trader board for the hovered item (never blocks the board!)
+    ShowcaseIdx = HoverRow;
+    if (ShowcaseIdx < 0 || ShowcaseIdx > 7) ShowcaseIdx = 0;
+    for (I = 0; I < 8; I++)
+    {
+        if (RackProps[I] == None || RackProps[I].bDeleteMe) continue;
+        if (I == ShowcaseIdx)
+            RackProps[I].UpdateProp(PropSlotPosition(I), RackRot, 0.018, True, StateRows[I].Enabled);
+        else
+            RackProps[I].bHidden = True;
+    }
+
+    // Trigger clicks the laser-hovered item (clean debounce: release < 0.25 before next click); X flips rack; B closes.
+    if (bPointerFromOffhand) Down = (Rig.OffhandTrigger() > 0.72);
+    else Down = (Rig.DominantTrigger() > 0.72);
+    CloseDown = (Rig.Tracking.Flags & 32) != 0;
     PageDown = (Rig.Tracking.Flags & 4) != 0;
-    if (!Down) bSelectArmed = True;
+    if ((bPointerFromOffhand && Rig.OffhandTrigger() < 0.25) || (!bPointerFromOffhand && Rig.DominantTrigger() < 0.25))
+        bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
 
     if (bCloseArmed && CloseDown && !bClosePrevious) CloseShop();
-    else if (PageDown && !bSelectPrevious && bSelectArmed) { ExecuteRow(8); bSelectArmed = False; }
+    else if (PageDown && !bSelectPrevious && bSelectArmed) { BottomSubButton = 1; ExecuteRow(8); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
     bSelectPrevious = Down || PageDown; bClosePrevious = CloseDown;
 }
@@ -511,11 +609,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
 
-    DrawFittedText(Tex, 44, 22, 936, 56, "TRADER ARMORY  (A/B: CLOSE)", TitleFont, MakeColor(238, 56, 58));
+    DrawFittedText(Tex, 44, 22, 936, 56, "TRADER ARMORY  (TRIGGER: BUY/SELL)", TitleFont, MakeColor(238, 56, 58));
     DrawFittedText(Tex, 44, 86, 936, 40, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
     DrawFittedText(Tex, 44, 134, 936, 40, HighlightLine, TextFont, MakeColor(255, 224, 118));
 
-    for (I = 0; I < 9; I++)
+    for (I = 0; I < 8; I++)
     {
         YPos = 210 + I * 80;
         Fill = MakeColor(22, 24, 29);
@@ -546,14 +644,41 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         else
         {
-            DrawFittedText(Tex, 68, YPos, 894, 68, Rows[I], KFBodyFont, Ink, I == 8);
+            DrawFittedText(Tex, 68, YPos, 894, 68, Rows[I], KFBodyFont, Ink);
         }
     }
+
+    // Bottom navigation bar: 3 clear clickable buttons (< PREV RACK | NEXT RACK > | CLOSE)
+    YPos = 210 + 8 * 80;
+    // Left button: < PREV
+    Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
+    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(146, 26, 30); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(38, YPos - 2, 304, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(40, YPos, 300, 68, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(40, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 56, YPos, 276, 68, "< PREV RACK", KFBodyFont, Ink, True);
+
+    // Center button: NEXT RACK >
+    Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
+    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(146, 26, 30); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(354, YPos - 2, 326, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(356, YPos, 322, 68, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(356, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 372, YPos, 298, 68, "NEXT (" $ (PageIndex + 1) $ "/" $ TotalPages() $ ") >", KFBodyFont, Ink, True);
+
+    // Right button: CLOSE
+    Fill = MakeColor(48, 20, 22); Accent = MakeColor(210, 48, 52); Ink = MakeColor(255, 225, 225);
+    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(692, YPos - 2, 294, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(694, YPos, 290, 68, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(694, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 710, YPos, 266, 68, "CLOSE", KFBodyFont, Ink, True);
+
     if (CursorU >= 0)
     {
-        Tex.DrawTile(CursorU * 1024 - 14, CursorV * 1024 - 2, 28, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
-        Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 14, 4, 28, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
-        Tex.DrawTile(CursorU * 1024 - 4, CursorV * 1024 - 4, 8, 8, 0, 0, 1, 1, White, MakeColor(255, 240, 160));
+        Tex.DrawTile(CursorU * 1024 - 16, CursorV * 1024 - 2, 32, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 16, 4, 32, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(CursorU * 1024 - 5, CursorV * 1024 - 5, 10, 10, 0, 0, 1, 1, White, MakeColor(255, 245, 165));
     }
 }
 
@@ -561,6 +686,9 @@ simulated function Destroyed()
 {
     local int I;
     CloseShop();
+    if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
+    if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
+    BeamColor = None;
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
     AmmoBoxMesh = None; VestMesh = None; MedkitMesh = None;

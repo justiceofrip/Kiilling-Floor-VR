@@ -9,6 +9,13 @@ var StaticMesh BoundMeshes[16];
 var float BoundScales[16];
 var int LastHoverIndex, LastOffhandHoverIndex;
 
+// Interactive VR Rig / Holster Editor state (grab & drag any of the 8 body slots live!)
+var KFVRHoloFrame EditMarkers[8];
+var ConstantColor EditNormalColor, EditHoverColor, EditGrabColor;
+var int EditHoverSlot, EditGrabSlot;
+var bool bEditGrabLeft;
+var Sound EditClickSound;
+
 static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
 {
     local StaticMesh SM;
@@ -22,14 +29,16 @@ static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
     }
     if (SM == None && W.Class == class'Frag')
     {
-        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
+        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
         if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
         OutScale = 0.58;
     }
     if (SM == None && Syringe(W) != None)
     {
-        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
-        OutScale = 0.60;
+        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.equipment.Syringe_pickup", class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
+        OutScale = 0.64;
     }
     return SM;
 }
@@ -76,8 +85,153 @@ function HideAll()
     local int I;
     for (I = 0; I < 16; I++)
         if (Props[I] != None) Props[I].bHidden = True;
+    for (I = 0; I < 8; I++)
+        if (EditMarkers[I] != None) EditMarkers[I].bHidden = True;
     LastHoverIndex = -1;
     LastOffhandHoverIndex = -1;
+    EditHoverSlot = -1;
+    EditGrabSlot = -1;
+}
+
+function EnsureEditMarkers()
+{
+    local int I;
+    if (EditNormalColor == None)
+    {
+        EditNormalColor = new(None) class'ConstantColor';
+        EditNormalColor.Color.R = 48; EditNormalColor.Color.G = 195; EditNormalColor.Color.B = 240; EditNormalColor.Color.A = 255;
+    }
+    if (EditHoverColor == None)
+    {
+        EditHoverColor = new(None) class'ConstantColor';
+        EditHoverColor.Color.R = 255; EditHoverColor.Color.G = 215; EditHoverColor.Color.B = 72; EditHoverColor.Color.A = 255;
+    }
+    if (EditGrabColor == None)
+    {
+        EditGrabColor = new(None) class'ConstantColor';
+        EditGrabColor.Color.R = 64; EditGrabColor.Color.G = 240; EditGrabColor.Color.B = 128; EditGrabColor.Color.A = 255;
+    }
+    if (EditClickSound == None)
+        EditClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    for (I = 0; I < 8; I++)
+    {
+        if (EditMarkers[I] == None || EditMarkers[I].bDeleteMe)
+        {
+            EditMarkers[I] = Spawn(class'KFVRHoloFrame', self);
+            if (EditMarkers[I] != None)
+            {
+                EditMarkers[I].bUnlit = True;
+                EditMarkers[I].bHidden = True;
+            }
+        }
+    }
+}
+
+function UpdateRigEditor(KFVRWeaponRig R)
+{
+    local int S, HoverSlot;
+    local float Units, BestD, D, GrabGrip;
+    local vector LPos, RPos, ActivePos, DockPos, BodyOff;
+    local rotator TorsoRot;
+    local bool bLeftTracked, bRightTracked, bHoverLeft;
+
+    EnsureEditMarkers();
+    Units = R.Tracking.UnitsPerMetre;
+    TorsoRot = R.GetTorsoRotation();
+    bLeftTracked = (R.Tracking.Flags & 1) != 0;
+    bRightTracked = (R.Tracking.Flags & 2) != 0;
+    LPos = R.Tracking.LeftPosition;
+    RPos = R.Tracking.RightPosition;
+
+    if (EditGrabSlot >= 0 && EditGrabSlot < 8)
+    {
+        if (bEditGrabLeft) { ActivePos = LPos; GrabGrip = R.Tracking.LeftGrip; }
+        else { ActivePos = RPos; GrabGrip = R.Tracking.RightGrip; }
+
+        if ((bEditGrabLeft && !bLeftTracked) || (!bEditGrabLeft && !bRightTracked) || GrabGrip < 0.30)
+        {
+            if (EditClickSound != None && R.PC != None && R.PC.Pawn != None)
+                R.PC.Pawn.PlaySound(EditClickSound, SLOT_Interact, 0.85, , 80.0);
+            if (bEditGrabLeft) R.PulseLeft(0.28, 18);
+            else R.PulseRight(0.28, 18);
+            EditGrabSlot = -1;
+        }
+        else
+        {
+            // Live-drag holster slot in torso-local metres and persist straight into KFVRUser.ini!
+            BodyOff = ((ActivePos - R.Tracking.HeadPosition) << TorsoRot) / Units;
+            R.SetSlotOffset(EditGrabSlot, BodyOff);
+        }
+    }
+
+    HoverSlot = -1;
+    bHoverLeft = False;
+    if (EditGrabSlot < 0)
+    {
+        BestD = 0.17 * Units;
+        for (S = 0; S < 8; S++)
+        {
+            DockPos = R.DockPosition(S);
+            if (bLeftTracked)
+            {
+                D = VSize(LPos - DockPos);
+                if (D < BestD) { BestD = D; HoverSlot = S; bHoverLeft = True; }
+            }
+            if (bRightTracked)
+            {
+                D = VSize(RPos - DockPos);
+                if (D < BestD) { BestD = D; HoverSlot = S; bHoverLeft = False; }
+            }
+        }
+        if (HoverSlot != EditHoverSlot && HoverSlot >= 0)
+        {
+            if (bHoverLeft) R.PulseLeft(0.14, 10);
+            else R.PulseRight(0.14, 10);
+        }
+        EditHoverSlot = HoverSlot;
+
+        if (HoverSlot >= 0)
+        {
+            if (bHoverLeft && R.Tracking.LeftGrip > 0.65)
+            {
+                EditGrabSlot = HoverSlot;
+                bEditGrabLeft = True;
+                R.PulseLeft(0.32, 20);
+            }
+            else if (!bHoverLeft && R.Tracking.RightGrip > 0.65)
+            {
+                EditGrabSlot = HoverSlot;
+                bEditGrabLeft = False;
+                R.PulseRight(0.32, 20);
+            }
+        }
+    }
+
+    // Render glowing 3D anchor plates at all 8 slots so empty holsters & mag pouch are easy to grab too
+    for (S = 0; S < 8; S++)
+    {
+        if (EditMarkers[S] == None) continue;
+        DockPos = R.DockPosition(S);
+        EditMarkers[S].SetLocation(DockPos);
+        EditMarkers[S].SetRotation(TorsoRot);
+        if (S == EditGrabSlot)
+        {
+            EditMarkers[S].Skins[0] = EditGrabColor;
+            EditMarkers[S].SetDrawScale(Units * 0.085 / 100.0);
+        }
+        else if (S == EditHoverSlot)
+        {
+            EditMarkers[S].Skins[0] = EditHoverColor;
+            EditMarkers[S].SetDrawScale(Units * 0.080 / 100.0);
+        }
+        else
+        {
+            EditMarkers[S].Skins[0] = EditNormalColor;
+            EditMarkers[S].SetDrawScale(Units * 0.062 / 100.0);
+        }
+        EditMarkers[S].SetDrawScale3D(vect(1.0, 1.0, 1.4));
+        EditMarkers[S].bHidden = False;
+    }
 }
 
 function UpdateHolsters(KFVRWeaponRig R)
@@ -108,6 +262,17 @@ function UpdateHolsters(KFVRWeaponRig R)
     OffHoverIdx = -1;
     BestD = 0.22 * Units;
     BestOffD = 0.19 * Units;
+
+    if (R.bRigEditMode)
+    {
+        UpdateRigEditor(R);
+    }
+    else
+    {
+        EditHoverSlot = -1; EditGrabSlot = -1;
+        for (I = 0; I < 8; I++)
+            if (EditMarkers[I] != None) EditMarkers[I].bHidden = True;
+    }
 
     // Identify which holstered weapon the dominant hand is hovering closest to
     if (R.DominantTracked())
@@ -159,9 +324,9 @@ function UpdateHolsters(KFVRWeaponRig R)
         }
 
         W = R.InventoryWeapons[I];
-        bHeld = (I == R.ActiveIndex && !R.bHolstered)
+        bHeld = (!R.bRigEditMode && I == R.ActiveIndex && !R.bHolstered)
             || (R.OffhandTools != None && R.OffhandTools.IsHoldingWeapon(W))
-            || (W.Class == class'Frag' && W.AmmoAmount(0) <= 0);
+            || (!R.bRigEditMode && W.Class == class'Frag' && W.AmmoAmount(0) <= 0);
         if (bHeld)
         {
             if (Props[I] != None) Props[I].bHidden = True;
@@ -221,6 +386,9 @@ function Destroyed()
     local int I;
     for (I = 0; I < 16; I++)
         if (Props[I] != None) { Props[I].Destroy(); Props[I] = None; }
+    for (I = 0; I < 8; I++)
+        if (EditMarkers[I] != None) { EditMarkers[I].Skins[0] = None; EditMarkers[I].Destroy(); EditMarkers[I] = None; }
+    EditNormalColor = None; EditHoverColor = None; EditGrabColor = None;
     Super.Destroyed();
 }
 
@@ -228,5 +396,7 @@ defaultproperties
 {
     LastHoverIndex=-1
     LastOffhandHoverIndex=-1
+    EditHoverSlot=-1
+    EditGrabSlot=-1
     RemoteRole=ROLE_None
 }

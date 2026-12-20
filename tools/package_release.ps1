@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.4-preview',
+    [string]$Version = 'v0.2.5-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -165,12 +165,13 @@ CONTROLS
 - Left Stick: Move (head-oriented) | Right Stick: Turn (Push Up = Jump, Push Down = Crouch, or crouch IRL)
 - Right Trigger: Fire | Left Trigger: Alt-fire (medic darts, M203, both shotgun barrels, heavy melee)
 - Right Grip: Holster / draw from hip, chest, and shoulder slots
-- Left Grip: Two-hand pistol & rifle grip, grab magazine from lower-left belt pouch, rack slide, pull rifle mags, grab chest Syringe (upper-left) or Frag grenade (front-right) without dropping your gun, push/pull doors, or clench fist to punch Zeds!
+- Left Grip: Two-hand pistol & rifle grip, grab magazine from belt pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
 - Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw!
 - Fist Punching & Weapon Bashing: Clench any free hand (Grip) and punch Zeds, or swing/shove any firearm at close range to bash and stagger Zeds when dry or swarmed!
-- Right A: Use / open 3D Armory Trader | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
-- Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Menu: 6DoF weapon flashlight
-- Wrist PDA: Raise left wrist and look directly at it to view Wave/Zeds/HP/Ammo and poke MENU/PERK/DOSH/LITE/3RD
+- Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; point the crimson 3D laser pointer and pull Trigger to buy/sell/page/close!
+- Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
+- Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Temple + Left Grip (or Left Menu): Toggle flashlight / headlamp
+- Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; poke MENU, PERK, DOSH, LITE, or RIG (live drag-and-drop holster customization)!
 
 UNINSTALL
 - Click Uninstall mod inside KFVR-Launcher.bat (or double-click Uninstall-KFVR.bat) and delete this folder.

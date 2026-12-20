@@ -33,9 +33,10 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgHideBileBlood;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgHideBileBlood, bCfgCustomHolsters;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
+var config vector CfgSlotPos[8];
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
 var Pawn BoundPawn;
@@ -69,6 +70,9 @@ var int LastMagAmmo, LastTotalAmmo, LastAltTotalAmmo;
 var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
+var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
+var bool bRigEditMode, bTraderTrigArmed, bTraderTrigPrev;
+var Sound FlashlightClickSound;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
 var bool bPistolSupportHeld;
 var rotator SmoothedPistolAim;
@@ -349,27 +353,97 @@ function UpdateTorsoRotation(float RealDelta)
     TorsoRotation.Pitch = 0;
     TorsoRotation.Roll = 0;
 }
+static function vector DefaultSlotOffset(int Slot)
+{
+    // Body-relative metres (X=forward, Y=right, Z=up from HeadPosition):
+    // 0: Right hip sidearm | 1: Left hip secondary | 2: Right shoulder primary | 3: Left shoulder melee
+    // 4: Upper-left chest Syringe | 5: Upper-right chest Welder | 6: Front-right vest Frag | 7: Lower-left Mag Pouch
+    if (Slot == 7) return vect(0.16, -0.15, -0.50);
+    if (Slot == 6) return vect(0.13, 0.13, -0.44);
+    if (Slot == 5) return vect(0.10, 0.14, -0.36);
+    if (Slot == 4) return vect(0.11, -0.14, -0.34);
+    if (Slot == 3) return vect(-0.18, -0.20, -0.24);
+    if (Slot == 2) return vect(-0.18, 0.20, -0.24);
+    if (Slot == 1) return vect(0.03, -0.21, -0.66);
+    return vect(0.03, 0.21, -0.66);
+}
+
+static function vector ClampSlotOffset(vector Off)
+{
+    local vector R;
+    R.X = FClamp(Off.X, -0.35, 0.38);
+    R.Y = FClamp(Off.Y, -0.38, 0.38);
+    R.Z = FClamp(Off.Z, -0.88, -0.08);
+    return R;
+}
+
+static function bool IsNearLeftTemple(vector HandPos, vector HeadPos, rotator HeadRot, float Units)
+{
+    local vector HX, HY, HZ, Temple;
+    if (Units < 1.0) return False;
+    GetAxes(HeadRot, HX, HY, HZ);
+    // Left temple: 14 cm left of head center, 4 cm forward of ears, eye level
+    Temple = HeadPos + (-HY * 0.14 + HX * 0.04 + HZ * 0.01) * Units;
+    return VSize(HandPos - Temple) < 0.17 * Units;
+}
+
+function vector GetSlotOffset(int Slot)
+{
+    local vector Off;
+    Slot = Clamp(Slot, 0, 7);
+    if (bCfgCustomHolsters && VSize(CfgSlotPos[Slot]) > 0.05)
+        return ClampSlotOffset(CfgSlotPos[Slot]);
+    Off = DefaultSlotOffset(Slot);
+    if (bCfgLeftHanded) Off.Y = -Off.Y;
+    return Off;
+}
+
+function SetSlotOffset(int Slot, vector BodyOffsetM)
+{
+    local int I;
+    Slot = Clamp(Slot, 0, 7);
+    if (!bCfgCustomHolsters)
+    {
+        for (I = 0; I < 8; I++)
+            CfgSlotPos[I] = GetSlotOffset(I);
+        bCfgCustomHolsters = True;
+    }
+    CfgSlotPos[Slot] = ClampSlotOffset(BodyOffsetM);
+    SaveConfig();
+}
+
+function ResetHolsterPositions()
+{
+    local int I;
+    bCfgCustomHolsters = False;
+    for (I = 0; I < 8; I++)
+        CfgSlotPos[I] = vect(0, 0, 0);
+    SaveConfig();
+}
+
+function ToggleRigEditMode()
+{
+    bRigEditMode = !bRigEditMode;
+    if (bRigEditMode)
+    {
+        ResetSupport();
+        if (OffhandTools != None) OffhandTools.ResetTool();
+        if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
+        bFiring = False; bAltFiring = False; bTriggerArmed = False;
+    }
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.8, , 80.0);
+    PulseLeft(0.24, 18); PulseRight(0.24, 18);
+}
+
 function vector DockPosition(int Slot)
 {
-    local vector X,Y,Z;
-    local float Mirror;
-    Mirror=1.0; if (bCfgLeftHanded) Mirror=-1.0;
-    GetAxes(GetTorsoRotation(),X,Y,Z);
-    // Ergonomic VR tactical rig layout anchored to physical torso yaw and tucked out of the face:
-    // Slot 0: Right hip sidearm
-    // Slot 1: Left hip secondary sidearm
-    // Slot 2: Right over-shoulder primary rifle/shotgun (slung behind shoulder)
-    // Slot 3: Left over-shoulder melee (slung behind shoulder)
-    // Slot 4: Upper-left chest vest (Syringe — clear of lower-left magazine pouch)
-    // Slot 5: Upper-right chest vest (Welder)
-    // Slot 6: Front-right chest/waist vest (Frag grenade — easy offhand cross-grab)
-    if (Slot==6) return Tracking.HeadPosition+(Y*0.13*Mirror-Z*0.44+X*0.13)*Tracking.UnitsPerMetre;
-    if (Slot==5) return Tracking.HeadPosition+(Y*0.14*Mirror-Z*0.36+X*0.10)*Tracking.UnitsPerMetre;
-    if (Slot==4) return Tracking.HeadPosition+(-Y*0.14*Mirror-Z*0.34+X*0.11)*Tracking.UnitsPerMetre;
-    if (Slot==1) return Tracking.HeadPosition+(-Y*0.21*Mirror-Z*0.66+X*0.03)*Tracking.UnitsPerMetre;
-    if (Slot==3) return Tracking.HeadPosition+(-Y*0.20*Mirror-Z*0.24-X*0.18)*Tracking.UnitsPerMetre;
-    if (Slot==2) return Tracking.HeadPosition+(Y*0.20*Mirror-Z*0.24-X*0.18)*Tracking.UnitsPerMetre;
-    return Tracking.HeadPosition+(Y*0.21*Mirror-Z*0.66+X*0.03)*Tracking.UnitsPerMetre;
+    local vector X, Y, Z, Off;
+    GetAxes(GetTorsoRotation(), X, Y, Z);
+    Off = GetSlotOffset(Slot);
+    return Tracking.HeadPosition + (X * Off.X + Y * Off.Y + Z * Off.Z) * Tracking.UnitsPerMetre;
 }
 function SelectInventoryWeapon(int Index)
 {
@@ -449,6 +523,7 @@ function rotator SupportedRotation()
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
     if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) Reserved=True;
     if (OffhandTools!=None && OffhandTools.ReservesOffhand()) Reserved=True;
+    if (bRigEditMode || bTempleHover) Reserved=True;
     if (SupportGrip==None) SupportGrip=new class'KFVRSupportGripState';
     if (ValidSupport && !Reserved)
     {
@@ -584,18 +659,86 @@ function float OffhandGrip() { if (bCfgLeftHanded) return Tracking.RightGrip; re
 function bool OffhandTracked() { if (bCfgLeftHanded) return (Tracking.Flags & 2) != 0; return (Tracking.Flags & 1) != 0; }
 function vector ChestAmmoPosition()
 {
-    local vector X, Y, Z;
-    local float Side;
-    GetAxes(GetTorsoRotation(), X, Y, Z);
-    Side = -0.14; if (bCfgLeftHanded) Side = 0.14;
-    return Tracking.HeadPosition + (Y * Side - Z * 0.48 + X * 0.11) * Tracking.UnitsPerMetre;
+    return DockPosition(7);
 }
 function ToggleFlashlight()
 {
     bFlashlightOn = !bFlashlightOn;
     if (Flashlight == None) Flashlight = Spawn(class'KFVRFlashlight', self);
     if (!bFlashlightOn && Flashlight != None) Flashlight.SetLightActive(False);
-    PulseLeft(0.18, 14);
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.85, , 80.0);
+    PulseLeft(0.24, 16);
+}
+function UpdateTempleFlashlight()
+{
+    local rotator HeadRot;
+    local bool bNear, bGripDown, bLeftBusy;
+    if (PC == None || PC.Pawn == None || !bTracking || (Tracking.Flags & 1) == 0 || bRigEditMode)
+    {
+        bTempleHover = False; bTempleGripPrev = False;
+        return;
+    }
+    bLeftBusy = (OffhandTools != None && OffhandTools.IsHolding())
+        || (DoorControl != None && DoorControl.bGrabbed && DoorControl.bGrabHandLeft)
+        || (ManualReload != None && ManualReload.Gun == Gun && (ManualReload.HeldMagazine > 0 || ManualReload.bSlideHeld));
+    if (bLeftBusy)
+    {
+        bTempleHover = False; bTempleGripPrev = (Tracking.LeftGrip > 0.65);
+        return;
+    }
+    if ((Tracking.Flags & 64) != 0) HeadRot = Tracking.HeadRotation;
+    else HeadRot = GetTorsoRotation();
+    bNear = IsNearLeftTemple(Tracking.LeftPosition, Tracking.HeadPosition, HeadRot, Tracking.UnitsPerMetre);
+    if (bNear && !bTempleHover) PulseLeft(0.11, 9);
+    bTempleHover = bNear;
+    bGripDown = (Tracking.LeftGrip > 0.65);
+    if (!bGripDown) bTempleGripArmed = True;
+    if (bNear && bTempleGripArmed && bGripDown && !bTempleGripPrev)
+    {
+        bTempleGripArmed = False;
+        ToggleFlashlight();
+    }
+    bTempleGripPrev = bGripDown;
+}
+function bool TryOpenTraderOnTrigger()
+{
+    local ShopVolume S, OpenShopVol;
+    local KFGameReplicationInfo KFGRI;
+    local bool bWaveActive, bDomTrig, bOffTrig, bWantOpen;
+    if (PC == None || PC.Pawn == None || bRigEditMode || (Trader != None && Trader.bOpen))
+    { bTraderTrigPrev = False; return False; }
+    foreach PC.Pawn.TouchingActors(class'ShopVolume', S)
+        if (S.bCurrentlyOpen && !S.bAlwaysClosed) { OpenShopVol = S; break; }
+    if (OpenShopVol == None)
+    {
+        bTraderTrigArmed = (DominantTrigger() < 0.2 && OffhandTrigger() < 0.2);
+        bTraderTrigPrev = False;
+        return False;
+    }
+    bDomTrig = DominantTracked() && DominantTrigger() > 0.72;
+    bOffTrig = OffhandTracked() && OffhandTrigger() > 0.72 && (OffhandTools == None || !OffhandTools.IsHolding());
+    if (!bDomTrig && !bOffTrig) bTraderTrigArmed = True;
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    bWaveActive = (KFGRI != None && KFGRI.bWaveInProgress);
+    // Between waves inside the open Trader room, either Trigger opens the Trader (just like doors/triggers!).
+    // During an active wave, Offhand Trigger or holstered Dominant Trigger opens without stealing gun fire.
+    bWantOpen = bOffTrig || (bDomTrig && (!bWaveActive || bHolstered));
+    if (bTraderTrigArmed && bWantOpen && !bTraderTrigPrev)
+    {
+        bTraderTrigArmed = False;
+        bTraderTrigPrev = True;
+        if (Trader == None)
+        {
+            Trader = Spawn(class'KFVRTraderPanel', self);
+            if (Trader != None && !Trader.Initialize(self)) { Trader.Destroy(); Trader = None; }
+        }
+        if (Trader != None && Trader.OpenShop(OpenShopVol)) return True;
+    }
+    bTraderTrigPrev = bDomTrig || bOffTrig;
+    return False;
 }
 function ThrowDosh()
 {
@@ -724,7 +867,7 @@ function ReleaseInput()
     if (Flashlight!=None) Flashlight.SetLightActive(False);
     if (WeaponEffects!=None) WeaponEffects.ClearLight();
     RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
-    bPistolSupportHeld=False; bSeatedCrouch=False;
+    bPistolSupportHeld=False; bSeatedCrouch=False; bRigEditMode=False; bTempleHover=False;
     if (PC!=None) PC.bDuck=0;
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
@@ -1186,7 +1329,9 @@ function UpdateRig(float Delta)
         return;
     }
     UpdateJumpCrouchAndFlashlight();
+    UpdateTempleFlashlight();
     UpdateVitalHaptics();
+    if (TryOpenTraderOnTrigger()) return;
     PruneInventory();
     if (Gun==None) { ReleaseInput(); return; }
     // Never default to Frag if a real firearm/weapon is registered on a fresh spawn.
@@ -1287,7 +1432,7 @@ function UpdateRig(float Delta)
     HolsterLocation=DockPosition(InventorySlots[ActiveIndex]);
     GripDown=DominantGrip()>0.7;
     if (!GripDown) bGripArmed=True;
-    if (bGripArmed && GripDown && !bGripPrevious)
+    if (!bRigEditMode && bGripArmed && GripDown && !bGripPrevious)
     {
         BestHolsterIdx=-1;
         BestHolsterDist=0.22*Tracking.UnitsPerMetre;
@@ -1299,7 +1444,7 @@ function UpdateRig(float Delta)
         }
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
-    else if (bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil && VSize(DominantHandPosition()-HolsterLocation)<0.22*Tracking.UnitsPerMetre)
+    else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil && VSize(DominantHandPosition()-HolsterLocation)<0.22*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;
@@ -1323,7 +1468,11 @@ function UpdateRig(float Delta)
     bManualPrevious=ManualDown;
     if (!ReloadDown) bReloadArmed=True;
     if (!CycleDown) bCycleArmed=True;
-    if (bReloadArmed && ReloadDown && !bReloadPrevious && !bHolstered)
+    if (bReloadArmed && ReloadDown && !bReloadPrevious && bRigEditMode)
+    {
+        ToggleRigEditMode();
+    }
+    else if (bReloadArmed && ReloadDown && !bReloadPrevious && !bHolstered)
     {
         Gun.StopFire(0); bFiring=False; bTriggerArmed=False;
         if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).ResetInput(True);
@@ -1416,7 +1565,20 @@ function UpdateRig(float Delta)
         if (HoloSight!=None && !HoloSight.Initialize(self)) { HoloSight.Destroy(); HoloSight=None; }
     }
     if (HoloSight!=None) HoloSight.UpdateSight(bCfgHoloSights);
-    if (Flashlight!=None) Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn);
+    if (Flashlight!=None)
+    {
+        if (bFlashlightOn && (bHolstered || KFMeleeGun(Gun)!=None || Gun.Class==class'Frag' || Syringe(Gun)!=None || Welder(Gun)!=None))
+        {
+            if ((Tracking.Flags & 64)!=0)
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, Tracking.HeadRotation, Tracking.UnitsPerMetre, PC.Pawn);
+            else
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, GetTorsoRotation(), Tracking.UnitsPerMetre, PC.Pawn);
+        }
+        else
+        {
+            Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn);
+        }
+    }
     if (WeaponEffects!=None)
     {
         if (KFVRTrackedDualies(Gun)!=None && KFVRTrackedDualies(Gun).LeftVisual!=None)

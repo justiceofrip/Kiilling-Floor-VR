@@ -188,6 +188,7 @@ function UpdateActionPalm()
 // stow/supply zone for existing users and isolated legacy diagnostics.
 function vector CurrentSupplyLocation()
 {
+    if (Rig!=None) return Rig.ChestAmmoPosition();
     return class'KFVRAmmoSupplyState'.static.ChestPosition(Rig.Tracking.HeadPosition,
         Rig.GetTorsoRotation(),Rig.Tracking.UnitsPerMetre);
 }
@@ -207,7 +208,7 @@ function vector CurrentBeltLocation()
 // magazine ledger speculatively while deciding which interaction owns the hand.
 function bool ReservesOffhand()
 {
-    if (Rig==None || Ammo==None || Gun!=Rig.Gun) return False;
+    if (Rig==None || Ammo==None || Gun!=Rig.Gun || Rig.bRigEditMode) return False;
     if (Rig.OffhandTools!=None && Rig.OffhandTools.IsHolding()) return False;
     if (Ammo.Held>0 || bSlideHeld || bMagazinePullHeld || bMagazineSeatHeld || (Rig.Tracking.Flags & 32)!=0) return True;
     if (bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && ActionInReach()) return True;
@@ -272,7 +273,7 @@ function Update(float Delta)
     local coords Part;
     if (Rig.Gun!=Gun || !Rig.Active() || Rig.bHolstered || (Rig.Tracking.Flags & 3)!=3)
     { Suspend(); return; }
-    if (Rig.OffhandTools!=None && Rig.OffhandTools.IsHolding())
+    if (Rig.bRigEditMode || (Rig.OffhandTools!=None && Rig.OffhandTools.IsHolding()))
     {
         bLeftArmed=False; bLeftPrevious=False;
         UpdateEjectedVisual(Delta);

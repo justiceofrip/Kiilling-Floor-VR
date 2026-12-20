@@ -13,7 +13,7 @@ var Frag HeldFrag;
 var KFVRTraderProp ToolProp;
 var KFVRThrowMotion ThrowMotion;
 var StaticMesh SyringeMesh, FragMesh;
-var Sound PinSound, HealSound;
+var Sound PinSound, SelfHealSound, TeamHealSound, SyringeGrabSound;
 var bool bGripArmed, bGripPrevious, bTriggerArmed, bPinPulled, bPrevSelfContact;
 var int LastThrowSerial, OffhandSelfHeals, OffhandTeamHeals, OffhandThrows;
 var float NextHealTime, NextThrowTime;
@@ -142,14 +142,18 @@ function EnsurePropFor(int ToolType)
         if (SyringeMesh == None)
             SyringeMesh = class'KFVRHolsterProps'.static.PickupMeshFor(HeldSyringe, Sc);
         if (SyringeMesh == None)
+            SyringeMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.equipment.Syringe_pickup", class'StaticMesh', True));
+        if (SyringeMesh == None)
             SyringeMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
         SM = SyringeMesh;
-        Sc = 0.62;
+        Sc = 0.72;
     }
     else if (ToolType == 2)
     {
         if (FragMesh == None)
             FragMesh = class'KFVRHolsterProps'.static.PickupMeshFor(HeldFrag, Sc);
+        if (FragMesh == None)
+            FragMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
         if (FragMesh == None)
             FragMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
         SM = FragMesh;
@@ -202,6 +206,44 @@ function KFHumanPawn FindOffhandHealee()
     return Target;
 }
 
+function PlayHealAudio(bool bSelf)
+{
+    local Sound S;
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
+    if (bSelf)
+    {
+        if (SelfHealSound == None)
+            SelfHealSound = Sound(DynamicLoadObject("KF_InventorySnd.Injector_AltFire", class'Sound', True));
+        S = SelfHealSound;
+    }
+    else
+    {
+        if (TeamHealSound == None)
+            TeamHealSound = Sound(DynamicLoadObject("KF_InventorySnd.Injector_Fire", class'Sound', True));
+        S = TeamHealSound;
+    }
+    if (S == None)
+        S = Sound(DynamicLoadObject("KF_InventorySnd.Injector_Select", class'Sound', True));
+    if (S != None)
+        Rig.PC.Pawn.PlaySound(S, SLOT_Interact, 1.6, , 120.0);
+}
+
+static function rotator AlignSyringePickupRotation(rotator HandRot)
+{
+    local vector X, Y, Z, MF, MR, MU;
+    // Measured exact KF_pickups_Trip.equipment.Syringe_pickup mesh basis:
+    // Needle tip points along (-0.7400, -0.6726, 0), top rail along (-0.6726, +0.7400, 0), flat side +Z.
+    // Invert that mesh basis into controller (X=forward, Y=right, Z=up) so needle points straight ahead!
+    GetAxes(HandRot, X, Y, Z);
+    MF = vect(-0.7400, -0.6726, 0.0);
+    MR = vect(0.0, 0.0, 1.0);
+    MU = vect(-0.6726, 0.7400, 0.0);
+    return OrthoRotation(
+        X * MF.X + Y * MR.X + Z * MU.X,
+        X * MF.Y + Y * MR.Y + Z * MU.Y,
+        X * MF.Z + Y * MR.Z + Z * MU.Z);
+}
+
 function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
 {
     local KFHumanPawn TargetPawn;
@@ -244,9 +286,10 @@ function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
         if (bSelf)
         {
             Rig.PC.ConsoleCommand("QuickHeal");
+            PlayHealAudio(True);
             NextHealTime = Level.TimeSeconds + 1.0;
             OffhandSelfHeals++;
-            PulseOffhand(0.50, 42);
+            PulseOffhand(0.55, 48);
             return True;
         }
         return False;
@@ -261,13 +304,7 @@ function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
     if (!HeldSyringe.ConsumeAmmo(0, Cost)) return False;
 
     TargetPawn.GiveHealth(HealAmt, TargetPawn.HealthMax);
-    if (HealSound == None)
-    {
-        HealSound = class'SyringeAltFire'.default.FireSound;
-        if (HealSound == None) HealSound = class'SyringeFire'.default.FireSound;
-    }
-    if (HealSound != None)
-        Rig.PC.Pawn.PlaySound(HealSound, SLOT_Interact, 1.4, , 90.0);
+    PlayHealAudio(bSelf);
 
     if (bSelf) OffhandSelfHeals++;
     else
@@ -276,7 +313,7 @@ function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
         if (KFPRI != None) KFPRI.Score += 15;
     }
     NextHealTime = Level.TimeSeconds + 0.9;
-    PulseOffhand(0.52, 42);
+    PulseOffhand(0.55, 48);
     return True;
 }
 
@@ -354,7 +391,8 @@ function Update(KFVRWeaponRig R, float RealDelta)
 
     Rig = R;
     if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
-        || !R.OffhandTracked() || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || !R.OffhandTracked() || R.bRigEditMode
+        || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
     {
         ResetTool();
         bGripArmed = False; bGripPrevious = False;
@@ -384,6 +422,10 @@ function Update(KFVRWeaponRig R, float RealDelta)
                     bTriggerArmed = (R.OffhandTrigger() < 0.15);
                     bPrevSelfContact = True; // Require intentional jab after pulling off chest
                     EnsurePropFor(1);
+                    if (SyringeGrabSound == None)
+                        SyringeGrabSound = Sound(DynamicLoadObject("KF_InventorySnd.Injector_Select", class'Sound', True));
+                    if (SyringeGrabSound != None)
+                        R.PC.Pawn.PlaySound(SyringeGrabSound, SLOT_Interact, 0.85, , 80.0);
                     PulseOffhand(0.24, 16);
                 }
             }
@@ -424,9 +466,10 @@ function Update(KFVRWeaponRig R, float RealDelta)
     {
         if (HeldTool == 1)
         {
-            PropRot = OffRot;
-            ToolProp.SetLocation(OffPos + X * (0.045 * R.Tracking.UnitsPerMetre));
+            PropRot = AlignSyringePickupRotation(OffRot);
             ToolProp.SetRotation(PropRot);
+            // Center the pistol-grip syringe handle inside the fist with needle pointing straight forward (+X)!
+            ToolProp.SetLocation(OffPos + X * (0.045 * R.Tracking.UnitsPerMetre) + Z * (0.015 * R.Tracking.UnitsPerMetre));
         }
         else
         {
