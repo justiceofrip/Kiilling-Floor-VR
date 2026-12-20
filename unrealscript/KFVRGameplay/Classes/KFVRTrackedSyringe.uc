@@ -1,40 +1,59 @@
 class KFVRTrackedSyringe extends Syringe;
 var KFVRWeaponRig VRRig;
-var bool bVRControlled,bHealArmed,bHealPressed,bHealApproved,bHealFiring,bPendingHeal,bSelfContact;
+var bool bVRControlled,bHealArmed,bHealPressed,bHealApproved,bHealFiring,bPendingHeal,bSelfContact,bPrevSelfContact;
 var int SelectedHealMode,PendingHealMode,HealBegins,SelfHeals,OtherHeals,CancelledHeals,ChargeSpent,VRTotalAmmo;
 var vector ChestPoint,NeedlePoint;
-var float ContactDistance;
+var float ContactDistance,NextAutoJabTime,FireLatchUntil;
 function bool ContactClear()
 {
     local vector HitLocation,HitNormal;
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) return False;
-    if (VSize(VRRig.MuzzleLocation-VRRig.Tracking.HeadPosition)>0.9*VRRig.Tracking.UnitsPerMetre) return False;
+    if (VSize(VRRig.MuzzleLocation-VRRig.Tracking.HeadPosition)>1.15*VRRig.Tracking.UnitsPerMetre) return False;
     return Instigator.Trace(HitLocation,HitNormal,VRRig.MuzzleLocation,VRRig.Tracking.HeadPosition,False)==None;
 }
 function bool TouchingSelf()
 {
-    local vector X,Y,Z,ToBody;
+    local vector X,Y,Z,LowerChest,HandPos,OffPos;
+    local float Units,DUpper,DLower,DOff,BestD;
     if (!ContactClear()) return False;
+    Units=VRRig.Tracking.UnitsPerMetre;
     GetAxes(VRRig.GetTorsoRotation(),X,Y,Z);
-    ChestPoint=VRRig.Tracking.HeadPosition+(X*0.05-Z*0.32)*VRRig.Tracking.UnitsPerMetre;
-    NeedlePoint=VRRig.MuzzleLocation; ToBody=ChestPoint-NeedlePoint;
-    ContactDistance=VSize(ToBody)/VRRig.Tracking.UnitsPerMetre;
-    return ContactDistance<0.12 && ContactDistance>0.005 && (Normal(ToBody) dot vector(VRRig.AimRotation))>0.6;
+    ChestPoint=VRRig.Tracking.HeadPosition+(X*0.05-Z*0.30)*Units;
+    LowerChest=VRRig.Tracking.HeadPosition+(X*0.05-Z*0.50)*Units;
+    NeedlePoint=VRRig.MuzzleLocation;
+    HandPos=VRRig.DominantHandPosition();
+    DUpper=FMin(VSize(NeedlePoint-ChestPoint),VSize(HandPos-ChestPoint))/Units;
+    DLower=FMin(VSize(NeedlePoint-LowerChest),VSize(HandPos-LowerChest))/Units;
+    BestD=FMin(DUpper,DLower);
+    if (VRRig.OffhandTracked())
+    {
+        OffPos=VRRig.OffhandPosition();
+        DOff=FMin(VSize(NeedlePoint-OffPos),VSize(HandPos-OffPos))/Units;
+        if (DOff<0.22 && DOff<BestD) BestD=DOff;
+    }
+    ContactDistance=BestD;
+    return BestD<0.28;
 }
 function KFHumanPawn ContactHealee()
 {
-    local vector HitLocation,HitNormal;
+    local vector HitLocation,HitNormal,StartPos,EndPos,Dir;
     local KFHumanPawn Target;
+    local float Units;
     if (!ContactClear()) return None;
-    Target=KFHumanPawn(Instigator.Trace(HitLocation,HitNormal,
-        VRRig.MuzzleLocation+vector(VRRig.AimRotation)*0.2*VRRig.Tracking.UnitsPerMetre,VRRig.MuzzleLocation,True));
-    if (Target==None || Target==Instigator || Target.Health<=0 || !Target.bCanBeHealed || VSize(Target.Location-Instigator.Location)>70) return None;
+    Units=VRRig.Tracking.UnitsPerMetre;
+    StartPos=VRRig.DominantHandPosition();
+    Dir=vector(VRRig.AimRotation);
+    EndPos=StartPos+Dir*(0.75*Units);
+    Target=KFHumanPawn(Instigator.Trace(HitLocation,HitNormal,EndPos,StartPos,True,vect(6,6,6)));
+    if (Target==None || Target==Instigator || Target.Health<=0 || Target.Health>=Target.HealthMax || !Target.bCanBeHealed || VSize(Target.Location-Instigator.Location)>145)
+        return None;
     return Target;
 }
 function bool WantsHeal(int Mode)
 {
-    return VRRig!=None && VRRig.ActiveFor(self) && !VRRig.bHolstered && VRRig.DominantTracked()
-        && bHealApproved && SelectedHealMode==Mode && VRRig.DominantTrigger()>0.75;
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) return False;
+    if (bPendingHeal && PendingHealMode==Mode) return True;
+    return bHealApproved && SelectedHealMode==Mode;
 }
 function BeginHeal(int Mode)
 {
@@ -42,15 +61,24 @@ function BeginHeal(int Mode)
 }
 function bool CanComplete(int Mode,optional KFHumanPawn Target)
 {
-    if (!bPendingHeal || PendingHealMode!=Mode || !WantsHeal(Mode) || AmmoAmount(Mode)<FireMode[Mode].AmmoPerFire) return False;
-    if (Mode==1) return TouchingSelf() && Instigator.Health<Instigator.HealthMax;
-    return Target!=None && ContactHealee()==Target && Target.Health<Target.HealthMax;
+    if (!bPendingHeal || PendingHealMode!=Mode || Instigator==None || Instigator.Health<=0) return False;
+    if (FireMode[Mode]==None || AmmoAmount(Mode)<FireMode[Mode].AmmoPerFire) return False;
+    // Once a 0.1s self-injection begins, never cancel it due to hand jitter or early trigger release.
+    if (Mode==1) return Instigator.Health<Instigator.HealthMax;
+    return Target!=None && !Target.bDeleteMe && Target.Health>0 && Target.Health<Target.HealthMax
+        && VSize(Target.Location-Instigator.Location)<165;
 }
 function CompleteHeal(int Mode)
 {
     bPendingHeal=False;
+    bHealApproved=False;
+    bHealFiring=False;
     if (Mode==1) SelfHeals++; else OtherHeals++;
-    VRRig.PulseRight(0.35,35);
+    if (VRRig!=None)
+    {
+        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.50,42);
+        else VRRig.PulseRight(0.50,42);
+    }
 }
 function CancelHeal()
 {
@@ -62,23 +90,78 @@ function CancelHeal()
 function ResetInput()
 {
     if (!bVRControlled && !bPendingHeal) return;
-    bVRControlled=False; CancelHeal(); bHealArmed=False; bHealPressed=False; bHealApproved=False; bHealFiring=False;
+    bVRControlled=False; CancelHeal(); bHealArmed=False; bHealPressed=False; bHealApproved=False; bHealFiring=False; bPrevSelfContact=False; FireLatchUntil=0;
     StopFire(0); StopFire(1);
+}
+function bool TryStartHeal(int Mode)
+{
+    if (FireMode[Mode]==None) return False;
+    if (AmmoAmount(Mode)<FireMode[Mode].AmmoPerFire)
+    {
+        // Tactile feedback when syringe is still recharging instead of silent failure.
+        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.14,14);
+        else VRRig.PulseRight(0.14,14);
+        return False;
+    }
+    if (Mode==1 && (Instigator==None || Instigator.Health>=Instigator.HealthMax))
+    {
+        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.10,10);
+        else VRRig.PulseRight(0.10,10);
+        return False;
+    }
+    SelectedHealMode=Mode;
+    bHealApproved=True;
+    bHealFiring=StartFire(Mode);
+    if (bHealFiring)
+        FireLatchUntil=Level.TimeSeconds+0.30;
+    else
+        bHealApproved=False;
+    return bHealFiring;
 }
 function UpdateControls()
 {
-    local int Mode;
+    local KFHumanPawn Mate;
     VRTotalAmmo=AmmoAmount(0); bSelfContact=TouchingSelf();
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || !VRRig.DominantTracked()) { ResetInput(); return; }
     bVRControlled=True;
     if (VRRig.DominantTrigger()<0.15)
-    { CancelHeal(); StopFire(0); StopFire(1); bHealArmed=True; bHealPressed=False; bHealApproved=False; bHealFiring=False; return; }
-    if (VRRig.DominantTrigger()>0.75 && bHealArmed && !bHealPressed)
+    {
+        if (!bPendingHeal && Level.TimeSeconds>=FireLatchUntil)
+        { StopFire(0); StopFire(1); bHealApproved=False; bHealFiring=False; }
+        bHealArmed=True; bHealPressed=False;
+    }
+    // Subtle skin-contact haptic tick when touching chest or offhand forearm.
+    if (bSelfContact && !bPrevSelfContact)
+    {
+        if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.15,12);
+        else VRRig.PulseRight(0.15,12);
+        // Physical jab auto-inject when injured and charged (0.85s anti-spam cooldown).
+        if (!bPendingHeal && Level.TimeSeconds>=NextAutoJabTime && Instigator!=None
+            && Instigator.Health>0 && Instigator.Health<Instigator.HealthMax
+            && FireMode[1]!=None && AmmoAmount(1)>=FireMode[1].AmmoPerFire)
+        {
+            if (TryStartHeal(1)) NextAutoJabTime=Level.TimeSeconds+0.85;
+        }
+    }
+    bPrevSelfContact=bSelfContact;
+    if (!bPendingHeal && VRRig.DominantTrigger()>0.75 && bHealArmed && !bHealPressed)
     {
         bHealPressed=True; bHealArmed=False;
-        if (bSelfContact) Mode=1;
-        else if (ContactHealee()==None) return;
-        SelectedHealMode=Mode; bHealApproved=True; bHealFiring=StartFire(Mode);
+        Mate=ContactHealee();
+        if (Mate!=None && !bSelfContact)
+        {
+            TryStartHeal(0);
+        }
+        else if (Instigator!=None && Instigator.Health>0 && Instigator.Health<Instigator.HealthMax)
+        {
+            // Trigger self-heal works reliably both on chest/arm contact AND anywhere while hurt!
+            if (TryStartHeal(1)) NextAutoJabTime=Level.TimeSeconds+0.85;
+        }
+        else
+        {
+            if (VRRig.bCfgLeftHanded) VRRig.PulseLeft(0.10,10);
+            else VRRig.PulseRight(0.10,10);
+        }
     }
     if (bPendingHeal && !CanComplete(PendingHealMode,KFVRHealFire(FireMode[0]).CachedHealee)) CancelHeal();
 }

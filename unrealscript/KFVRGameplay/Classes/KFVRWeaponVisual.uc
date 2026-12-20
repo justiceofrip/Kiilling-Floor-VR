@@ -8,7 +8,8 @@ var vector InsertionAxis,InsertionX,InsertionY;
 var float InsertionSampleTravel,InsertionEndDistance,InsertionRestError;
 var bool bInsertionCalibrated,bInsertionFailed;
 var coords GripPose[32]; // Left palm + 15 joints, then right palm + 15 joints.
-var bool bLeftGripPose,bRightGripPose;
+var bool bLeftGripPose,bRightGripPose,bLeftPalmPose,bRightPalmPose,bPistolLeftGripValid;
+var float LeftPalmSpan,RightPalmSpan;
 var vector BladeAxis,ToolAxis;
 var bool bToolAligned;
 var vector ToolFrameX,ToolFrameY,ToolFrameZ,MeasuredToolAxis;
@@ -33,17 +34,41 @@ simulated function bool CaptureGripPose(bool Left)
 {
     local int I,GripBase;
     local coords C,P;
+    local name AltBone;
+    local bool bValidBone,bAllFingers;
     if (!Left) GripBase=16;
     P=GetBoneCoords(class'KFVRHandPoseMath'.static.SourceBone(Left,0));
-    if (VSize(P.Origin)<1) return False;
-    for (I=0;I<16;I++)
+    if (VSize(P.Origin)<1 || Abs(VSize(P.XAxis)-1)>0.02 || Abs(P.XAxis dot P.YAxis)>0.02)
+        return False;
+    GripPose[GripBase]=P;
+    if (Left) bLeftPalmPose=True;
+    else bRightPalmPose=True;
+    bAllFingers=True;
+    for (I=1;I<16;I++)
     {
         C=GetBoneCoords(class'KFVRHandPoseMath'.static.SourceBone(Left,I));
-        if (I>0 && (VSize(C.Origin-P.Origin)<0.1 || VSize(C.Origin-P.Origin)>100)) return False;
-        if (Abs(VSize(C.XAxis)-1)>0.01 || Abs(C.XAxis dot C.YAxis)>0.01) return False;
+        bValidBone=(VSize(C.Origin-P.Origin)>=0.1 && VSize(C.Origin-P.Origin)<=250
+            && Abs(VSize(C.XAxis)-1)<=0.02 && Abs(C.XAxis dot C.YAxis)<=0.02);
+        if (!bValidBone)
+        {
+            AltBone=class'KFVRHandPoseMath'.static.FallbackSourceBone(Left,I);
+            if (AltBone!='')
+            {
+                C=GetBoneCoords(AltBone);
+                bValidBone=(VSize(C.Origin-P.Origin)>=0.1 && VSize(C.Origin-P.Origin)<=250
+                    && Abs(VSize(C.XAxis)-1)<=0.02 && Abs(C.XAxis dot C.YAxis)<=0.02);
+            }
+        }
+        if (!bValidBone) { bAllFingers=False; continue; }
         GripPose[GripBase+I]=C;
     }
-    return True;
+    if (bAllFingers)
+    {
+        // Measure Palm -> Middle1 knuckle span so native hands match any weapon mesh scale 1:1.
+        if (Left) LeftPalmSpan=VSize(GripPose[7].Origin-P.Origin);
+        else RightPalmSpan=VSize(GripPose[23].Origin-P.Origin);
+    }
+    return bAllFingers;
 }
 simulated function coords GripBone(int Index) { return GripPose[Clamp(Index,0,31)]; }
 simulated function bool Initialize(Weapon Source)
@@ -96,6 +121,10 @@ simulated function bool Initialize(Weapon Source)
     }
     // Capture the installed idle grasp before hiding the stock arm hierarchy.
     bLeftGripPose=CaptureGripPose(True); bRightGripPose=CaptureGripPose(False);
+    // Authored two-handed pistol idle poses cup Hands_LArmPalm tightly beside Hands_RArmPalm.
+    bPistolLeftGripValid=(bLeftPalmPose && bRightPalmPose
+        && VSize(GripPose[0].Origin-GripPose[16].Origin)>=1.5
+        && VSize(GripPose[0].Origin-GripPose[16].Origin)<=62.0);
     // Toss starts in the left hand facing back toward the player. Bring its
     // grenade centre forward into the right controller grasp (provisional 4 cm).
     if (Source.Class==class'Frag') PalmLocal=TipLocal-vect(12,0,0);

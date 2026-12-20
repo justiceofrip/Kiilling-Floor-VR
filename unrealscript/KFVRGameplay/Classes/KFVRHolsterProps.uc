@@ -7,7 +7,7 @@ var KFVRWeaponRig Rig;
 var KFVRTraderProp Props[16];
 var StaticMesh BoundMeshes[16];
 var float BoundScales[16];
-var int LastHoverIndex;
+var int LastHoverIndex, LastOffhandHoverIndex;
 
 static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
 {
@@ -22,8 +22,14 @@ static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
     }
     if (SM == None && W.Class == class'Frag')
     {
-        SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
+        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
         OutScale = 0.58;
+    }
+    if (SM == None && Syringe(W) != None)
+    {
+        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
+        OutScale = 0.60;
     }
     return SM;
 }
@@ -71,15 +77,16 @@ function HideAll()
     for (I = 0; I < 16; I++)
         if (Props[I] != None) Props[I].bHidden = True;
     LastHoverIndex = -1;
+    LastOffhandHoverIndex = -1;
 }
 
 function UpdateHolsters(KFVRWeaponRig R)
 {
-    local int I, Slot, HoverIdx;
+    local int I, Slot, HoverIdx, OffHoverIdx;
     local int SlotUsed[8];
     local StaticMesh SM;
-    local float Sc, Units, D, BestD;
-    local vector DockPos, HandPos, BX, BY, BZ;
+    local float Sc, Units, D, BestD, BestOffD;
+    local vector DockPos, HandPos, OffPos, BX, BY, BZ;
     local rotator DockRot;
     local KFWeapon W;
     local bool bHeld;
@@ -96,8 +103,11 @@ function UpdateHolsters(KFVRWeaponRig R)
     DockRot = R.GetTorsoRotation();
     GetAxes(DockRot, BX, BY, BZ);
     HandPos = R.DominantHandPosition();
+    OffPos = R.OffhandPosition();
     HoverIdx = -1;
+    OffHoverIdx = -1;
     BestD = 0.22 * Units;
+    BestOffD = 0.19 * Units;
 
     // Identify which holstered weapon the dominant hand is hovering closest to
     if (R.DominantTracked())
@@ -106,8 +116,23 @@ function UpdateHolsters(KFVRWeaponRig R)
         {
             bHeld = (I == R.ActiveIndex && !R.bHolstered);
             if (bHeld || R.InventoryWeapons[I] == None || R.InventoryVisualFailed[I] != 0) continue;
+            if (R.OffhandTools != None && R.OffhandTools.IsHoldingWeapon(R.InventoryWeapons[I])) continue;
             D = VSize(HandPos - R.DockPosition(R.InventorySlots[I]));
             if (D < BestD) { BestD = D; HoverIdx = I; }
+        }
+    }
+
+    // Identify offhand hover over quick-grab chest Syringe (Slot 4) or Frag Grenade (Slot 6)
+    if (R.OffhandTracked() && (R.OffhandTools == None || !R.OffhandTools.IsHolding()))
+    {
+        for (I = 0; I < R.InventoryCount; I++)
+        {
+            W = R.InventoryWeapons[I];
+            bHeld = (I == R.ActiveIndex && !R.bHolstered);
+            if (bHeld || W == None) continue;
+            if (Syringe(W) == None && !(W.Class == class'Frag' && W.AmmoAmount(0) > 0)) continue;
+            D = VSize(OffPos - R.DockPosition(R.InventorySlots[I]));
+            if (D < BestOffD) { BestOffD = D; OffHoverIdx = I; }
         }
     }
 
@@ -118,6 +143,13 @@ function UpdateHolsters(KFVRWeaponRig R)
     }
     LastHoverIndex = HoverIdx;
 
+    if (OffHoverIdx != LastOffhandHoverIndex && OffHoverIdx >= 0)
+    {
+        if (R.bCfgLeftHanded) R.PulseRight(0.12, 10);
+        else R.PulseLeft(0.12, 10);
+    }
+    LastOffhandHoverIndex = OffHoverIdx;
+
     for (I = 0; I < 16; I++)
     {
         if (I >= R.InventoryCount || R.InventoryWeapons[I] == None || R.InventoryWeapons[I].Owner != R.PC.Pawn)
@@ -127,7 +159,9 @@ function UpdateHolsters(KFVRWeaponRig R)
         }
 
         W = R.InventoryWeapons[I];
-        bHeld = (I == R.ActiveIndex && !R.bHolstered);
+        bHeld = (I == R.ActiveIndex && !R.bHolstered)
+            || (R.OffhandTools != None && R.OffhandTools.IsHoldingWeapon(W))
+            || (W.Class == class'Frag' && W.AmmoAmount(0) <= 0);
         if (bHeld)
         {
             if (Props[I] != None) Props[I].bHidden = True;
@@ -168,7 +202,7 @@ function UpdateHolsters(KFVRWeaponRig R)
         DockRot = HolsterRotationFor(Slot, R.GetTorsoRotation(), R.bCfgLeftHanded);
         Props[I].SetLocation(DockPos);
         Props[I].SetRotation(DockRot);
-        if (I == HoverIdx)
+        if (I == HoverIdx || I == OffHoverIdx)
         {
             Props[I].SetDrawScale(BoundScales[I] * 1.15);
             Props[I].AmbientGlow = 110;
@@ -193,5 +227,6 @@ function Destroyed()
 defaultproperties
 {
     LastHoverIndex=-1
+    LastOffhandHoverIndex=-1
     RemoteRole=ROLE_None
 }

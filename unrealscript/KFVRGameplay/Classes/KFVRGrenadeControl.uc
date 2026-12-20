@@ -35,7 +35,7 @@ function bool Throw()
     { BlockedCount++; return False; }
     F=FragFire(GrenadeWeapon.GetFireMode(0));
     if (F==None || F.GetDesiredProjectileClass()==None) return False;
-    WantedVelocity=(Motion.Velocity>>Rig.Tracking.BodyRotation)*Rig.Tracking.UnitsPerMetre+Rig.PC.Pawn.Velocity;
+    WantedVelocity=(Motion.Velocity>>Rig.GetTorsoRotation())*Rig.Tracking.UnitsPerMetre+Rig.PC.Pawn.Velocity;
     AmmoBefore=GrenadeWeapon.AmmoAmount(0);
     if (!GrenadeWeapon.ConsumeAmmo(0,1)) return False;
     P=F.SpawnProjectile(ReleaseOrigin,Rig.DominantHandRotation());
@@ -71,7 +71,7 @@ function UpdateControls()
     // Read the physical trajectory once per source pose, independently of
     // presentation Tick cadence and game dilation. Repeated reads also cannot
     // manufacture another arm/release edge while the game keeps simulating.
-    Relative=((Rig.DominantHandPosition()-Rig.PC.Pawn.Location)<<Rig.Tracking.BodyRotation)/Rig.Tracking.UnitsPerMetre;
+    Relative=((Rig.DominantHandPosition()-Rig.PC.Pawn.Location)<<Rig.GetTorsoRotation())/Rig.Tracking.UnitsPerMetre;
     if (!Motion.AddSource(Relative,Rig.Tracking.InputSeconds,Rig.Tracking.InputSerial,LastSerial)) return;
     MotionUpdates++; MotionSourceSeconds=Rig.Tracking.InputSeconds;
     MotionSamples=Motion.Samples; MeasuredVelocity=Motion.Velocity;

@@ -62,6 +62,8 @@ var KFVRHoloSight HoloSight;
 var KFVRDoorControl DoorControl;
 var KFVRHolsterProps HolsterProps;
 var KFVRWeaponEffects WeaponEffects;
+var KFVROffhandTools OffhandTools;
+var KFVRBashAndPunch BashAndPunch;
 var KFWeapon LastAmmoGun;
 var int LastMagAmmo, LastTotalAmmo, LastAltTotalAmmo;
 var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
@@ -358,12 +360,12 @@ function vector DockPosition(int Slot)
     // Slot 1: Left hip secondary sidearm
     // Slot 2: Right over-shoulder primary rifle/shotgun (slung behind shoulder)
     // Slot 3: Left over-shoulder melee (slung behind shoulder)
-    // Slot 4: Lower-left chest vest (Syringe)
-    // Slot 5: Lower-right chest vest (Welder)
-    // Slot 6: Lower-right waist rig (Frag grenade)
-    if (Slot==6) return Tracking.HeadPosition+(Y*0.13*Mirror-Z*0.54+X*0.10)*Tracking.UnitsPerMetre;
-    if (Slot==5) return Tracking.HeadPosition+(Y*0.14*Mirror-Z*0.40+X*0.09)*Tracking.UnitsPerMetre;
-    if (Slot==4) return Tracking.HeadPosition+(-Y*0.14*Mirror-Z*0.40+X*0.09)*Tracking.UnitsPerMetre;
+    // Slot 4: Upper-left chest vest (Syringe — clear of lower-left magazine pouch)
+    // Slot 5: Upper-right chest vest (Welder)
+    // Slot 6: Front-right chest/waist vest (Frag grenade — easy offhand cross-grab)
+    if (Slot==6) return Tracking.HeadPosition+(Y*0.13*Mirror-Z*0.44+X*0.13)*Tracking.UnitsPerMetre;
+    if (Slot==5) return Tracking.HeadPosition+(Y*0.14*Mirror-Z*0.36+X*0.10)*Tracking.UnitsPerMetre;
+    if (Slot==4) return Tracking.HeadPosition+(-Y*0.14*Mirror-Z*0.34+X*0.11)*Tracking.UnitsPerMetre;
     if (Slot==1) return Tracking.HeadPosition+(-Y*0.21*Mirror-Z*0.66+X*0.03)*Tracking.UnitsPerMetre;
     if (Slot==3) return Tracking.HeadPosition+(-Y*0.20*Mirror-Z*0.24-X*0.18)*Tracking.UnitsPerMetre;
     if (Slot==2) return Tracking.HeadPosition+(Y*0.20*Mirror-Z*0.24-X*0.18)*Tracking.UnitsPerMetre;
@@ -442,10 +444,11 @@ function rotator SupportedRotation()
     local rotator Result;
     local int PreviousGrabs;
     Result=DominantHandRotation();
-    Down=OffhandGrip()>0.7;
+    Down=(OffhandGrip()>0.70) || ((bSupportHeld || bPistolSupportHeld) && OffhandGrip()>0.28);
     ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
     if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) Reserved=True;
+    if (OffhandTools!=None && OffhandTools.ReservesOffhand()) Reserved=True;
     if (SupportGrip==None) SupportGrip=new class'KFVRSupportGripState';
     if (ValidSupport && !Reserved)
     {
@@ -529,6 +532,8 @@ function ParkForTrader()
     if (HoloSight!=None) HoloSight.HideAll();
     if (HolsterProps!=None) HolsterProps.HideAll();
     if (WeaponEffects!=None) WeaponEffects.ClearLight();
+    if (OffhandTools!=None) OffhandTools.ResetTool();
+    if (BashAndPunch!=None) BashAndPunch.ResetMotion();
 }
 function PostBeginPlay()
 {
@@ -707,6 +712,8 @@ function ReleaseInput()
         BodyReplica.ClearLocalPose();
     }
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
+    if (BashAndPunch!=None) BashAndPunch.ResetMotion();
+    if (OffhandTools!=None) OffhandTools.ResetTool();
     if (ChamberReload!=None) ChamberReload.ClearPose();
     if (HoloSight!=None) HoloSight.HideAll();
     if (DoorControl!=None) DoorControl.ResetGrab();
@@ -757,8 +764,15 @@ function bool MagazineHandActive()
 }
 function int HandGripRole(bool Left)
 {
+    local bool bIsOffhand;
+    bIsOffhand=(Left!=bCfgLeftHanded);
+    if (bIsOffhand && OffhandTools!=None && OffhandTools.IsHolding()) return 2;
     if (bHolstered || Gun==None) return 0;
-    if (!Left) { if (KFVRTrackedKnife(Gun)!=None || Gun.Class==class'Frag') return 2; return 1; }
+    if (!bIsOffhand)
+    {
+        if (KFMeleeGun(Gun)!=None || Gun.Class==class'Frag') return 2;
+        return 1;
+    }
     if (KFVRTrackedDualies(Gun)!=None) return 1;
     if (bSupportHeld || bPistolSupportHeld) return 3;
     if (MagazineHandActive() || (ManualReload!=None && ManualReload.Gun==Gun && ManualReload.bSlideHeld)) return 3;
@@ -862,41 +876,83 @@ function UpdateHands()
 {
     local KFVRWeaponVisual LeftGrasp,RightGrasp;
     local int LeftRole,RightRole;
-    local vector LeftPosition,RightPosition,GX,GY,GZ;
+    local vector LeftPosition,RightPosition,GX,GY,GZ,SX,SY,SZ;
     local rotator LeftRotation,RightRotation;
-    local bool GuidedMagazine;
+    local bool GuidedMagazine,bOffhandHoldingTool;
+    local coords PalmC;
     LeftPosition=Tracking.LeftPosition; LeftRotation=Tracking.LeftRotation;
     RightPosition=Tracking.RightPosition; RightRotation=Tracking.RightRotation;
+    bOffhandHoldingTool=(OffhandTools!=None && OffhandTools.IsHolding());
     if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && (VRMenu==None || !VRMenu.bOpen))
     {
-        RightGrasp=Visual;
-        // The grenade toss is authored in the opposite hand; retain its
-        // provisional right-hand grasp until a matching profile is available.
-        if (Gun.Class==class'Frag') RightGrasp=None;
+        if (!bCfgLeftHanded)
+        {
+            RightGrasp=Visual;
+            // The grenade toss is authored in the opposite hand; retain its
+            // provisional right-hand grasp until a matching profile is available.
+            if (Gun.Class==class'Frag') RightGrasp=None;
+        }
         if (KFVRTrackedDualies(Gun)!=None) LeftGrasp=KFVRTrackedDualies(Gun).LeftVisual;
-        else if (MagazineHandActive() && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        else if (!bOffhandHoldingTool && MagazineHandActive() && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             LeftGrasp=Visual.MagazineGrip;
             GuidedMagazine=ManualReload.bMagazineGuided;
             if (GuidedMagazine)
             { LeftPosition=ManualReload.MagazinePalmWorld; LeftRotation=ManualReload.MagazinePalmRotation; }
         }
-        else if (bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3) LeftGrasp=Visual;
-        else if (bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
-            // Snap offhand cleanly onto the pistol handle in a true two-hand cup-and-saucer grip.
-            GetAxes(AimRotation,GX,GY,GZ);
-            if (bCfgLeftHanded)
+            LeftGrasp=Visual;
+        }
+        else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            if (!bCfgLeftHanded && Visual.bPistolLeftGripValid)
             {
-                RightPosition=LeftPosition-(GX*0.014+GZ*0.016)*Tracking.UnitsPerMetre;
-                RightRotation=AimRotation;
+                // Snap directly to Tripwire's authored two-handed Weaver pistol support pose!
+                LeftGrasp=Visual;
             }
             else
             {
-                LeftPosition=RightPosition-(GX*0.014+GZ*0.016)*Tracking.UnitsPerMetre;
-                LeftRotation=AimRotation;
+                // Clean cup-and-saucer fallback aligned to the dominant palm frame (never flat AimRotation).
+                if (!bCfgLeftHanded && Visual.bRightPalmPose)
+                {
+                    PalmC=Visual.GripBone(16);
+                    GX=PalmC.XAxis>>Visual.Rotation;
+                    GY=-(PalmC.YAxis>>Visual.Rotation);
+                    GZ=-(PalmC.ZAxis>>Visual.Rotation);
+                    LeftPosition=Visual.Location+((PalmC.Origin*Visual.DrawScale)>>Visual.Rotation)
+                        +(GX*0.012-GY*0.022-GZ*0.018)*Tracking.UnitsPerMetre;
+                    SX=Normal(GX*0.92-GY*0.32-GZ*0.22);
+                    SY=Normal(GY-SX*(GY dot SX));
+                    SZ=Normal(SX cross SY);
+                    LeftRotation=OrthoRotation(SX,SY,SZ);
+                }
+                else
+                {
+                    GetAxes(AimRotation,GX,GY,GZ);
+                    if (bCfgLeftHanded)
+                    {
+                        RightPosition=LeftPosition+(GX*0.010+GY*0.022-GZ*0.020)*Tracking.UnitsPerMetre;
+                        SX=Normal(GX*0.92+GY*0.32-GZ*0.22);
+                        SY=Normal(GY-SX*(GY dot SX));
+                        SZ=Normal(SX cross SY);
+                        RightRotation=OrthoRotation(SX,SY,SZ);
+                    }
+                    else
+                    {
+                        LeftPosition=RightPosition+(GX*0.010-GY*0.022-GZ*0.020)*Tracking.UnitsPerMetre;
+                        SX=Normal(GX*0.92-GY*0.32-GZ*0.22);
+                        SY=Normal(GY-SX*(GY dot SX));
+                        SZ=Normal(SX cross SY);
+                        LeftRotation=OrthoRotation(SX,SY,SZ);
+                    }
+                }
             }
         }
+        LeftRole=HandGripRole(True); RightRole=HandGripRole(False);
+    }
+    else if (bOffhandHoldingTool)
+    {
         LeftRole=HandGripRole(True); RightRole=HandGripRole(False);
     }
     if (LeftHand!=None)
@@ -1272,7 +1328,11 @@ function UpdateRig(float Delta)
         Gun.StopFire(0); bFiring=False; bTriggerArmed=False;
         if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).ResetInput(True);
         if (KFVRTrackedDualies(Gun)!=None && KFVRTrackedDualies(Gun).Belt!=None) KFVRTrackedDualies(Gun).Belt.EjectDownward();
-        else if (ManualReload!=None && ManualReload.Gun==Gun) PendingEject=ManualReload;
+        else if (ManualReload!=None && ManualReload.Gun==Gun)
+        {
+            // If slide is locked back on a freshly seated mag, B drops the slide-stop to chamber immediately!
+            if (!ManualReload.ReleaseSlideStop()) PendingEject=ManualReload;
+        }
         else if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.MechType!=3) ChamberReload.ToggleOpen();
         else if ((!bPhysicalReloadDefault || KFVRTrackedDualies(Gun)!=None || (!Visual.ManualActionReady() && !Visual.bFeedOnSeat)) && Gun.AllowReload())
         { Gun.ReloadMeNow(); ReloadCount++; }
@@ -1325,6 +1385,9 @@ function UpdateRig(float Delta)
         if (ChamberReload!=None) ChamberReload.Update(RealDelta);
     }
     else if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
+    // Quick offhand utility tools (pull Syringe / Frag from chest without dropping primary gun!)
+    if (OffhandTools==None) OffhandTools=Spawn(class'KFVROffhandTools',self);
+    if (OffhandTools!=None) OffhandTools.Update(self,RealDelta);
     // Visible 3D holstered weapons on hips/chest/shoulders + Alyx-style physical doors!
     if (HolsterProps==None) HolsterProps=Spawn(class'KFVRHolsterProps',self);
     if (HolsterProps!=None) HolsterProps.UpdateHolsters(self);
@@ -1344,6 +1407,9 @@ function UpdateRig(float Delta)
     if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
     // A missing tip must not silently turn an invalid origin into a shot.
     if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre) { ReleaseInput(); return; }
+    // Physical VR fist punching & firearm weapon bashing (uses fresh same-frame MuzzleLocation)!
+    if (BashAndPunch==None) BashAndPunch=Spawn(class'KFVRBashAndPunch',self);
+    if (BashAndPunch!=None) BashAndPunch.Update(self,RealDelta);
     if (HoloSight==None)
     {
         HoloSight=Spawn(class'KFVRHoloSight',self);
@@ -1428,7 +1494,9 @@ function UpdateRig(float Delta)
     }
     // Offhand trigger drives stock alt-fire (medic darts, underbarrel M203, BoomStick both barrels, SeekerSix salvo)
     // except Shotgun/Benelli whose FireMode[1] is the flat-camera ShotGunLightFire (rerouted to 6DoF Flashlight!).
-    if (bGenericAimActive && OffhandTracked() && ManualReload==None && (ChamberReload==None || !ChamberReload.bOpen))
+    if (bGenericAimActive && OffhandTracked() && ManualReload==None
+        && (ChamberReload==None || !ChamberReload.bOpen)
+        && (OffhandTools==None || !OffhandTools.IsHolding()))
     {
         if (OffhandTrigger()<0.15) bAltTriggerArmed=True;
         if (bAltTriggerArmed && OffhandTrigger()>0.75)
@@ -1462,6 +1530,8 @@ function Destroyed()
     if (DoorControl!=None) DoorControl.Destroy();
     if (HolsterProps!=None) HolsterProps.Destroy();
     if (WeaponEffects!=None) WeaponEffects.Destroy();
+    if (OffhandTools!=None) OffhandTools.Destroy();
+    if (BashAndPunch!=None) BashAndPunch.Destroy();
     if (ChamberReload!=None) ChamberReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();

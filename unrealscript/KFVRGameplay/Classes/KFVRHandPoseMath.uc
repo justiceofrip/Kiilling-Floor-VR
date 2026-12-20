@@ -7,6 +7,28 @@ static function name SourceBone(bool Left,int Index)
     if (Left) return default.LeftBones[Index];
     return default.RightBones[Index];
 }
+static function name FallbackSourceBone(bool Left,int Index)
+{
+    if (Left)
+    {
+        if (Index==10) return 'Hands_LArmFinger31';
+        if (Index==11) return 'Hands_LArmFinger32';
+        if (Index==12) return 'Hands_LArmFinger33';
+        if (Index==13) return 'Hands_LArmFinger41';
+        if (Index==14) return 'Hands_LArmFinger42';
+        if (Index==15) return 'Hands_LArmFinger43';
+    }
+    else
+    {
+        if (Index==10) return 'Hands_RArmFinger31';
+        if (Index==11) return 'Hands_RArmFinger32';
+        if (Index==12) return 'Hands_RArmFinger33';
+        if (Index==13) return 'Hands_RArmFinger41';
+        if (Index==14) return 'Hands_RArmFinger42';
+        if (Index==15) return 'Hands_RArmFinger43';
+    }
+    return '';
+}
 // Transform a direction between measured orthonormal frames. Origins are explicit.
 static function vector ChangeBasis(vector V,coords Source,coords Target)
 {

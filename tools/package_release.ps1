@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.3-preview',
+    [string]$Version = 'v0.2.4-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -165,8 +165,10 @@ CONTROLS
 - Left Stick: Move (head-oriented) | Right Stick: Turn (Push Up = Jump, Push Down = Crouch, or crouch IRL)
 - Right Trigger: Fire | Left Trigger: Alt-fire (medic darts, M203, both shotgun barrels, heavy melee)
 - Right Grip: Holster / draw from hip, chest, and shoulder slots
-- Left Grip: Two-hand pistol & rifle grip, grab magazine from lower-left belt pouch, rack slide, pull rifle mags, push/pull doors
-- Right A: Use / open 3D Armory Trader | Right B: Reload / eject mag / open break-action or cylinder
+- Left Grip: Two-hand pistol & rifle grip, grab magazine from lower-left belt pouch, rack slide, pull rifle mags, grab chest Syringe (upper-left) or Frag grenade (front-right) without dropping your gun, push/pull doors, or clench fist to punch Zeds!
+- Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw!
+- Fist Punching & Weapon Bashing: Clench any free hand (Grip) and punch Zeds, or swing/shove any firearm at close range to bash and stagger Zeds when dry or swarmed!
+- Right A: Use / open 3D Armory Trader | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
 - Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Menu: 6DoF weapon flashlight
 - Wrist PDA: Raise left wrist and look directly at it to view Wave/Zeds/HP/Ammo and poke MENU/PERK/DOSH/LITE/3RD
 

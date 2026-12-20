@@ -1,0 +1,511 @@
+// Quick offhand utility QOL: pull the Med Syringe (Slot 4) or Frag Grenade (Slot 6)
+// directly with your offhand Grip WITHOUT dropping or holstering your primary firearm!
+//  - Offhand Syringe: jab your chest/dominant arm OR pull Offhand Trigger to heal self
+//    (or point at an injured teammate + pull Offhand Trigger to heal them).
+//  - Offhand Frag: pull Offhand Trigger to pop the pin, release Offhand Grip to throw!
+//    Release Grip without popping the pin to stow it safely back on your vest.
+class KFVROffhandTools extends Info;
+
+var KFVRWeaponRig Rig;
+var int HeldTool; // 0 = None, 1 = Syringe, 2 = Frag
+var Syringe HeldSyringe;
+var Frag HeldFrag;
+var KFVRTraderProp ToolProp;
+var KFVRThrowMotion ThrowMotion;
+var StaticMesh SyringeMesh, FragMesh;
+var Sound PinSound, HealSound;
+var bool bGripArmed, bGripPrevious, bTriggerArmed, bPinPulled, bPrevSelfContact;
+var int LastThrowSerial, OffhandSelfHeals, OffhandTeamHeals, OffhandThrows;
+var float NextHealTime, NextThrowTime;
+
+static function int ComputeOffhandHealAmount(int BaseBoost, float PerkPotency)
+{
+    local int Amt;
+    Amt = int(float(Max(1, BaseBoost)) * FClamp(PerkPotency, 0.5, 4.0) + 0.5);
+    return Max(1, Amt);
+}
+
+function bool IsHolding()
+{
+    return HeldTool != 0;
+}
+
+function bool IsHoldingWeapon(KFWeapon W)
+{
+    if (W == None || HeldTool == 0) return False;
+    if (HeldTool == 1 && W == HeldSyringe) return True;
+    if (HeldTool == 2 && W == HeldFrag) return True;
+    return False;
+}
+
+function PulseOffhand(float Amp, int Ms)
+{
+    if (Rig == None) return;
+    if (Rig.bCfgLeftHanded) Rig.PulseRight(Amp, Ms);
+    else Rig.PulseLeft(Amp, Ms);
+}
+
+function Syringe FindOwnedSyringe()
+{
+    local int I;
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return None;
+    for (I = 0; I < Rig.InventoryCount; I++)
+        if (Syringe(Rig.InventoryWeapons[I]) != None && Rig.InventoryWeapons[I].Owner == Rig.PC.Pawn)
+            return Syringe(Rig.InventoryWeapons[I]);
+    return None;
+}
+
+function Frag FindOwnedFrag()
+{
+    local int I;
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return None;
+    for (I = 0; I < Rig.InventoryCount; I++)
+        if (Rig.InventoryWeapons[I] != None && Rig.InventoryWeapons[I].Class == class'Frag'
+            && Rig.InventoryWeapons[I].Owner == Rig.PC.Pawn)
+            return Frag(Rig.InventoryWeapons[I]);
+    return None;
+}
+
+function bool ManualReloadBusy()
+{
+    if (Rig == None) return False;
+    if (Rig.ManualReload != None && Rig.ManualReload.Gun == Rig.Gun)
+    {
+        if (Rig.ManualReload.HeldMagazine > 0 || Rig.ManualReload.bSlideHeld
+            || Rig.ManualReload.bMagazinePullHeld || Rig.ManualReload.bMagazineSeatHeld)
+            return True;
+    }
+    if (Rig.ChamberReload != None && Rig.ChamberReload.Gun == Rig.Gun && Rig.ChamberReload.ReservesOffhand())
+        return True;
+    return False;
+}
+
+// Determine which chest utility (1=Syringe, 2=Frag) the offhand is currently hovering in reach of.
+function int CandidateToolInReach()
+{
+    local Syringe S;
+    local Frag F;
+    local vector OffPos;
+    local float Units, DSyr, DFrag, Reach;
+
+    if (Rig == None || !Rig.OffhandTracked() || ManualReloadBusy()) return 0;
+    if (KFVRTrackedDualies(Rig.Gun) != None && !Rig.bHolstered) return 0;
+
+    Units = Rig.Tracking.UnitsPerMetre;
+    OffPos = Rig.OffhandPosition();
+    Reach = 0.19 * Units;
+    DSyr = 99999.0;
+    DFrag = 99999.0;
+
+    S = FindOwnedSyringe();
+    if (S != None && (Rig.bHolstered || Rig.Gun != S))
+        DSyr = VSize(OffPos - Rig.DockPosition(4));
+
+    F = FindOwnedFrag();
+    if (F != None && F.AmmoAmount(0) > 0 && (Rig.bHolstered || Rig.Gun != F))
+        DFrag = VSize(OffPos - Rig.DockPosition(6));
+
+    if (DSyr < Reach && DSyr <= DFrag) return 1;
+    if (DFrag < Reach) return 2;
+    return 0;
+}
+
+function bool ReservesOffhand()
+{
+    if (HeldTool != 0) return True;
+    if (Rig == None || !Rig.bTracking || !Rig.OffhandTracked()) return False;
+    if (bGripArmed && Rig.OffhandGrip() > 0.70 && !bGripPrevious && CandidateToolInReach() != 0)
+        return True;
+    return False;
+}
+
+function ResetTool()
+{
+    HeldTool = 0;
+    HeldSyringe = None;
+    HeldFrag = None;
+    bPinPulled = False;
+    bTriggerArmed = False;
+    bPrevSelfContact = False;
+    LastThrowSerial = 0;
+    if (ThrowMotion != None) ThrowMotion.Reset();
+    if (ToolProp != None) ToolProp.bHidden = True;
+}
+
+function EnsurePropFor(int ToolType)
+{
+    local StaticMesh SM;
+    local float Sc;
+
+    if (ToolType == 1)
+    {
+        if (SyringeMesh == None)
+            SyringeMesh = class'KFVRHolsterProps'.static.PickupMeshFor(HeldSyringe, Sc);
+        if (SyringeMesh == None)
+            SyringeMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
+        SM = SyringeMesh;
+        Sc = 0.62;
+    }
+    else if (ToolType == 2)
+    {
+        if (FragMesh == None)
+            FragMesh = class'KFVRHolsterProps'.static.PickupMeshFor(HeldFrag, Sc);
+        if (FragMesh == None)
+            FragMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
+        SM = FragMesh;
+        Sc = 0.58;
+    }
+
+    if (SM == None) return;
+    if (ToolProp == None) ToolProp = Spawn(class'KFVRTraderProp', self);
+    if (ToolProp != None)
+    {
+        ToolProp.SetupMesh(SM, Sc);
+        ToolProp.AmbientGlow = 42;
+        ToolProp.bHidden = False;
+    }
+}
+
+function bool OffhandTouchingSelf()
+{
+    local vector X, Y, Z, UpperChest, LowerChest, OffPos;
+    local float Units, D;
+
+    if (Rig == None || !Rig.OffhandTracked()) return False;
+    Units = Rig.Tracking.UnitsPerMetre;
+    GetAxes(Rig.GetTorsoRotation(), X, Y, Z);
+    OffPos = Rig.OffhandPosition();
+    UpperChest = Rig.Tracking.HeadPosition + (X * 0.05 - Z * 0.30) * Units;
+    LowerChest = Rig.Tracking.HeadPosition + (X * 0.05 - Z * 0.50) * Units;
+    D = FMin(VSize(OffPos - UpperChest), VSize(OffPos - LowerChest)) / Units;
+    if (D < 0.25) return True;
+    if (Rig.DominantTracked() && VSize(OffPos - Rig.DominantHandPosition()) / Units < 0.22)
+        return True;
+    return False;
+}
+
+function KFHumanPawn FindOffhandHealee()
+{
+    local vector StartPos, EndPos, HitLoc, HitNorm;
+    local KFHumanPawn Target;
+    local float Units;
+
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || !Rig.OffhandTracked()) return None;
+    Units = Rig.Tracking.UnitsPerMetre;
+    StartPos = Rig.OffhandPosition();
+    EndPos = StartPos + vector(Rig.OffhandRotation()) * (0.75 * Units);
+    Target = KFHumanPawn(Rig.PC.Pawn.Trace(HitLoc, HitNorm, EndPos, StartPos, True, vect(6, 6, 6)));
+    if (Target == None || Target == Rig.PC.Pawn || Target.Health <= 0
+        || Target.Health >= Target.HealthMax || !Target.bCanBeHealed
+        || VSize(Target.Location - Rig.PC.Pawn.Location) > 155)
+        return None;
+    return Target;
+}
+
+function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
+{
+    local KFHumanPawn TargetPawn;
+    local KFPlayerReplicationInfo KFPRI;
+    local float Potency;
+    local int Cost, BaseBoost, HealAmt;
+
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || HeldSyringe == None) return False;
+    if (Level.TimeSeconds < NextHealTime) return False;
+
+    if (bSelf)
+    {
+        TargetPawn = KFHumanPawn(Rig.PC.Pawn);
+        Cost = 500;
+        BaseBoost = HeldSyringe.HealBoostAmount;
+        if (BaseBoost <= 0) BaseBoost = 20;
+    }
+    else
+    {
+        TargetPawn = TeamTarget;
+        Cost = 250;
+        BaseBoost = Max(HeldSyringe.HealBoostAmount, 50);
+    }
+
+    if (TargetPawn == None || TargetPawn.Health <= 0 || TargetPawn.Health >= TargetPawn.HealthMax)
+    {
+        PulseOffhand(0.10, 10);
+        return False;
+    }
+
+    if (HeldSyringe.AmmoAmount(0) < Cost)
+    {
+        PulseOffhand(0.14, 14);
+        return False;
+    }
+
+    // Remote multiplayer client: trigger stock QuickHeal RPC for self-heal so server stays authoritative.
+    if (Level.NetMode == NM_Client)
+    {
+        if (bSelf)
+        {
+            Rig.PC.ConsoleCommand("QuickHeal");
+            NextHealTime = Level.TimeSeconds + 1.0;
+            OffhandSelfHeals++;
+            PulseOffhand(0.50, 42);
+            return True;
+        }
+        return False;
+    }
+
+    Potency = 1.0;
+    KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+    if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+        Potency = KFPRI.ClientVeteranSkill.static.GetHealPotency(KFPRI);
+
+    HealAmt = ComputeOffhandHealAmount(BaseBoost, Potency);
+    if (!HeldSyringe.ConsumeAmmo(0, Cost)) return False;
+
+    TargetPawn.GiveHealth(HealAmt, TargetPawn.HealthMax);
+    if (HealSound == None)
+    {
+        HealSound = class'SyringeAltFire'.default.FireSound;
+        if (HealSound == None) HealSound = class'SyringeFire'.default.FireSound;
+    }
+    if (HealSound != None)
+        Rig.PC.Pawn.PlaySound(HealSound, SLOT_Interact, 1.4, , 90.0);
+
+    if (bSelf) OffhandSelfHeals++;
+    else
+    {
+        OffhandTeamHeals++;
+        if (KFPRI != None) KFPRI.Score += 15;
+    }
+    NextHealTime = Level.TimeSeconds + 0.9;
+    PulseOffhand(0.52, 42);
+    return True;
+}
+
+function bool ExecuteOffhandThrow()
+{
+    local vector ReleaseOrigin, HitLoc, HitNorm, WantedVel, BaseVel;
+    local FragFire FF;
+    local Projectile P;
+    local float Units;
+
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || HeldFrag == None) return False;
+    if (HeldFrag.AmmoAmount(0) < 1 || Level.TimeSeconds < NextThrowTime) return False;
+
+    Units = Rig.Tracking.UnitsPerMetre;
+    ReleaseOrigin = Rig.OffhandPosition();
+
+    // Prevent throwing through solid walls
+    if (VSize(ReleaseOrigin - Rig.Tracking.HeadPosition) > 1.3 * Units
+        || Rig.PC.Pawn.Trace(HitLoc, HitNorm, ReleaseOrigin, Rig.Tracking.HeadPosition, True, vect(1, 1, 1)) != None)
+    {
+        ReleaseOrigin = Rig.Tracking.HeadPosition + vector(Rig.OffhandRotation()) * (0.22 * Units);
+        if (Rig.PC.Pawn.Trace(HitLoc, HitNorm, ReleaseOrigin, Rig.Tracking.HeadPosition, True, vect(1, 1, 1)) != None)
+            return False;
+    }
+
+    // Remote client: use stock authoritative ThrowGrenade RPC
+    if (Level.NetMode == NM_Client)
+    {
+        if (KFPawn(Rig.PC.Pawn) != None) KFPawn(Rig.PC.Pawn).ThrowGrenade();
+        NextThrowTime = Level.TimeSeconds + 0.7;
+        OffhandThrows++;
+        PulseOffhand(0.62, 36);
+        return True;
+    }
+
+    FF = FragFire(HeldFrag.GetFireMode(0));
+    if (FF == None || FF.GetDesiredProjectileClass() == None) return False;
+
+    if (ThrowMotion != None && ThrowMotion.Ready(Rig.Tracking.InputSeconds) && VSize(ThrowMotion.Velocity) >= 0.85)
+        BaseVel = (ThrowMotion.Velocity >> Rig.GetTorsoRotation()) * Units;
+    else
+        BaseVel = vector(Rig.OffhandRotation()) * (4.5 * Units);
+    WantedVel = BaseVel + Rig.PC.Pawn.Velocity;
+
+    if (!HeldFrag.ConsumeAmmo(0, 1)) return False;
+    P = FF.SpawnProjectile(ReleaseOrigin, Rig.OffhandRotation());
+    if (P == None)
+    {
+        HeldFrag.AddAmmo(1, 0);
+        return False;
+    }
+    if (P.MaxSpeed > 0 && VSize(WantedVel) > P.MaxSpeed)
+        WantedVel = Normal(WantedVel) * P.MaxSpeed;
+    P.Velocity = WantedVel;
+    P.Speed = VSize(WantedVel);
+    if (Nade(P) != None) { Nade(P).RotMag = vect(0, 0, 0); Nade(P).OffsetMag = vect(0, 0, 0); }
+
+    OffhandThrows++;
+    NextThrowTime = Level.TimeSeconds + FMax(0.45, FF.FireRate);
+    Rig.PC.Pawn.MakeNoise(1.0);
+    if (HeldFrag.ThrowSound != None)
+        Rig.PC.Pawn.PlaySound(HeldFrag.ThrowSound, SLOT_Interact, 1.8, , 120.0);
+    Rig.PC.Pawn.DeactivateSpawnProtection();
+    PulseOffhand(0.68, 40);
+    return True;
+}
+
+function Update(KFVRWeaponRig R, float RealDelta)
+{
+    local bool GripDown, TrigDown, bSelfNow;
+    local int Cand;
+    local vector OffPos, RelPos, X, Y, Z;
+    local rotator OffRot, PropRot;
+    local KFHumanPawn Mate;
+
+    Rig = R;
+    if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
+        || !R.OffhandTracked() || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+    {
+        ResetTool();
+        bGripArmed = False; bGripPrevious = False;
+        return;
+    }
+
+    if (ThrowMotion == None) ThrowMotion = new class'KFVRThrowMotion';
+
+    // Hysteresis: squeeze > 0.70 to grab, hold > 0.26 while carrying
+    GripDown = (R.OffhandGrip() > 0.70) || (HeldTool != 0 && R.OffhandGrip() > 0.26);
+    TrigDown = R.OffhandTrigger() > 0.75;
+    if (!GripDown) bGripArmed = True;
+    if (R.OffhandTrigger() < 0.15) bTriggerArmed = True;
+
+    // Fresh grab off chest vest
+    if (HeldTool == 0)
+    {
+        if (bGripArmed && GripDown && !bGripPrevious)
+        {
+            Cand = CandidateToolInReach();
+            if (Cand == 1)
+            {
+                HeldSyringe = FindOwnedSyringe();
+                if (HeldSyringe != None)
+                {
+                    HeldTool = 1;
+                    bTriggerArmed = (R.OffhandTrigger() < 0.15);
+                    bPrevSelfContact = True; // Require intentional jab after pulling off chest
+                    EnsurePropFor(1);
+                    PulseOffhand(0.24, 16);
+                }
+            }
+            else if (Cand == 2)
+            {
+                HeldFrag = FindOwnedFrag();
+                if (HeldFrag != None && HeldFrag.AmmoAmount(0) > 0)
+                {
+                    HeldTool = 2;
+                    bPinPulled = False;
+                    bTriggerArmed = (R.OffhandTrigger() < 0.15);
+                    ThrowMotion.Reset();
+                    LastThrowSerial = 0;
+                    EnsurePropFor(2);
+                    PulseOffhand(0.26, 18);
+                }
+            }
+        }
+        bGripPrevious = GripDown;
+        return;
+    }
+
+    // Validate held inventory item still owned & not equipped as active dominant weapon
+    if ((HeldTool == 1 && (HeldSyringe == None || HeldSyringe.Owner != R.PC.Pawn || (!R.bHolstered && R.Gun == HeldSyringe)))
+        || (HeldTool == 2 && (HeldFrag == None || HeldFrag.Owner != R.PC.Pawn || HeldFrag.AmmoAmount(0) <= 0 || (!R.bHolstered && R.Gun == HeldFrag))))
+    {
+        ResetTool();
+        bGripPrevious = GripDown;
+        return;
+    }
+
+    OffPos = R.OffhandPosition();
+    OffRot = R.OffhandRotation();
+    GetAxes(OffRot, X, Y, Z);
+
+    // Pose 3D tool prop cleanly inside the offhand palm
+    if (ToolProp != None)
+    {
+        if (HeldTool == 1)
+        {
+            PropRot = OffRot;
+            ToolProp.SetLocation(OffPos + X * (0.045 * R.Tracking.UnitsPerMetre));
+            ToolProp.SetRotation(PropRot);
+        }
+        else
+        {
+            ToolProp.SetLocation(OffPos + X * (0.032 * R.Tracking.UnitsPerMetre));
+            ToolProp.SetRotation(OffRot);
+            if (bPinPulled) ToolProp.AmbientGlow = 120;
+            else ToolProp.AmbientGlow = 42;
+        }
+        ToolProp.bHidden = False;
+    }
+
+    if (HeldTool == 1)
+    {
+        // Offhand Med Syringe: jab chest/dominant arm OR pull Offhand Trigger
+        bSelfNow = OffhandTouchingSelf();
+        if (bSelfNow && !bPrevSelfContact)
+        {
+            PulseOffhand(0.14, 10);
+            if (R.PC.Pawn.Health < R.PC.Pawn.HealthMax)
+                ExecuteOffhandHeal(True);
+        }
+        bPrevSelfContact = bSelfNow;
+
+        if (bTriggerArmed && TrigDown)
+        {
+            bTriggerArmed = False;
+            Mate = FindOffhandHealee();
+            if (Mate != None && !bSelfNow)
+                ExecuteOffhandHeal(False, Mate);
+            else
+                ExecuteOffhandHeal(True);
+        }
+
+        if (!GripDown)
+        {
+            ResetTool();
+            PulseOffhand(0.15, 12);
+        }
+    }
+    else if (HeldTool == 2)
+    {
+        // Offhand Frag Grenade: track throw trajectory, pull trigger for pin, release grip to throw!
+        RelPos = ((OffPos - R.PC.Pawn.Location) << R.GetTorsoRotation()) / R.Tracking.UnitsPerMetre;
+        ThrowMotion.AddSource(RelPos, R.Tracking.InputSeconds, R.Tracking.InputSerial, LastThrowSerial);
+        if (ThrowMotion.bDiscontinuity)
+        {
+            ThrowMotion.Reset();
+            LastThrowSerial = R.Tracking.InputSerial;
+        }
+
+        if (bTriggerArmed && !bPinPulled && TrigDown && Level.TimeSeconds >= NextThrowTime)
+        {
+            bPinPulled = True;
+            bTriggerArmed = False;
+            if (PinSound == None)
+                PinSound = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Select", class'Sound', True));
+            if (PinSound != None)
+                R.PC.Pawn.PlaySound(PinSound, SLOT_Interact, 0.9, , 90.0);
+            PulseOffhand(0.36, 24);
+        }
+
+        if (!GripDown)
+        {
+            if (bPinPulled) ExecuteOffhandThrow();
+            else PulseOffhand(0.15, 12);
+            ResetTool();
+        }
+    }
+
+    bGripPrevious = GripDown;
+}
+
+function Destroyed()
+{
+    if (ToolProp != None) { ToolProp.Destroy(); ToolProp = None; }
+    Super.Destroyed();
+}
+
+defaultproperties
+{
+    RemoteRole=ROLE_None
+}

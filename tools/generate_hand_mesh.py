@@ -15,10 +15,10 @@ import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGITS = ('Thumb', 'Index', 'Middle', 'Ring', 'Little')
-LENGTHS = ((2.8, 2.3, 1.9), (3.5, 2.4, 1.9), (3.9, 2.6, 2.0),
-           (3.6, 2.4, 1.9), (2.9, 1.9, 1.6))
-BASES = ((4.1, -0.1, -1.4), (3.0, 0.0, 4.1), (1.0, 0.0, 4.7),
-         (-1.1, 0.0, 4.4), (-2.9, 0.0, 3.5))
+LENGTHS = ((2.7, 2.2, 1.8), (3.3, 2.3, 1.8), (3.7, 2.5, 1.9),
+           (3.4, 2.3, 1.8), (2.7, 1.8, 1.5))
+BASES = ((3.4, -0.55, -0.8), (2.75, -0.05, 3.85), (0.95, 0.0, 4.35),
+         (-0.95, -0.05, 4.05), (-2.65, -0.15, 3.25))
 
 def pack(fmt, *values):
     return struct.pack('<' + fmt, *values)
@@ -30,15 +30,17 @@ def chunk(tag, size=0, rows=()):
 
 def author(left):
     sign = -1 if left else 1
-    points, weights, faces, bones = [], [], [], [('Palm', 0, (0, 0, 0))]
-    # Elliptical ring lofts, capped and independently weighted: joint ends
-    # overlap instead of borrowing skin weights from a remote shoulder.
-    def loft(rings, bone, material, sides=12):
+    points, uvs, weights, faces, bones = [], [], [], [], [('Palm', 0, (0, 0, 0))]
+    # Elliptical ring lofts with smooth knuckle taper and real cylindrical UVs.
+    def loft(rings, bone, material, sides=14):
         start = len(points)
-        for z, cx, cy, rx, ry in rings:
+        n_rings = max(1, len(rings) - 1)
+        for r_idx, (z, cx, cy, rx, ry) in enumerate(rings):
+            v_coord = r_idx / n_rings
             for j in range(sides):
                 angle = 2 * math.pi * j / sides
                 points.append((cx + rx * math.cos(angle), sign * (cy + ry * math.sin(angle)), z))
+                uvs.append((j / sides, v_coord))
                 weights.append(bone)
         for ring in range(len(rings)-1):
             for j in range(sides):
@@ -48,31 +50,38 @@ def author(left):
                 faces.extend(((a,b,c,material),(a,c,d,material)))
         for ring, reverse in ((0,True),(len(rings)-1,False)):
             z,cx,cy,_,_ = rings[ring]
-            centre=len(points);points.append((cx,sign*cy,z));weights.append(bone)
+            centre=len(points);points.append((cx,sign*cy,z));uvs.append((0.5, 0.0 if ring == 0 else 1.0));weights.append(bone)
             for j in range(sides):
                 a=start+ring*sides+j;b=start+ring*sides+(j+1)%sides
                 faces.append((centre,b,a,material) if reverse else (centre,a,b,material))
-    # Palm, closed wrist cuff, dorsal padding. All geometry stays with Palm.
-    loft([(-5.8,0,0,2.5,.95),(-4.8,0,0,2.7,1.2),(-2,0,0,3.7,1.45),
-          (1.8,0,0,4.05,1.45),(3.8,0,0,3.75,1.0),(4.2,0,0,3.3,.7)],0,0)
-    loft([(-6.2,0,0,2.6,1.05),(-6.0,0,0,2.85,1.3),(-4.9,0,0,2.9,1.4),
-          (-4.7,0,0,2.65,1.18)],0,1)
-    loft([(-2.3,0,1.1,2.7,.3),(-1.6,0,1.25,3,.5),(2.1,0,1.25,3,.5),
-          (2.7,0,1.05,2.7,.3)],0,1)
+    # Contoured anatomical tactical palm, snug wrist cuff, and carbon knuckle bridge.
+    loft([(-5.6,0.0,0.0,2.35,0.92),(-4.4,0.05,-0.04,2.65,1.12),(-1.8,0.12,-0.08,3.45,1.32),
+          (1.6,0.08,-0.05,3.72,1.26),(3.5,0.05,0.0,3.42,0.96),(4.05,0.0,0.0,2.95,0.62)],0,0,16)
+    # Wrist strap cuff
+    loft([(-6.0,0.0,0.0,2.45,1.02),(-5.75,0.0,0.0,2.72,1.24),(-4.65,0.0,0.0,2.78,1.28),
+          (-4.4,0.0,0.0,2.52,1.08)],0,1,16)
+    # Subtle sculpted dorsal knuckle guard
+    loft([(-1.8,0.10,1.02,2.55,0.26),(-1.0,0.10,1.18,2.95,0.38),(2.0,0.08,1.16,3.15,0.36),
+          (2.9,0.06,0.96,2.85,0.24)],0,1,14)
+    # Thenar thumb-base muscle pad connecting thumb cleanly to the palm
+    loft([(-1.8,2.25,-0.45,1.35,0.88),(-1.1,2.75,-0.55,1.25,0.84),(-0.35,3.20,-0.58,1.02,0.74)],0,0,12)
     for finger,(name,lengths,base) in enumerate(zip(DIGITS,LENGTHS,BASES)):
         x,y,z=base
-        radius=(.91,.88,.94,.86,.76)[finger]
+        radius=(0.86,0.78,0.82,0.76,0.66)[finger]
         parent=0
         for joint,length in enumerate(lengths):
             bone=len(bones)
             offset=(x,sign*y,z) if joint==0 else (0,0,lengths[joint-1])
             bones.append((name+str(joint+1),parent,offset))
-            r=radius*(1-.12*joint)
-            loft([(z-.24,x,y,.60*r,.57*r),(z+.10,x,y,r,.90*r),
-                  (z+length-.30,x,y,.86*r,.78*r),(z+length+.10,x,y,.51*r,.48*r)],bone,0,10)
-            # Dorsal knuckle pad provides a readable bend direction.
-            loft([(z+.15,x,y+.64*r,.62*r,.16*r),(z+.4,x,y+.74*r,.68*r,.27*r),
-                  (z+length*.65,x,y+.69*r,.57*r,.20*r)],bone,1,8)
+            r=radius*(1-0.13*joint)
+            tip_taper = 0.56 if joint == 2 else 0.72
+            loft([(z-0.28,x,y,0.72*r,0.68*r),(z+0.12,x,y,0.98*r,0.92*r),
+                  (z+length*0.55,x,y,0.92*r,0.86*r),
+                  (z+length-0.22,x,y,0.84*r,0.78*r),(z+length+0.14,x,y,tip_taper*r,tip_taper*r)],bone,0,12)
+            # Low-profile knuckle armor strip on proximal & middle phalanges
+            if joint < 2:
+                loft([(z+0.14,x,y+0.58*r,0.58*r,0.14*r),(z+0.36,x,y+0.68*r,0.64*r,0.20*r),
+                      (z+length*0.62,x,y+0.62*r,0.52*r,0.16*r)],bone,1,10)
             parent=bone;z+=length
     # The loft helper authors fingers along Z. Re-express that geometry in
     # the native weapon frame: fingers +X, thumb side +Z. Swapping X/Z is
@@ -89,7 +98,8 @@ def author(left):
         a,b=b,a  # PSK Y reflection.
         first=len(wedges)
         for index in (a,b,c):
-            wedges.append(pack('IffBBH',index,0.5,0.5,material,0,0))
+            u,v=uvs[index]
+            wedges.append(pack('IffBBH',index,u,v,material,0,0))
         triangles.append(pack('HHHBBI',first,first+1,first+2,material,0,1))
     bone_rows=[]
     for index,(name,parent,(x,y,z)) in enumerate(bones):

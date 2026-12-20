@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.3-preview'
+$script:KfvrVersion = 'v0.2.4-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -607,12 +607,42 @@ function Find-KfvrUmodel {
     $candidates.Add((Join-Path $Layout.Root 'tools\umodel.exe'))
     $candidates.Add((Join-Path $Layout.Root 'local\tools\umodel.exe'))
     $candidates.Add((Join-Path $Layout.PersistRoot 'tools\umodel.exe'))
+    if ($env:USERPROFILE) {
+        $candidates.Add((Join-Path $env:USERPROFILE 'Downloads\umodel.exe'))
+        $candidates.Add((Join-Path $env:USERPROFILE 'Downloads\umodel_win32\umodel.exe'))
+        $candidates.Add((Join-Path $env:USERPROFILE 'Desktop\umodel.exe'))
+        $candidates.Add((Join-Path $env:USERPROFILE 'Desktop\umodel_win32\umodel.exe'))
+    }
     $cmd = Get-Command umodel.exe -ErrorAction SilentlyContinue
     if ($cmd) { $candidates.Add($cmd.Source) }
     foreach ($p in $candidates) {
         if ($p -and (Test-Path -LiteralPath $p)) { return [IO.Path]::GetFullPath($p) }
     }
     return $null
+}
+
+function Get-KfvrHandsPrereqs {
+    param($Layout, $Settings)
+    $kfGame = if ($Settings.game_dir) { [IO.Path]::GetFullPath([string]$Settings.game_dir).TrimEnd('\') } else { '' }
+    $gameOk = ($kfGame -and (Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe')))
+    $uccPath = if ($kfGame) { Join-Path $kfGame 'System\ucc.exe' } else { '' }
+    $sdkOk = ($gameOk -and (Test-Path -LiteralPath $uccPath))
+    $pyExe = $null
+    if (Get-Command py -ErrorAction SilentlyContinue) { $pyExe = (Get-Command py).Source }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyExe = (Get-Command python).Source }
+    $umodel = Find-KfvrUmodel -Layout $Layout -HintPath ([string]$Settings.umodel_path)
+    $installed = ($gameOk -and (Test-Path -LiteralPath (Join-Path $kfGame 'System\KFVRLocalHands.u')))
+    return [pscustomobject]@{
+        GameOk      = [bool]$gameOk
+        SdkOk       = [bool]$sdkOk
+        SdkPath     = $uccPath
+        PythonOk    = [bool]($null -ne $pyExe)
+        PythonPath  = if ($pyExe) { $pyExe } else { '' }
+        UmodelOk    = [bool]($null -ne $umodel)
+        UmodelPath  = if ($umodel) { $umodel } else { '' }
+        Installed   = [bool]$installed
+        AllReady    = [bool]($gameOk -and $sdkOk -and ($null -ne $pyExe) -and ($null -ne $umodel))
+    }
 }
 
 function Build-KfvrLocalHands {

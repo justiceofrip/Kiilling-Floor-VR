@@ -23,7 +23,9 @@ var vector InsertionPosition;
 var float InsertionProgress,InsertionLastDelta,InsertionLastDistance;
 var int InsertionSpeedRejects,InsertionGapRejects;
 var bool bInsertionApproached;
-var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending;
+var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending,bFeedArmedNotified;
+var float PeakSlideProgress;
+var Sound SlideRackSound;
 var int HeldInterruptions,RecoveryStowCount;
 var vector MagWell,SlideLocation,BeltLocation,SupplyLocation,MagazineWorld,MagazineTarget;
 var int ChestGrabCount,ChestStowCount;
@@ -84,7 +86,7 @@ function Suspend()
     }
     // Tracking loss cancels the grab without completing a feed transition.
     if (bSlideHeld)
-    { Ammo.bFeedArmed=False; Ammo.bExtracted=False; Ammo.Travel=0; bSlideHeld=False; Publish(); }
+    { Ammo.bFeedArmed=False; Ammo.bExtracted=False; Ammo.Travel=0; bSlideHeld=False; PeakSlideProgress=0; bFeedArmedNotified=False; Publish(); }
     // The gun stays visible through offhand-only loss. Clear the actual bone
     // overrides as well as state: no frozen dropped magazine or pulled slide.
     if (ResetPose && Ammo!=None && Rig!=None && Rig.Gun==Gun && Rig.Visual!=None)
@@ -146,7 +148,7 @@ function bool ActionInReach()
     return Rig!=None && Ammo!=None && Ammo.Held==0
         && (Rig.Tracking.Flags & 3)==3 && (Rig.Tracking.Flags & 32)==0
         && Rig.Visual!=None && Rig.Visual.ManualActionReady()
-        && VSize(Rig.Tracking.LeftPosition-Rig.Visual.ManualActionPoint(Ammo.Travel))<0.08*Rig.Tracking.UnitsPerMetre;
+        && VSize(Rig.Tracking.LeftPosition-Rig.Visual.ManualActionPoint(Ammo.Travel))<0.135*Rig.Tracking.UnitsPerMetre;
 }
 function bool MagazinePullInReach()
 {
@@ -206,11 +208,40 @@ function vector CurrentBeltLocation()
 function bool ReservesOffhand()
 {
     if (Rig==None || Ammo==None || Gun!=Rig.Gun) return False;
+    if (Rig.OffhandTools!=None && Rig.OffhandTools.IsHolding()) return False;
     if (Ammo.Held>0 || bSlideHeld || bMagazinePullHeld || bMagazineSeatHeld || (Rig.Tracking.Flags & 32)!=0) return True;
     if (bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && ActionInReach()) return True;
     if (bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && MagazinePullInReach()) return True;
     return bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && Ammo.Inserted==0
         && (NearSupply(Rig.Tracking.LeftPosition) || VSize(Rig.Tracking.LeftPosition-CurrentBeltLocation())<0.18*Rig.Tracking.UnitsPerMetre);
+}
+static function bool ShouldCompleteSlideRack(bool bArmed, float PeakProgress)
+{
+    return bArmed || PeakProgress >= 0.65;
+}
+function PlaySlideRackAudio()
+{
+    if (Gun==None) return;
+    if (SlideRackSound==None)
+        SlideRackSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049",class'Sound',True));
+    if (SlideRackSound!=None)
+        Gun.PlayOwnedSound(SlideRackSound,SLOT_Interact,0.85,,90.0,,False);
+    else if (Gun.SelectSound!=None)
+        Gun.PlayOwnedSound(Gun.SelectSound,SLOT_Interact,0.75,,90.0,,False);
+}
+// Real-gun thumb slide-release: pressing Reload (B) while slide is locked back
+// on a freshly seated magazine drops the slide and chambers immediately instead
+// of accidentally ejecting the fresh magazine.
+function bool ReleaseSlideStop()
+{
+    if (Rig==None || Gun!=Rig.Gun || Rig.bHolstered || Ammo==None || bSlideHeld) return False;
+    if (!Ammo.bSlideLocked || Ammo.Inserted<=0 || Ammo.bChamber || Ammo.GetMagazineRounds(Ammo.Inserted)<=0) return False;
+    MoveAction(1.0);
+    MoveAction(0.0);
+    if (Rig.Visual!=None)
+        Rig.Visual.PoseMagazine(Ammo.Inserted>0,False,vect(0,0,0),Ammo.Travel);
+    Publish();
+    return True;
 }
 // Count a complete installed action return whether the player releases the knob
 // or guides it forward while still gripping it. Cancellation never calls here.
@@ -218,22 +249,46 @@ function MoveAction(float Travel)
 {
     local bool WasArmed;
     WasArmed=Ammo.bFeedArmed; Ammo.MoveSlide(Travel);
+    if (!WasArmed && Ammo.bFeedArmed && !bFeedArmedNotified)
+    {
+        bFeedArmedNotified=True;
+        Rig.PulseLeft(0.30,16);
+        Rig.PulseRight(0.20,12);
+    }
     if (WasArmed && !Ammo.bFeedArmed && Ammo.Travel<=0.1)
-    { RackCount++; Rig.PulseLeft(0.3,20); }
+    {
+        RackCount++;
+        PlaySlideRackAudio();
+        Rig.PulseLeft(0.38,22);
+        Rig.PulseRight(0.30,18);
+    }
 }
 function Update(float Delta)
 {
-    local vector Relative;
-    local bool Down,NearBelt,AtSupply,PulledNow;
+    local vector Relative,RelM,SlideDelta,ClampedRel;
+    local bool Down,NearBelt,AtSupply,PulledNow,bAnyManualHeld,bInEnvelope;
+    local float AlongM,SideM,UpM,EffProg;
     local int PreviousCaptures;
     local coords Part;
     if (Rig.Gun!=Gun || !Rig.Active() || Rig.bHolstered || (Rig.Tracking.Flags & 3)!=3)
     { Suspend(); return; }
+    if (Rig.OffhandTools!=None && Rig.OffhandTools.IsHolding())
+    {
+        bLeftArmed=False; bLeftPrevious=False;
+        UpdateEjectedVisual(Delta);
+        Rig.Visual.PoseMagazine(Ammo.Inserted>0,False,vect(0,0,0),Ammo.Travel,rot(0,0,0),
+            bEjectedVisible,EjectedPosition,EjectedRotation);
+        Publish();
+        return;
+    }
     Reconcile();
     BeltLocation=CurrentBeltLocation(); SupplyLocation=CurrentSupplyLocation();
     MagWell=Rig.Visual.MagazineRest(); SlideLocation=vect(0,0,0);
     if (Rig.Visual.ManualActionReady()) SlideLocation=Rig.Visual.ManualActionPoint(Ammo.Travel);
-    Down=Rig.Tracking.LeftGrip>0.7;
+    // Analog grip hysteresis (0.70 grab -> 0.26 release) prevents Quest 3 grip pressure
+    // dips from dropping the slide or magazine mid-stroke during hard racking.
+    bAnyManualHeld=bSlideHeld || bMagazinePullHeld || bMagazineSeatHeld || (Ammo.Held>0);
+    Down=(Rig.Tracking.LeftGrip>0.70) || (bAnyManualHeld && Rig.Tracking.LeftGrip>0.26);
     NearBelt=VSize(Rig.Tracking.LeftPosition-BeltLocation)<0.18*Rig.Tracking.UnitsPerMetre;
     AtSupply=NearSupply(Rig.Tracking.LeftPosition);
     MagazineTarget=Rig.Visual.HeldMagazinePosition(Rig.Tracking.LeftPosition,Rig.Tracking.LeftRotation);
@@ -263,7 +318,13 @@ function Update(float Delta)
             if (ActionRail!=None)
                 bSlideHeld=ActionRail.Begin(Relative/Rig.Tracking.UnitsPerMetre,
                     Rig.Visual.ActionPullAxis,Rig.Visual.ManualActionTravel(),Ammo.Travel);
-            if (bSlideHeld) CaptureActionPalm();
+            if (bSlideHeld)
+            {
+                PeakSlideProgress=Ammo.Travel;
+                bFeedArmedNotified=Ammo.bFeedArmed;
+                CaptureActionPalm();
+                Rig.PulseLeft(0.22,14);
+            }
         }
         else if (MagazinePullInReach())
         {
@@ -324,13 +385,54 @@ function Update(float Delta)
     if (bSlideHeld && !Rig.Visual.ManualActionReady()) Suspend();
     if (bSlideHeld)
     {
-        if (ActionRail==None || !ActionRail.Move(Relative/Rig.Tracking.UnitsPerMetre)) Suspend();
-        else if (Down) MoveAction(ActionRail.Progress);
+        if (ActionRail==None || !ActionRail.bActive)
+        {
+            Suspend();
+        }
         else
         {
-            // Spring return can feed only after a held full stroke. Invalid
-            // or lost tracking cancels the rail without a feed transition.
-            MoveAction(0); bSlideHeld=False; ActionRail.Cancel();
+            RelM=Relative/Rig.Tracking.UnitsPerMetre;
+            SlideDelta=RelM-ActionRail.StartPoint;
+            AlongM=SlideDelta dot ActionRail.PullAxis;
+            SideM=SlideDelta dot ActionRail.SideAxis;
+            UpM=SlideDelta dot ActionRail.UpAxis;
+            // Generous 30 cm off-axis follow-through envelope so vigorous racking
+            // never cancels mid-pull; clamp lateral jitter before advancing KFVRActionRail.
+            bInEnvelope=(Abs(SideM)<=0.30 && Abs(UpM)<=0.30 && AlongM>=-0.15 && AlongM<=0.45);
+            if (bInEnvelope)
+            {
+                ClampedRel=ActionRail.StartPoint
+                    +ActionRail.PullAxis*AlongM
+                    +ActionRail.SideAxis*FClamp(SideM,-0.11,0.11)
+                    +ActionRail.UpAxis*FClamp(UpM,-0.11,0.11);
+                bInEnvelope=ActionRail.Move(ClampedRel);
+            }
+            if (bInEnvelope && Down)
+            {
+                if (ActionRail.Progress>PeakSlideProgress) PeakSlideProgress=ActionRail.Progress;
+                EffProg=ActionRail.Progress;
+                // Latch cleanly to rear stop once pulled >= 72% so racking always feeds reliably.
+                if (EffProg>=0.72) EffProg=1.0;
+                MoveAction(EffProg);
+            }
+            else
+            {
+                // Release OR natural follow-through past the rear stop: if the player
+                // pulled >= 65% of the slide stroke, complete the chambering cycle cleanly!
+                if (ShouldCompleteSlideRack(Ammo.bFeedArmed, PeakSlideProgress))
+                {
+                    MoveAction(1.0);
+                    MoveAction(0.0);
+                }
+                else
+                {
+                    MoveAction(0.0);
+                }
+                bSlideHeld=False;
+                PeakSlideProgress=0;
+                bFeedArmedNotified=False;
+                ActionRail.Cancel();
+            }
         }
     }
     else if (bLeftArmed && !Down && bLeftPrevious && Ammo.Held>0)

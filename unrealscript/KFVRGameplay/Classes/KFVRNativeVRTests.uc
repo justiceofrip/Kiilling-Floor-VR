@@ -65,6 +65,18 @@ function int Main(string Parms)
     Check(class'KFVRWeaponEffects'.static.ShouldSkipShells(None), "None weapon skips shell eject");
     Check(class'KFVRWeaponEffects'.static.RecoilScaleFor(None) > 0.5, "Default weapon recoil scale is positive");
 
+    // 5. Pistol slide rack completion, offhand heal scaling, and fist punch / weapon bash damage math
+    Check(!class'KFVRManualReload'.static.ShouldCompleteSlideRack(False, 0.45), "Gentle half press-check does not false-feed");
+    Check(class'KFVRManualReload'.static.ShouldCompleteSlideRack(False, 0.70), "Slide pulled >= 65% completes rack on release or follow-through");
+    Check(class'KFVRManualReload'.static.ShouldCompleteSlideRack(True, 0.20), "Armed slide always completes rack");
+    Check(class'KFVROffhandTools'.static.ComputeOffhandHealAmount(20, 1.0) == 20, "Base syringe heal potency");
+    Check(class'KFVROffhandTools'.static.ComputeOffhandHealAmount(20, 1.75) == 35, "Field Medic perk potency scales offhand heal");
+    Check(class'KFVRBashAndPunch'.static.ComputePunchDamage(1.5) == 0, "Slow hand motion never triggers punch");
+    Check(class'KFVRBashAndPunch'.static.ComputePunchDamage(2.4) >= 22, "Fast fist punch deals blunt damage");
+    Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(1.6, False) == 0, "Slow pistol movement never triggers bash");
+    Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(2.5, False) >= 28, "Pistol whip deals solid bash damage");
+    Check(class'KFVRBashAndPunch'.static.ComputeBashDamage(2.2, True) >= 42, "Two-handed rifle shove deals heavy bash damage");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;
