@@ -30,6 +30,13 @@ var name MagazineBone,ActionBone;
 var float ActionTravelMetres, FireBlowback;
 var bool bBlowbackActive, bDualAnimActive, bGenericMagAnimActive;
 var vector ActionPalmOffset,ActionPullAxis;
+// Runtime auto-discovered reload bones & 3-axis local calibration for ALL non-profiled KF1 weapons!
+var name GenMagBone, GenActionBone;
+var vector GenMagLocal, GenMagX, GenMagY, GenMagZ, GenActionLocal;
+var vector GenMagBasisX, GenMagBasisY, GenMagBasisZ;
+var vector GenActBasisX, GenActBasisY, GenActBasisZ;
+var bool bGenMagFound, bGenActionFound, bGenMagCalibrated, bGenActionCalibrated, bGenReloadOwned;
+var int GenCalStep;
 static function bool IsDualRevolver(Weapon Source)
 {
     return Source!=None && (Source.IsA('Dual44Magnum') || Source.IsA('DualFlareRevolver'));
@@ -267,6 +274,10 @@ simulated function bool Initialize(Weapon Source)
     bPhysicalProfile=bMagazineProfile && bActionProfile;
     if (MagazineBone!='' || ActionBone!='')
         Log("KFVR_MECHANICAL_CAL weapon=" $ Source.Class $ " magazine=" $ MagazineBone $ ":" $ MagazineLocal $ " magazine_valid=" $ bMagazineProfile $ " action=" $ ActionBone $ ":" $ SlideLocal $ " action_valid=" $ bActionProfile $ " valid=" $ bPhysicalProfile);
+    if (!bMagazineProfile && Dualies(Source)==None && KFMeleeGun(Source)==None
+        && Source.Class!=class'Frag' && KFVRTrackedKnife(Source)==None
+        && KFVRTrackedSyringe(Source)==None && KFVRTrackedWelder(Source)==None)
+        DiscoverGenericReloadBones(Source);
     bCalibrated=VSize(PalmLocal)>1.0 && VSize(TipLocal)>1.0 && VSize(TipLocal-PalmLocal)>20.0 && VSize(TipLocal-PalmLocal)<400.0;
     if (Source.Class==class'Frag') bCalibrated=VSize(PalmLocal)>1 && VSize(TipLocal)>1 && VSize(TipLocal-PalmLocal)<150;
     Log("KFVR_WEAPON_CAL weapon=" $ Source.Class $ " palm=" $ PalmLocal $ " tip=" $ TipLocal $ " valid=" $ bCalibrated);
@@ -319,6 +330,7 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
     // would cache last Tick's detached magazine through a sharp hand movement.
     // Keep the initial translation calibration on its established two-Tick path.
     if (bTranslationCalibrated && class'KFVRWeaponProfile'.static.Manual(KFWeapon(SourceWeapon))!=None) return;
+    if (bGenReloadOwned && (!bGenMagFound || bGenMagCalibrated) && (!bGenActionFound || bGenActionCalibrated)) return;
     BoneRefresh();
     if (bToolAligned)
     {
@@ -327,6 +339,8 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
         { Base=GetBoneCoords('flame_base'); MeasuredToolAxis=Normal(Part.Origin-Base.Origin); }
         else MeasuredToolAxis=Normal(Part.XAxis);
     }
+    if ((bGenMagFound && !bGenMagCalibrated) || (bGenActionFound && !bGenActionCalibrated))
+        StepGenericBoneCalibration();
     // BoneRefresh does not invalidate the same-frame animation cache. Measure
     // a unit translation on the following ordinary Tick, after it has rendered.
     // Magazine-only profiles stay at rest until a complete interaction needs
@@ -588,39 +602,235 @@ simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
 }
 simulated function ClearGenericMagReloadAnim()
 {
+    local name MagB;
     if (!bGenericMagAnimActive) return;
-    SetBoneScale(2,1.0,'Magazine');
-    SetBoneLocation('Magazine',vect(0,0,0),1.0);
+    MagB=GenMagBone;
+    if (MagB=='') MagB='Magazine';
+    SetBoneScale(2,1.0,MagB);
+    SetBoneDirection(MagB,rot(0,0,0),,0.0,1);
+    SetBoneLocation(MagB,vect(0,0,0),1.0);
     bGenericMagAnimActive=False;
 }
 simulated function ApplyGenericMagReloadAnim(float Phase)
 {
     local float T;
+    local name MagB;
     if (SourceWeapon==None || bMagazineProfile) return;
+    MagB=GenMagBone;
+    if (MagB=='') MagB='Magazine';
     if (Phase<=0.001 || Phase>=0.999) { ClearGenericMagReloadAnim(); return; }
     bGenericMagAnimActive=True;
     if (Phase<0.28)
     {
         T=Phase/0.28;
-        SetBoneScale(2,1.0,'Magazine');
-        SetBoneLocation('Magazine',vect(0,0,-1)*(T*36.0),1.0);
+        SetBoneScale(2,1.0,MagB);
+        if (bGenMagCalibrated) SetBoneLocation(MagB,GenModelToBoneOffset(vect(0,0,-1)*(T*36.0),False),1.0);
+        else SetBoneLocation(MagB,vect(0,0,-1)*(T*36.0),1.0);
     }
     else if (Phase<0.48)
     {
-        SetBoneScale(2,0.0,'Magazine');
-        SetBoneLocation('Magazine',vect(0,0,0),1.0);
+        SetBoneScale(2,0.0,MagB);
+        SetBoneLocation(MagB,vect(0,0,0),1.0);
     }
     else if (Phase<0.82)
     {
         T=(Phase-0.48)/0.34;
-        SetBoneScale(2,1.0,'Magazine');
-        SetBoneLocation('Magazine',vect(0,0,-1)*((1.0-T)*36.0),1.0);
+        SetBoneScale(2,1.0,MagB);
+        if (bGenMagCalibrated) SetBoneLocation(MagB,GenModelToBoneOffset(vect(0,0,-1)*((1.0-T)*36.0),False),1.0);
+        else SetBoneLocation(MagB,vect(0,0,-1)*((1.0-T)*36.0),1.0);
     }
     else
     {
-        SetBoneScale(2,1.0,'Magazine');
-        SetBoneLocation('Magazine',vect(0,0,0),1.0);
+        SetBoneScale(2,1.0,MagB);
+        SetBoneLocation(MagB,vect(0,0,0),1.0);
     }
+}
+simulated function bool TryPickGenericBone(name Cand, out coords OutC)
+{
+    if (Cand=='' || Cand=='RootBone' || Cand==TipBone) return False;
+    OutC=GetBoneCoords(Cand);
+    if (VSize(OutC.Origin)<1.0) return False;
+    if (VSize(OutC.Origin-PalmLocal)<1.5 || VSize(OutC.Origin-PalmLocal)>350.0) return False;
+    if (Abs(VSize(OutC.XAxis)-1.0)>0.05 || Abs(OutC.XAxis dot OutC.YAxis)>0.05) return False;
+    return True;
+}
+simulated function DiscoverGenericReloadBones(Weapon Source)
+{
+    local name MagCands[15], ActCands[10];
+    local int I;
+    local coords C;
+    MagCands[0]='Magazine'; MagCands[1]='MagazineAK'; MagCands[2]='Mac11_Mag';
+    MagCands[3]='Magazine_Drum'; MagCands[4]='ThompsonDrum'; MagCands[5]='Thompson_Drum';
+    MagCands[6]='Mag'; MagCands[7]='Full_Magazine'; MagCands[8]='Canister';
+    MagCands[9]='Rocket'; MagCands[10]='Arrow'; MagCands[11]='MagazineBone';
+    MagCands[12]='TankBone'; MagCands[13]='RocketBone'; MagCands[14]='ArrowBone';
+
+    ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging_Bolt';
+    ActCands[3]='Mac11_Bolt'; ActCands[4]='Pump'; ActCands[5]='Bolt';
+    ActCands[6]='Slide'; ActCands[7]='PumpBone'; ActCands[8]='SlideBone'; ActCands[9]='LeverBone';
+
+    for (I=0;I<15;I++)
+    {
+        if (TryPickGenericBone(MagCands[I],C))
+        {
+            GenMagBone=MagCands[I];
+            GenMagLocal=C.Origin;
+            GenMagX=Normal(C.XAxis); GenMagY=Normal(C.YAxis); GenMagZ=Normal(C.ZAxis);
+            bGenMagFound=True;
+            break;
+        }
+    }
+    for (I=0;I<10;I++)
+    {
+        if (ActCands[I]==GenMagBone) continue;
+        if (TryPickGenericBone(ActCands[I],C))
+        {
+            GenActionBone=ActCands[I];
+            GenActionLocal=C.Origin;
+            bGenActionFound=True;
+            break;
+        }
+    }
+    GenCalStep=0;
+    if (bGenMagFound || bGenActionFound)
+        Log("KFVR_UNIVERSAL_CAL weapon=" $ Source.Class $ " mag=" $ GenMagBone $ ":" $ GenMagLocal $ " action=" $ GenActionBone $ ":" $ GenActionLocal);
+}
+simulated function vector GenMagRest()
+{
+    if (bGenMagFound) return Location+((GenMagLocal*DrawScale)>>Rotation);
+    return Location+(((PalmLocal+vect(45.0,0.0,-18.0))*DrawScale)>>Rotation);
+}
+simulated function vector GenActionRest()
+{
+    if (bGenActionFound) return Location+((GenActionLocal*DrawScale)>>Rotation);
+    return Location+(((PalmLocal+vect(32.0,0.0,14.0))*DrawScale)>>Rotation);
+}
+simulated function StepGenericBoneCalibration()
+{
+    local coords Part;
+    local vector D;
+    if (DrawScale<=0.0001 || KFVRHandVisual(self)!=None) return;
+    if (bGenMagFound && !bGenMagCalibrated)
+    {
+        if (GenCalStep==0) { SetBoneLocation(GenMagBone,vect(1,0,0),1.0); GenCalStep=1; return; }
+        if (GenCalStep==1)
+        {
+            Part=GetBoneCoords(GenMagBone);
+            GenMagBasisX=((Part.Origin-GenMagRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenMagBone,vect(0,1,0),1.0); GenCalStep=2; return;
+        }
+        if (GenCalStep==2)
+        {
+            Part=GetBoneCoords(GenMagBone);
+            GenMagBasisY=((Part.Origin-GenMagRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenMagBone,vect(0,0,1),1.0); GenCalStep=3; return;
+        }
+        if (GenCalStep==3)
+        {
+            Part=GetBoneCoords(GenMagBone);
+            GenMagBasisZ=((Part.Origin-GenMagRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
+            if ((GenMagBasisX dot GenMagBasisX)>0.0001 && (GenMagBasisY dot GenMagBasisY)>0.0001 && (GenMagBasisZ dot GenMagBasisZ)>0.0001)
+                bGenMagCalibrated=True;
+            else
+                bGenMagFound=False;
+            GenCalStep=4; return;
+        }
+    }
+    else if (GenCalStep<4) GenCalStep=4;
+
+    if (bGenActionFound && !bGenActionCalibrated)
+    {
+        if (GenCalStep==4) { SetBoneLocation(GenActionBone,vect(1,0,0),1.0); GenCalStep=5; return; }
+        if (GenCalStep==5)
+        {
+            Part=GetBoneCoords(GenActionBone);
+            D=((Part.Origin-GenActionRest())<<Rotation)/DrawScale;
+            GenActBasisX=D;
+            SetBoneLocation(GenActionBone,vect(0,1,0),1.0); GenCalStep=6; return;
+        }
+        if (GenCalStep==6)
+        {
+            Part=GetBoneCoords(GenActionBone);
+            GenActBasisY=((Part.Origin-GenActionRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenActionBone,vect(0,0,1),1.0); GenCalStep=7; return;
+        }
+        if (GenCalStep==7)
+        {
+            Part=GetBoneCoords(GenActionBone);
+            GenActBasisZ=((Part.Origin-GenActionRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
+            if ((GenActBasisX dot GenActBasisX)>0.0001 && (GenActBasisY dot GenActBasisY)>0.0001 && (GenActBasisZ dot GenActBasisZ)>0.0001)
+                bGenActionCalibrated=True;
+            else
+                bGenActionFound=False;
+            GenCalStep=8; return;
+        }
+    }
+}
+static function vector ProjectModelToBoneBasis(vector ModelOff, vector BX, vector BY, vector BZ)
+{
+    local vector OutV;
+    local float Lx, Ly, Lz;
+    Lx=BX dot BX; Ly=BY dot BY; Lz=BZ dot BZ;
+    if (Lx<0.0001 || Ly<0.0001 || Lz<0.0001) return vect(0,0,0);
+    OutV.X=(ModelOff dot BX)/Lx;
+    OutV.Y=(ModelOff dot BY)/Ly;
+    OutV.Z=(ModelOff dot BZ)/Lz;
+    return OutV;
+}
+simulated function vector GenModelToBoneOffset(vector ModelOff, bool bAction)
+{
+    if (bAction) return ProjectModelToBoneBasis(ModelOff,GenActBasisX,GenActBasisY,GenActBasisZ);
+    return ProjectModelToBoneBasis(ModelOff,GenMagBasisX,GenMagBasisY,GenMagBasisZ);
+}
+simulated function ClearGenericPhysicalPose()
+{
+    bGenReloadOwned=False;
+    if (bGenMagFound)
+    {
+        SetBoneScale(2,1.0,GenMagBone);
+        SetBoneDirection(GenMagBone,rot(0,0,0),,0.0,1);
+        SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
+    }
+    if (bGenActionFound) SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
+}
+simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01)
+{
+    local vector ModelOff;
+    local rotator Desired;
+    local float T;
+    bGenReloadOwned=True;
+    if (bGenMagFound && bGenMagCalibrated)
+    {
+        if (bMagHeld)
+        {
+            SetBoneScale(2,1.0,GenMagBone);
+            ModelOff=((HandPos-Location)<<Rotation)/DrawScale-GenMagLocal;
+            Desired=OrthoRotation(GenMagX>>HandRot,GenMagY>>HandRot,GenMagZ>>HandRot);
+            SetBoneDirection(GenMagBone,Desired,vect(0,0,0),1.0,1);
+            SetBoneLocation(GenMagBone,GenModelToBoneOffset(ModelOff,False),1.0);
+        }
+        else if (bMagInserted)
+        {
+            SetBoneScale(2,1.0,GenMagBone);
+            SetBoneDirection(GenMagBone,rot(0,0,0),,0.0,1);
+            SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
+        }
+        else
+        {
+            SetBoneScale(2,0.0,GenMagBone);
+            SetBoneDirection(GenMagBone,rot(0,0,0),,0.0,1);
+            SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
+        }
+    }
+    if (bGenActionFound && bGenActionCalibrated)
+    {
+        T=FClamp(ActionTravel01,0.0,1.0);
+        if (T<=0.001 && FireBlowback>0.001) T=FClamp(FireBlowback*1.15,0.0,1.0);
+        SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(T*0.075*ModelUnitsPerMetre),True),1.0);
+    }
+    BoneRefresh();
 }
 simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
 {
@@ -641,6 +851,15 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
                 if (FireBlowback<=0.0) { SetBoneLocation(SlideB,vect(0,0,0),1.0); bBlowbackActive=False; }
                 return;
             }
+        }
+        // Generic auto-discovered rifle/SMG/shotgun bolt blowback on every shot!
+        if (bBlowbackActive && bGenActionFound && bGenActionCalibrated)
+        {
+            if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
+            Travel=FClamp(FireBlowback*1.15,0.0,1.0);
+            SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),True),1.0);
+            FireBlowback=FMax(0.0,FireBlowback-RealDelta*13.0);
+            if (FireBlowback<=0.0) { SetBoneLocation(GenActionBone,vect(0,0,0),1.0); bBlowbackActive=False; }
         }
         return;
     }

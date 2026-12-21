@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.7-preview',
+    [string]$Version = 'v0.2.8-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -164,8 +164,13 @@ QUICK CLI LAUNCH
 CONTROLS
 - Left Stick: Move (head-oriented) | Right Stick: Turn (Push Up = Jump, Push Down = Crouch, or crouch IRL)
 - Right Trigger: Fire (or Right gun when dual wielding) | Left Trigger: Left gun fire (when dual wielding) or Alt-fire (medic darts, M203, both shotgun barrels, heavy melee)
-- Dual Wielding (9mm, Deagles, MK23s, .44 Magnums, Flare Revolvers): Independent Left & Right hand tracking, independent per-hand ammo counts drawing from your shared reserve pool, and per-hand reloads (dip either gun to your hip, tap chest pouch with Grip, or press B) with pistol mag/slide or revolver cylinder animations!
-- Reloads (ALL Weapons): Press B (or grab from the visible Chest Ammo Pouch and tap/insert into the gun) — works on HSG-1, pump/tube shotguns, lever action, break-action, revolvers, and all rifles/SMGs!
+- Physical Manual Reloads (ALL KF1 Firearms when Physical Reloads = ON):
+  * Magazine/Drum/Canister guns (9mm, Deagle, MK23, Bullpup, SCAR, HSG-1/KSG, AK47, M4, M4203, M7A3, M14, AA12, MP7, MP5, Kriss, MAC10, FAL, MKb42, Thompson, NailGun, FlameThrower, etc.): Press B (or grip & pull the mag out) -> grab a fresh 3D magazine from your visible Chest Ammo Pouch (Left Grip) -> physically insert into the magwell -> on empty reload, physically grip & pull the slide / charging handle / bolt / pump rearward (or press B for bolt release)!
+  * Break-Action & Revolvers (BoomStick, M79, M32, .44 Magnum, Flare Revolver): Press B to hinge open -> tilt up to dump spent brass -> grab rounds from chest pouch -> insert -> flick wrist shut!
+  * Tube Shotguns & Lever Action (Shotgun, Benelli, TrenchGun, Winchester, SP Sniper): Grab shells from chest pouch & insert into loading port -> rack foregrip if dry (or press B for sequential shell feed, interruptible anytime by firing)!
+  * Single-Shot Bolt/Launchers (M99, Crossbow, Crossbuzzsaw, LAW, SeekerSix): Cycle bolt / grab round, arrow, or rocket from chest pouch -> seat into breech/rail -> close bolt!
+  * Dual Wielding (9mm, Deagles, MK23s, .44 Magnums, Flare Revolvers): Independent Left & Right hand tracking, independent per-hand ammo counts drawing from your shared reserve pool, and per-hand reloads (dip either gun to your hip, tap chest pouch with Grip, or press B) with pistol mag/slide or revolver cylinder animations!
+  * Want one-button reloads instead? Toggle Physical Reloads: OFF in VR Settings (2/3) to use B-button reload on all weapons!
 - Right Grip: Holster / draw from hip, chest, and shoulder slots
 - Left Grip: Two-hand pistol & rifle grip, grab magazine/shells from the visible chest ammo pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
 - Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw (with velocity boost & subtle Zed aim assist)!

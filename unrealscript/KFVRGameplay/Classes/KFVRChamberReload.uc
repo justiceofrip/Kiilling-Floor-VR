@@ -32,6 +32,8 @@ var bool bHasPrevAim;
 var int LastKnownMag, DumpedCount, InsertedCount, ClosedCount, PumpCount;
 var name HingeBone;
 var Sound SndShellIn, SndPump, SndOpen, SndClose, SndDump;
+var KFVRTraderProp HeldShellProp;
+var bool bHeldShellInit;
 
 static function int MechanismFor(KFWeapon W)
 {
@@ -347,6 +349,33 @@ function ApplyVisualHinge(float Delta)
     Rig.Visual.SetBoneRotation(HingeBone, BoneTurn, 0, 1.0);
 }
 
+function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, float Units)
+{
+    local StaticMesh SM;
+    if (!bShow)
+    {
+        if (HeldShellProp != None) HeldShellProp.bHidden = True;
+        return;
+    }
+    if (HeldShellProp == None && !bHeldShellInit)
+    {
+        bHeldShellInit = True;
+        SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+        if (SM != None)
+        {
+            HeldShellProp = Spawn(class'KFVRTraderProp', self);
+            if (HeldShellProp != None) HeldShellProp.SetupMesh(SM, 0.16, True);
+        }
+    }
+    if (HeldShellProp != None)
+    {
+        HeldShellProp.SetLocation(HandPos);
+        HeldShellProp.SetRotation(HandRot);
+        HeldShellProp.SetDrawScale(FClamp(Units * 0.0032, 0.10, 0.22));
+        HeldShellProp.bHidden = False;
+    }
+}
+
 function Update(float Delta)
 {
     local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos;
@@ -357,6 +386,7 @@ function Update(float Delta)
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered)
     {
         bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
+        UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
         return;
     }
 
@@ -477,14 +507,23 @@ function Update(float Delta)
     bGripPrevious = LeftGrip;
     bPumpPrevious = LeftGrip;
 
+    UpdateHeldShellVisual(bHoldingRound && Rig.OffhandTracked(), HandPos, Rig.OffhandRotation(), Units);
     ApplyVisualHinge(Delta);
 }
 
 function ClearPose()
 {
     bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
+    UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
     if (Rig != None && Rig.Visual != None && HingeBone != '')
         Rig.Visual.SetBoneRotation(HingeBone, rot(0, 0, 0), 0, 0.0);
+}
+
+function Destroyed()
+{
+    ClearPose();
+    if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
+    Super.Destroyed();
 }
 
 defaultproperties

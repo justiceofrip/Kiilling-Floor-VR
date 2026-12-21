@@ -57,6 +57,8 @@ var KFVRGrenadeControl GrenadeControl;
 var KFVRBodyReplica BodyReplica;
 var KFVRPhysicalMelee PhysicalMelee;
 var KFVRChamberReload ChamberReload;
+var KFVRUniversalReload UniversalReload;
+var bool bDryClickLatched;
 var KFVRMainMenu VRMenu;
 var KFVRFlashlight Flashlight;
 var KFVRHoloSight HoloSight;
@@ -221,6 +223,7 @@ function SyncActiveWeapon(KFWeapon Desired, optional bool bUnholster)
             if (Visual!=None) Visual.ClearGenericMagReloadAnim();
             GenericReloadGun=None; bHoldingGenericMag=False;
             if (ManualReload!=None) ManualReload.StoreForSwitch();
+            if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload=None; }
             if (GrenadeControl!=None) GrenadeControl.ResetInput();
             ResetSupport();
             bFiring=False; bTriggerArmed=False; Recoil=0.0;
@@ -469,6 +472,7 @@ function SelectInventoryWeapon(int Index)
     if (KFVRTrackedKnife(Previous)!=None) KFVRTrackedKnife(Previous).ResetMotion();
     if (ManualReload!=None && Previous==ManualReload.Gun) ManualReload.StoreForSwitch();
     if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
+    if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload=None; }
     if (LAW(Previous)!=None) Previous.bAimingRifle=False;
     if (Previous!=None) { Previous.StopFire(0); Previous.StopFire(1); if (Previous!=InventoryWeapons[Index]) { Previous.SetTimer(0.0,False); Previous.ClientState=WS_Hidden; } }
     bFiring=False; bTriggerArmed=False; Recoil=0.0; ResetSupport();
@@ -534,6 +538,7 @@ function rotator SupportedRotation()
     ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
     if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) Reserved=True;
+    if (UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.ReservesOffhand()) Reserved=True;
     if (bHoldingGenericMag) Reserved=True;
     if (OffhandTools!=None && OffhandTools.ReservesOffhand()) Reserved=True;
     if (bRigEditMode || bTempleHover) Reserved=True;
@@ -618,6 +623,7 @@ function ParkForTrader()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
+    if (UniversalReload!=None) UniversalReload.ClearPose();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
     if (HoloSight!=None) HoloSight.HideAll();
@@ -971,9 +977,9 @@ function UpdateGenericReload(float RealDelta)
     local bool bOffGrip;
     local vector OffPos, ChestPos, GunPos;
 
-    // 1. Physical Chest-Pouch Grab & Tap Quick-Reload for generic firearms!
+    // 1. Physical Chest-Pouch Grab & Tap Quick-Reload for generic firearms (only when UniversalReload is off)!
     if (!bHolstered && !bRigEditMode && Gun != None && !IsSpecializedWeapon(Gun)
-        && Dualies(Gun) == None && ManualReload == None && ChamberReload == None
+        && Dualies(Gun) == None && ManualReload == None && ChamberReload == None && UniversalReload == None
         && GenericReloadGun == None && OffhandTracked() && DominantTracked()
         && KFMeleeGun(Gun) == None && Gun.Class != class'Frag' && Syringe(Gun) == None && Welder(Gun) == None
         && Gun.MagCapacity > 0 && Gun.MagAmmoRemaining < Gun.MagCapacity && Gun.AmmoAmount(0) > Gun.MagAmmoRemaining
@@ -1067,6 +1073,7 @@ function ReleaseInput()
     if (Visual!=None) Visual.ClearGenericMagReloadAnim();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (ChamberReload!=None) ChamberReload.ClearPose();
+    if (UniversalReload!=None) UniversalReload.ClearPose();
     if (HoloSight!=None) HoloSight.HideAll();
     if (DoorControl!=None) DoorControl.ResetGrab();
     if (HolsterProps!=None) HolsterProps.HideAll();
@@ -1104,6 +1111,7 @@ function ReleaseInput()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
+    if (UniversalReload!=None) UniversalReload.ClearPose();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
     if (HoloSight!=None) HoloSight.HideAll();
@@ -1131,6 +1139,8 @@ function int HandGripRole(bool Left)
     if (Dualies(Gun)!=None) return 1;
     if (bSupportHeld || bPistolSupportHeld) return 3;
     if (bHoldingGenericMag) return 3;
+    if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) return 3;
+    if (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bHoldingMag || UniversalReload.bPullingSeatedMag || UniversalReload.bActionHeld)) return 3;
     if (MagazineHandActive() || (ManualReload!=None && ManualReload.Gun==Gun && ManualReload.bSlideHeld)) return 3;
     return 0;
 }
@@ -1240,6 +1250,11 @@ function UpdateAmmoSupply()
         else if (ChamberReload!=None && ChamberReload.Gun==Gun)
         {
             if (!ChamberReload.bHoldingRound && ChamberReload.ReserveRounds()>0)
+                bShowPouch=True;
+        }
+        else if (UniversalReload!=None && UniversalReload.Gun==Gun)
+        {
+            if (!UniversalReload.bHoldingMag && !UniversalReload.bActionHeld && UniversalReload.ReserveRounds()>0)
                 bShowPouch=True;
         }
         else if (KFMeleeGun(Gun)==None && Gun.Class!=class'Frag' && Syringe(Gun)==None && Welder(Gun)==None
@@ -1564,6 +1579,8 @@ function UpdateRig(float Delta)
         if (HolsterProps!=None) HolsterProps.HideAll();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
+        if (ChamberReload!=None) ChamberReload.ClearPose();
+        if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         ResetSupport(); Trader.UpdateDisplay();
         return;
@@ -1583,6 +1600,8 @@ function UpdateRig(float Delta)
         if (StatusDisplay!=None) StatusDisplay.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
+        if (ChamberReload!=None) ChamberReload.ClearPose();
+        if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         ResetSupport(); VRMenu.UpdateDisplay();
         return;
@@ -1612,6 +1631,7 @@ function UpdateRig(float Delta)
             if (Visual!=None) Visual.ClearGenericMagReloadAnim();
             GenericReloadGun=None; bHoldingGenericMag=False;
             if (ManualReload!=None) ManualReload.StoreForSwitch();
+            if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload=None; }
             if (GrenadeControl!=None) GrenadeControl.ResetInput();
             ResetSupport();
             Gun=InventoryWeapons[I]; ActiveIndex=I; Visual=InventoryVisuals[I]; ManualReload=InventoryManuals[I]; bFiring=False; bTriggerArmed=False; bHolstered=False;
@@ -1676,6 +1696,7 @@ function UpdateRig(float Delta)
         ResetSupport();
         if (ManualReload!=None) ManualReload.Suspend();
         if (ChamberReload!=None) ChamberReload.ClearPose();
+        if (UniversalReload!=None) UniversalReload.ClearPose();
         if (Flashlight!=None) Flashlight.SetLightActive(False);
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
         RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
@@ -1709,7 +1730,7 @@ function UpdateRig(float Delta)
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
     else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil && VSize(DominantHandPosition()-HolsterLocation)<0.22*Tracking.UnitsPerMetre)
-    { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
+    { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;
     if (!UseDown) bUseArmed=True;
@@ -1758,6 +1779,10 @@ function UpdateRig(float Delta)
             if (ChamberReload.MechType==3) ChamberReload.StartButtonReload();
             else ChamberReload.ToggleOpen();
         }
+        else if (UniversalReload!=None && UniversalReload.Gun==Gun)
+        {
+            UniversalReload.EjectOrReleaseAction();
+        }
         else if (!IsSpecializedWeapon(Gun))
         {
             TriggerGenericReload(Gun);
@@ -1805,7 +1830,7 @@ function UpdateRig(float Delta)
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
     if (ManualReload!=None) ManualReload.Update(RealDelta);
     // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active.
-    if (bPhysicalReloadDefault && !bHolstered && Level.NetMode==NM_Standalone && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
+    if (bPhysicalReloadDefault && !bHolstered && Level.NetMode!=NM_Client && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
     {
         if (ChamberReload==None || ChamberReload.Gun!=Gun)
         {
@@ -1816,6 +1841,19 @@ function UpdateRig(float Delta)
         if (ChamberReload!=None) ChamberReload.Update(RealDelta);
     }
     else if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
+    // Attach universal physical manual reload to ALL remaining ~30+ KF1 firearms (HSG-1, AK47, M4, AA12, M14, Kriss, MP5, MP7, FAL, MKb42, M99, Crossbow, LAW, FlameThrower, etc.)!
+    if (bPhysicalReloadDefault && !bHolstered && ManualReload==None && ChamberReload==None
+        && class'KFVRUniversalReload'.static.SupportsWeapon(Gun))
+    {
+        if (UniversalReload==None || UniversalReload.Gun!=Gun)
+        {
+            if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); }
+            UniversalReload=Spawn(class'KFVRUniversalReload',self);
+            if (UniversalReload!=None && !UniversalReload.InitializeFor(self,Gun)) { UniversalReload.Destroy(); UniversalReload=None; }
+        }
+        if (UniversalReload!=None) UniversalReload.Update(RealDelta);
+    }
+    else if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload=None; }
     // Quick offhand utility tools (pull Syringe / Frag from chest without dropping primary gun!)
     if (OffhandTools==None) OffhandTools=Spawn(class'KFVROffhandTools',self);
     if (OffhandTools!=None) OffhandTools.Update(self,RealDelta);
@@ -1824,7 +1862,9 @@ function UpdateRig(float Delta)
     if (HolsterProps!=None) HolsterProps.UpdateHolsters(self);
     if (DoorControl==None) DoorControl=Spawn(class'KFVRDoorControl',self);
     if (DoorControl!=None) DoorControl.Update(self,RealDelta);
-    Visual.UpdateFireBlowback(RealDelta, ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)));
+    Visual.UpdateFireBlowback(RealDelta,
+        (ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)))
+        || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01)));
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     else
@@ -1928,12 +1968,19 @@ function UpdateRig(float Delta)
     }
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericReload(RealDelta);
-    if (DominantTrigger()<0.15) bTriggerArmed=True;
+    if (DominantTrigger()<0.15) { bTriggerArmed=True; bDryClickLatched=False; }
     if (bTriggerArmed && !bHolstered && GenericReloadGun==None && DominantTrigger()>0.75)
     {
-        if (ChamberReload!=None && ChamberReload.Gun==Gun && !ChamberReload.CanFireNow())
+        if ((ChamberReload!=None && ChamberReload.Gun==Gun && !ChamberReload.CanFireNow())
+            || (UniversalReload!=None && UniversalReload.Gun==Gun && !UniversalReload.CanFireNow()))
         {
             if (bFiring) { Gun.StopFire(0); bFiring=False; }
+            if (!bDryClickLatched)
+            {
+                bDryClickLatched=True;
+                if (UniversalReload!=None && UniversalReload.Gun==Gun) UniversalReload.PlayFoley(UniversalReload.SndDryClick, 0.55);
+                if (bCfgLeftHanded) PulseLeft(0.14, 12); else PulseRight(0.14, 12);
+            }
         }
         else if (!bFiring)
         {
@@ -1994,6 +2041,7 @@ function Destroyed()
     if (GenericDual!=None) GenericDual.Destroy();
     if (DamageIndicator!=None) DamageIndicator.Destroy();
     if (ChamberReload!=None) ChamberReload.Destroy();
+    if (UniversalReload!=None) UniversalReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
     for (I=0;I<InventoryCount;I++)

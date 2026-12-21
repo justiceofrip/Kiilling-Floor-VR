@@ -14,7 +14,7 @@ function int Main(string Parms)
 {
     local float Du, Dv, SNear, SFar, RelDeg;
     local rotator RRight, RLeft, SyrRot;
-    local vector ClampedOff, NeedleWorld, BoostedV, AimedV;
+    local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff;
     local bool Vis;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -121,6 +121,14 @@ function int Main(string Parms)
     Check(Abs(RelDeg + 90.0) < 1.0, "Damage indicator left bearing = -90 deg");
     RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(vect(0, 0, 0), vect(-200, 0, 0), rot(0, 0, 0));
     Check(Abs(Abs(RelDeg) - 180.0) < 1.0, "Damage indicator behind bearing = +/-180 deg");
+
+    // 9. Universal physical manual reload (3-axis bone basis projection & rack thresholds)
+    BoneOff = class'KFVRWeaponVisual'.static.ProjectModelToBoneBasis(vect(10.0, 20.0, -30.0), vect(0.0, 2.0, 0.0), vect(-2.0, 0.0, 0.0), vect(0.0, 0.0, 2.0));
+    Check(Abs(BoneOff.X - 10.0) < 0.01 && Abs(BoneOff.Y + 5.0) < 0.01 && Abs(BoneOff.Z + 15.0) < 0.01, "3-axis rotated/scaled bone basis projection maps model offset accurately");
+    Check(Abs(class'KFVRUniversalReload'.static.ComputeActionPullFraction(0.0375, 0.075) - 0.5) < 0.01, "Action pull fraction measures halfway rearward rack");
+    Check(!class'KFVRUniversalReload'.static.ShouldCompleteRack(0.45, True), "Short bolt tug does not false-rack");
+    Check(class'KFVRUniversalReload'.static.ShouldCompleteRack(0.65, True), "Releasing bolt after >= 60% pull completes rack");
+    Check(class'KFVRUniversalReload'.static.ShouldCompleteRack(0.90, False), "Full bolt pull >= 88% completes rack immediately");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

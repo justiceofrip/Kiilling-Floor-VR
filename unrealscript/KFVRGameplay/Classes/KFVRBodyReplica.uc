@@ -8,7 +8,7 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.7-preview";
+const KFVR_NET_VERSION = "v0.2.8-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
