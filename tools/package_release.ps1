@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.9-preview',
+    [string]$Version = 'v0.2.10-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -142,9 +142,10 @@ REQUIREMENTS
 - Microsoft Visual C++ 2015-2022 Redistributable (x86 + x64) - already installed on most Steam PCs
 
 HOW TO PLAY (DESKTOP LAUNCHER - RECOMMENDED)
-1. Extract this ENTIRE zip to a fresh folder (e.g. C:\KFVR). Your settings live in %LOCALAPPDATA%\KFVR and carry over automatically across updates!
+1. Extract this ENTIRE zip once to a permanent folder (e.g. C:\KFVR). Your settings live in %LOCALAPPDATA%\KFVR and future updates install automatically in place!
 2. Connect your VR headset (Virtual Desktop / Quest Link / SteamVR) — or toggle Desktop Companion mode to play flat-screen alongside VR friends.
 3. Double-click KFVR-Launcher.bat!
+   - Built-in Auto-Updater: notifies you on launch whenever a new version drops and updates in place with 1 click (or enable "Auto-install updates on launch" in Graphics & Tools — zero extra ZIPs in your Downloads folder!)
    - First launch runs a short Setup Wizard (hand, posture, turning, reloads, AMD CAS graphics)
    - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
    - Click Repair after crash if KF1 ever closed unexpectedly

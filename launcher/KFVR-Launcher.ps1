@@ -3,7 +3,8 @@ param(
     [string]$RootDir = '',
     [switch]$SmokeTest,
     [string]$PreviewPath = '',
-    [ValidateSet('','Validate','Stop','Repair','Diagnostics')][string]$SmokeAction = ''
+    [ValidateSet('','Validate','Stop','Repair','Diagnostics')][string]$SmokeAction = '',
+    [string]$JustUpdated = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -14,6 +15,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne [Threading.ApartmentSta
     if ($SmokeTest)   { $reArgs += '-SmokeTest' }
     if ($PreviewPath) { $reArgs += @('-PreviewPath', $PreviewPath) }
     if ($SmokeAction) { $reArgs += @('-SmokeAction', $SmokeAction) }
+    if ($JustUpdated) { $reArgs += @('-JustUpdated', $JustUpdated) }
     $p = Start-Process -FilePath $psExe -ArgumentList $reArgs -PassThru -Wait
     exit $p.ExitCode
 }
@@ -214,12 +216,13 @@ function Show-KfvrSetupWizard {
       <TextBlock x:Name="BuildLabel" Margin="0,2,0,0" Foreground="#92A0AA" FontSize="12"/>
     </StackPanel>
 
-    <!-- Silent Background Update Banner (collapsed unless a newer GitHub release exists) -->
+    <!-- Silent Background Update Banner (collapsed unless a newer GitHub release exists or just updated) -->
     <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed" Background="#3B191C" BorderBrush="#DC383C" BorderThickness="1" Padding="12,8" CornerRadius="4" Margin="0,0,0,10">
       <DockPanel>
         <Button x:Name="DismissUpdateBtn" Content="x" DockPanel.Dock="Right" Padding="8,4" Margin="6,0,0,0" Background="#2A3036"/>
-        <Button x:Name="OpenUpdateBtn" Content="Download update" DockPanel.Dock="Right" Padding="12,4" Margin="8,0,0,0" Background="#C8282C"/>
-        <TextBlock x:Name="UpdateBannerText" VerticalAlignment="Center" Foreground="#FFE3B3" FontWeight="SemiBold"/>
+        <Button x:Name="OpenUpdateBtn" Content="Notes" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" Background="#2A3036"/>
+        <Button x:Name="InstallUpdateBtn" Content="Install update" DockPanel.Dock="Right" Padding="12,4" Margin="8,0,0,0" Background="#C8282C" FontWeight="Bold"/>
+        <TextBlock x:Name="UpdateBannerText" VerticalAlignment="Center" Foreground="#FFE3B3" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
     </Border>
 
@@ -375,6 +378,7 @@ function Show-KfvrSetupWizard {
             <CheckBox x:Name="CpuFallback" Content="CPU fallback (compat)"/>
             <CheckBox x:Name="NoMirror" Content="Disable desktop mirror"/>
             <CheckBox x:Name="AutoUpdateChk" Content="Check updates on start"/>
+            <CheckBox x:Name="AutoInstallChk" Content="Auto-install updates on launch"/>
             <CheckBox x:Name="Prerelease" Content="Include preview builds"/>
           </WrapPanel>
           <DockPanel LastChildFill="True">
@@ -430,12 +434,12 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 
 $c = @{}
 foreach ($n in @(
-    'BuildLabel','UpdateBanner','UpdateBannerText','OpenUpdateBtn','DismissUpdateBtn',
+    'BuildLabel','UpdateBanner','UpdateBannerText','InstallUpdateBtn','OpenUpdateBtn','DismissUpdateBtn',
     'GameDirText','BrowseGame','Launch','ModeBox','MapBox','MapLabel','DiffBox',
     'HostRow','HostPasswordBox','HostPortBox','CopyJoinCodeBtn','JoinRow','JoinTargetBox','PasteJoinBtn',
     'DesktopModeChk','PhysReloads','HandBox','SnapBox','VignetteBox','SmoothTurn','SeatedMode',
     'HeadMove','HideBileBlood','FullBodyIk','HoloSights','RuntimeBox','ScaleBox','CasBox',
-    'CpuFallback','NoMirror','AutoUpdateChk','Prerelease','BuildHandsBtn','HandsStatusText',
+    'CpuFallback','NoMirror','AutoUpdateChk','AutoInstallChk','Prerelease','BuildHandsBtn','HandsStatusText',
     'Validate','Stop','RepairBtn','Diagnostics','Logs','Status','Progress',
     'UpdateCheck','WizardBtn','ShortcutBtn','UninstallBtn','ProfileHint'
 )) {
@@ -445,6 +449,9 @@ foreach ($n in @(
 $script:suppressSync = $true
 $script:installedMaps = @()
 $script:updateUrl = ''
+$script:updateTag = ''
+$script:updateDownloadUrl = ''
+$script:updatePrompted = $false
 
 $modeLabel = if ($layout.IsRelease) { 'Plug-and-Play Runtime' } else { 'Dev Checkout' }
 $c.BuildLabel.Text = "$modeLabel  •  $($layout.Version)  •  OpenXR Loading Plate + AMD CAS  •  Stock KF1 untouched"
@@ -580,6 +587,7 @@ function Load-SettingsToUi {
         $c.CpuFallback.IsChecked    = [bool]$settings.cpu_fallback
         $c.NoMirror.IsChecked       = [bool]$settings.no_mirror
         $c.AutoUpdateChk.IsChecked  = [bool]$settings.auto_update_check
+        $c.AutoInstallChk.IsChecked = [bool]$settings.auto_install_updates
         $c.Prerelease.IsChecked     = [bool]$settings.prerelease
         Refresh-DynamicRowsAndLaunchLabel
     } finally {
@@ -617,8 +625,9 @@ function Sync-UiToSettings {
     $settings.cas_sharpness     = $casOpts[[Math]::Max(0, $c.CasBox.SelectedIndex)].Val
     $settings.cpu_fallback      = [bool]$c.CpuFallback.IsChecked
     $settings.no_mirror         = [bool]$c.NoMirror.IsChecked
-    $settings.auto_update_check = [bool]$c.AutoUpdateChk.IsChecked
-    $settings.prerelease        = [bool]$c.Prerelease.IsChecked
+    $settings.auto_update_check    = [bool]$c.AutoUpdateChk.IsChecked
+    $settings.auto_install_updates = [bool]$c.AutoInstallChk.IsChecked
+    $settings.prerelease           = [bool]$c.Prerelease.IsChecked
     Refresh-DynamicRowsAndLaunchLabel
     Save-KfvrSettings -Layout $layout -Settings $settings
 }
@@ -628,7 +637,7 @@ Load-SettingsToUi
 foreach ($box in @($c.ModeBox, $c.MapBox, $c.DiffBox, $c.HandBox, $c.SnapBox, $c.VignetteBox, $c.RuntimeBox, $c.ScaleBox, $c.CasBox)) {
     $box.Add_SelectionChanged({ Sync-UiToSettings })
 }
-foreach ($chk in @($c.DesktopModeChk, $c.PhysReloads, $c.SmoothTurn, $c.SeatedMode, $c.HeadMove, $c.HideBileBlood, $c.FullBodyIk, $c.HoloSights, $c.CpuFallback, $c.NoMirror, $c.AutoUpdateChk, $c.Prerelease)) {
+foreach ($chk in @($c.DesktopModeChk, $c.PhysReloads, $c.SmoothTurn, $c.SeatedMode, $c.HeadMove, $c.HideBileBlood, $c.FullBodyIk, $c.HoloSights, $c.CpuFallback, $c.NoMirror, $c.AutoUpdateChk, $c.AutoInstallChk, $c.Prerelease)) {
     $chk.Add_Click({ Sync-UiToSettings })
 }
 foreach ($tb in @($c.HostPasswordBox, $c.HostPortBox, $c.JoinTargetBox)) {
@@ -642,7 +651,7 @@ $script:stdoutTask = $null
 $script:stderrTask = $null
 $script:bgUpdateProc = $null
 $script:bgUpdateOut = $null
-$busyButtons = @('Launch','Validate','RepairBtn','UpdateCheck','WizardBtn','BuildHandsBtn','UninstallBtn','BrowseGame')
+$busyButtons = @('Launch','Validate','RepairBtn','UpdateCheck','InstallUpdateBtn','WizardBtn','BuildHandsBtn','UninstallBtn','BrowseGame')
 
 function Set-UiBusy([bool]$Busy) {
     foreach ($n in $busyButtons) { $c[$n].IsEnabled = (-not $Busy) }
@@ -681,7 +690,7 @@ function Start-SilentUpdateCheck {
         $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $core  = Join-Path $PSScriptRoot 'KFVR-Core.ps1'
         $pre   = if ($settings.prerelease) { '$true' } else { '$false' }
-        $cmd   = ". '$core'; try { `$u = Check-KfvrUpdates -IncludePrerelease $pre -TimeoutSec 5; if (`$u.UpdateAvailable) { Write-Output (`$u.LatestTag + '|' + `$u.Url) } } catch {}"
+        $cmd   = ". '$core'; try { `$u = Check-KfvrUpdates -IncludePrerelease $pre -TimeoutSec 6; if (`$u.UpdateAvailable) { `$u | ConvertTo-Json -Compress } } catch {}"
         $psi   = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $psExe
         $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$cmd`""
@@ -693,6 +702,18 @@ function Start-SilentUpdateCheck {
     } catch {}
 }
 
+function Invoke-BeginInPlaceUpdate {
+    if (Test-KfvrCanSelfUpdate -Layout $layout) {
+        Start-WorkerAction 'SelfUpdate'
+    } elseif ($script:updateUrl) {
+        [Windows.MessageBox]::Show("You are running from a git dev checkout, so automatic file replacement is skipped.`nOpening the GitHub release page instead.", 'Dev Checkout', [Windows.MessageBoxButton]::OK, [Windows.MessageBoxImage]::Information) | Out-Null
+        Start-Process $script:updateUrl
+    }
+}
+
+$c.InstallUpdateBtn.Add_Click({
+    Invoke-BeginInPlaceUpdate
+})
 $c.OpenUpdateBtn.Add_Click({
     if ($script:updateUrl) { Start-Process $script:updateUrl }
 })
@@ -960,12 +981,36 @@ $timer.Add_Tick({
         # Check silent background GitHub release check
         if ($script:bgUpdateProc -and $script:bgUpdateProc.HasExited) {
             try {
-                $line = ($script:bgUpdateOut.GetAwaiter().GetResult()).Trim()
-                if ($line -and $line.Contains('|')) {
-                    $parts = $line.Split('|', 2)
-                    $script:updateUrl = $parts[1]
-                    $c.UpdateBannerText.Text = "Update available: $($parts[0]) (installed: $($layout.Version))"
+                $rawJson = ($script:bgUpdateOut.GetAwaiter().GetResult()).Trim()
+                if ($rawJson -and $rawJson.StartsWith('{')) {
+                    $uInfo = $rawJson | ConvertFrom-Json
+                    $script:updateTag = [string]$uInfo.LatestTag
+                    $script:updateUrl = [string]$uInfo.Url
+                    $script:updateDownloadUrl = [string]$uInfo.DownloadUrl
+                    $sizeTxt = if ($uInfo.AssetSizeMb -and [double]$uInfo.AssetSizeMb -gt 0) { " ($($uInfo.AssetSizeMb) MB)" } else { '' }
+                    $c.UpdateBanner.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#3B191C')
+                    $c.UpdateBanner.BorderBrush = [Windows.Media.BrushConverter]::new().ConvertFromString('#DC383C')
+                    $c.UpdateBannerText.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#FFE3B3')
+                    $c.InstallUpdateBtn.Visibility = [Windows.Visibility]::Visible
+                    $c.OpenUpdateBtn.Visibility = [Windows.Visibility]::Visible
+                    $c.UpdateBannerText.Text = "New update available: $($script:updateTag)$sizeTxt (installed: $($layout.Version))"
                     $c.UpdateBanner.Visibility = [Windows.Visibility]::Visible
+
+                    if (!$SmokeTest -and !$script:updatePrompted -and !$script:job) {
+                        $script:updatePrompted = $true
+                        $canSelf = (Test-KfvrCanSelfUpdate -Layout $layout) -and [bool]$script:updateDownloadUrl
+                        if ($canSelf -and $settings.auto_install_updates) {
+                            $c.Status.Text = "Auto-installing $($script:updateTag)..."
+                            Start-WorkerAction 'SelfUpdate'
+                        } elseif ($canSelf) {
+                            $notesBlock = if ($uInfo.Summary) { "`n`nHighlights:`n$($uInfo.Summary)" } else { '' }
+                            $prompt = "A new Killing Floor VR update is available!`n`nInstalled: $($layout.Version)`nLatest: $($script:updateTag)$sizeTxt$notesBlock`n`nInstall in place now and restart the launcher?`n(Updates directly inside this folder — no extra ZIPs in Downloads!)"
+                            $ask = [Windows.MessageBox]::Show($prompt, "Killing Floor VR Update Available ($($script:updateTag))", [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Information)
+                            if ($ask -eq [Windows.MessageBoxResult]::Yes) {
+                                Start-WorkerAction 'SelfUpdate'
+                            }
+                        }
+                    }
                 }
             } catch {}
             $script:bgUpdateProc.Dispose()
@@ -1010,9 +1055,18 @@ $timer.Add_Tick({
                     try { [Windows.Clipboard]::SetText($zipLine.Trim()) } catch {}
                     Start-Process explorer.exe -ArgumentList ('/select,"' + $zipLine.Trim() + '"')
                 }
+            } elseif ($doneAction -eq 'SelfUpdate' -and $exitCode -eq 0 -and $lastState -and $lastState.state -eq 'update_ready') {
+                # Staged update verified! Spawn detached applier, close this launcher to release mutex, and auto-relaunch updated version!
+                Start-KfvrApplyStagedUpdate -Layout $layout -ParentPid $PID
+                $window.Close()
+                return
             } elseif ($doneAction -eq 'UpdateCheck' -and $lastState -and $lastState.state -eq 'update_available' -and !$SmokeTest) {
                 $url = ($lastState.message -split "`r?`n" | Where-Object { $_ -like 'https://*' } | Select-Object -First 1)
-                if ($url) {
+                if ($url) { $script:updateUrl = $url }
+                if (Test-KfvrCanSelfUpdate -Layout $layout) {
+                    $ask = [Windows.MessageBox]::Show("$($lastState.message)`n`nInstall this update in place now and restart the launcher?`n(Nothing will be saved to Downloads; your settings & hands stay intact.)", 'Update Available', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Information)
+                    if ($ask -eq [Windows.MessageBoxResult]::Yes) { Start-WorkerAction 'SelfUpdate' }
+                } elseif ($url) {
                     $ask = [Windows.MessageBox]::Show("$($lastState.message)`n`nOpen release page in your browser?", 'Update Available', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Information)
                     if ($ask -eq [Windows.MessageBoxResult]::Yes) { Start-Process $url }
                 }
@@ -1028,6 +1082,21 @@ $timer.Add_Tick({
 })
 
 $window.Add_ContentRendered({
+    # Clean up any tiny leftover update_stage helper from a completed in-place update
+    $oldStage = Join-Path $layout.DataDir 'update_stage'
+    if (Test-Path -LiteralPath $oldStage) {
+        Remove-Item -LiteralPath $oldStage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($JustUpdated) {
+        $c.UpdateBanner.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#143524')
+        $c.UpdateBanner.BorderBrush = [Windows.Media.BrushConverter]::new().ConvertFromString('#38C172')
+        $c.UpdateBannerText.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#C8F7DC')
+        $c.InstallUpdateBtn.Visibility = [Windows.Visibility]::Collapsed
+        $c.OpenUpdateBtn.Visibility = [Windows.Visibility]::Collapsed
+        $c.UpdateBannerText.Text = "Updated in place to $JustUpdated! Settings, profile, and native KF1 hands preserved."
+        $c.UpdateBanner.Visibility = [Windows.Visibility]::Visible
+        $c.Status.Text = "Successfully updated Killing Floor VR to $JustUpdated. Ready to launch!"
+    }
     if (!$SmokeTest) {
         if (!$settings.setup_completed) {
             $null = Show-KfvrSetupWizard -OwnerWindow $window -SettingsObj $settings

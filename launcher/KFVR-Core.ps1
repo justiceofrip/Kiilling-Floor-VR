@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.9-preview'
+$script:KfvrVersion = 'v0.2.10-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -197,6 +197,7 @@ function Read-KfvrSettings {
         host_port           = 7777
         prerelease          = $true
         auto_update_check   = $true
+        auto_install_updates = $false
         setup_completed     = $false
         last_played_summary = ''
         umodel_path         = ''
@@ -1114,22 +1115,275 @@ function Check-KfvrUpdates {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $uri = "https://api.github.com/repos/$($script:KfvrRepo)/releases?per_page=15"
     $headers = @{ 'User-Agent' = "KFVR-Launcher/$($script:KfvrVersion)"; 'Accept' = 'application/vnd.github+json' }
-    $releases = @(Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec $TimeoutSec)
+    $resp = Invoke-WebRequest -UseBasicParsing -Uri $uri -Headers $headers -TimeoutSec $TimeoutSec
+    $parsed = ConvertFrom-Json -InputObject $resp.Content
+    $releases = New-Object System.Collections.Generic.List[object]
+    foreach ($item in $parsed) {
+        if ($item) { $releases.Add($item) }
+    }
     $filtered = @($releases | Where-Object { !$_.draft -and ($IncludePrerelease -or !$_.prerelease) })
     if ($filtered.Count -eq 0) {
-        return [pscustomobject]@{ UpdateAvailable = $false; LatestTag = $script:KfvrVersion; Url = "https://github.com/$($script:KfvrRepo)/releases"; Message = "No published releases found. Current: $($script:KfvrVersion)." }
+        return [pscustomobject]@{
+            UpdateAvailable = $false
+            LatestTag       = $script:KfvrVersion
+            Url             = "https://github.com/$($script:KfvrRepo)/releases"
+            DownloadUrl     = ''
+            AssetName       = ''
+            AssetSizeMb     = 0.0
+            Summary         = ''
+            Message         = "No published releases found. Current: $($script:KfvrVersion)."
+        }
     }
     $best = $filtered[0]
     foreach ($rel in $filtered) {
         if (Compare-KfvrTagNewer -CandidateTag $rel.tag_name -CurrentTag $best.tag_name) { $best = $rel }
     }
     $newer = Compare-KfvrTagNewer -CandidateTag $best.tag_name -CurrentTag $script:KfvrVersion
-    $msg = if ($newer) { "New release available: $($best.tag_name) (installed: $($script:KfvrVersion))." } else { "Up to date ($($script:KfvrVersion))." }
+
+    $dlUrl = ''
+    $assetName = ''
+    $sizeMb = 0.0
+    if ($best.PSObject.Properties['assets'] -and $best.assets) {
+        $assetList = New-Object System.Collections.Generic.List[object]
+        foreach ($a in $best.assets) { if ($a) { $assetList.Add($a) } }
+        $zipAsset = @($assetList | Where-Object { $_.name -like 'KillingFloor-VR-*-win.zip' }) | Select-Object -First 1
+        if (!$zipAsset) {
+            $zipAsset = @($assetList | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
+        }
+        if ($zipAsset -and $zipAsset.browser_download_url -like "https://github.com/$($script:KfvrRepo)/releases/download/*") {
+            $dlUrl = [string]$zipAsset.browser_download_url
+            $assetName = [string]$zipAsset.name
+            if ($zipAsset.PSObject.Properties['size'] -and $zipAsset.size) {
+                $sizeMb = [Math]::Round(([double]$zipAsset.size / 1MB), 2)
+            }
+        }
+    }
+
+    $summary = ''
+    if ($best.PSObject.Properties['body'] -and $best.body) {
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($rawLine in (([string]$best.body) -split "`r?`n")) {
+            $clean = $rawLine.Trim()
+            if (!$clean -or $clean.StartsWith('### Verification') -or $clean.StartsWith('## ')) { continue }
+            $clean = [regex]::Replace($clean, '\*\*(.*?)\*\*', '$1')
+            $clean = [regex]::Replace($clean, '`([^`]*)`', '$1')
+            $lines.Add($clean)
+            if ($lines.Count -ge 6) { break }
+        }
+        $summary = ($lines -join "`n")
+        if ($summary.Length -gt 480) { $summary = $summary.Substring(0, 477) + '...' }
+    }
+
+    $sizeNote = if ($sizeMb -gt 0) { " ($sizeMb MB)" } else { '' }
+    $msg = if ($newer) { "New release available: $($best.tag_name)$sizeNote (installed: $($script:KfvrVersion))." } else { "Up to date ($($script:KfvrVersion))." }
     return [pscustomobject]@{
         UpdateAvailable = $newer
-        LatestTag       = $best.tag_name
-        Url             = $best.html_url
+        LatestTag       = [string]$best.tag_name
+        Url             = [string]$best.html_url
+        DownloadUrl     = $dlUrl
+        AssetName       = $assetName
+        AssetSizeMb     = $sizeMb
+        Summary         = $summary
         Message         = $msg
+    }
+}
+
+function Test-KfvrCanSelfUpdate {
+    param($Layout)
+    if (!$Layout -or !$Layout.IsRelease) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $Layout.Root '.git')) { return $false }
+    return $true
+}
+
+function Stage-KfvrSelfUpdate {
+    param(
+        $Layout,
+        $Settings,
+        [Parameter(Mandatory)][string]$DownloadUrl,
+        [Parameter(Mandatory)][string]$TargetTag,
+        [switch]$AllowLocalZip
+    )
+    if (!(Test-KfvrCanSelfUpdate -Layout $Layout)) {
+        throw 'In-place auto-update only runs on extracted release installs (not inside a git development checkout).'
+    }
+    $isLocal = $AllowLocalZip -and (Test-Path -LiteralPath $DownloadUrl)
+    if (!$isLocal) {
+        $expectedPrefix = "https://github.com/$($script:KfvrRepo)/releases/download/"
+        if (!$DownloadUrl.StartsWith($expectedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refused unverified update URL: $DownloadUrl"
+        }
+    }
+
+    $stageRoot = Join-Path $Layout.DataDir 'update_stage'
+    if (Test-Path -LiteralPath $stageRoot) {
+        Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
+
+    $zipPath = Join-Path $stageRoot 'release.zip'
+    if ($isLocal) {
+        Copy-Item -LiteralPath $DownloadUrl -Destination $zipPath -Force
+    } else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient
+        try {
+            $wc.Headers.Add('User-Agent', "KFVR-Launcher/$($script:KfvrVersion)")
+            $wc.DownloadFile($DownloadUrl, $zipPath)
+        } finally {
+            $wc.Dispose()
+        }
+    }
+
+    $zipInfo = Get-Item -LiteralPath $zipPath
+    if (!$zipInfo -or $zipInfo.Length -lt 250000) {
+        throw 'Downloaded update archive was incomplete or corrupt.'
+    }
+
+    $extractDir = Join-Path $stageRoot 'extracted'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
+
+    # Support either flat zip root or single top-level directory
+    $payloadDir = $extractDir
+    if (!(Test-Path -LiteralPath (Join-Path $payloadDir 'launcher\KFVR-Launcher.ps1'))) {
+        $subDirs = @(Get-ChildItem -LiteralPath $extractDir -Directory)
+        if ($subDirs.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path $subDirs[0].FullName 'launcher\KFVR-Launcher.ps1'))) {
+            $payloadDir = $subDirs[0].FullName
+        }
+    }
+
+    $required = @(
+        'bin\x86\KFVRLaunch.exe',
+        'bin\x86\KFVRRuntime.dll',
+        'bin\x64\KFVRXrHost.exe',
+        'package\KFVRGameplay.u',
+        'launcher\KFVR-Core.ps1',
+        'launcher\KFVR-Worker.ps1',
+        'launcher\KFVR-Launcher.ps1'
+    )
+    foreach ($rel in $required) {
+        if (!(Test-Path -LiteralPath (Join-Path $payloadDir $rel))) {
+            throw "Update archive failed integrity check (missing $rel)."
+        }
+    }
+
+    Stop-KfvrSession | Out-Null
+
+    $applyScript = Join-Path $stageRoot 'apply_update.ps1'
+    $applyBody = @'
+param(
+    [Parameter(Mandatory)][string]$PayloadDir,
+    [Parameter(Mandatory)][string]$TargetRoot,
+    [string]$GameDir = '',
+    [Parameter(Mandatory)][string]$TargetTag,
+    [string]$DataDir = '',
+    [int]$ParentPid = 0,
+    [switch]$NoRelaunch
+)
+$ErrorActionPreference = 'Stop'
+
+if ($ParentPid -gt 0) {
+    for ($w = 0; $w -lt 40; $w++) {
+        $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+        if (!$p) { break }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+$files = Get-ChildItem -LiteralPath $PayloadDir -Recurse -File
+foreach ($f in $files) {
+    $rel = $f.FullName.Substring($PayloadDir.Length).TrimStart('\','/')
+    $dst = Join-Path $TargetRoot $rel
+    $dstDir = Split-Path -Parent $dst
+    if (!(Test-Path -LiteralPath $dstDir)) {
+        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+    }
+    $copied = $false
+    for ($try = 0; $try -lt 6; $try++) {
+        try {
+            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+            $copied = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 350
+        }
+    }
+    if (!$copied) { throw "Failed to update file: $dst" }
+}
+
+# Also stage freshly updated KFVRGameplay.u directly into Killing Floor System folder if configured
+if ($GameDir -and (Test-Path -LiteralPath (Join-Path $GameDir 'System\KillingFloor.exe'))) {
+    $pkgSrc = Join-Path $TargetRoot 'package\KFVRGameplay.u'
+    $pkgDst = Join-Path $GameDir 'System\KFVRGameplay.u'
+    if (Test-Path -LiteralPath $pkgSrc) {
+        try { Copy-Item -LiteralPath $pkgSrc -Destination $pkgDst -Force } catch {}
+    }
+}
+
+# Remove downloaded zip & extracted payload immediately (zero Downloads or staging clutter!)
+$stageRoot = Split-Path -Parent $PayloadDir
+if ($stageRoot -and (Split-Path -Leaf $stageRoot) -eq 'extracted') { $stageRoot = Split-Path -Parent $stageRoot }
+$zipFile = Join-Path $stageRoot 'release.zip'
+$extDir  = Join-Path $stageRoot 'extracted'
+if (Test-Path -LiteralPath $zipFile) { Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $extDir)  { Remove-Item -LiteralPath $extDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+if ($DataDir) {
+    $resPath = Join-Path $DataDir 'update_result.json'
+    @{ tag = $TargetTag; utc = ([DateTime]::UtcNow.ToString('o')); ok = $true } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $resPath -Encoding UTF8
+}
+
+if (!$NoRelaunch) {
+    $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $launcher = Join-Path $TargetRoot 'launcher\KFVR-Launcher.ps1'
+    if (Test-Path -LiteralPath $launcher) {
+        Start-Process -FilePath $psExe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-WindowStyle','Hidden','-File',$launcher,'-JustUpdated',$TargetTag) -WorkingDirectory $TargetRoot | Out-Null
+    }
+}
+'@
+    [IO.File]::WriteAllText($applyScript, $applyBody, (New-Object Text.UTF8Encoding($false)))
+
+    $meta = [ordered]@{
+        apply_script = $applyScript
+        payload_dir  = $payloadDir
+        target_root  = $Layout.Root
+        game_dir     = if ($Settings -and $Settings.game_dir) { [string]$Settings.game_dir } else { '' }
+        target_tag   = $TargetTag
+        data_dir     = $Layout.DataDir
+        utc          = [DateTime]::UtcNow.ToString('o')
+    }
+    $metaPath = Join-Path $stageRoot 'pending_update.json'
+    [IO.File]::WriteAllText($metaPath, ($meta | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    return [pscustomobject]$meta
+}
+
+function Start-KfvrApplyStagedUpdate {
+    param(
+        [Parameter(Mandatory)]$Layout,
+        [int]$ParentPid = 0,
+        [switch]$NoRelaunch,
+        [switch]$Wait
+    )
+    $metaPath = Join-Path $Layout.DataDir 'update_stage\pending_update.json'
+    if (!(Test-Path -LiteralPath $metaPath)) { throw 'No staged update metadata found.' }
+    $meta = Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
+    $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $argList = @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', [string]$meta.apply_script,
+        '-PayloadDir', [string]$meta.payload_dir,
+        '-TargetRoot', [string]$meta.target_root,
+        '-TargetTag', [string]$meta.target_tag,
+        '-DataDir', [string]$meta.data_dir,
+        '-ParentPid', "$ParentPid"
+    )
+    if ($meta.game_dir) { $argList += @('-GameDir', [string]$meta.game_dir) }
+    if ($NoRelaunch)    { $argList += '-NoRelaunch' }
+    if ($Wait) {
+        $p = Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden -PassThru -Wait
+        if ($p.ExitCode -ne 0) { throw "Update applier exited with code $($p.ExitCode)." }
+    } else {
+        Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden | Out-Null
     }
 }
 

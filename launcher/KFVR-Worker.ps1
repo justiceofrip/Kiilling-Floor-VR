@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$RootDir,
-    [Parameter(Mandatory)][ValidateSet('Launch','Stop','Validate','Diagnostics','Repair','UpdateCheck','BuildHands','Uninstall')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('Launch','Stop','Validate','Diagnostics','Repair','UpdateCheck','SelfUpdate','BuildHands','Uninstall')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'KFVR-Core.ps1')
@@ -49,6 +49,22 @@ try {
             $msg = if ($upd.UpdateAvailable) { "$($upd.Message)`r`n$($upd.Url)" } else { $upd.Message }
             Write-KfvrOperation -Layout $layout -State $state -Message $msg
             Write-Output $msg
+        }
+        'SelfUpdate' {
+            Write-KfvrOperation -Layout $layout -State 'running' -Message 'Checking latest Killing Floor VR release on GitHub...'
+            $upd = Check-KfvrUpdates -IncludePrerelease ([bool]$settings.prerelease) -TimeoutSec 15
+            if (!$upd.UpdateAvailable) {
+                Write-KfvrOperation -Layout $layout -State 'ok' -Message "Already up to date ($($layout.Version))."
+                Write-Output $upd.Message
+                break
+            }
+            if (!$upd.DownloadUrl) {
+                throw "Release $($upd.LatestTag) has no downloadable ZIP asset yet. Open $($upd.Url) to check."
+            }
+            Write-KfvrOperation -Layout $layout -State 'running' -Message "Downloading $($upd.LatestTag) ($($upd.AssetSizeMb) MB) in place (nothing saved to Downloads)..."
+            $staged = Stage-KfvrSelfUpdate -Layout $layout -Settings $settings -DownloadUrl $upd.DownloadUrl -TargetTag $upd.LatestTag
+            Write-KfvrOperation -Layout $layout -State 'update_ready' -Message "Verified $($staged.target_tag). Installing update in place and restarting launcher..."
+            Write-Output $staged.target_tag
         }
         'BuildHands' {
             Write-KfvrOperation -Layout $layout -State 'running' -Message 'Building local KF1 native hands (KFVRLocalHands.u) from your installed game assets...'
