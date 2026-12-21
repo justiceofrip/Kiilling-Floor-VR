@@ -16,7 +16,7 @@ struct RowState { var bool Enabled; };
 var RowState StateRows[9];
 var string Rows[9], HeaderLine, HighlightLine;
 var array<class<KFWeapon> > Catalog;
-var int PageIndex;
+var int ActiveTab, HoverTab, LastHoverTab, PageIndex;
 var int LastAction;
 var float CashBefore, CashAfter, LastPrice;
 var int AmmoBefore, AmmoAfter;
@@ -60,8 +60,46 @@ simulated function bool Initialize(KFVRWeaponRig R)
         PointerBeam.Skins[0] = BeamMaterial;
         PointerBeam.bHidden = True;
     }
-    HoverRow = -1; LastHoverRow = -1; PageIndex = 0; BottomSubButton = 1;
+    HoverRow = -1; LastHoverRow = -1; HoverTab = -1; LastHoverTab = -1; ActiveTab = 0; PageIndex = 0; BottomSubButton = 1;
     return True;
+}
+
+static function string TabLabelAt(int Idx)
+{
+    Idx = Clamp(Idx, 0, 7);
+    if (Idx == 0) return "SHARP";
+    if (Idx == 1) return "COMM";
+    if (Idx == 2) return "SUPP";
+    if (Idx == 3) return "MEDIC";
+    if (Idx == 4) return "ZERK";
+    if (Idx == 5) return "FIRE";
+    if (Idx == 6) return "DEMO";
+    return "OFF";
+}
+
+static function string TabTitleAt(int Idx)
+{
+    Idx = Clamp(Idx, 0, 7);
+    if (Idx == 0) return "SHARPSHOOTER";
+    if (Idx == 1) return "COMMANDO";
+    if (Idx == 2) return "SUPPORT";
+    if (Idx == 3) return "FIELD MEDIC";
+    if (Idx == 4) return "BERSERKER";
+    if (Idx == 5) return "FIREBUG";
+    if (Idx == 6) return "DEMOLITIONS";
+    return "OFF-PERK";
+}
+
+static function int TabIndexForVeteran(class<KFVeterancyTypes> Vet)
+{
+    if (Vet == class'KFVetSharpshooter') return 0;
+    if (Vet == class'KFVetCommando') return 1;
+    if (Vet == class'KFVetSupportSpec') return 2;
+    if (Vet == class'KFVetFieldMedic') return 3;
+    if (Vet == class'KFVetBerserker') return 4;
+    if (Vet == class'KFVetFirebug') return 5;
+    if (Vet == class'KFVetDemolitions') return 6;
+    return 0;
 }
 
 function AddCategory(array<class<Pickup> > Items)
@@ -80,24 +118,39 @@ function AddCategory(array<class<Pickup> > Items)
     }
 }
 
-function BuildCatalog()
+function BuildCatalogForTab(int TabIdx)
 {
-    if (Catalog.Length > 0) return;
+    ActiveTab = Clamp(TabIdx, 0, 7);
+    Catalog.Length = 0;
     if (Rules == None) foreach DynamicActors(class'KFLevelRules', Rules) break;
     if (Rules != None)
     {
-        AddCategory(Rules.ShrpItemForSale);
-        AddCategory(Rules.CommItemForSale);
-        AddCategory(Rules.SuppItemForSale);
-        AddCategory(Rules.MediItemForSale);
-        AddCategory(Rules.BersItemForSale);
-        AddCategory(Rules.FireItemForSale);
-        AddCategory(Rules.DemoItemForSale);
-        AddCategory(Rules.NeutItemForSale);
+        if (ActiveTab == 0) AddCategory(Rules.ShrpItemForSale);
+        else if (ActiveTab == 1) AddCategory(Rules.CommItemForSale);
+        else if (ActiveTab == 2) AddCategory(Rules.SuppItemForSale);
+        else if (ActiveTab == 3) AddCategory(Rules.MediItemForSale);
+        else if (ActiveTab == 4) AddCategory(Rules.BersItemForSale);
+        else if (ActiveTab == 5) AddCategory(Rules.FireItemForSale);
+        else if (ActiveTab == 6) AddCategory(Rules.DemoItemForSale);
+        else AddCategory(Rules.NeutItemForSale);
     }
-    if (Catalog.Length == 0)
+    if (Catalog.Length == 0 && Rules == None)
     {
         Catalog[0] = class'Deagle'; Catalog[1] = class'Bullpup'; Catalog[2] = class'Dualies';
+    }
+    PageIndex = 0;
+}
+
+function SelectTab(int TabIdx)
+{
+    BuildCatalogForTab(TabIdx);
+    RefreshRackMeshes();
+    PreviousText = "";
+    if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.75, , 80.0);
+    if (Rig != None)
+    {
+        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.22, 16);
+        else Rig.PulseRight(0.22, 16);
     }
 }
 
@@ -162,7 +215,7 @@ function bool OpenShop(ShopVolume S)
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return False;
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
     if (!Eligible()) return False;
-    BuildCatalog();
+    BuildCatalogForTab(TabIndexForVeteran(Veteran()));
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
     GetAxes(RackRot, X, Y, Z);
@@ -173,7 +226,7 @@ function bool OpenShop(ShopVolume S)
     SetLocation(RackAnchor);
     SetRotation(Tilt); SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.96 / 100.0);
     bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = True; bClosePrevious = True;
-    OpenCount++; HoverRow = -1; LastHoverRow = -1; BottomSubButton = 1; PreviousText = "";
+    OpenCount++; HoverRow = -1; LastHoverRow = -1; HoverTab = -1; LastHoverTab = -1; BottomSubButton = 1; PreviousText = "";
     RefreshRackMeshes();
     if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.18, 18);
@@ -314,7 +367,7 @@ function Snapshot()
     DisplayedCash = Customer.PlayerReplicationInfo.Score; DisplayedWeight = Customer.CurrentWeight; DisplayedMaxWeight = Customer.MaxCarryWeight;
     Pages = TotalPages();
     PageIndex = Clamp(PageIndex, 0, Pages - 1);
-    HeaderLine = "CASH " $ int(DisplayedCash) $ "  LOAD " $ int(DisplayedWeight) $ "/" $ int(DisplayedMaxWeight) $ "  RACK " $ (PageIndex + 1) $ "/" $ Pages;
+    HeaderLine = "CASH " $ int(DisplayedCash) $ "   LOAD " $ int(DisplayedWeight) $ "/" $ int(DisplayedMaxWeight) $ "   " $ TabTitleAt(ActiveTab) $ " (" $ (PageIndex + 1) $ "/" $ Pages $ ")";
 
     for (I = 0; I < 5; I++)
     {
@@ -340,19 +393,24 @@ function Snapshot()
     Rows[7] = "FIRST AID KIT " $ Customer.Health $ "%   " $ class'FirstAidKit'.default.ItemCost;
     StateRows[7].Enabled = Customer.Health + Customer.healthToGive < 100 && DisplayedCash >= class'FirstAidKit'.default.ItemCost;
     if (Customer.healthToGive > 0) Rows[7] = "HEALING   " $ Customer.Health $ "%";
-    Rows[8] = "< PREV  |  NEXT RACK (" $ (PageIndex + 1) $ "/" $ Pages $ ")  |  CLOSE";
+    Rows[8] = "< PREV  |  PAGE " $ (PageIndex + 1) $ "/" $ Pages $ " >  |  CLOSE";
     StateRows[8].Enabled = True;
 
-    if (HoverRow >= 0 && HoverRow < 8) HighlightLine = "TRIGGER TO SELECT:  " $ Rows[HoverRow];
+    if (HoverTab >= 0) HighlightLine = "TRIGGER: SWITCH TO " $ TabTitleAt(HoverTab) $ " WEAPONS";
+    else if (HoverRow >= 0 && HoverRow < 8)
+    {
+        if (Rows[HoverRow] != "") HighlightLine = "TRIGGER TO SELECT:  " $ Rows[HoverRow];
+        else HighlightLine = "SELECT A PERK TAB ABOVE OR BUY AMMO / VEST";
+    }
     else if (HoverRow == 8)
     {
-        if (BottomSubButton == 0) HighlightLine = "TRIGGER: PREVIOUS WEAPON RACK";
+        if (BottomSubButton == 0) HighlightLine = "TRIGGER: PREVIOUS PAGE";
         else if (BottomSubButton == 2) HighlightLine = "TRIGGER: CLOSE TRADER";
-        else HighlightLine = "TRIGGER: NEXT WEAPON RACK";
+        else HighlightLine = "TRIGGER: NEXT PAGE";
     }
-    else HighlightLine = "POINT LASER + PULL TRIGGER TO BUY/SELL  |  B: CLOSE";
+    else HighlightLine = "SELECT CLASS TAB  |  POINT LASER + TRIGGER  |  B: CLOSE";
 
-    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ HoverRow $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -490,7 +548,7 @@ simulated function UpdateDisplay()
 
     Units = Rig.Tracking.UnitsPerMetre;
     GetAxes(Rotation, Front, Right, Up);
-    HoverRow = -1; CursorU = -1; CursorV = -1;
+    HoverRow = -1; HoverTab = -1; CursorU = -1; CursorV = -1;
     bLaserHit = False; bPointerFromOffhand = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
 
@@ -512,9 +570,13 @@ simulated function UpdateDisplay()
     if (bLaserHit)
     {
         CursorU = U; CursorV = V;
-        if (U >= 0.03 && U <= 0.97 && V * 1024 >= 206 && V * 1024 < 936)
+        if (U >= 0.03 && U <= 0.97 && V * 1024 >= 146 && V * 1024 <= 212)
         {
-            HoverRow = Clamp(int((V * 1024 - 206) / 80), 0, 8);
+            HoverTab = Clamp(int(((U * 1024.0) - 38.0) / 118.5), 0, 7);
+        }
+        else if (U >= 0.03 && U <= 0.97 && V * 1024 >= 220 && V * 1024 < 996)
+        {
+            HoverRow = Clamp(int((V * 1024 - 220) / 86), 0, 8);
             if (HoverRow == 8)
             {
                 if (U < 0.34) BottomSubButton = 0;
@@ -539,7 +601,7 @@ simulated function UpdateDisplay()
         }
     }
 
-    if (HoverRow != LastHoverRow && HoverRow >= 0)
+    if ((HoverRow != LastHoverRow && HoverRow >= 0) || (HoverTab != LastHoverTab && HoverTab >= 0))
     {
         if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.30, , 60.0);
         if (bPointerFromOffhand)
@@ -554,6 +616,7 @@ simulated function UpdateDisplay()
         }
     }
     LastHoverRow = HoverRow;
+    LastHoverTab = HoverTab;
 
     Snapshot();
 
@@ -569,7 +632,7 @@ simulated function UpdateDisplay()
             RackProps[I].bHidden = True;
     }
 
-    // Trigger clicks the laser-hovered item (clean debounce: release < 0.25 before next click); X flips rack; B closes.
+    // Trigger clicks the laser-hovered tab or item (clean debounce: release < 0.25 before next click); X cycles perk tab; B closes.
     if (bPointerFromOffhand) Down = (Rig.OffhandTrigger() > 0.72);
     else Down = (Rig.DominantTrigger() > 0.72);
     CloseDown = (Rig.Tracking.Flags & 32) != 0;
@@ -579,47 +642,74 @@ simulated function UpdateDisplay()
     if (!CloseDown) bCloseArmed = True;
 
     if (bCloseArmed && CloseDown && !bClosePrevious) CloseShop();
-    else if (PageDown && !bSelectPrevious && bSelectArmed) { BottomSubButton = 1; ExecuteRow(8); bSelectArmed = False; }
+    else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 8); bSelectArmed = False; }
+    else if (bSelectArmed && Down && !bSelectPrevious && HoverTab >= 0) { SelectTab(HoverTab); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
     bSelectPrevious = Down || PageDown; bClosePrevious = CloseDown;
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, SplitPos;
-    local color Ink, PriceInk, Fill, Accent, BorderRed;
+    local int I, YPos, TabX, SplitPos;
+    local color Ink, PriceInk, Fill, Accent, BorderRed, GoldCol;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     BorderRed = MakeColor(188, 26, 30);
+    GoldCol = MakeColor(255, 214, 110);
 
     // Horzine Biotech Armory Console styling
     Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
-    Tex.DrawTile(0, 0, 1024, 188, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
+    Tex.DrawTile(0, 0, 1024, 144, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
     Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 184, 1024, 4, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
+    Tex.DrawTile(0, 142, 1024, 3, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
     Tex.DrawTile(0, 1016, 1024, 8, 0, 0, 1, 1, White, BorderRed);
 
     // Tactical corner L-brackets
-    Tex.DrawTile(16, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(954, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 16, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(16, 16, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(954, 16, 54, 4, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(1004, 16, 4, 42, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(16, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(16, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
 
-    DrawFittedText(Tex, 44, 22, 936, 56, "TRADER ARMORY  (TRIGGER: BUY/SELL)", TitleFont, MakeColor(238, 56, 58));
-    DrawFittedText(Tex, 44, 86, 936, 40, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
-    DrawFittedText(Tex, 44, 134, 936, 40, HighlightLine, TextFont, MakeColor(255, 224, 118));
+    DrawFittedText(Tex, 44, 14, 936, 44, "TRADER ARMORY  [" $ TabTitleAt(ActiveTab) $ "]", TitleFont, MakeColor(238, 56, 58));
+    DrawFittedText(Tex, 44, 62, 936, 36, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
+    DrawFittedText(Tex, 44, 102, 936, 34, HighlightLine, TextFont, MakeColor(255, 224, 118));
+
+    // 8 Clickable Perk Class Tabs (SHARP | COMM | SUPP | MEDIC | ZERK | FIRE | DEMO | OFF)
+    for (I = 0; I < 8; I++)
+    {
+        TabX = 38 + I * 119;
+        Fill = MakeColor(22, 25, 31);
+        Accent = MakeColor(66, 70, 80);
+        Ink = MakeColor(185, 194, 206);
+        if (ActiveTab == I)
+        {
+            Fill = MakeColor(126, 24, 28);
+            Accent = GoldCol;
+            Ink = MakeColor(255, 255, 255);
+        }
+        if (HoverTab == I)
+        {
+            Fill = MakeColor(172, 34, 38);
+            Accent = MakeColor(255, 236, 140);
+            Ink = MakeColor(255, 255, 255);
+        }
+        Tex.DrawTile(TabX, 150, 114, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 66));
+        Tex.DrawTile(TabX + 2, 152, 110, 54, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(TabX + 2, 200, 110, 6, 0, 0, 1, 1, White, Accent);
+        DrawFittedText(Tex, TabX + 4, 152, 106, 48, TabLabelAt(I), SmallFont, Ink, True);
+    }
 
     for (I = 0; I < 8; I++)
     {
-        YPos = 210 + I * 80;
+        YPos = 222 + I * 86;
         Fill = MakeColor(22, 24, 29);
         Accent = MakeColor(118, 26, 30);
         Ink = MakeColor(232, 236, 240);
-        PriceInk = MakeColor(255, 214, 118);
+        PriceInk = GoldCol;
         if (!StateRows[I].Enabled)
         {
             Ink = MakeColor(106, 114, 124);
@@ -629,50 +719,47 @@ simulated event RenderTexture(ScriptedTexture Tex)
         if (HoverRow == I)
         {
             Fill = MakeColor(146, 26, 30);
-            Accent = MakeColor(255, 210, 110);
+            Accent = GoldCol;
             Ink = MakeColor(255, 255, 255);
             PriceInk = MakeColor(255, 242, 168);
         }
-        Tex.DrawTile(38, YPos - 2, 948, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
-        Tex.DrawTile(40, YPos, 944, 68, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(40, YPos, 12, 68, 0, 0, 1, 1, White, Accent);
+        Tex.DrawTile(38, YPos - 2, 948, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+        Tex.DrawTile(40, YPos, 944, 74, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
         SplitPos = InStr(Rows[I], "   ");
         if (SplitPos > 0)
         {
-            DrawFittedText(Tex, 68, YPos, 692, 68, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-            DrawFittedText(Tex, 768, YPos, 194, 68, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+            DrawFittedText(Tex, 68, YPos, 692, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+            DrawFittedText(Tex, 768, YPos, 194, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
         }
         else
         {
-            DrawFittedText(Tex, 68, YPos, 894, 68, Rows[I], KFBodyFont, Ink);
+            DrawFittedText(Tex, 68, YPos, 894, 74, Rows[I], KFBodyFont, Ink);
         }
     }
 
-    // Bottom navigation bar: 3 clear clickable buttons (< PREV RACK | NEXT RACK > | CLOSE)
-    YPos = 210 + 8 * 80;
-    // Left button: < PREV
+    // Bottom navigation bar: 3 clear clickable buttons (< PREV PAGE | NEXT PAGE > | CLOSE)
+    YPos = 222 + 8 * 86;
     Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(146, 26, 30); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(38, YPos - 2, 304, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
-    Tex.DrawTile(40, YPos, 300, 68, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(40, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 56, YPos, 276, 68, "< PREV RACK", KFBodyFont, Ink, True);
+    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(146, 26, 30); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(38, YPos - 2, 304, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(40, YPos, 300, 74, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(40, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 56, YPos, 276, 74, "< PREV PAGE", KFBodyFont, Ink, True);
 
-    // Center button: NEXT RACK >
     Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(146, 26, 30); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(354, YPos - 2, 326, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
-    Tex.DrawTile(356, YPos, 322, 68, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(356, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 372, YPos, 298, 68, "NEXT (" $ (PageIndex + 1) $ "/" $ TotalPages() $ ") >", KFBodyFont, Ink, True);
+    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(146, 26, 30); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(354, YPos - 2, 326, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(356, YPos, 322, 74, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(356, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 372, YPos, 298, 74, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFBodyFont, Ink, True);
 
-    // Right button: CLOSE
     Fill = MakeColor(48, 20, 22); Accent = MakeColor(210, 48, 52); Ink = MakeColor(255, 225, 225);
-    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); Accent = MakeColor(255, 210, 110); Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(692, YPos - 2, 294, 72, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
-    Tex.DrawTile(694, YPos, 290, 68, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(694, YPos, 10, 68, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 710, YPos, 266, 68, "CLOSE", KFBodyFont, Ink, True);
+    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(692, YPos - 2, 294, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Tex.DrawTile(694, YPos, 290, 74, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(694, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 710, YPos, 266, 74, "CLOSE", KFBodyFont, Ink, True);
 
     if (CursorU >= 0)
     {

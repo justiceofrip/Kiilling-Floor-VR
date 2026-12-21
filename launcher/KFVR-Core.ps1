@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.5-preview'
+$script:KfvrVersion = 'v0.2.6-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -836,7 +836,16 @@ function Invoke-KfvrLaunch {
 
     $mode = [string]$Settings.start_mode
     $diff = [int]$Settings.difficulty
-    $map  = if ($mode -eq 'menu') { 'KF-Offices' } else { [string]$Settings.map }
+    if ($mode -eq 'menu') {
+        # Dedicated Horzine indoor lab backdrop for the 3D Safe-Room Menu so deploying KF-Offices
+        # is always a fresh cross-map transition (falls back cleanly if a map is missing).
+        $map = 'KF-Offices'
+        foreach ($cand in @('KF-Biohazard', 'KF-Stronghold', 'KF-Aperture', 'KF-Offices')) {
+            if (Test-Path -LiteralPath (Join-Path $kfGame "Maps\$cand.rom")) { $map = $cand; break }
+        }
+    } else {
+        $map = [string]$Settings.map
+    }
     $url  = ''
     $summaryLabel = ''
 

@@ -93,6 +93,14 @@ function int Main(string Parms)
     Check(class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Left hand near left temple triggers headlamp zone");
     Check(!class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, 12.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Far right-side hand does not trigger left temple zone");
 
+    // 7. Empty-hand pointer-finger PDA tap gate & Trader perk class tabs
+    Check(!class'KFVRStatusDisplay'.static.CanPokeWristPDA(False, 0.0, 0.9, 0.4), "Holding weapon blocks accidental wrist PDA taps");
+    Check(!class'KFVRStatusDisplay'.static.CanPokeWristPDA(True, 0.8, 0.9, 0.4), "Curled trigger finger blocks wrist PDA taps");
+    Check(class'KFVRStatusDisplay'.static.CanPokeWristPDA(True, 0.05, 0.8, 0.4), "Empty hand with extended pointer finger taps wrist PDA");
+    Check(class'KFVRTraderPanel'.static.TabLabelAt(0) == "SHARP" && class'KFVRTraderPanel'.static.TabLabelAt(7) == "OFF", "Trader perk tab labels resolve");
+    Check(class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetFieldMedic') == 3, "Field Medic maps to MEDIC Trader tab");
+    Check(class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetBerserker') == 4, "Berserker maps to ZERK Trader tab");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

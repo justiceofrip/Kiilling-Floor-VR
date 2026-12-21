@@ -287,13 +287,29 @@ bool Ue2Reflection::IsLivingLocalPawn(const ActiveWorld& w,std::uint32_t& outPaw
 }
 
 bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig) noexcept {
-    if(!world.valid||!offsets_.coreReady||candidateRig<0x10000u)return false;
+    if(!offsets_.coreReady||candidateRig<0x10000u)return false;
     if(!offsets_.rigReady&&!ResolveRigOffsets())return false;
     if(!offsets_.clsKFVRWeaponRig||ObjectClassNameId(candidateRig)!=offsets_.clsKFVRWeaponRig)return false;
-    if(SafeU32(candidateRig+offsets_.actorOwner)!=world.controller||SafeU32(candidateRig+offsets_.actorLevel)!=world.level)return false;
+    const std::uint32_t ownerPc=SafeU32(candidateRig+offsets_.actorOwner);
+    const std::uint32_t lvl=SafeU32(candidateRig+offsets_.actorLevel);
+    if(ownerPc<0x10000u||lvl<0x10000u)return false;
+    if(ObjectClassNameId(ownerPc)!=offsets_.clsKFPlayerController)return false;
+    const std::uint32_t vp=SafeU32(ownerPc+offsets_.pcPlayer);
+    if(vp<0x10000u)return false;
+    if(SafeU32(ownerPc+offsets_.actorLevel)!=lvl)return false;
+    unsigned char mode=255;
+    if(!SafeRead(lvl+offsets_.levelNetMode,&mode,1)||(mode!=0&&mode!=2&&mode!=3))return false;
+    // Re-anchor ActiveWorld directly from the live ticking KFVRWeaponRig so same-map
+    // ClientTravel (e.g. KF-Offices -> KF-Offices) never stays stuck on an old PC/Level!
+    world.controller=ownerPc;
+    world.controllerIndex=SafeU32(ownerPc+4u);
+    world.viewport=vp;
+    world.level=lvl;
+    world.levelIndex=SafeU32(lvl+4u);
     world.rig=candidateRig;
     world.rigIndex=SafeU32(candidateRig+4u);
     world.rigClass=SafeU32(candidateRig+0x28u);
+    world.valid=true;
     return true;
 }
 
@@ -341,7 +357,10 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
     const auto* objs=reinterpret_cast<const std::uint32_t*>(arr.data);
 
     std::uint32_t foundPc=0,foundPcIdx=0,foundVp=0,foundLvl=0,foundLvlIdx=0;
-    for(std::uint32_t i=0;i<arr.count;++i){
+    std::uint32_t fallbackPc=0,fallbackPcIdx=0,fallbackVp=0,fallbackLvl=0,fallbackLvlIdx=0;
+    // Scan newest objects first and prefer a KFPlayerController with an active Pawn so
+    // same-map travel never rebinds a pre-GC PlayerController from the previous match.
+    for(std::uint32_t i=arr.count;i-->0;){
         const std::uint32_t obj=objs[i];
         if(obj<0x10000u)continue;
         if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;
@@ -351,8 +370,17 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
         if(vp<0x10000u||lvl<0x10000u)continue;
         unsigned char mode=255;
         if(!SafeRead(lvl+offsets_.levelNetMode,&mode,1)||(mode!=0&&mode!=2&&mode!=3))continue;
-        foundPc=obj;foundPcIdx=i;foundVp=vp;foundLvl=lvl;foundLvlIdx=SafeU32(lvl+4u);
-        break;
+        if(!fallbackPc){
+            fallbackPc=obj;fallbackPcIdx=i;fallbackVp=vp;fallbackLvl=lvl;fallbackLvlIdx=SafeU32(lvl+4u);
+        }
+        const std::uint32_t pwn=SafeU32(obj+offsets_.controllerPawn);
+        if(pwn>=0x10000u&&SafeU32(pwn+offsets_.pawnController)==obj&&SafeU32(pwn+offsets_.actorLevel)==lvl){
+            foundPc=obj;foundPcIdx=i;foundVp=vp;foundLvl=lvl;foundLvlIdx=SafeU32(lvl+4u);
+            break;
+        }
+    }
+    if(!foundPc){
+        foundPc=fallbackPc;foundPcIdx=fallbackPcIdx;foundVp=fallbackVp;foundLvl=fallbackLvl;foundLvlIdx=fallbackLvlIdx;
     }
     if(!foundPc)return false;
 
@@ -362,7 +390,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
 
     ResolveRigOffsets();
     if(offsets_.clsKFVRWeaponRig){
-        for(std::uint32_t i=0;i<arr.count;++i){
+        for(std::uint32_t i=arr.count;i-->0;){
             const std::uint32_t obj=objs[i];
             if(obj<0x10000u)continue;
             if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;

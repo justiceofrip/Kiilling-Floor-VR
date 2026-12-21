@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.5-preview',
+    [string]$Version = 'v0.2.6-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -168,10 +168,10 @@ CONTROLS
 - Left Grip: Two-hand pistol & rifle grip, grab magazine from belt pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
 - Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw!
 - Fist Punching & Weapon Bashing: Clench any free hand (Grip) and punch Zeds, or swing/shove any firearm at close range to bash and stagger Zeds when dry or swarmed!
-- Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; point the crimson 3D laser pointer and pull Trigger to buy/sell/page/close!
+- Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; click any Perk Class tab (SHARP/COMM/SUPP/MEDIC/ZERK/FIRE/DEMO/OFF) and pull Trigger with the crimson 3D laser pointer to buy/sell/close!
 - Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
 - Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Temple + Left Grip (or Left Menu): Toggle flashlight / headlamp
-- Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; poke MENU, PERK, DOSH, LITE, or RIG (live drag-and-drop holster customization)!
+- Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; holster your gun and extend your right index finger to poke MENU, PERK, DOSH, LITE, or RIG!
 
 UNINSTALL
 - Click Uninstall mod inside KFVR-Launcher.bat (or double-click Uninstall-KFVR.bat) and delete this folder.

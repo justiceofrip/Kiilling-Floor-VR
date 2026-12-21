@@ -303,10 +303,11 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
 
-    // 1. KFVRWeaponRig.Tick: auto-bind new rig across ClientTravel, push controller tracking + read haptics, then cache generic 6DoF aim.
-    if(gWorld.valid&&o.fnRigTick&&fnName==o.fnRigTick){
-        if(gWorld.rig!=selfAddr)gRefl.TryBindRig(gWorld,selfAddr);
-        if(gWorld.rig&&selfAddr==gWorld.rig){
+    // 1. KFVRWeaponRig.Tick: auto-bind new rig (and re-anchor PC/Level across same-map ClientTravel),
+    // push controller tracking + read haptics, then cache generic 6DoF aim.
+    if(o.fnRigTick&&fnName==o.fnRigTick){
+        if(!gWorld.valid||gWorld.rig!=selfAddr)gRefl.TryBindRig(gWorld,selfAddr);
+        if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig){
             const bool weaponsOn=!gRequest||gRequest->enableWeapons!=0;
             if(weaponsOn&&gRefl.IsWorldAlive(gWorld)){
                 UpdateWeaponRig(gRefl,gWorld,gRequest?gRequest->unitsPerMetre:50.f,gRefl.IsClientOrStandalone(gWorld));

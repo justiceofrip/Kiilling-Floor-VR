@@ -230,17 +230,48 @@ simulated function ActivatePad(int Pad)
     Rig.PulseLeft(0.18, 14);
 }
 
-simulated function UpdateWristPoke(vector RightAxis, vector UpAxis)
+static function bool CanPokeWristPDA(bool bDominantEmpty, float DominantIndexCurl, float FacingDot, float HeadDistM)
+{
+    return bDominantEmpty && DominantIndexCurl < 0.25 && FacingDot > 0.45 && HeadDistM < 0.72;
+}
+
+simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector UpAxis)
 {
     local int I, Closest;
-    local float U, BestD, D, PadX, PadY;
+    local float U, BestD, D, PadX, PadY, PlaneDist, DomIndex;
     local vector PadPos, FingerPos;
+    local bool bAllowed;
 
     HoverPad = -1;
-    if (bHidden || !Rig.DominantTracked()) { bPokeLatched = False; return; }
+    if (bHidden || Rig == None || !Rig.DominantTracked()) { bPokeLatched = False; return; }
+    if (Rig.bCfgLeftHanded) DomIndex = Rig.Tracking.LeftIndex;
+    else DomIndex = Rig.Tracking.RightIndex;
+
+    // Require an EMPTY dominant hand with extended pointer finger (prevents any accidental taps during combat/reloads!)
+    bAllowed = CanPokeWristPDA(Rig.bHolstered, DomIndex, PalmFacing, HeadDistanceMetres);
+    if (!bAllowed)
+    {
+        bPokeLatched = False;
+        return;
+    }
+
     U = Rig.Tracking.UnitsPerMetre;
-    FingerPos = Rig.DominantHandPosition() + vector(Rig.DominantHandRotation()) * (0.06 * U);
-    BestD = 0.060 * U;
+    // Use the exact dominant index fingertip world bone when available!
+    if (!Rig.bCfgLeftHanded && Rig.RightHand != None && !Rig.RightHand.bHidden && VSize(Rig.RightHand.IndexTipWorld) > 1.0)
+        FingerPos = Rig.RightHand.IndexTipWorld;
+    else if (Rig.bCfgLeftHanded && Rig.LeftHand != None && !Rig.LeftHand.bHidden && VSize(Rig.LeftHand.IndexTipWorld) > 1.0)
+        FingerPos = Rig.LeftHand.IndexTipWorld;
+    else
+        FingerPos = Rig.DominantHandPosition() + vector(Rig.DominantHandRotation()) * (0.095 * U);
+
+    PlaneDist = (FingerPos - Location) dot FrontAxis;
+    if (PlaneDist < -0.018 * U || PlaneDist > 0.055 * U)
+    {
+        if (Abs(PlaneDist) > 0.045 * U || VSize(FingerPos - Location) > 0.11 * U) bPokeLatched = False;
+        return;
+    }
+
+    BestD = 0.040 * U;
     Closest = -1;
 
     for (I = 0; I < 5; I++)
@@ -254,10 +285,10 @@ simulated function UpdateWristPoke(vector RightAxis, vector UpAxis)
     HoverPad = Closest;
     if (Closest < 0)
     {
-        if (VSize(FingerPos - Location) > 0.11 * U) bPokeLatched = False;
+        if (VSize(FingerPos - Location) > 0.095 * U) bPokeLatched = False;
         return;
     }
-    if (!bPokeLatched && BestD < 0.044 * U)
+    if (!bPokeLatched && PlaneDist < 0.024 * U && BestD < 0.028 * U)
     {
         bPokeLatched = True;
         ActivatePad(Closest);
@@ -332,23 +363,9 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
         TraderLine = FormatTraderCompass(RelYawDeg, DistM, bTraderOpenNow || TargetShop.bCurrentlyOpen);
     }
 
-    if (bTraderOpenNow && TargetShop != None && Rig != None
-        && Rig.OffhandTracked() && Rig.Tracking.UnitsPerMetre >= 1.0)
-    {
-        if (TraderArrow == None || TraderArrow.bDeleteMe)
-        {
-            TraderArrow = Spawn(class'KFVRTraderArrow', self);
-            if (TraderArrow != None && !TraderArrow.Initialize())
-            {
-                TraderArrow.Destroy();
-                TraderArrow = None;
-            }
-        }
-        if (TraderArrow != None)
-            TraderArrow.UpdateBeacon(True, Rig.OffhandPosition() + UpAxis * (0.14 * Rig.Tracking.UnitsPerMetre),
-                TargetShop.Location, Rig.Tracking.UnitsPerMetre);
-    }
-    else if (TraderArrow != None)
+    // Trader direction & exact distance now live cleanly on the physical Wrist PDA itself;
+    // keep the old floating green bar above the left hand permanently hidden.
+    if (TraderArrow != None)
     {
         TraderArrow.bHidden = True;
     }
@@ -419,14 +436,8 @@ simulated function UpdateDisplay()
 
     UpdateWaveAndTraderBeacon(vect(0, 0, 1));
 
-    // Only accept finger pokes when tilting the PDA toward your face (prevents accidental clicks during reloads!)
-    if (PalmFacing > 0.35 && HeadDistanceMetres < 0.75)
-        UpdateWristPoke(Right, Up);
-    else
-    {
-        HoverPad = -1;
-        bPokeLatched = False;
-    }
+    // Only accept finger pokes when tilting the PDA toward your eyes with an empty dominant pointer finger!
+    UpdateWristPoke(Front, Right, Up);
 
     DisplayedGun = Rig.Gun;
     DisplayedHealth = Max(0, Rig.PC.Pawn.Health);
@@ -477,7 +488,7 @@ simulated function UpdateDisplay()
     else
         ActionLine = "READY";
 
-    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ bBossActive;
+    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ Rig.bHolstered $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ bBossActive;
     if (Combined != PreviousText)
     { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -536,8 +547,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     for (I = 0; I < 5; I++)
     {
-        PadFill = MakeColor(22, 26, 32);
-        PadEdge = BorderRed;
+        PadFill = MakeColor(18, 21, 26);
+        PadEdge = MakeColor(78, 28, 32);
+        if (Rig != None && Rig.bHolstered)
+        {
+            PadFill = MakeColor(24, 28, 35);
+            PadEdge = BorderRed;
+        }
         if (I == 4 && Rig != None && Rig.bRigEditMode)
         {
             PadFill = MakeColor(34, 92, 54);
@@ -551,7 +567,10 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(14 + I * 98, 184, 92, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 64));
         Tex.DrawTile(16 + I * 98, 186, 88, 54, 0, 0, 1, 1, White, PadFill);
         Tex.DrawTile(16 + I * 98, 186, 6, 54, 0, 0, 1, 1, White, PadEdge);
-        DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, Ink, True);
+        if (Rig != None && !Rig.bHolstered && !(I == 4 && Rig.bRigEditMode))
+            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, MakeColor(126, 134, 144), True);
+        else
+            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, Ink, True);
     }
 }
 
