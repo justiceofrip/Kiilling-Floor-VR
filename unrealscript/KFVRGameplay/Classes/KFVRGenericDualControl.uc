@@ -14,6 +14,8 @@ var Dualies Gun;
 var KFVRWeaponVisual LeftVisual;
 var KFVRDualFeedState Feed;
 var bool bLeftVisualFailed, bLeftArmed, bRightArmed, bLeftHipLatched, bRightHipLatched;
+var float LeftHipDwell, RightHipDwell;
+var bool bLeftDwellTicked, bRightDwellTicked;
 var float NextLeftFireTime, NextRightFireTime;
 var float LeftPitchDeg, LeftKickM, LeftYawDeg;
 var vector LeftMuzzle, RightMuzzle;
@@ -39,6 +41,14 @@ static function int ComputeHandRefill(int CurHandLoaded, int HandCap, int OtherH
     Reserve = Max(0, TotalPool - (CurHandLoaded + OtherHandLoaded));
     Need = Max(0, HandCap - CurHandLoaded);
     return Min(Need, Reserve);
+}
+
+// Pure testable dwell helper: requires holding a dual gun deliberately in the
+// hip/pouch reload zone for RequiredSec (default 0.45s) to prevent accidental triggers!
+static function float AdvanceReloadDwell(float CurDwell, bool bInZone, float Dt)
+{
+    if (!bInZone || Dt <= 0.0) return 0.0;
+    return CurDwell + FClamp(Dt, 0.0, 0.1);
 }
 
 static function float ReloadDurationFor(Dualies W)
@@ -106,6 +116,8 @@ function BindTo(KFVRWeaponRig R, Dualies W)
     bLeftVisualFailed = False;
     bLeftArmed = False; bRightArmed = False;
     bLeftHipLatched = False; bRightHipLatched = False;
+    LeftHipDwell = 0.0; RightHipDwell = 0.0;
+    bLeftDwellTicked = False; bRightDwellTicked = False;
     bLeftReloading = False; bRightReloading = False;
     LeftPitchDeg = 0.0; LeftKickM = 0.0; LeftYawDeg = 0.0;
     NextLeftFireTime = 0.0; NextRightFireTime = 0.0;
@@ -124,6 +136,8 @@ function ClearCurrent()
     bLeftReloading = False; bRightReloading = False;
     bLeftArmed = False; bRightArmed = False;
     bLeftHipLatched = False; bRightHipLatched = False;
+    LeftHipDwell = 0.0; RightHipDwell = 0.0;
+    bLeftDwellTicked = False; bRightDwellTicked = False;
     LeftPitchDeg = 0.0; LeftKickM = 0.0; LeftYawDeg = 0.0;
     Gun = None;
     Feed = None;
@@ -486,7 +500,8 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     LeftYawDeg *= (1.0 - Decay);
     if (Abs(LeftYawDeg) < 0.05) LeftYawDeg = 0.0;
 
-    // Independent per-hand hip-dip or chest-pouch-tap reload triggers!
+    // Deliberate per-hand hip-dip or chest-pouch hold reload (tight 18cm/15cm zone + 0.45s dwell
+    // so merely moving guns near your body NEVER triggers an accidental reload!)
     HipR = Rig.DockPosition(0);
     HipL = Rig.DockPosition(1);
     ChestPos = Rig.ChestAmmoPosition();
@@ -495,27 +510,45 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     {
         DirR = vector(Rig.Tracking.RightRotation);
         DistR = VSize(Rig.Tracking.RightPosition - HipR);
-        if ((DistR < 0.28 * Units && DirR.Z < -0.50)
-            || (VSize(Rig.Tracking.RightPosition - ChestPos) < 0.22 * Units && Rig.Tracking.RightGrip > 0.65))
+        if ((DistR < 0.18 * Units && DirR.Z < -0.68)
+            || (VSize(Rig.Tracking.RightPosition - ChestPos) < 0.15 * Units && Rig.Tracking.RightGrip > 0.70))
         {
-            if (!bRightHipLatched) { bRightHipLatched = True; StartHandReload(0); }
+            if (!bRightHipLatched)
+            {
+                RightHipDwell = AdvanceReloadDwell(RightHipDwell, True, RealDelta);
+                if (RightHipDwell >= 0.15 && !bRightDwellTicked) { bRightDwellTicked = True; Rig.PulseRight(0.14, 10); }
+                if (RightHipDwell >= 0.45) { bRightHipLatched = True; RightHipDwell = 0.0; bRightDwellTicked = False; StartHandReload(0); }
+            }
         }
-        else if (DistR > 0.35 * Units) bRightHipLatched = False;
+        else
+        {
+            RightHipDwell = 0.0; bRightDwellTicked = False;
+            if (DistR > 0.24 * Units) bRightHipLatched = False;
+        }
     }
-    else if (!bRightReloading) bRightHipLatched = False;
+    else if (!bRightReloading) { RightHipDwell = 0.0; bRightDwellTicked = False; bRightHipLatched = False; }
 
     if (bLeftTracked && !bLeftReloading && Feed.LeftLoaded < Feed.LeftCapacity && ReserveAmmo() > 0)
     {
         DirL = vector(Rig.Tracking.LeftRotation);
         DistL = VSize(Rig.Tracking.LeftPosition - HipL);
-        if ((DistL < 0.28 * Units && DirL.Z < -0.50)
-            || (VSize(Rig.Tracking.LeftPosition - ChestPos) < 0.22 * Units && Rig.Tracking.LeftGrip > 0.65))
+        if ((DistL < 0.18 * Units && DirL.Z < -0.68)
+            || (VSize(Rig.Tracking.LeftPosition - ChestPos) < 0.15 * Units && Rig.Tracking.LeftGrip > 0.70))
         {
-            if (!bLeftHipLatched) { bLeftHipLatched = True; StartHandReload(1); }
+            if (!bLeftHipLatched)
+            {
+                LeftHipDwell = AdvanceReloadDwell(LeftHipDwell, True, RealDelta);
+                if (LeftHipDwell >= 0.15 && !bLeftDwellTicked) { bLeftDwellTicked = True; Rig.PulseLeft(0.14, 10); }
+                if (LeftHipDwell >= 0.45) { bLeftHipLatched = True; LeftHipDwell = 0.0; bLeftDwellTicked = False; StartHandReload(1); }
+            }
         }
-        else if (DistL > 0.35 * Units) bLeftHipLatched = False;
+        else
+        {
+            LeftHipDwell = 0.0; bLeftDwellTicked = False;
+            if (DistL > 0.24 * Units) bLeftHipLatched = False;
+        }
     }
-    else if (!bLeftReloading) bLeftHipLatched = False;
+    else if (!bLeftReloading) { LeftHipDwell = 0.0; bLeftDwellTicked = False; bLeftHipLatched = False; }
 
     // Advance per-hand reload animations & sounds
     UpdateHandReload(0, RealDelta);

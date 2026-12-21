@@ -374,8 +374,8 @@ static function vector DefaultSlotOffset(int Slot)
     if (Slot == 6) return vect(0.13, 0.13, -0.44);
     if (Slot == 5) return vect(0.10, 0.14, -0.36);
     if (Slot == 4) return vect(0.11, -0.14, -0.34);
-    if (Slot == 3) return vect(-0.18, -0.20, -0.24);
-    if (Slot == 2) return vect(-0.18, 0.20, -0.24);
+    if (Slot == 3) return vect(-0.07, -0.21, -0.02);
+    if (Slot == 2) return vect(-0.07, 0.21, -0.02);
     if (Slot == 1) return vect(0.03, -0.21, -0.66);
     return vect(0.03, 0.21, -0.66);
 }
@@ -385,7 +385,8 @@ static function vector ClampSlotOffset(vector Off)
     local vector R;
     R.X = FClamp(Off.X, -0.35, 0.38);
     R.Y = FClamp(Off.Y, -0.38, 0.38);
-    R.Z = FClamp(Off.Z, -0.88, -0.08);
+    // Allow shoulder holsters all the way up to +20cm above eye level so over-shoulder rigs are comfortable!
+    R.Z = FClamp(Off.Z, -0.88, 0.20);
     return R;
 }
 
@@ -1475,7 +1476,9 @@ function UpdateGenericShotWatcher()
         LastAltTotalAmmo=CurAlt;
         return;
     }
-    bPrimaryFired=!Gun.bIsReloading && ((CurMag<LastMagAmmo) || (Gun.MagCapacity<=1 && CurTotal<LastTotalAmmo));
+    // Require REAL reserve/total ammo consumption (CurTotal < LastTotalAmmo) so physically ejecting
+    // a magazine (which drops MagAmmoRemaining without consuming total ammo) NEVER fakes a gunshot!
+    bPrimaryFired=!Gun.bIsReloading && (CurTotal<LastTotalAmmo) && ((CurMag<LastMagAmmo) || (Gun.MagCapacity<=1));
     bAltFired=!Gun.bIsReloading && (CurAlt<LastAltTotalAmmo);
     if (bPrimaryFired)
         NotifyShotFired(Gun, MuzzleLocation, AimRotation, 0.0, False);
@@ -1720,16 +1723,23 @@ function UpdateRig(float Delta)
     if (!bRigEditMode && bGripArmed && GripDown && !bGripPrevious)
     {
         BestHolsterIdx=-1;
-        BestHolsterDist=0.22*Tracking.UnitsPerMetre;
+        BestHolsterDist=0.28*Tracking.UnitsPerMetre;
         for (I=0;I<InventoryCount;I++)
         {
             if ((I==ActiveIndex && !bHolstered) || InventoryWeapons[I]==None || InventoryVisualFailed[I]!=0) continue;
             HolsterDist=VSize(DominantHandPosition()-DockPosition(InventorySlots[I]));
-            if (HolsterDist<BestHolsterDist) { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
+            if (InventorySlots[I]==2 || InventorySlots[I]==3)
+            {
+                if (HolsterDist<0.27*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
+                { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
+            }
+            else if (HolsterDist<0.22*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
+            { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
         }
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
-    else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil && VSize(DominantHandPosition()-HolsterLocation)<0.22*Tracking.UnitsPerMetre)
+    else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
+        && VSize(DominantHandPosition()-HolsterLocation)<(0.22 + float(InventorySlots[ActiveIndex]==2 || InventorySlots[ActiveIndex]==3)*0.06)*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;
@@ -2002,6 +2012,7 @@ function UpdateRig(float Delta)
     // except Shotgun/Benelli whose FireMode[1] is the flat-camera ShotGunLightFire (rerouted to 6DoF Flashlight!).
     if (bGenericAimActive && OffhandTracked() && ManualReload==None
         && (ChamberReload==None || !ChamberReload.bOpen)
+        && (UniversalReload==None || !UniversalReload.ReservesOffhand())
         && (OffhandTools==None || !OffhandTools.IsHolding()))
     {
         if (OffhandTrigger()<0.15) bAltTriggerArmed=True;

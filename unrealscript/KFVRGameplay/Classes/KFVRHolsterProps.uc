@@ -168,7 +168,7 @@ function UpdateRigEditor(KFVRWeaponRig R)
     bHoverLeft = False;
     if (EditGrabSlot < 0)
     {
-        BestD = 0.17 * Units;
+        BestD = 0.23 * Units;
         for (S = 0; S < 8; S++)
         {
             DockPos = R.DockPosition(S);
@@ -277,13 +277,18 @@ function UpdateHolsters(KFVRWeaponRig R)
     // Identify which holstered weapon the dominant hand is hovering closest to
     if (R.DominantTracked())
     {
+        BestD = 0.28 * Units;
         for (I = 0; I < R.InventoryCount; I++)
         {
             bHeld = (I == R.ActiveIndex && !R.bHolstered);
             if (bHeld || R.InventoryWeapons[I] == None || R.InventoryVisualFailed[I] != 0) continue;
             if (R.OffhandTools != None && R.OffhandTools.IsHoldingWeapon(R.InventoryWeapons[I])) continue;
             D = VSize(HandPos - R.DockPosition(R.InventorySlots[I]));
-            if (D < BestD) { BestD = D; HoverIdx = I; }
+            if (R.InventorySlots[I] == 2 || R.InventorySlots[I] == 3)
+            {
+                if (D < 0.27 * Units && D < BestD) { BestD = D; HoverIdx = I; }
+            }
+            else if (D < 0.22 * Units && D < BestD) { BestD = D; HoverIdx = I; }
         }
     }
 

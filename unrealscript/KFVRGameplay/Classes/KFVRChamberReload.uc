@@ -31,9 +31,13 @@ var rotator PrevAimRot;
 var bool bHasPrevAim;
 var int LastKnownMag, DumpedCount, InsertedCount, ClosedCount, PumpCount;
 var name HingeBone;
+var vector HingeRestX, HingeRestY, HingeRestZ;
+var bool bHingeRestCaptured;
 var Sound SndShellIn, SndPump, SndOpen, SndClose, SndDump;
 var KFVRTraderProp HeldShellProp;
 var bool bHeldShellInit;
+var float HeldShellRadius;
+var Emitter DumpShellEmitter;
 
 static function int MechanismFor(KFWeapon W)
 {
@@ -82,7 +86,9 @@ function EnsureSounds()
 {
     if (SndShellIn == None)
     {
-        if (MechType == MECH_Cylinder)
+        if (BoomStick(Gun) != None)
+            SndShellIn = Sound(DynamicLoadObject("KF_DoubleSGSnd.Barrel_Reload_065", class'Sound', True));
+        else if (MechType == MECH_Cylinder)
             SndShellIn = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Insert", class'Sound', True));
         else if (Winchester(Gun) != None || SPSniperRifle(Gun) != None)
             SndShellIn = Sound(DynamicLoadObject("KF_RifleSnd.Rifle_Reload_037", class'Sound', True));
@@ -94,11 +100,20 @@ function EnsureSounds()
     if (SndPump == None)
         SndPump = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Forward", class'Sound', True));
     if (SndOpen == None)
-        SndOpen = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Open", class'Sound', True));
+    {
+        if (BoomStick(Gun) != None) SndOpen = Sound(DynamicLoadObject("KF_DoubleSGSnd.Barrel_Reload_000", class'Sound', True));
+        else SndOpen = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Open", class'Sound', True));
+    }
     if (SndClose == None)
-        SndClose = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Close", class'Sound', True));
+    {
+        if (BoomStick(Gun) != None) SndClose = Sound(DynamicLoadObject("KF_DoubleSGSnd.Barrel_Reload_106", class'Sound', True));
+        else SndClose = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Close", class'Sound', True));
+    }
     if (SndDump == None)
-        SndDump = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Eject", class'Sound', True));
+    {
+        if (BoomStick(Gun) != None) SndDump = Sound(DynamicLoadObject("KF_DoubleSGSnd.Barrel_Reload_028", class'Sound', True));
+        else SndDump = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Eject", class'Sound', True));
+    }
 }
 
 function PlayChamberSound(Sound S, optional float Vol)
@@ -179,7 +194,7 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         else Chambers[I] = CH_Empty;
     }
     bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False;
-    bHasPrevAim = False; OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0;
+    bHasPrevAim = False; bHingeRestCaptured = False; OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0;
     LastKnownMag = Loaded;
     EnsureSounds();
     return True;
@@ -243,6 +258,60 @@ function ToggleOpen()
     }
 }
 
+function SpawnDumpedShellEffects(int Count)
+{
+    local class<Emitter> Cls;
+    local int I;
+    local vector BreechPos, AimDir, UpDir;
+    local rotator EjectRot;
+    if (Count <= 0 || Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Level.NetMode == NM_DedicatedServer) return;
+    if (DumpShellEmitter == None || DumpShellEmitter.bDeleteMe)
+    {
+        if (MechType == MECH_Cylinder && M32GrenadeLauncher(Gun) == None)
+            Cls = class<Emitter>(DynamicLoadObject("ROEffects.KFShellEject", class'Class', True));
+        if (Cls == None)
+            Cls = class<Emitter>(DynamicLoadObject("ROEffects.KFShellEjectShotty", class'Class', True));
+        if (Cls == None) return;
+        DumpShellEmitter = Spawn(Cls, self);
+        if (DumpShellEmitter == None) return;
+        DumpShellEmitter.bHardAttach = False;
+        DumpShellEmitter.bHidden = False;
+        for (I = 0; I < DumpShellEmitter.Emitters.Length; I++)
+            if (DumpShellEmitter.Emitters[I] != None) DumpShellEmitter.Emitters[I].ZTest = True;
+        if (DumpShellEmitter.Emitters.Length > 0 && DumpShellEmitter.Emitters[0] != None)
+        {
+            DumpShellEmitter.Emitters[0].CoordinateSystem = PTCS_Independent;
+            DumpShellEmitter.Emitters[0].UseRotationFrom = PTRS_Actor;
+            DumpShellEmitter.Emitters[0].StartSizeRange.X.Min = 0.85;
+            DumpShellEmitter.Emitters[0].StartSizeRange.X.Max = 0.85;
+            DumpShellEmitter.Emitters[0].StartSizeRange.Y.Min = 0.85;
+            DumpShellEmitter.Emitters[0].StartSizeRange.Y.Max = 0.85;
+            DumpShellEmitter.Emitters[0].StartSizeRange.Z.Min = 0.85;
+            DumpShellEmitter.Emitters[0].StartSizeRange.Z.Max = 0.85;
+            // Pop spent shells rearward (-X) & slightly upward out of the open chambers so they visibly tumble out!
+            DumpShellEmitter.Emitters[0].StartVelocityRange.X.Min = -115.0;
+            DumpShellEmitter.Emitters[0].StartVelocityRange.X.Max = -68.0;
+            DumpShellEmitter.Emitters[0].StartVelocityRange.Y.Min = -28.0;
+            DumpShellEmitter.Emitters[0].StartVelocityRange.Y.Max = 28.0;
+            DumpShellEmitter.Emitters[0].StartVelocityRange.Z.Min = 24.0;
+            DumpShellEmitter.Emitters[0].StartVelocityRange.Z.Max = 58.0;
+            DumpShellEmitter.Emitters[0].Acceleration = vect(0, 0, -480);
+            DumpShellEmitter.Emitters[0].LifetimeRange.Min = 1.6;
+            DumpShellEmitter.Emitters[0].LifetimeRange.Max = 2.2;
+        }
+    }
+    EjectRot = Rig.DominantHandRotation();
+    AimDir = vector(EjectRot);
+    UpDir = vect(0, 0, 1);
+    BreechPos = Rig.DominantHandPosition() + AimDir * (0.14 * Rig.Tracking.UnitsPerMetre) + UpDir * (0.03 * Rig.Tracking.UnitsPerMetre);
+    for (I = 0; I < Min(Count, 6); I++)
+    {
+        DumpShellEmitter.SetLocation(BreechPos + VRand() * (0.015 * Rig.Tracking.UnitsPerMetre));
+        DumpShellEmitter.SetRotation(EjectRot);
+        DumpShellEmitter.Trigger(Gun, Rig.PC.Pawn);
+    }
+}
+
 // Dump spent casings physically when tilting/flicking an open breech or cylinder.
 // Live unfired rounds remain seated (tactical reload!).
 function int DumpSpentShells()
@@ -261,8 +330,9 @@ function int DumpSpentShells()
     {
         DumpedCount += Dumped;
         EnsureSounds();
-        PlayChamberSound(SndDump, 0.78);
-        if (Rig != None) Rig.PulseRight(0.28, 22);
+        PlayChamberSound(SndDump, 0.86);
+        SpawnDumpedShellEffects(Dumped);
+        if (Rig != None) Rig.PulseRight(0.32, 24);
     }
     return Dumped;
 }
@@ -324,54 +394,133 @@ static function bool DetectClosureFlick(int Mech, rotator PrevRot, rotator CurRo
     return False;
 }
 
+// Pure testable gun-space hinge rotation: negative Pitch bends break-action barrels
+// cleanly DOWNWARD toward the ground (never upward toward the sky!).
+static function rotator HingeLocalTurn(int Mech, float AngleDeg)
+{
+    local rotator R;
+    if (Mech == MECH_Cylinder)
+        R.Roll = int(AngleDeg * (65536.0 / 360.0));
+    else
+        R.Pitch = -int(AngleDeg * (65536.0 / 360.0));
+    return R;
+}
+
 function ApplyVisualHinge(float Delta)
 {
     local float TargetDeg;
-    local rotator BoneTurn;
-    if (Rig == None || Rig.Visual == None || HingeBone == '') return;
+    local rotator LocalTurn, VisRot;
+    local coords C;
+    local vector WX, WY, WZ;
+    if (Rig == None || Rig.Visual == None) return;
+
+    // Show/hide BoomStick's real chamber shells so spent shells visibly disappear on dump
+    // and reappear one-by-one as you physically insert live shells into each barrel!
+    if (BoomStick(Gun) != None)
+    {
+        if (Chambers[0] != CH_Empty) Rig.Visual.SetBoneScale(4, 1.0, 'Shell_left');
+        else Rig.Visual.SetBoneScale(4, 0.0, 'Shell_left');
+        if (Chambers[1] != CH_Empty) Rig.Visual.SetBoneScale(5, 1.0, 'Shell_right');
+        else Rig.Visual.SetBoneScale(5, 0.0, 'Shell_right');
+    }
+
+    if (HingeBone == '') return;
+    VisRot = Rig.Visual.Rotation;
+    if (!bHingeRestCaptured)
+    {
+        Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
+        Rig.Visual.BoneRefresh();
+        C = Rig.Visual.GetBoneCoords(HingeBone);
+        if (VSize(C.XAxis) > 0.5 && VSize(C.YAxis) > 0.5 && VSize(C.ZAxis) > 0.5)
+        {
+            HingeRestX = Normal(C.XAxis << VisRot);
+            HingeRestY = Normal(C.YAxis << VisRot);
+            HingeRestZ = Normal(C.ZAxis << VisRot);
+            bHingeRestCaptured = True;
+        }
+    }
+
     TargetDeg = 0.0;
     if (bOpen)
     {
-        if (BoomStick(Gun) != None) TargetDeg = 58.0;
-        else if (M32GrenadeLauncher(Gun) != None) TargetDeg = 51.0;
-        else TargetDeg = 35.0;
+        if (BoomStick(Gun) != None) TargetDeg = 54.0;
+        else if (M32GrenadeLauncher(Gun) != None) TargetDeg = 50.0;
+        else TargetDeg = 38.0;
     }
     OpenAngleDeg += (TargetDeg - OpenAngleDeg) * FClamp(Delta * 16.0, 0.0, 1.0);
-    if (OpenAngleDeg < 0.5)
+    if (OpenAngleDeg < 0.5 || !bHingeRestCaptured)
     {
-        Rig.Visual.SetBoneRotation(HingeBone, rot(0, 0, 0), 0, 0.0);
+        Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
         return;
     }
-    if (MechType == MECH_Cylinder)
-        BoneTurn.Roll = int(OpenAngleDeg * (65536.0 / 360.0));
-    else
-        BoneTurn.Pitch = -int(OpenAngleDeg * (65536.0 / 360.0));
-    Rig.Visual.SetBoneRotation(HingeBone, BoneTurn, 0, 1.0);
+
+    // Rotate the captured bone rest frame in GUN SPACE (not ambiguous bone-local space!)
+    // so break-action barrels ALWAYS hinge downward toward the floor!
+    LocalTurn = HingeLocalTurn(MechType, OpenAngleDeg);
+    WX = (HingeRestX >> LocalTurn) >> VisRot;
+    WY = (HingeRestY >> LocalTurn) >> VisRot;
+    WZ = (HingeRestZ >> LocalTurn) >> VisRot;
+    Rig.Visual.SetBoneDirection(HingeBone, OrthoRotation(WX, WY, WZ), vect(0, 0, 0), 1.0, 1);
+}
+
+static function string ShellMeshPathFor(KFWeapon W, out float OutLengthM)
+{
+    OutLengthM = 0.075;
+    if (W == None) return "kf_generic_sm.shells.Guage_Shell";
+    if (M79GrenadeLauncher(W) != None || SPGrenadeLauncher(W) != None || M32GrenadeLauncher(W) != None)
+    {
+        OutLengthM = 0.11;
+        return "kf_generic_sm.shells.Guage_Shell";
+    }
+    if (Magnum44Pistol(W) != None || FlareRevolver(W) != None)
+    {
+        OutLengthM = 0.055;
+        return "kf_generic_sm.shells.Handcannon_Shell";
+    }
+    if (Winchester(W) != None || SPSniperRifle(W) != None)
+    {
+        OutLengthM = 0.065;
+        return "kf_generic_sm.shells.winchester_shell";
+    }
+    return "kf_generic_sm.shells.Guage_Shell";
 }
 
 function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, float Units)
 {
     local StaticMesh SM;
+    local plane Bounds;
+    local string MeshPath;
+    local float DesiredLenM, Scale;
     if (!bShow)
     {
         if (HeldShellProp != None) HeldShellProp.bHidden = True;
         return;
     }
+    MeshPath = ShellMeshPathFor(Gun, DesiredLenM);
     if (HeldShellProp == None && !bHeldShellInit)
     {
         bHeldShellInit = True;
-        SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+        SM = StaticMesh(DynamicLoadObject(MeshPath, class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
         if (SM != None)
         {
             HeldShellProp = Spawn(class'KFVRTraderProp', self);
-            if (HeldShellProp != None) HeldShellProp.SetupMesh(SM, 0.16, True);
+            if (HeldShellProp != None)
+            {
+                HeldShellProp.SetupMesh(SM, 1.0, True);
+                HeldShellProp.SetDrawScale(1.0);
+                Bounds = HeldShellProp.GetRenderBoundingSphere();
+                HeldShellRadius = FMax(0.1, Bounds.W);
+            }
         }
     }
-    if (HeldShellProp != None)
+    if (HeldShellProp != None && HeldShellRadius > 0.05)
     {
-        HeldShellProp.SetLocation(HandPos);
+        Scale = FClamp((DesiredLenM * 0.5 * Units) / HeldShellRadius, 0.08, 4.0);
+        HeldShellProp.SetLocation(HandPos + vector(HandRot) * (0.025 * Units));
         HeldShellProp.SetRotation(HandRot);
-        HeldShellProp.SetDrawScale(FClamp(Units * 0.0032, 0.10, 0.22));
+        HeldShellProp.SetDrawScale(Scale);
+        HeldShellProp.AmbientGlow = 80;
         HeldShellProp.bHidden = False;
     }
 }
@@ -428,10 +577,10 @@ function Update(float Delta)
     AimDir = vector(CurAim);
     LeftGrip = Rig.OffhandGrip() > 0.7;
 
-    // 1. Open breech / cylinder: physically tilt barrel up to dump spent shells, flick to snap shut!
+    // 1. Open breech / cylinder: physically tilt barrel up (or break downward) to eject spent shells, flick to snap shut!
     if (bOpen)
     {
-        if (CountState(CH_Spent) > 0 && (AimDir.Z > 0.42 || (MechType == MECH_BreakAction && AimDir.Z < -0.58)))
+        if (CountState(CH_Spent) > 0 && (AimDir.Z > 0.22 || (MechType == MECH_BreakAction && (AimDir.Z < -0.35 || OpenAngleDeg > 32.0))))
             DumpSpentShells();
 
         Now = Rig.Tracking.InputSeconds;
@@ -515,14 +664,22 @@ function ClearPose()
 {
     bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
     UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
-    if (Rig != None && Rig.Visual != None && HingeBone != '')
-        Rig.Visual.SetBoneRotation(HingeBone, rot(0, 0, 0), 0, 0.0);
+    if (Rig != None && Rig.Visual != None)
+    {
+        if (HingeBone != '') Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
+        if (BoomStick(Gun) != None)
+        {
+            Rig.Visual.SetBoneScale(4, 1.0, 'Shell_left');
+            Rig.Visual.SetBoneScale(5, 1.0, 'Shell_right');
+        }
+    }
 }
 
 function Destroyed()
 {
     ClearPose();
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
+    if (DumpShellEmitter != None) { DumpShellEmitter.Destroy(); DumpShellEmitter = None; }
     Super.Destroyed();
 }
 

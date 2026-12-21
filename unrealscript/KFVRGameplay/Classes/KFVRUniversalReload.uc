@@ -213,25 +213,38 @@ function bool CanFireNow()
 
 function bool ReservesOffhand()
 {
-    local vector OffPos, MagPos, ActPos, ChestPos;
-    local float Units;
+    local vector OffPos, MagPos, ActPos, ChestPos, SupPos;
+    local float Units, DistWell, DistSup;
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered || Rig.bRigEditMode) return False;
     if (bHoldingMag || bPullingSeatedMag || bActionHeld) return True;
     if (!Rig.OffhandTracked()) return False;
     Units = Rig.Tracking.UnitsPerMetre;
     OffPos = Rig.OffhandPosition();
     ChestPos = Rig.ChestAmmoPosition();
-    // Reserve offhand cleanly when reaching to grab a mag from chest, pull seated mag, or grab bolt/charging handle!
+    // Reserve offhand cleanly when reaching to grab a mag from chest or rack bolt/charging handle!
     if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < 0.25 * Units) return True;
     if ((bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)) && Rig.Visual != None)
     {
         ActPos = Rig.Visual.GenActionRest();
         if (VSize(OffPos - ActPos) < 0.20 * Units) return True;
     }
-    if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && Rig.Visual != None && Gun.MagAmmoRemaining < Gun.MagCapacity)
+    // Only reserve offhand for seated mag-pull when gun isn't full, not already 2-hand gripping foregrip,
+    // and hand is squarely on the magazine (closer to magwell than to foregrip — fixes AA12 drum collision!).
+    if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle
+        && Rig.Visual != None && Gun.MagAmmoRemaining < Gun.MagCapacity)
     {
         MagPos = Rig.Visual.GenMagRest();
-        if (VSize(OffPos - MagPos) < 0.14 * Units) return True;
+        DistWell = VSize(OffPos - MagPos);
+        if (DistWell < 0.10 * Units)
+        {
+            if (Rig.Visual.bGenericOffhandSupport)
+            {
+                SupPos = Rig.DominantHandPosition() + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
+                DistSup = VSize(OffPos - SupPos);
+                if (DistSup < DistWell + 0.03 * Units) return False;
+            }
+            return True;
+        }
     }
     return False;
 }
@@ -278,6 +291,9 @@ function bool EjectOrReleaseAction()
             if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
         }
         LastKnownMag = Gun.MagAmmoRemaining;
+        // Sync rig's generic shot watcher immediately so dropping MagAmmoRemaining on eject NEVER fakes a gunshot!
+        Rig.LastMagAmmo = Gun.MagAmmoRemaining;
+        Rig.LastTotalAmmo = Gun.AmmoAmount(0);
         EjectCount++;
         PlayFoley(SndMagOut, 0.84);
         Rig.PulseRight(0.32, 22);
@@ -332,6 +348,8 @@ function SeatMagazine(bool bFresh, int PartialRounds)
     }
 
     LastKnownMag = Gun.MagAmmoRemaining;
+    Rig.LastMagAmmo = Gun.MagAmmoRemaining;
+    Rig.LastTotalAmmo = Gun.AmmoAmount(0);
     if (!bChambered)
     {
         if (bHasActionRack && Gun.MagAmmoRemaining > 0)
@@ -488,23 +506,24 @@ function Update(float RealDelta)
                 HeldMagRounds = Min(Gun.MagCapacity, Gun.AmmoAmount(0));
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
-            else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && DistWell < 0.17 * Units)
+            else if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle
+                && Gun.MagAmmoRemaining < Gun.MagCapacity && DistWell < 0.10 * Units)
             {
-                // Physically grab seated magazine to pull it out of the magwell!
+                // Physically grab seated magazine to pull it out (tight 10cm zone & never overrides 2-hand foregrip!)
                 bPullingSeatedMag = True;
                 MagPullOrigin = OffPos;
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.16, 12); else Rig.PulseLeft(0.16, 12);
             }
         }
 
-        // 2. Pulling a seated magazine physically out of the magwell
+        // 2. Pulling a seated magazine physically out of the magwell (require deliberate 9cm pull!)
         if (bPullingSeatedMag)
         {
-            if (!bGrip)
+            if (!bGrip || Rig.bSupportHeld)
             {
                 bPullingSeatedMag = False;
             }
-            else if (VSize(OffPos - MagPullOrigin) > 0.08 * Units)
+            else if (VSize(OffPos - MagPullOrigin) > 0.09 * Units)
             {
                 bPullingSeatedMag = False;
                 bHoldingMag = True;

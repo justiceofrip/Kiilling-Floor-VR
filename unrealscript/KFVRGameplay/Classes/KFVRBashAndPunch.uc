@@ -73,6 +73,8 @@ function bool IsFreeForPunch(bool bLeft)
         return False;
     if (Rig.ChamberReload != None && Rig.ChamberReload.Gun == Rig.Gun && Rig.ChamberReload.ReservesOffhand())
         return False;
+    if (Rig.UniversalReload != None && Rig.UniversalReload.Gun == Rig.Gun && Rig.UniversalReload.ReservesOffhand())
+        return False;
     return True;
 }
 

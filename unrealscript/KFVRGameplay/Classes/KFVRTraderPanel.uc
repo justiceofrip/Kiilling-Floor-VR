@@ -32,6 +32,9 @@ var Sound ClickSound, CashSound, AmmoSound, VestSound, MedSound;
 var vector RackAnchor;
 var rotator RackRot;
 var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
+var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons
+var byte RowHasSellBoth[5];
+var int RowBothPrice[5];
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
@@ -66,7 +69,7 @@ simulated function bool Initialize(KFVRWeaponRig R)
 
 static function string TabLabelAt(int Idx)
 {
-    Idx = Clamp(Idx, 0, 7);
+    Idx = Clamp(Idx, 0, 8);
     if (Idx == 0) return "SHARP";
     if (Idx == 1) return "COMM";
     if (Idx == 2) return "SUPP";
@@ -74,12 +77,13 @@ static function string TabLabelAt(int Idx)
     if (Idx == 4) return "ZERK";
     if (Idx == 5) return "FIRE";
     if (Idx == 6) return "DEMO";
-    return "OFF";
+    if (Idx == 7) return "OFF";
+    return "EQUIP";
 }
 
 static function string TabTitleAt(int Idx)
 {
-    Idx = Clamp(Idx, 0, 7);
+    Idx = Clamp(Idx, 0, 8);
     if (Idx == 0) return "SHARPSHOOTER";
     if (Idx == 1) return "COMMANDO";
     if (Idx == 2) return "SUPPORT";
@@ -87,7 +91,16 @@ static function string TabTitleAt(int Idx)
     if (Idx == 4) return "BERSERKER";
     if (Idx == 5) return "FIREBUG";
     if (Idx == 6) return "DEMOLITIONS";
-    return "OFF-PERK";
+    if (Idx == 7) return "OFF-PERK";
+    return "EQUIPPED";
+}
+
+static function bool CanSellBothDual(KFWeapon W)
+{
+    if (W == None || Dualies(W) == None || W.bKFNeverThrow) return False;
+    // Base Dual 9mm leaves the unsellable free starter 9mm; all bought dual pistols/revolvers can sell BOTH!
+    if (W.Class == class'Dualies' || KFVRTrackedDualies(W) != None) return False;
+    return True;
 }
 
 static function int TabIndexForVeteran(class<KFVeterancyTypes> Vet)
@@ -120,8 +133,33 @@ function AddCategory(array<class<Pickup> > Items)
 
 function BuildCatalogForTab(int TabIdx)
 {
-    ActiveTab = Clamp(TabIdx, 0, 7);
+    local Inventory Inv;
+    local KFWeapon W;
+    local int J;
+    local bool Exists;
+    ActiveTab = Clamp(TabIdx, 0, 8);
     Catalog.Length = 0;
+    if (ActiveTab == 8)
+    {
+        // EQUIPPED tab: list every sellable/equipped weapon currently in the player's inventory!
+        if (Customer != None)
+        {
+            for (Inv = Customer.Inventory; Inv != None; Inv = Inv.Inventory)
+            {
+                W = KFWeapon(Inv);
+                if (W == None || W.bDeleteMe || W.bKFNeverThrow
+                    || W.Class == class'Frag' || W.Class == class'Knife' || KFVRTrackedKnife(W) != None
+                    || W.Class == class'Syringe' || KFVRTrackedSyringe(W) != None
+                    || W.Class == class'Welder' || KFVRTrackedWelder(W) != None)
+                    continue;
+                Exists = False;
+                for (J = 0; J < Catalog.Length; J++) if (Catalog[J] == W.Class) { Exists = True; break; }
+                if (!Exists) Catalog[Catalog.Length] = W.Class;
+            }
+        }
+        PageIndex = 0;
+        return;
+    }
     if (Rules == None) foreach DynamicActors(class'KFLevelRules', Rules) break;
     if (Rules != None)
     {
@@ -371,12 +409,32 @@ function Snapshot()
 
     for (I = 0; I < 5; I++)
     {
+        RowHasSellBoth[I] = 0;
+        RowBothPrice[I] = 0;
         Idx = PageIndex * 5 + I;
-        if (Idx >= Catalog.Length || Catalog[Idx] == None) { Rows[I] = ""; StateRows[I].Enabled = False; continue; }
+        if (Idx >= Catalog.Length || Catalog[Idx] == None)
+        {
+            if (ActiveTab == 8 && I == 0 && Catalog.Length == 0) Rows[I] = "NO SELLABLE WEAPONS EQUIPPED";
+            else Rows[I] = "";
+            StateRows[I].Enabled = False;
+            continue;
+        }
         Kind = Catalog[Idx];
         W = Owned(Kind);
         if (W != None)
-        { Rows[I] = "SELL " $ W.ItemName $ "   +" $ int(SalePrice(W)); StateRows[I].Enabled = !W.bKFNeverThrow; }
+        {
+            if (CanSellBothDual(W))
+            {
+                RowHasSellBoth[I] = 1;
+                RowBothPrice[I] = int(SalePrice(W)) * 2;
+                Rows[I] = "SELL 1 " $ W.ItemName $ "   +" $ int(SalePrice(W));
+            }
+            else
+            {
+                Rows[I] = "SELL " $ W.ItemName $ "   +" $ int(SalePrice(W));
+            }
+            StateRows[I].Enabled = !W.bKFNeverThrow;
+        }
         else
         {
             Price = WeaponPrice(Kind); Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
@@ -397,6 +455,10 @@ function Snapshot()
     StateRows[8].Enabled = True;
 
     if (HoverTab >= 0) HighlightLine = "TRIGGER: SWITCH TO " $ TabTitleAt(HoverTab) $ " WEAPONS";
+    else if (HoverRow >= 0 && HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && HoverSubAction == 1)
+    {
+        HighlightLine = "TRIGGER: SELL BOTH DUAL WEAPONS (+" $ RowBothPrice[HoverRow] $ ")";
+    }
     else if (HoverRow >= 0 && HoverRow < 8)
     {
         if (Rows[HoverRow] != "") HighlightLine = "TRIGGER TO SELECT:  " $ Rows[HoverRow];
@@ -410,7 +472,7 @@ function Snapshot()
     }
     else HighlightLine = "SELECT CLASS TAB  |  POINT LASER + TRIGGER  |  B: CLOSE";
 
-    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -449,6 +511,31 @@ function FillAllAmmo()
     for (K = 0; K < Rig.InventoryCount; K++) if (Rig.InventoryManuals[K] != None) Rig.InventoryManuals[K].Reconcile();
 }
 
+function SellBothDual(KFWeapon W)
+{
+    local class<Ammunition> SavedAmmo;
+    local Inventory Inv;
+    local KFWeapon Rem;
+    if (W == None || Customer == None) return;
+    SavedAmmo = W.AmmoClass[0];
+    // 1. Sell the dual pair (stock KF1 downgrades DualX -> Single X and refunds 1 pistol)
+    Customer.ServerSellWeapon(W.Class);
+    // 2. Immediately sell the newly downgraded single pistol sharing the same ammo class!
+    if (SavedAmmo != None)
+    {
+        for (Inv = Customer.Inventory; Inv != None; Inv = Inv.Inventory)
+        {
+            Rem = KFWeapon(Inv);
+            if (Rem != None && !Rem.bDeleteMe && !Rem.bKFNeverThrow
+                && Dualies(Rem) == None && Rem.AmmoClass[0] == SavedAmmo)
+            {
+                Customer.ServerSellWeapon(Rem.Class);
+                break;
+            }
+        }
+    }
+}
+
 function ExecuteRow(int Row)
 {
     local KFWeapon W;
@@ -471,7 +558,23 @@ function ExecuteRow(int Row)
         if (Idx >= Catalog.Length || Catalog[Idx] == None) return;
         Kind = Catalog[Idx];
         W = Owned(Kind);
-        if (W != None) { LastSellValue = W.SellValue; LastPrice = SalePrice(W); SellTracked(W); SellCount++; }
+        if (W != None)
+        {
+            LastSellValue = W.SellValue;
+            if (RowHasSellBoth[Row] != 0 && HoverSubAction == 1)
+            {
+                LastPrice = SalePrice(W) * 2.0;
+                SellBothDual(W);
+                SellCount += 2;
+            }
+            else
+            {
+                LastPrice = SalePrice(W);
+                SellTracked(W);
+                SellCount++;
+            }
+            if (ActiveTab == 8) { BuildCatalogForTab(8); RefreshRackMeshes(); }
+        }
         else
         {
             P = class<KFWeaponPickup>(Kind.default.PickupClass);
@@ -570,13 +673,16 @@ simulated function UpdateDisplay()
     if (bLaserHit)
     {
         CursorU = U; CursorV = V;
+        HoverSubAction = 0;
         if (U >= 0.03 && U <= 0.97 && V * 1024 >= 146 && V * 1024 <= 212)
         {
-            HoverTab = Clamp(int(((U * 1024.0) - 38.0) / 118.5), 0, 7);
+            HoverTab = Clamp(int(((U * 1024.0) - 38.0) / 105.5), 0, 8);
         }
         else if (U >= 0.03 && U <= 0.97 && V * 1024 >= 220 && V * 1024 < 996)
         {
             HoverRow = Clamp(int((V * 1024 - 220) / 86), 0, 8);
+            if (HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && U >= 0.68)
+                HoverSubAction = 1;
             if (HoverRow == 8)
             {
                 if (U < 0.34) BottomSubButton = 0;
@@ -642,7 +748,7 @@ simulated function UpdateDisplay()
     if (!CloseDown) bCloseArmed = True;
 
     if (bCloseArmed && CloseDown && !bClosePrevious) CloseShop();
-    else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 8); bSelectArmed = False; }
+    else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 9); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverTab >= 0) { SelectTab(HoverTab); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
     bSelectPrevious = Down || PageDown; bClosePrevious = CloseDown;
@@ -678,13 +784,19 @@ simulated event RenderTexture(ScriptedTexture Tex)
     DrawFittedText(Tex, 44, 62, 936, 36, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
     DrawFittedText(Tex, 44, 102, 936, 34, HighlightLine, TextFont, MakeColor(255, 224, 118));
 
-    // 8 Clickable Perk Class Tabs (SHARP | COMM | SUPP | MEDIC | ZERK | FIRE | DEMO | OFF)
-    for (I = 0; I < 8; I++)
+    // 9 Clickable Perk Class Tabs (SHARP | COMM | SUPP | MEDIC | ZERK | FIRE | DEMO | OFF | EQUIP)
+    for (I = 0; I < 9; I++)
     {
-        TabX = 38 + I * 119;
+        TabX = 38 + I * 105;
         Fill = MakeColor(22, 25, 31);
         Accent = MakeColor(66, 70, 80);
         Ink = MakeColor(185, 194, 206);
+        if (I == 8)
+        {
+            Fill = MakeColor(18, 42, 34);
+            Accent = MakeColor(68, 210, 140);
+            Ink = MakeColor(210, 248, 226);
+        }
         if (ActiveTab == I)
         {
             Fill = MakeColor(126, 24, 28);
@@ -697,10 +809,10 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Accent = MakeColor(255, 236, 140);
             Ink = MakeColor(255, 255, 255);
         }
-        Tex.DrawTile(TabX, 150, 114, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 66));
-        Tex.DrawTile(TabX + 2, 152, 110, 54, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(TabX + 2, 200, 110, 6, 0, 0, 1, 1, White, Accent);
-        DrawFittedText(Tex, TabX + 4, 152, 106, 48, TabLabelAt(I), SmallFont, Ink, True);
+        Tex.DrawTile(TabX, 150, 102, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 66));
+        Tex.DrawTile(TabX + 2, 152, 98, 54, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(TabX + 2, 200, 98, 6, 0, 0, 1, 1, White, Accent);
+        DrawFittedText(Tex, TabX + 4, 152, 94, 48, TabLabelAt(I), SmallFont, Ink, True);
     }
 
     for (I = 0; I < 8; I++)
@@ -715,6 +827,39 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Ink = MakeColor(106, 114, 124);
             PriceInk = MakeColor(106, 114, 124);
             Accent = MakeColor(58, 60, 68);
+        }
+        if (I < 5 && RowHasSellBoth[I] != 0)
+        {
+            // Dual weapon row: split cleanly into [SELL 1] (left 65%) and [SELL BOTH] (right 35%)!
+            if (HoverRow == I && HoverSubAction == 0)
+            {
+                Fill = MakeColor(146, 26, 30); Accent = GoldCol;
+                Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
+            }
+            Tex.DrawTile(38, YPos - 2, 646, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+            Tex.DrawTile(40, YPos, 642, 74, 0, 0, 1, 1, White, Fill);
+            Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+            SplitPos = InStr(Rows[I], "   ");
+            if (SplitPos > 0)
+            {
+                DrawFittedText(Tex, 66, YPos, 452, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                DrawFittedText(Tex, 524, YPos, 146, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+            }
+            else
+            {
+                DrawFittedText(Tex, 66, YPos, 604, 74, Rows[I], KFBodyFont, Ink);
+            }
+
+            Fill = MakeColor(66, 20, 24); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
+            if (HoverRow == I && HoverSubAction == 1)
+            {
+                Fill = MakeColor(178, 34, 36); Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+            }
+            Tex.DrawTile(694, YPos - 2, 292, 78, 0, 0, 1, 1, White, MakeColor(80, 56, 60));
+            Tex.DrawTile(696, YPos, 288, 74, 0, 0, 1, 1, White, Fill);
+            Tex.DrawTile(696, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+            DrawFittedText(Tex, 712, YPos, 264, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+            continue;
         }
         if (HoverRow == I)
         {

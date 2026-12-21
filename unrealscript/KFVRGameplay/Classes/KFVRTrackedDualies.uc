@@ -7,7 +7,8 @@ var bool bLeftArmed,bRightArmed,bLeftFiring,bRightFiring,bLeftVisualFailed;
 var int LeftLoaded,RightLoaded,LeftShots,RightShots,VRTotalAmmo,ReloadCompletions;
 var float LeftRecoil,RightRecoil,LeftPitchDeg,LeftKickM,LeftYawDeg;
 var bool bLeftHandReloading,bRightHandReloading,bLeftReloadEmpty,bRightReloadEmpty,bLeftHipDip,bRightHipDip;
-var float LeftReloadElapsed,RightReloadElapsed,LeftReloadDur,RightReloadDur;
+var float LeftReloadElapsed,RightReloadElapsed,LeftReloadDur,RightReloadDur,LeftHipDwell,RightHipDwell,LastDwellTime;
+var bool bLeftDwellTicked,bRightDwellTicked;
 var int LeftReloadStage,RightReloadStage;
 var Sound SndMagOut,SndMagIn,SndSlide;
 var vector LeftMuzzle,LeftTraceStart,RightTraceStart,LeftTraceDirection,RightTraceDirection;
@@ -232,6 +233,7 @@ function ResetInput(optional bool KeepVisual)
     if (Belt!=None) Belt.Suspend();
     bLeftArmed=False; bRightArmed=False; bLeftFiring=False; bRightFiring=False;
     bLeftHandReloading=False; bRightHandReloading=False; bLeftHipDip=False; bRightHipDip=False;
+    LeftHipDwell=0.0; RightHipDwell=0.0; bLeftDwellTicked=False; bRightDwellTicked=False;
     if (LeftVisual!=None) LeftVisual.ClearDualReloadAnim();
     if (VRRig!=None && VRRig.Visual!=None) VRRig.Visual.ClearDualReloadAnim();
     StopFire(0); StopFire(1); LeftRecoil=0; RightRecoil=0;
@@ -292,32 +294,58 @@ function PoseLeft(bool Equipped,float Delta)
 function UpdateControls()
 {
     local vector HipR, HipL, ChestPos, DirR, DirL;
-    local float Units, DistR, DistL;
+    local float Units, DistR, DistL, Dt;
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || LeftVisual==None) { ResetInput(VRRig!=None && VRRig.bTracking && VRRig.bHolstered); return; }
     EnsureFeed();
-    // Independent per-hand hip-dip or chest-pouch tap reload when Belt mode is off!
+    // Deliberate per-hand hip-dip or chest-pouch hold reload (tight 18cm/15cm zone + 0.45s dwell!)
     if (Belt==None && Max(0,AmmoAmount(0)-Feed.Total())>0)
     {
+        if (LastDwellTime>0.0 && Level.TimeSeconds>=LastDwellTime)
+            Dt=FClamp((Level.TimeSeconds-LastDwellTime)/FMax(Level.TimeDilation,0.1),0.001,0.08);
+        else Dt=0.016;
+        LastDwellTime=Level.TimeSeconds;
         Units=VRRig.Tracking.UnitsPerMetre;
         HipR=VRRig.DockPosition(0); HipL=VRRig.DockPosition(1); ChestPos=VRRig.ChestAmmoPosition();
         if ((VRRig.Tracking.Flags & 2)!=0 && !bRightHandReloading && Feed.RightLoaded<Feed.RightCapacity)
         {
             DirR=vector(VRRig.Tracking.RightRotation);
             DistR=VSize(VRRig.Tracking.RightPosition-HipR);
-            if ((DistR<0.28*Units && DirR.Z<-0.50) || (VSize(VRRig.Tracking.RightPosition-ChestPos)<0.22*Units && VRRig.Tracking.RightGrip>0.65))
-            { if (!bRightHipDip) { bRightHipDip=True; StartHandReload(0); } }
-            else if (DistR>0.35*Units) bRightHipDip=False;
+            if ((DistR<0.18*Units && DirR.Z<-0.68) || (VSize(VRRig.Tracking.RightPosition-ChestPos)<0.15*Units && VRRig.Tracking.RightGrip>0.70))
+            {
+                if (!bRightHipDip)
+                {
+                    RightHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(RightHipDwell,True,Dt);
+                    if (RightHipDwell>=0.15 && !bRightDwellTicked) { bRightDwellTicked=True; VRRig.PulseRight(0.14,10); }
+                    if (RightHipDwell>=0.45) { bRightHipDip=True; RightHipDwell=0.0; bRightDwellTicked=False; StartHandReload(0); }
+                }
+            }
+            else
+            {
+                RightHipDwell=0.0; bRightDwellTicked=False;
+                if (DistR>0.24*Units) bRightHipDip=False;
+            }
         }
-        else if (!bRightHandReloading) bRightHipDip=False;
+        else if (!bRightHandReloading) { RightHipDwell=0.0; bRightDwellTicked=False; bRightHipDip=False; }
         if ((VRRig.Tracking.Flags & 1)!=0 && !bLeftHandReloading && Feed.LeftLoaded<Feed.LeftCapacity)
         {
             DirL=vector(VRRig.Tracking.LeftRotation);
             DistL=VSize(VRRig.Tracking.LeftPosition-HipL);
-            if ((DistL<0.28*Units && DirL.Z<-0.50) || (VSize(VRRig.Tracking.LeftPosition-ChestPos)<0.22*Units && VRRig.Tracking.LeftGrip>0.65))
-            { if (!bLeftHipDip) { bLeftHipDip=True; StartHandReload(1); } }
-            else if (DistL>0.35*Units) bLeftHipDip=False;
+            if ((DistL<0.18*Units && DirL.Z<-0.68) || (VSize(VRRig.Tracking.LeftPosition-ChestPos)<0.15*Units && VRRig.Tracking.LeftGrip>0.70))
+            {
+                if (!bLeftHipDip)
+                {
+                    LeftHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(LeftHipDwell,True,Dt);
+                    if (LeftHipDwell>=0.15 && !bLeftDwellTicked) { bLeftDwellTicked=True; VRRig.PulseLeft(0.14,10); }
+                    if (LeftHipDwell>=0.45) { bLeftHipDip=True; LeftHipDwell=0.0; bLeftDwellTicked=False; StartHandReload(1); }
+                }
+            }
+            else
+            {
+                LeftHipDwell=0.0; bLeftDwellTicked=False;
+                if (DistL>0.24*Units) bLeftHipDip=False;
+            }
         }
-        else if (!bLeftHandReloading) bLeftHipDip=False;
+        else if (!bLeftHandReloading) { LeftHipDwell=0.0; bLeftDwellTicked=False; bLeftHipDip=False; }
     }
     if ((VRRig.Tracking.Flags & 1)==0) { bLeftArmed=False; StopFire(1); bLeftFiring=False; }
     else if (VRRig.Tracking.LeftTrigger<0.15) bLeftArmed=True;

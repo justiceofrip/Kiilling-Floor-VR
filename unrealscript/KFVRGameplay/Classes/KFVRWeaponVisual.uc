@@ -291,6 +291,12 @@ simulated function bool Initialize(Weapon Source)
         ParentBone=DualHideRootBone(Source,bOffhandGun);
         if (ParentBone!='') SetBoneScale(3,0.0,ParentBone);
     }
+    // Hide unattached revolver speedloader bones so they never float in mid-air beside the guns!
+    if (Source.IsA('Dual44Magnum') || Source.IsA('Magnum44Pistol'))
+    {
+        SetBoneScale(4,0.0,'SpeedLoader');
+        SetBoneScale(5,0.0,'SpeedLoader01');
+    }
     if (bMagazineProfile && class'KFVRWeaponProfile'.static.MagazineGraspFrame(KFWeapon(Source))>=0)
     {
         MagazineGrip=Spawn(class'KFVRMagazineGrip',self);

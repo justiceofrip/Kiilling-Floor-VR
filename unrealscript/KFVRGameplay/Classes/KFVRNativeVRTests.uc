@@ -89,7 +89,7 @@ function int Main(string Parms)
     Check(NeedleWorld.X > 0.98 && Abs(NeedleWorld.Y) < 0.05 && Abs(NeedleWorld.Z) < 0.05, "Offhand syringe needle points straight forward along controller +X");
 
     ClampedOff = class'KFVRWeaponRig'.static.ClampSlotOffset(vect(2.0, -2.0, 0.5));
-    Check(ClampedOff.X <= 0.381 && ClampedOff.Y >= -0.381 && ClampedOff.Z <= -0.079, "Custom holster offsets clamp safely around torso");
+    Check(ClampedOff.X <= 0.381 && ClampedOff.Y >= -0.381 && ClampedOff.Z <= 0.21, "Custom holster offsets clamp safely around torso & over-shoulders");
     Check(class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Left hand near left temple triggers headlamp zone");
     Check(!class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, 12.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0), "Far right-side hand does not trigger left temple zone");
 
@@ -129,6 +129,14 @@ function int Main(string Parms)
     Check(!class'KFVRUniversalReload'.static.ShouldCompleteRack(0.45, True), "Short bolt tug does not false-rack");
     Check(class'KFVRUniversalReload'.static.ShouldCompleteRack(0.65, True), "Releasing bolt after >= 60% pull completes rack");
     Check(class'KFVRUniversalReload'.static.ShouldCompleteRack(0.90, False), "Full bolt pull >= 88% completes rack immediately");
+
+    // 10. BoomStick downward hinge math, upright Trader pickup roll, dual reload dwell & Trader EQUIP tab
+    Check((vect(1, 0, 0) >> class'KFVRChamberReload'.static.HingeLocalTurn(1, 54.0)).Z < -0.78, "Break-action barrel hinge rotates downward toward floor");
+    Check((vect(0, 1, 0) >> rot(0, 0, -16384)).Z > 0.99, "Trader pickup roll=-16384 stands +Y-top weapon meshes right-side up");
+    Check(Abs(class'KFVRGenericDualControl'.static.AdvanceReloadDwell(0.20, True, 0.05) - 0.25) < 0.001, "Dual reload dwell accumulates while held in zone");
+    Check(class'KFVRGenericDualControl'.static.AdvanceReloadDwell(0.35, False, 0.05) == 0.0, "Dual reload dwell resets immediately on leaving zone");
+    Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "EQUIP", "Trader EQUIP tab resolves at index 8");
+    Check(class'KFVRWeaponRig'.static.DefaultSlotOffset(2).Z > -0.06, "Default over-shoulder slot sits at natural shoulder height");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

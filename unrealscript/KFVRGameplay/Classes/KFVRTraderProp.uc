@@ -42,8 +42,8 @@ simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, boo
     R = BaseRot;
     R.Yaw = (BaseRot.Yaw + int(SpinYaw)) & 65535;
     R.Pitch = 0;
-    // KF1 weapon pickup meshes are authored lying flat on their side; stand them upright!
-    if (bStandUpright) R.Roll = 16384;
+    // KF1 weapon pickup meshes lie flat with barrel/sights on +Y; Roll=-16384 rotates +Y -> +Z (upright!).
+    if (bStandUpright) R.Roll = -16384;
     else R.Roll = 0;
     SetLocation(WorldPos);
     SetRotation(R);
