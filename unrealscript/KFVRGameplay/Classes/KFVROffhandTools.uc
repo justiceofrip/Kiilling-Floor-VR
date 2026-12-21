@@ -17,6 +17,9 @@ var Sound PinSound, SelfHealSound, TeamHealSound, SyringeGrabSound;
 var bool bGripArmed, bGripPrevious, bTriggerArmed, bPinPulled, bPrevSelfContact;
 var int LastThrowSerial, OffhandSelfHeals, OffhandTeamHeals, OffhandThrows;
 var float NextHealTime, NextThrowTime;
+var vector HistVel[8];
+var float HistTime[8];
+var int HistHead, HistCount;
 
 static function int ComputeOffhandHealAmount(int BaseBoost, float PerkPotency)
 {
@@ -128,6 +131,7 @@ function ResetTool()
     bTriggerArmed = False;
     bPrevSelfContact = False;
     LastThrowSerial = 0;
+    HistHead = 0; HistCount = 0;
     if (ThrowMotion != None) ThrowMotion.Reset();
     if (ToolProp != None) ToolProp.bHidden = True;
 }
@@ -164,7 +168,7 @@ function EnsurePropFor(int ToolType)
     if (ToolProp == None) ToolProp = Spawn(class'KFVRTraderProp', self);
     if (ToolProp != None)
     {
-        ToolProp.SetupMesh(SM, Sc);
+        ToolProp.SetupMesh(SM, Sc, True);
         ToolProp.AmbientGlow = 42;
         ToolProp.bHidden = False;
     }
@@ -317,9 +321,62 @@ function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
     return True;
 }
 
+function RecordThrowVel(vector V, float Now)
+{
+    HistVel[HistHead] = V;
+    HistTime[HistHead] = Now;
+    HistHead = (HistHead + 1) % 8;
+    if (HistCount < 8) HistCount++;
+}
+
+function vector PeakThrowVelocity(float Now)
+{
+    local int I;
+    local vector BestV;
+    local float BestSpd, Spd;
+    if (ThrowMotion != None) BestV = ThrowMotion.Velocity;
+    BestSpd = VSize(BestV);
+    for (I = 0; I < HistCount; I++)
+    {
+        if (Now - HistTime[I] <= 0.145)
+        {
+            Spd = VSize(HistVel[I]);
+            if (Spd > BestSpd) { BestSpd = Spd; BestV = HistVel[I]; }
+        }
+    }
+    return BestV;
+}
+
+function vector ApplyOffhandZedMagnetism(vector LaunchVel, vector Origin)
+{
+    local KFMonster M, BestM;
+    local vector FlatLaunch, ToM;
+    local float BestScore, CosAng, Dist, Score;
+    if (VSize(LaunchVel) < 120.0) return LaunchVel;
+    FlatLaunch = LaunchVel; FlatLaunch.Z = 0.0;
+    if (VSize(FlatLaunch) < 20.0) return LaunchVel;
+    FlatLaunch = Normal(FlatLaunch);
+    BestScore = 0.0;
+    foreach DynamicActors(class'KFMonster', M)
+    {
+        if (M.Health <= 0 || M.bDeleteMe) continue;
+        ToM = M.Location - Origin;
+        Dist = VSize(ToM);
+        if (Dist < 110.0 || Dist > 1200.0) continue;
+        ToM.Z = 0.0;
+        if (VSize(ToM) < 10.0) continue;
+        CosAng = FlatLaunch dot Normal(ToM);
+        if (CosAng < 0.925) continue;
+        Score = CosAng * (1.0 - Dist / 1600.0);
+        if (Score > BestScore) { BestScore = Score; BestM = M; }
+    }
+    if (BestM == None) return LaunchVel;
+    return class'KFVRGrenadeControl'.static.BlendAimMagnetism(LaunchVel, Origin, BestM.Location, 0.36);
+}
+
 function bool ExecuteOffhandThrow()
 {
-    local vector ReleaseOrigin, HitLoc, HitNorm, WantedVel, BaseVel;
+    local vector ReleaseOrigin, HitLoc, HitNorm, WantedVel, PeakVel;
     local FragFire FF;
     local Projectile P;
     local float Units;
@@ -328,7 +385,7 @@ function bool ExecuteOffhandThrow()
     if (HeldFrag.AmmoAmount(0) < 1 || Level.TimeSeconds < NextThrowTime) return False;
 
     Units = Rig.Tracking.UnitsPerMetre;
-    ReleaseOrigin = Rig.OffhandPosition();
+    ReleaseOrigin = Rig.OffhandPosition() + vector(Rig.OffhandRotation()) * (0.05 * Units);
 
     // Prevent throwing through solid walls
     if (VSize(ReleaseOrigin - Rig.Tracking.HeadPosition) > 1.3 * Units
@@ -352,11 +409,9 @@ function bool ExecuteOffhandThrow()
     FF = FragFire(HeldFrag.GetFireMode(0));
     if (FF == None || FF.GetDesiredProjectileClass() == None) return False;
 
-    if (ThrowMotion != None && ThrowMotion.Ready(Rig.Tracking.InputSeconds) && VSize(ThrowMotion.Velocity) >= 0.85)
-        BaseVel = (ThrowMotion.Velocity >> Rig.GetTorsoRotation()) * Units;
-    else
-        BaseVel = vector(Rig.OffhandRotation()) * (4.5 * Units);
-    WantedVel = BaseVel + Rig.PC.Pawn.Velocity;
+    PeakVel = PeakThrowVelocity(Rig.Tracking.InputSeconds);
+    WantedVel = class'KFVRGrenadeControl'.static.BoostThrowVelocity(PeakVel, Rig.OffhandRotation(), Rig.GetTorsoRotation(), Units, 1150.0);
+    WantedVel = ApplyOffhandZedMagnetism(WantedVel, ReleaseOrigin) + Rig.PC.Pawn.Velocity;
 
     if (!HeldFrag.ConsumeAmmo(0, 1)) return False;
     P = FF.SpawnProjectile(ReleaseOrigin, Rig.OffhandRotation());
@@ -473,8 +528,9 @@ function Update(KFVRWeaponRig R, float RealDelta)
         }
         else
         {
-            ToolProp.SetLocation(OffPos + X * (0.032 * R.Tracking.UnitsPerMetre));
+            // Center Frag_pickup (Z=[0..7.93], base at Z=0) squarely inside the closed palm upright!
             ToolProp.SetRotation(OffRot);
+            ToolProp.SetLocation(OffPos + X * (0.025 * R.Tracking.UnitsPerMetre) - Z * (0.042 * R.Tracking.UnitsPerMetre));
             if (bPinPulled) ToolProp.AmbientGlow = 120;
             else ToolProp.AmbientGlow = 42;
         }
@@ -511,13 +567,20 @@ function Update(KFVRWeaponRig R, float RealDelta)
     }
     else if (HeldTool == 2)
     {
-        // Offhand Frag Grenade: track throw trajectory, pull trigger for pin, release grip to throw!
+        // Offhand Frag Grenade: track peak throw velocity, pull trigger for pin, release grip to throw!
         RelPos = ((OffPos - R.PC.Pawn.Location) << R.GetTorsoRotation()) / R.Tracking.UnitsPerMetre;
-        ThrowMotion.AddSource(RelPos, R.Tracking.InputSeconds, R.Tracking.InputSerial, LastThrowSerial);
-        if (ThrowMotion.bDiscontinuity)
+        if (ThrowMotion.AddSource(RelPos, R.Tracking.InputSeconds, R.Tracking.InputSerial, LastThrowSerial))
         {
-            ThrowMotion.Reset();
-            LastThrowSerial = R.Tracking.InputSerial;
+            if (ThrowMotion.bDiscontinuity)
+            {
+                ThrowMotion.Reset();
+                HistHead = 0; HistCount = 0;
+                LastThrowSerial = R.Tracking.InputSerial;
+            }
+            else if (ThrowMotion.Samples >= 2)
+            {
+                RecordThrowVel(ThrowMotion.Velocity, R.Tracking.InputSeconds);
+            }
         }
 
         if (bTriggerArmed && !bPinPulled && TrigDown && Level.TimeSeconds >= NextThrowTime)

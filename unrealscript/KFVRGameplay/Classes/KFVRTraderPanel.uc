@@ -173,11 +173,11 @@ function RefreshRackMeshes()
                 P = class<KFWeaponPickup>(Catalog[Idx].default.PickupClass);
                 if (P != None) SM = P.default.StaticMesh;
             }
-            RackProps[I].SetupMesh(SM, 0.36);
+            RackProps[I].SetupMesh(SM, 0.44, False);
         }
-        else if (I == 5) RackProps[I].SetupMesh(AmmoBoxMesh, 0.32);
-        else if (I == 6) RackProps[I].SetupMesh(VestMesh, 0.28);
-        else if (I == 7) RackProps[I].SetupMesh(MedkitMesh, 0.34);
+        else if (I == 5) RackProps[I].SetupMesh(AmmoBoxMesh, 0.36, True);
+        else if (I == 6) RackProps[I].SetupMesh(VestMesh, 0.32, True);
+        else if (I == 7) RackProps[I].SetupMesh(MedkitMesh, 0.38, True);
     }
 }
 

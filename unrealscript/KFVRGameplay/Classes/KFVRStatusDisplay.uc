@@ -453,11 +453,17 @@ simulated function UpdateDisplay()
         DisplayedLoaded = Max(0, DisplayedGun.MagAmmoRemaining);
         DisplayedSpare = Max(0, DisplayedGun.AmmoAmount(0) - DisplayedLoaded);
         WeaponLine = DisplayedGun.ItemName;
-        D = KFVRTrackedDualies(DisplayedGun); bDual = D != None; bMelee = KFMeleeGun(DisplayedGun) != None;
+        D = KFVRTrackedDualies(DisplayedGun); bDual = Dualies(DisplayedGun) != None; bMelee = KFMeleeGun(DisplayedGun) != None;
         DisplayedLeft = 0; DisplayedRight = DisplayedLoaded;
         if (D != None)
         {
             DisplayedLeft = D.LeftLoaded; DisplayedRight = D.RightLoaded;
+            AmmoLine = "L:" $ DisplayedLeft $ " R:" $ DisplayedRight $ " / " $ DisplayedSpare;
+        }
+        else if (Dualies(DisplayedGun) != None && Rig.GenericDual != None && Rig.GenericDual.Gun == DisplayedGun)
+        {
+            DisplayedLeft = Rig.GenericDual.LeftLoaded(); DisplayedRight = Rig.GenericDual.RightLoaded();
+            DisplayedSpare = Rig.GenericDual.ReserveAmmo();
             AmmoLine = "L:" $ DisplayedLeft $ " R:" $ DisplayedRight $ " / " $ DisplayedSpare;
         }
         else if (KFVRTrackedSyringe(DisplayedGun) != None || KFVRTrackedWelder(DisplayedGun) != None)

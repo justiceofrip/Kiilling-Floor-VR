@@ -8,9 +8,10 @@ var int HoverRow, LastHoverRow, SettingsPage;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
 var float CursorU, CursorV;
-var KFVRHoloFrame PointerBeam;
-var ConstantColor BeamColor;
-var FinalBlend BeamMaterial;
+var KFVRHoloFrame PointerBeam, MapPreviewScreen, MapPreviewFrame, MapPreviewHeader;
+var ConstantColor BeamColor, PreviewFrameColor, PreviewAccentColor, PreviewFallbackColor;
+var FinalBlend BeamMaterial, MapPreviewMat;
+var int LoadedPreviewMapIndex;
 var vector BoardAnchor;
 
 static function string MapAt(int Idx)
@@ -88,6 +89,25 @@ simulated function bool Initialize(KFVRWeaponRig R)
         PointerBeam.Skins[0] = BeamMaterial;
         PointerBeam.bHidden = True;
     }
+    PreviewFrameColor = new(None) class'ConstantColor';
+    PreviewFrameColor.Color = MakeColor(16, 18, 22);
+    PreviewAccentColor = new(None) class'ConstantColor';
+    PreviewAccentColor.Color = MakeColor(188, 26, 30);
+    PreviewFallbackColor = new(None) class'ConstantColor';
+    PreviewFallbackColor.Color = MakeColor(24, 28, 34);
+    MapPreviewMat = new(None) class'FinalBlend';
+    MapPreviewMat.Material = PreviewFallbackColor;
+    MapPreviewMat.FrameBufferBlending = FB_Overwrite;
+    MapPreviewMat.ZTest = True;
+    MapPreviewMat.ZWrite = True;
+    MapPreviewMat.TwoSided = True;
+    MapPreviewFrame = Spawn(class'KFVRHoloFrame', self);
+    if (MapPreviewFrame != None) { MapPreviewFrame.bUnlit = True; MapPreviewFrame.Skins[0] = PreviewFrameColor; MapPreviewFrame.bHidden = True; }
+    MapPreviewHeader = Spawn(class'KFVRHoloFrame', self);
+    if (MapPreviewHeader != None) { MapPreviewHeader.bUnlit = True; MapPreviewHeader.Skins[0] = PreviewAccentColor; MapPreviewHeader.bHidden = True; }
+    MapPreviewScreen = Spawn(class'KFVRHoloFrame', self);
+    if (MapPreviewScreen != None) { MapPreviewScreen.bUnlit = True; MapPreviewScreen.Skins[0] = MapPreviewMat; MapPreviewScreen.bHidden = True; }
+    LoadedPreviewMapIndex = -1;
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; MenuPerkIndex = 0;
     HoverRow = -1; LastHoverRow = -1;
     return True;
@@ -98,6 +118,68 @@ function PulseDominant(float Strength, int DurationMs)
     if (Rig == None) return;
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(Strength, DurationMs);
     else Rig.PulseRight(Strength, DurationMs);
+}
+
+function HideMapPreview()
+{
+    if (MapPreviewScreen != None) MapPreviewScreen.bHidden = True;
+    if (MapPreviewFrame != None) MapPreviewFrame.bHidden = True;
+    if (MapPreviewHeader != None) MapPreviewHeader.bHidden = True;
+}
+
+function RefreshMapPreview()
+{
+    local LevelSummary LS;
+    local vector Front, Right, Up, PreviewPos, PFront, PRight, PUp;
+    local rotator PreviewRot;
+    local float Units;
+    if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
+    if (!bOpen || bHidden || bSettingsTab)
+    {
+        HideMapPreview();
+        return;
+    }
+    if (LoadedPreviewMapIndex != MapIndex)
+    {
+        LoadedPreviewMapIndex = MapIndex;
+        LS = LevelSummary(DynamicLoadObject(MapAt(MapIndex) $ ".LevelSummary", class'LevelSummary', True));
+        if (LS != None && LS.Screenshot != None)
+            MapPreviewMat.Material = LS.Screenshot;
+        else
+            MapPreviewMat.Material = PreviewFallbackColor;
+        MapPreviewScreen.Skins[0] = MapPreviewMat;
+    }
+    Units = Rig.Tracking.UnitsPerMetre;
+    GetAxes(Rotation, Front, Right, Up);
+    // Position sleek 16:10 map preview monitor to the viewer's RIGHT (-Right), slightly angled inward!
+    PreviewPos = Location - Right * (0.93 * Units) + Front * (0.09 * Units) + Up * (0.16 * Units);
+    PFront = Normal(Front * 0.96 + Right * 0.28);
+    PRight = Normal(Right - PFront * (Right dot PFront));
+    PUp = Normal(PFront cross PRight);
+    PreviewRot = OrthoRotation(PFront, PRight, PUp);
+
+    MapPreviewScreen.SetLocation(PreviewPos);
+    MapPreviewScreen.SetRotation(PreviewRot);
+    MapPreviewScreen.SetDrawScale(Units * 0.64 / 100.0);
+    MapPreviewScreen.SetDrawScale3D(vect(1.0, 1.0, 1.25));
+    MapPreviewScreen.bHidden = False;
+
+    if (MapPreviewFrame != None)
+    {
+        MapPreviewFrame.SetLocation(PreviewPos - PFront * (0.008 * Units));
+        MapPreviewFrame.SetRotation(PreviewRot);
+        MapPreviewFrame.SetDrawScale(Units * 0.68 / 100.0);
+        MapPreviewFrame.SetDrawScale3D(vect(1.0, 1.0, 1.32));
+        MapPreviewFrame.bHidden = False;
+    }
+    if (MapPreviewHeader != None)
+    {
+        MapPreviewHeader.SetLocation(PreviewPos + PUp * (0.215 * Units) - PFront * (0.004 * Units));
+        MapPreviewHeader.SetRotation(PreviewRot);
+        MapPreviewHeader.SetDrawScale(Units * 0.68 / 100.0);
+        MapPreviewHeader.SetDrawScale3D(vect(1.0, 1.0, 0.05));
+        MapPreviewHeader.bHidden = False;
+    }
 }
 
 function OpenMenu(optional bool SafeRoom)
@@ -121,6 +203,7 @@ function OpenMenu(optional bool SafeRoom)
     bOpen = True; bHidden = False;
     bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
     HoverRow = -1; LastHoverRow = -1; PreviousText = "";
+    RefreshMapPreview();
     PulseDominant(0.2, 18);
 }
 
@@ -128,6 +211,7 @@ function SuspendVisuals()
 {
     bHidden = True;
     if (PointerBeam != None) PointerBeam.bHidden = True;
+    HideMapPreview();
 }
 
 function CloseMenu()
@@ -135,6 +219,7 @@ function CloseMenu()
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
     if (PointerBeam != None) PointerBeam.bHidden = True;
+    HideMapPreview();
     if (Rig != None)
     {
         Rig.bTriggerArmed = False;
@@ -443,6 +528,7 @@ simulated function UpdateDisplay()
     if (HoverRow != LastHoverRow && HoverRow >= 0) PulseDominant(0.12, 10);
     LastHoverRow = HoverRow;
 
+    RefreshMapPreview();
     Snapshot();
 
     if (Poked && !bPokeLatchedMenu)
@@ -548,7 +634,11 @@ simulated function Destroyed()
 {
     CloseMenu();
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
+    if (MapPreviewScreen != None) { MapPreviewScreen.Skins[0] = None; MapPreviewScreen.Destroy(); MapPreviewScreen = None; }
+    if (MapPreviewFrame != None) { MapPreviewFrame.Skins[0] = None; MapPreviewFrame.Destroy(); MapPreviewFrame = None; }
+    if (MapPreviewHeader != None) { MapPreviewHeader.Skins[0] = None; MapPreviewHeader.Destroy(); MapPreviewHeader = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
-    BeamColor = None;
+    if (MapPreviewMat != None) { MapPreviewMat.Material = None; MapPreviewMat = None; }
+    BeamColor = None; PreviewFrameColor = None; PreviewAccentColor = None; PreviewFallbackColor = None;
     Super.Destroyed();
 }

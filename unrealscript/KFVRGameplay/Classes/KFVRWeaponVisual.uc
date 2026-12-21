@@ -28,8 +28,84 @@ var bool bFeedOnSeat,bHiddenTranslationCalibrated;
 var bool bGenericTipFallback,bGenericOffhandSupport;
 var name MagazineBone,ActionBone;
 var float ActionTravelMetres, FireBlowback;
-var bool bBlowbackActive;
+var bool bBlowbackActive, bDualAnimActive, bGenericMagAnimActive;
 var vector ActionPalmOffset,ActionPullAxis;
+static function bool IsDualRevolver(Weapon Source)
+{
+    return Source!=None && (Source.IsA('Dual44Magnum') || Source.IsA('DualFlareRevolver'));
+}
+static function name DualHideRootBone(Weapon Source, bool bOffhand)
+{
+    if (Dualies(Source)==None) return '';
+    if (Source.IsA('DualDeagle'))
+    {
+        if (bOffhand) return 'Gun';
+        return 'Gun01';
+    }
+    if (Source.IsA('DualMK23Pistol'))
+    {
+        if (bOffhand) return 'MK23';
+        return 'MK24';
+    }
+    if (Source.IsA('Dual44Magnum'))
+    {
+        if (bOffhand) return 'Revolver';
+        return 'Revolver01';
+    }
+    if (Source.IsA('DualFlareRevolver'))
+    {
+        if (bOffhand) return 'Revolver';
+        return 'Revolver002';
+    }
+    if (bOffhand) return '9mm_Gun';
+    return '9mm_Gun01';
+}
+static function name DualRootBone(Weapon Source, bool bOffhand)
+{
+    return DualHideRootBone(Source, !bOffhand);
+}
+static function name DualMagBone(Weapon Source, bool bOffhand)
+{
+    if (Dualies(Source)==None || IsDualRevolver(Source)) return '';
+    if (Source.IsA('DualDeagle') || Source.IsA('DualMK23Pistol'))
+    {
+        if (bOffhand) return 'Magazine01';
+        return 'Magazine';
+    }
+    if (bOffhand) return '9mm_Mag01';
+    return '9mm_Mag';
+}
+static function name DualSlideBone(Weapon Source, bool bOffhand)
+{
+    if (Dualies(Source)==None || IsDualRevolver(Source)) return '';
+    if (Source.IsA('DualDeagle') || Source.IsA('DualMK23Pistol'))
+    {
+        if (bOffhand) return 'Slide01';
+        return 'Slide';
+    }
+    if (bOffhand) return '9mm_slide01';
+    return '9mm_slide';
+}
+static function name DualCylinderBone(Weapon Source, bool bOffhand)
+{
+    if (Source==None) return '';
+    if (Source.IsA('Dual44Magnum'))
+    {
+        if (bOffhand) return 'Chamber_Fulcrum01';
+        return 'Chamber_Fulcrum';
+    }
+    return '';
+}
+static function name DualChamberSpinBone(Weapon Source, bool bOffhand)
+{
+    if (Source==None) return '';
+    if (Source.IsA('Dual44Magnum'))
+    {
+        if (bOffhand) return 'Chamber01';
+        return 'Chamber';
+    }
+    return '';
+}
 simulated function bool CaptureGripPose(bool Left)
 {
     local int I,GripBase;
@@ -95,7 +171,7 @@ simulated function bool Initialize(Weapon Source)
     if (KFVRTrackedKnife(Source)!=None) TipBone='knife';
     if (KFVRTrackedSyringe(Source)!=None) TipBone='Syringe';
     if (KFVRTrackedWelder(Source)!=None) TipBone='flame_tip';
-    if (KFVRTrackedDualies(Source)!=None) { if (bOffhandGun) TipBone='Tip_Left'; else TipBone='Tip_Right'; }
+    if (Dualies(Source)!=None) { if (bOffhandGun) TipBone='Tip_Left'; else TipBone='Tip_Right'; }
     Palm=GetBoneCoords('Hands_RArmPalm'); Tip=GetBoneCoords(TipBone);
     if (VSize(Tip.Origin)<1.0)
     {
@@ -125,9 +201,8 @@ simulated function bool Initialize(Weapon Source)
     bPistolLeftGripValid=(bLeftPalmPose && bRightPalmPose
         && VSize(GripPose[0].Origin-GripPose[16].Origin)>=1.5
         && VSize(GripPose[0].Origin-GripPose[16].Origin)<=62.0);
-    // Toss starts in the left hand facing back toward the player. Bring its
-    // grenade centre forward into the right controller grasp (provisional 4 cm).
-    if (Source.Class==class'Frag') PalmLocal=TipLocal-vect(12,0,0);
+    // Center the Frag grenade squarely inside the dominant palm for comfortable throwing.
+    if (Source.Class==class'Frag') PalmLocal=TipLocal-vect(4,0,0);
     if (KFVRTrackedKnife(Source)!=None)
     {
         BladeAxis=Normal(Tip.ZAxis);
@@ -157,7 +232,7 @@ simulated function bool Initialize(Weapon Source)
     Part=GetBoneCoords('Hands_LArmPalm'); SupportLocal=Part.Origin;
     bGenericOffhandSupport=(VSize(SupportLocal)>1.0 && VSize(SupportLocal-PalmLocal)>=35.0
         && VSize(SupportLocal-PalmLocal)<=240.0
-        && KFVRTrackedDualies(Source)==None && KFVRTrackedKnife(Source)==None
+        && Dualies(Source)==None && KFVRTrackedKnife(Source)==None
         && KFVRTrackedSyringe(Source)==None && KFVRTrackedWelder(Source)==None
         && Source.Class!=class'Frag'
         && KFVRTrackedSingle(Source)==None && KFVRTrackedDeagle(Source)==None && KFVRTrackedMK23(Source)==None);
@@ -200,8 +275,11 @@ simulated function bool Initialize(Weapon Source)
     // This is independent of the world's explicit metres-to-Unreal conversion.
     SetBoneScale(0,0.0,'Hands_LArmCollarbone');
     SetBoneScale(1,0.0,'Hands_RArmCollarbone');
-    if (KFVRTrackedDualies(Source)!=None)
-    { if (bOffhandGun) SetBoneScale(3,0.0,'9mm_Gun'); else SetBoneScale(3,0.0,'9mm_Gun01'); }
+    if (Dualies(Source)!=None)
+    {
+        ParentBone=DualHideRootBone(Source,bOffhandGun);
+        if (ParentBone!='') SetBoneScale(3,0.0,ParentBone);
+    }
     if (bMagazineProfile && class'KFVRWeaponProfile'.static.MagazineGraspFrame(KFWeapon(Source))>=0)
     {
         MagazineGrip=Spawn(class'KFVRMagazineGrip',self);
@@ -387,10 +465,185 @@ simulated function TriggerFireBlowback()
     FireBlowback=1.0;
     bBlowbackActive=True;
 }
+simulated function ClearDualReloadAnim()
+{
+    local name MagB, SlideB, CylB, SpinB, RootB;
+    if (!bDualAnimActive || SourceWeapon==None) return;
+    MagB=DualMagBone(SourceWeapon,bOffhandGun);
+    SlideB=DualSlideBone(SourceWeapon,bOffhandGun);
+    CylB=DualCylinderBone(SourceWeapon,bOffhandGun);
+    SpinB=DualChamberSpinBone(SourceWeapon,bOffhandGun);
+    RootB=DualRootBone(SourceWeapon,bOffhandGun);
+    if (MagB!='') { SetBoneScale(2,1.0,MagB); SetBoneLocation(MagB,vect(0,0,0),1.0); }
+    if (SlideB!='') SetBoneLocation(SlideB,vect(0,0,0),1.0);
+    if (CylB!='') SetBoneRotation(CylB,rot(0,0,0),0,0.0);
+    if (SpinB!='') SetBoneRotation(SpinB,rot(0,0,0),0,0.0);
+    if (RootB!='') SetBoneRotation(RootB,rot(0,0,0),0,0.0);
+    bDualAnimActive=False;
+}
+// Weapon-type-specific reload animation on an individual dual-wielded hand:
+//  - Pistols (9mm, Deagle, MK23): magazine drop out of grip -> fetch -> insert -> slide rack.
+//  - Revolvers (.44 Magnum, Flare Revolver): swing cylinder out & tilt up to dump brass -> load -> flick shut.
+simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
+{
+    local name MagB, SlideB, CylB, SpinB, RootB;
+    local float T, DropUnits, SlidePull, OpenDeg, SpinDeg, TiltDeg, SideSign;
+    local rotator R;
+    if (SourceWeapon==None || Dualies(SourceWeapon)==None) return;
+    if (Phase<=0.001 || Phase>=0.999) { ClearDualReloadAnim(); return; }
+    bDualAnimActive=True;
+    SideSign=1.0; if (bOffhandGun) SideSign=-1.0;
+    RootB=DualRootBone(SourceWeapon,bOffhandGun);
+
+    if (IsDualRevolver(SourceWeapon))
+    {
+        CylB=DualCylinderBone(SourceWeapon,bOffhandGun);
+        SpinB=DualChamberSpinBone(SourceWeapon,bOffhandGun);
+        if (Phase<0.22)
+        {
+            T=Phase/0.22;
+            OpenDeg=62.0*T;
+            TiltDeg=34.0*T;
+            SpinDeg=0.0;
+        }
+        else if (Phase<0.80)
+        {
+            T=(Phase-0.22)/0.58;
+            OpenDeg=62.0;
+            if (T<0.28) TiltDeg=34.0-52.0*(T/0.28);
+            else TiltDeg=-18.0+Sin(T*18.8495)*4.0;
+            SpinDeg=T*360.0;
+        }
+        else
+        {
+            T=(Phase-0.80)/0.20;
+            OpenDeg=62.0*(1.0-T);
+            TiltDeg=-18.0*(1.0-T);
+            SpinDeg=360.0;
+        }
+        if (CylB!='')
+        {
+            R=rot(0,0,0);
+            R.Roll=int(SideSign*OpenDeg*(65536.0/360.0));
+            SetBoneRotation(CylB,R,0,1.0);
+        }
+        if (SpinB!='')
+        {
+            R=rot(0,0,0);
+            R.Roll=int(SpinDeg*(65536.0/360.0));
+            SetBoneRotation(SpinB,R,0,1.0);
+        }
+        if (RootB!='')
+        {
+            R=rot(0,0,0);
+            R.Pitch=int(TiltDeg*(65536.0/360.0));
+            R.Roll=int(-SideSign*OpenDeg*0.28*(65536.0/360.0));
+            SetBoneRotation(RootB,R,0,1.0);
+        }
+        return;
+    }
+
+    // Semi-auto dual pistol reload (Dual 9mm, Dual Deagle, Dual MK23)
+    MagB=DualMagBone(SourceWeapon,bOffhandGun);
+    SlideB=DualSlideBone(SourceWeapon,bOffhandGun);
+    DropUnits=0.0;
+    SlidePull=0.0;
+    if (Phase<0.26)
+    {
+        T=Phase/0.26;
+        DropUnits=T*42.0;
+        if (bFromEmpty) SlidePull=1.0;
+        if (MagB!='') { SetBoneScale(2,1.0,MagB); SetBoneLocation(MagB,vect(0,0,-1)*DropUnits,1.0); }
+        TiltDeg=18.0*T;
+    }
+    else if (Phase<0.44)
+    {
+        if (bFromEmpty) SlidePull=1.0;
+        if (MagB!='') { SetBoneScale(2,0.0,MagB); SetBoneLocation(MagB,vect(0,0,0),1.0); }
+        TiltDeg=18.0;
+    }
+    else if (Phase<0.78)
+    {
+        T=(Phase-0.44)/0.34;
+        DropUnits=(1.0-T)*42.0;
+        if (bFromEmpty) SlidePull=1.0;
+        if (MagB!='') { SetBoneScale(2,1.0,MagB); SetBoneLocation(MagB,vect(0,0,-1)*DropUnits,1.0); }
+        TiltDeg=18.0*(1.0-T*0.45);
+    }
+    else
+    {
+        T=(Phase-0.78)/0.22;
+        if (MagB!='') { SetBoneScale(2,1.0,MagB); SetBoneLocation(MagB,vect(0,0,0),1.0); }
+        SlidePull=Sin(T*3.14159);
+        TiltDeg=10.0*(1.0-T);
+    }
+    if (SlideB!='')
+        SetBoneLocation(SlideB,vect(-1,0,0)*(SlidePull*13.0),1.0);
+    if (RootB!='')
+    {
+        R=rot(0,0,0);
+        R.Roll=int(-SideSign*TiltDeg*(65536.0/360.0));
+        SetBoneRotation(RootB,R,0,1.0);
+    }
+}
+simulated function ClearGenericMagReloadAnim()
+{
+    if (!bGenericMagAnimActive) return;
+    SetBoneScale(2,1.0,'Magazine');
+    SetBoneLocation('Magazine',vect(0,0,0),1.0);
+    bGenericMagAnimActive=False;
+}
+simulated function ApplyGenericMagReloadAnim(float Phase)
+{
+    local float T;
+    if (SourceWeapon==None || bMagazineProfile) return;
+    if (Phase<=0.001 || Phase>=0.999) { ClearGenericMagReloadAnim(); return; }
+    bGenericMagAnimActive=True;
+    if (Phase<0.28)
+    {
+        T=Phase/0.28;
+        SetBoneScale(2,1.0,'Magazine');
+        SetBoneLocation('Magazine',vect(0,0,-1)*(T*36.0),1.0);
+    }
+    else if (Phase<0.48)
+    {
+        SetBoneScale(2,0.0,'Magazine');
+        SetBoneLocation('Magazine',vect(0,0,0),1.0);
+    }
+    else if (Phase<0.82)
+    {
+        T=(Phase-0.48)/0.34;
+        SetBoneScale(2,1.0,'Magazine');
+        SetBoneLocation('Magazine',vect(0,0,-1)*((1.0-T)*36.0),1.0);
+    }
+    else
+    {
+        SetBoneScale(2,1.0,'Magazine');
+        SetBoneLocation('Magazine',vect(0,0,0),1.0);
+    }
+}
 simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
 {
     local float Travel;
-    if (!bActionProfile || !bTranslationCalibrated) return;
+    local name SlideB;
+    if (bDualAnimActive) { FireBlowback=0.0; bBlowbackActive=False; return; }
+    if (!bActionProfile || !bTranslationCalibrated)
+    {
+        // Generic dual pistols (DualDeagle, DualMK23, MP Dualies) still get crisp slide blowback!
+        if (bBlowbackActive && Dualies(SourceWeapon)!=None && !IsDualRevolver(SourceWeapon))
+        {
+            SlideB=DualSlideBone(SourceWeapon,bOffhandGun);
+            if (SlideB!='')
+            {
+                Travel=FClamp(FireBlowback*1.35,0.0,1.0);
+                SetBoneLocation(SlideB,vect(-1,0,0)*(Travel*12.0),1.0);
+                FireBlowback=FMax(0.0,FireBlowback-RealDelta*12.0);
+                if (FireBlowback<=0.0) { SetBoneLocation(SlideB,vect(0,0,0),1.0); bBlowbackActive=False; }
+                return;
+            }
+        }
+        return;
+    }
     if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
     if (!bBlowbackActive) return;
     Travel=FClamp(FireBlowback*1.35,0.0,1.0);

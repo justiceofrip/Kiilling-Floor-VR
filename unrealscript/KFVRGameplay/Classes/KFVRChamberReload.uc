@@ -24,13 +24,14 @@ var KFWeapon Gun;
 var int MechType;
 var int ChamberCount;
 var byte Chambers[12]; // Up to 12 shells (KSG)
-var bool bOpen, bHoldingRound, bNeedsPump, bPumpPulled;
+var bool bOpen, bHoldingRound, bNeedsPump, bPumpPulled, bButtonReloading;
 var bool bGripPrevious, bPumpPrevious;
-var float OpenAngleDeg, PumpStartX, LastSampleTime;
+var float OpenAngleDeg, PumpStartX, LastSampleTime, ButtonReloadTimer;
 var rotator PrevAimRot;
 var bool bHasPrevAim;
 var int LastKnownMag, DumpedCount, InsertedCount, ClosedCount, PumpCount;
 var name HingeBone;
+var Sound SndShellIn, SndPump, SndOpen, SndClose, SndDump;
 
 static function int MechanismFor(KFWeapon W)
 {
@@ -39,8 +40,9 @@ static function int MechanismFor(KFWeapon W)
         return MECH_BreakAction;
     if (M32GrenadeLauncher(W) != None || Magnum44Pistol(W) != None || FlareRevolver(W) != None)
         return MECH_Cylinder;
+    // Note: KSGShotgun (HSG-1) is magazine-fed (12-rd detachable mag), NOT shell-by-shell tube!
     if (Shotgun(W) != None || BenelliShotgun(W) != None || TrenchGun(W) != None
-        || KSGShotgun(W) != None || Winchester(W) != None || SPSniperRifle(W) != None)
+        || Winchester(W) != None || SPSniperRifle(W) != None)
         return MECH_TubeShotgun;
     return MECH_None;
 }
@@ -74,12 +76,69 @@ function int ReserveRounds()
     return Max(0, Gun.AmmoAmount(0) - CountState(CH_Live));
 }
 
+function EnsureSounds()
+{
+    if (SndShellIn == None)
+    {
+        if (MechType == MECH_Cylinder)
+            SndShellIn = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Insert", class'Sound', True));
+        else if (Winchester(Gun) != None || SPSniperRifle(Gun) != None)
+            SndShellIn = Sound(DynamicLoadObject("KF_RifleSnd.Rifle_Reload_037", class'Sound', True));
+        else if (TrenchGun(Gun) != None)
+            SndShellIn = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Shell_Insert", class'Sound', True));
+        else
+            SndShellIn = Sound(DynamicLoadObject("KF_PumpSGSnd.SG_Reload_033", class'Sound', True));
+    }
+    if (SndPump == None)
+        SndPump = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Forward", class'Sound', True));
+    if (SndOpen == None)
+        SndOpen = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Open", class'Sound', True));
+    if (SndClose == None)
+        SndClose = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Close", class'Sound', True));
+    if (SndDump == None)
+        SndDump = Sound(DynamicLoadObject("KF_RevolverSnd.WEP_Revolver_Foley_Eject", class'Sound', True));
+}
+
+function PlayChamberSound(Sound S, optional float Vol)
+{
+    if (S == None || Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
+    if (Vol <= 0.0) Vol = 0.80;
+    Rig.PC.Pawn.PlaySound(S, SLOT_Misc, Vol, , 120.0);
+}
+
 function bool CanFireNow()
 {
     if (Gun == None) return False;
     if (bOpen) return False;
+    if (MechType == MECH_TubeShotgun && bButtonReloading && CountState(CH_Live) > 0)
+    {
+        // Pulling trigger during tube-shotgun B-button reload interrupts immediately to fire!
+        bButtonReloading = False;
+        bNeedsPump = False;
+        return True;
+    }
     if (MechType == MECH_TubeShotgun && bNeedsPump) return False;
     return CountState(CH_Live) > 0;
+}
+
+function StartButtonReload()
+{
+    if (MechType != MECH_TubeShotgun || Gun == None) return;
+    if (CountState(CH_Empty) <= 0 || ReserveRounds() <= 0)
+    {
+        if (bNeedsPump && CountState(CH_Live) > 0)
+        {
+            bNeedsPump = False; PumpCount++;
+            EnsureSounds(); PlayChamberSound(SndPump, 0.85);
+            if (Rig != None) { Rig.PulseLeft(0.36, 24); Rig.PulseRight(0.32, 22); }
+        }
+        return;
+    }
+    EnsureSounds();
+    bButtonReloading = True;
+    ButtonReloadTimer = 0.14;
+    if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
+    if (Rig != None) Rig.PulseLeft(0.20, 14);
 }
 
 function bool ReservesOffhand()
@@ -117,9 +176,10 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         if (I < Loaded) Chambers[I] = CH_Live;
         else Chambers[I] = CH_Empty;
     }
-    bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False;
-    bHasPrevAim = False; OpenAngleDeg = 0.0;
+    bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False;
+    bHasPrevAim = False; OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0;
     LastKnownMag = Loaded;
+    EnsureSounds();
     return True;
 }
 
@@ -174,6 +234,8 @@ function ToggleOpen()
     {
         bOpen = True;
         bHasPrevAim = False;
+        EnsureSounds();
+        PlayChamberSound(SndOpen, 0.82);
         if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
         if (Rig != None) Rig.PulseRight(0.32, 24);
     }
@@ -196,6 +258,8 @@ function int DumpSpentShells()
     if (Dumped > 0)
     {
         DumpedCount += Dumped;
+        EnsureSounds();
+        PlayChamberSound(SndDump, 0.78);
         if (Rig != None) Rig.PulseRight(0.28, 22);
     }
     return Dumped;
@@ -213,6 +277,8 @@ function bool InsertOneRound()
             Chambers[I] = CH_Live;
             InsertedCount++;
             SyncToGun();
+            EnsureSounds();
+            PlayChamberSound(SndShellIn, 0.82);
             if (Rig != None) { Rig.PulseLeft(0.35, 22); Rig.PulseRight(0.22, 16); }
             return True;
         }
@@ -228,6 +294,8 @@ function CloseMechanism()
     bHasPrevAim = False;
     ClosedCount++;
     SyncToGun();
+    EnsureSounds();
+    PlayChamberSound(SndClose, 0.85);
     if (Rig != None) Rig.PulseRight(0.45, 32);
 }
 
@@ -288,11 +356,41 @@ function Update(float Delta)
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered)
     {
-        bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False;
+        bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
         return;
     }
 
     ReconcileFiredShots();
+    // Advance sequential B-button tube-shotgun / lever-action reload (interruptible anytime by Trigger!)
+    if (MechType == MECH_TubeShotgun && bButtonReloading)
+    {
+        if (CountState(CH_Empty) <= 0 || ReserveRounds() <= 0)
+        {
+            bButtonReloading = False;
+            if (bNeedsPump && CountState(CH_Live) > 0)
+            {
+                bNeedsPump = False; PumpCount++;
+                EnsureSounds(); PlayChamberSound(SndPump, 0.85);
+                Rig.PulseLeft(0.38, 26); Rig.PulseRight(0.32, 22);
+            }
+        }
+        else
+        {
+            ButtonReloadTimer -= Delta;
+            if (ButtonReloadTimer <= 0.0)
+            {
+                if (InsertOneRound())
+                {
+                    ButtonReloadTimer = 0.36;
+                    if (Rig != None) Rig.ReloadCount++;
+                }
+                else
+                {
+                    bButtonReloading = False;
+                }
+            }
+        }
+    }
     Units = Rig.Tracking.UnitsPerMetre;
     GunPos = Rig.DominantHandPosition();
     HandPos = Rig.OffhandPosition();
@@ -332,9 +430,10 @@ function Update(float Delta)
         if (!bHoldingRound && LeftGrip && !bGripPrevious)
         {
             if ((bOpen || MechType == MECH_TubeShotgun) && ReserveRounds() > 0 && CountState(CH_Empty) > 0
-                && VSize(HandPos - ChestPos) < 0.24 * Units)
+                && VSize(HandPos - ChestPos) < 0.28 * Units)
             {
                 bHoldingRound = True;
+                bButtonReloading = False;
                 Rig.PulseLeft(0.18, 14);
             }
         }
@@ -344,7 +443,7 @@ function Update(float Delta)
             {
                 bHoldingRound = False;
             }
-            else if (VSize(HandPos - BreechPos) < 0.17 * Units)
+            else if (VSize(HandPos - BreechPos) < 0.22 * Units)
             {
                 if (InsertOneRound()) bHoldingRound = False;
             }
@@ -354,7 +453,7 @@ function Update(float Delta)
         if (MechType == MECH_TubeShotgun && bNeedsPump && CountState(CH_Live) > 0 && !bHoldingRound)
         {
             RelHand = (HandPos - GunPos) << CurAim;
-            if (!bPumpPulled && LeftGrip && !bPumpPrevious && RelHand.X > 0.16 * Units && VSize(HandPos - (GunPos + AimDir * (0.30 * Units))) < 0.20 * Units)
+            if (!bPumpPulled && LeftGrip && !bPumpPrevious && RelHand.X > 0.14 * Units && VSize(HandPos - (GunPos + AimDir * (0.28 * Units))) < 0.24 * Units)
             {
                 bPumpPulled = True; PumpStartX = RelHand.X;
                 Rig.PulseLeft(0.15, 12);
@@ -362,9 +461,10 @@ function Update(float Delta)
             if (bPumpPulled)
             {
                 if (!LeftGrip) bPumpPulled = False;
-                else if (PumpStartX - RelHand.X > 0.08 * Units)
+                else if (PumpStartX - RelHand.X > 0.07 * Units)
                 {
                     bNeedsPump = False; bPumpPulled = False; PumpCount++;
+                    EnsureSounds(); PlayChamberSound(SndPump, 0.85);
                     Rig.PulseLeft(0.40, 28); Rig.PulseRight(0.32, 22);
                 }
             }
@@ -382,7 +482,7 @@ function Update(float Delta)
 
 function ClearPose()
 {
-    bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False;
+    bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
     if (Rig != None && Rig.Visual != None && HingeBone != '')
         Rig.Visual.SetBoneRotation(HingeBone, rot(0, 0, 0), 0, 0.0);
 }

@@ -12,9 +12,9 @@ function Check(bool Cond, string Msg)
 
 function int Main(string Parms)
 {
-    local float Du, Dv, SNear, SFar;
+    local float Du, Dv, SNear, SFar, RelDeg;
     local rotator RRight, RLeft, SyrRot;
-    local vector ClampedOff, NeedleWorld;
+    local vector ClampedOff, NeedleWorld, BoostedV, AimedV;
     local bool Vis;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -100,6 +100,27 @@ function int Main(string Parms)
     Check(class'KFVRTraderPanel'.static.TabLabelAt(0) == "SHARP" && class'KFVRTraderPanel'.static.TabLabelAt(7) == "OFF", "Trader perk tab labels resolve");
     Check(class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetFieldMedic') == 3, "Field Medic maps to MEDIC Trader tab");
     Check(class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetBerserker') == 4, "Berserker maps to ZERK Trader tab");
+
+    // 8. Dual-wielding shared-pool refill, grenade throw acceleration/magnetism & 3D damage indicator bearings
+    Check(class'KFVRGenericDualControl'.static.ComputeHandRefill(0, 8, 5, 20) == 8, "Dual Deagle refills full 8 rounds for empty hand from shared reserve");
+    Check(class'KFVRGenericDualControl'.static.ComputeHandRefill(3, 8, 8, 14) == 3, "Dual Deagle caps refill at remaining shared reserve (14 - 11 = 3)");
+    Check(class'KFVRGenericDualControl'.static.ComputeHandRefill(6, 6, 4, 24) == 0, "Already full dual hand draws zero rounds");
+
+    BoostedV = class'KFVRGrenadeControl'.static.BoostThrowVelocity(vect(3.0, 0.0, 0.5), rot(0, 0, 0), rot(0, 0, 0), 50.0, 1200.0);
+    Check(VSize(BoostedV) > 250.0 && BoostedV.Z > 60.0, "Grenade throw acceleration boosts forward speed and adds upward arc");
+    AimedV = class'KFVRGrenadeControl'.static.BlendAimMagnetism(vect(500.0, 0.0, 0.0), vect(0, 0, 0), vect(480.0, 100.0, 0.0), 0.36);
+    Check(AimedV.Y > 25.0 && Abs(VSize(AimedV) - 500.0) < 1.0, "Low-level Zed magnetism pulls close throws softly without altering throw speed");
+    AimedV = class'KFVRGrenadeControl'.static.BlendAimMagnetism(vect(500.0, 0.0, 0.0), vect(0, 0, 0), vect(0.0, 400.0, 0.0), 0.36);
+    Check(Abs(AimedV.Y) < 0.1, "Zed magnetism ignores targets far outside throw cone");
+
+    RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(vect(0, 0, 0), vect(200, 0, 0), rot(0, 0, 0));
+    Check(Abs(RelDeg) < 1.0, "Damage indicator ahead bearing = 0 deg");
+    RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(vect(0, 0, 0), vect(0, 200, 0), rot(0, 0, 0));
+    Check(Abs(RelDeg - 90.0) < 1.0, "Damage indicator right bearing = +90 deg");
+    RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(vect(0, 0, 0), vect(0, -200, 0), rot(0, 0, 0));
+    Check(Abs(RelDeg + 90.0) < 1.0, "Damage indicator left bearing = -90 deg");
+    RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(vect(0, 0, 0), vect(-200, 0, 0), rot(0, 0, 0));
+    Check(Abs(Abs(RelDeg) - 180.0) < 1.0, "Damage indicator behind bearing = +/-180 deg");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

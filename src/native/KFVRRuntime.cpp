@@ -326,7 +326,9 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     }
 
     // 3. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
+    // Refresh live rig muzzle/aim on entry so generic Dualies can fire independently from Left or Right barrels!
     if(aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
+        if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
         ++gGenericFireDepth;
         gProcessEventOrig(self,function,params,result);
         --gGenericFireDepth;
@@ -350,17 +352,42 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             const bool swapSticks=liveCfg.valid?liveCfg.swapSticks:false;
             const float headYaw=(!liveCfg.valid||liveCfg.headOrientedMove)?CurrentHeadYawOffsetRadians():0.f;
             const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,headYaw,smooth,gTickDelta,smoothSpd,swapSticks);
+            // Compute live continuous movement directly from the stick when focused & tracked so a
+            // brief Wi-Fi/frame stutter (>150ms) or 1-frame controller occlusion NEVER locks ActionPolicy
+            // into armed_=false and freezes the player in place until they let go of the thumbstick!
+            float liveFwd=0.f,liveStrafe=0.f;
+            bool liveMoveValid=false;
+            if(got&&controls.focused){
+                const auto& moveHand=controls.hands[swapSticks?1:0];
+                if(moveHand.gripValid&&std::isfinite(moveHand.stickX)&&std::isfinite(moveHand.stickY)&&
+                   std::abs(moveHand.stickX)<=1.01f&&std::abs(moveHand.stickY)<=1.01f){
+                    liveMoveValid=true;
+                    const float len=std::hypot(moveHand.stickX,moveHand.stickY);
+                    if(len>0.18f){
+                        const float amt=std::min(1.f,(len-0.18f)/0.82f);
+                        float f=moveHand.stickY*amt/len;
+                        float s=moveHand.stickX*amt/len;
+                        if(std::isfinite(headYaw)&&headYaw!=0.f){
+                            const float c=std::cos(headYaw),sn=std::sin(headYaw);
+                            liveFwd=f*c-s*sn;
+                            liveStrafe=f*sn+s*c;
+                        }else{
+                            liveFwd=f;liveStrafe=s;
+                        }
+                    }
+                }
+            }
             float motionMag=0.f;
-            if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe))motionMag=std::max(motionMag,std::clamp(std::hypot(out.forward,out.strafe),0.f,1.f));
+            if(liveMoveValid&&std::isfinite(liveFwd)&&std::isfinite(liveStrafe))motionMag=std::max(motionMag,std::clamp(std::hypot(liveFwd,liveStrafe),0.f,1.f));
             if(out.turnValid&&smooth&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)>0.05f)motionMag=1.f;
             gVignetteMotion=motionMag;
             if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
-            if(out.valid&&std::isfinite(out.forward)&&std::isfinite(out.strafe)&&std::abs(out.forward)<=1.001f&&std::abs(out.strafe)<=1.001f){
+            if(liveMoveValid&&std::isfinite(liveFwd)&&std::isfinite(liveStrafe)&&std::abs(liveFwd)<=1.001f&&std::abs(liveStrafe)<=1.001f){
                 auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);
                 auto* strafe=reinterpret_cast<float*>(gWorld.controller+o.pcInput[7]);
                 if(std::isfinite(*baseY)&&std::isfinite(*strafe)){
                     gSavedAxes[0]=*baseY;gSavedAxes[1]=*strafe;
-                    *baseY=6000.f*out.forward;*strafe=6000.f*out.strafe;
+                    *baseY=6000.f*liveFwd;*strafe=6000.f*liveStrafe;
                     gMoveApplied=true;
                 }
             }
@@ -405,6 +432,7 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     if(aim.active){
         if(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1]){
             if(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect){
+                if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
                 ++gGenericFireDepth;
                 gCallFunctionOrig(self,frame,result,function);
                 --gGenericFireDepth;

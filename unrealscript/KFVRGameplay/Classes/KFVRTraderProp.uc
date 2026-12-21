@@ -2,10 +2,10 @@
 // or body holster docks (actual KF1 weapon pickup meshes, ammo crate, vest, medkit).
 class KFVRTraderProp extends Actor;
 
-var float BaseScale, SpinYaw;
-var bool bHighlighted, bEnabledItem;
+var float BaseScale, SpinYaw, LastUpdateTime;
+var bool bHighlighted, bEnabledItem, bStandUpright;
 
-simulated function SetupMesh(StaticMesh SM, float DesiredScale)
+simulated function SetupMesh(StaticMesh SM, float DesiredScale, optional bool bKeepFlat)
 {
     if (SM == None)
     {
@@ -16,6 +16,7 @@ simulated function SetupMesh(StaticMesh SM, float DesiredScale)
     SetDrawType(DT_StaticMesh);
     SetStaticMesh(SM);
     BaseScale = FClamp(DesiredScale, 0.05, 2.5);
+    bStandUpright = !bKeepFlat;
     SetDrawScale(BaseScale);
     bUnlit = False;
     AmbientGlow = 40;
@@ -25,21 +26,31 @@ simulated function SetupMesh(StaticMesh SM, float DesiredScale)
 simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, bool bHover, bool bAvailable)
 {
     local rotator R;
+    local float RealDt;
     if (StaticMesh == None) { bHidden = True; return; }
     bHidden = False;
     bHighlighted = bHover;
     bEnabledItem = bAvailable;
-    SpinYaw += Delta * 14000.0;
-    if (bHover) SpinYaw += Delta * 12000.0;
+    if (LastUpdateTime > 0.0 && Level.TimeSeconds >= LastUpdateTime)
+        RealDt = FClamp((Level.TimeSeconds - LastUpdateTime) / FMax(Level.TimeDilation, 0.1), 0.001, 0.05);
+    else
+        RealDt = FClamp(Delta, 0.001, 0.03);
+    LastUpdateTime = Level.TimeSeconds;
+    // Calm showroom turntable rotation (~32 deg/sec instead of a high-speed blender!)
+    SpinYaw += RealDt * 5800.0;
     if (SpinYaw >= 65536.0) SpinYaw -= 65536.0;
     R = BaseRot;
     R.Yaw = (BaseRot.Yaw + int(SpinYaw)) & 65535;
+    R.Pitch = 0;
+    // KF1 weapon pickup meshes are authored lying flat on their side; stand them upright!
+    if (bStandUpright) R.Roll = 16384;
+    else R.Roll = 0;
     SetLocation(WorldPos);
     SetRotation(R);
     if (bHover)
     {
-        SetDrawScale(BaseScale * 1.32);
-        AmbientGlow = 128;
+        SetDrawScale(BaseScale * 1.45);
+        AmbientGlow = 120;
     }
     else if (bAvailable)
     {
@@ -48,13 +59,14 @@ simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, boo
     }
     else
     {
-        SetDrawScale(BaseScale * 0.82);
-        AmbientGlow = 12;
+        SetDrawScale(BaseScale * 0.88);
+        AmbientGlow = 18;
     }
 }
 
 defaultproperties
 {
+    bStandUpright=True
     DrawType=DT_StaticMesh
     Physics=PHYS_None
     RemoteRole=ROLE_None

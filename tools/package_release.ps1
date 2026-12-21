@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.6-preview',
+    [string]$Version = 'v0.2.7-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -163,10 +163,12 @@ QUICK CLI LAUNCH
 
 CONTROLS
 - Left Stick: Move (head-oriented) | Right Stick: Turn (Push Up = Jump, Push Down = Crouch, or crouch IRL)
-- Right Trigger: Fire | Left Trigger: Alt-fire (medic darts, M203, both shotgun barrels, heavy melee)
+- Right Trigger: Fire (or Right gun when dual wielding) | Left Trigger: Left gun fire (when dual wielding) or Alt-fire (medic darts, M203, both shotgun barrels, heavy melee)
+- Dual Wielding (9mm, Deagles, MK23s, .44 Magnums, Flare Revolvers): Independent Left & Right hand tracking, independent per-hand ammo counts drawing from your shared reserve pool, and per-hand reloads (dip either gun to your hip, tap chest pouch with Grip, or press B) with pistol mag/slide or revolver cylinder animations!
+- Reloads (ALL Weapons): Press B (or grab from the visible Chest Ammo Pouch and tap/insert into the gun) — works on HSG-1, pump/tube shotguns, lever action, break-action, revolvers, and all rifles/SMGs!
 - Right Grip: Holster / draw from hip, chest, and shoulder slots
-- Left Grip: Two-hand pistol & rifle grip, grab magazine from belt pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
-- Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw!
+- Left Grip: Two-hand pistol & rifle grip, grab magazine/shells from the visible chest ammo pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
+- Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw (with velocity boost & subtle Zed aim assist)!
 - Fist Punching & Weapon Bashing: Clench any free hand (Grip) and punch Zeds, or swing/shove any firearm at close range to bash and stagger Zeds when dry or swarmed!
 - Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; click any Perk Class tab (SHARP/COMM/SUPP/MEDIC/ZERK/FIRE/DEMO/OFF) and pull Trigger with the crimson 3D laser pointer to buy/sell/close!
 - Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
