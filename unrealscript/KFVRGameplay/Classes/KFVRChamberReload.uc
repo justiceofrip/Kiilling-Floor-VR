@@ -37,6 +37,10 @@ var Sound SndShellIn, SndPump, SndOpen, SndClose, SndDump;
 var KFVRTraderProp HeldShellProp;
 var bool bHeldShellInit;
 var float HeldShellRadius;
+var KFVRTraderProp ChamberShellProps[2];
+var vector ChamberRel[2];
+var bool bChamberRelCaptured, bChamberPropsInit;
+var float ChamberShellRadius, ChamberBarrelSep;
 var Emitter DumpShellEmitter;
 
 static function int MechanismFor(KFWeapon W)
@@ -194,7 +198,10 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         else Chambers[I] = CH_Empty;
     }
     bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False;
-    bHasPrevAim = False; bHingeRestCaptured = False; OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0;
+    bHasPrevAim = False; bHingeRestCaptured = False; bChamberRelCaptured = False; OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0;
+    if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
+    bHeldShellInit = False;
+    HideChamberShellProps();
     LastKnownMag = Loaded;
     EnsureSounds();
     return True;
@@ -406,25 +413,53 @@ static function rotator HingeLocalTurn(int Mech, float AngleDeg)
     return R;
 }
 
+function HideChamberShellProps()
+{
+    local int I;
+    for (I = 0; I < 2; I++)
+        if (ChamberShellProps[I] != None) ChamberShellProps[I].bHidden = True;
+}
+
+function EnsureChamberShellProps()
+{
+    local StaticMesh SM;
+    local plane Bounds;
+    local int I;
+    if (bChamberPropsInit) return;
+    bChamberPropsInit = True;
+    SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.12Guage_Shell", class'StaticMesh', True));
+    if (SM == None) return;
+    for (I = 0; I < 2; I++)
+    {
+        ChamberShellProps[I] = Spawn(class'KFVRTraderProp', self);
+        if (ChamberShellProps[I] != None)
+        {
+            ChamberShellProps[I].SetupMesh(SM, 1.0, True);
+            ChamberShellProps[I].SetDrawScale(1.0);
+            if (ChamberShellRadius < 0.05)
+            {
+                Bounds = ChamberShellProps[I].GetRenderBoundingSphere();
+                ChamberShellRadius = FMax(0.1, Bounds.W);
+            }
+            ChamberShellProps[I].bHidden = True;
+        }
+    }
+}
+
 function ApplyVisualHinge(float Delta)
 {
-    local float TargetDeg;
-    local rotator LocalTurn, VisRot;
-    local coords C;
-    local vector WX, WY, WZ;
+    local float TargetDeg, Scale, Units;
+    local rotator LocalTurn, VisRot, ShellRot;
+    local coords C, SL, SR;
+    local vector WX, WY, WZ, SX, SY, SZ, BarrelOrigin, ShellPos;
+    local int I;
     if (Rig == None || Rig.Visual == None) return;
 
-    // Show/hide BoomStick's real chamber shells so spent shells visibly disappear on dump
-    // and reappear one-by-one as you physically insert live shells into each barrel!
-    if (BoomStick(Gun) != None)
+    if (HingeBone == '')
     {
-        if (Chambers[0] != CH_Empty) Rig.Visual.SetBoneScale(4, 1.0, 'Shell_left');
-        else Rig.Visual.SetBoneScale(4, 0.0, 'Shell_left');
-        if (Chambers[1] != CH_Empty) Rig.Visual.SetBoneScale(5, 1.0, 'Shell_right');
-        else Rig.Visual.SetBoneScale(5, 0.0, 'Shell_right');
+        HideChamberShellProps();
+        return;
     }
-
-    if (HingeBone == '') return;
     VisRot = Rig.Visual.Rotation;
     if (!bHingeRestCaptured)
     {
@@ -437,6 +472,21 @@ function ApplyVisualHinge(float Delta)
             HingeRestY = Normal(C.YAxis << VisRot);
             HingeRestZ = Normal(C.ZAxis << VisRot);
             bHingeRestCaptured = True;
+            if (BoomStick(Gun) != None && Rig.Visual.DrawScale > 0.001)
+            {
+                SL = Rig.Visual.GetBoneCoords('Shell_left');
+                SR = Rig.Visual.GetBoneCoords('Shell_right');
+                if (VSize(SL.Origin - C.Origin) > 0.1 && VSize(SR.Origin - C.Origin) > 0.1)
+                {
+                    ChamberBarrelSep = VSize(SR.Origin - SL.Origin) / Rig.Visual.DrawScale;
+                    ChamberRel[0] = ((SL.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
+                    ChamberRel[1] = ((SR.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
+                    // Seat shells coaxially inside the twin hinged barrels (brass rim flush at breech face).
+                    ChamberRel[0].X += ChamberBarrelSep * 0.90;
+                    ChamberRel[1].X += ChamberBarrelSep * 0.90;
+                    bChamberRelCaptured = True;
+                }
+            }
         }
     }
 
@@ -451,6 +501,14 @@ function ApplyVisualHinge(float Delta)
     if (OpenAngleDeg < 0.5 || !bHingeRestCaptured)
     {
         Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
+        HideChamberShellProps();
+        if (BoomStick(Gun) != None)
+        {
+            if (Chambers[0] != CH_Empty) Rig.Visual.SetBoneScale(4, 1.0, 'Shell_left');
+            else Rig.Visual.SetBoneScale(4, 0.0, 'Shell_left');
+            if (Chambers[1] != CH_Empty) Rig.Visual.SetBoneScale(5, 1.0, 'Shell_right');
+            else Rig.Visual.SetBoneScale(5, 0.0, 'Shell_right');
+        }
         return;
     }
 
@@ -461,28 +519,70 @@ function ApplyVisualHinge(float Delta)
     WY = (HingeRestY >> LocalTurn) >> VisRot;
     WZ = (HingeRestZ >> LocalTurn) >> VisRot;
     Rig.Visual.SetBoneDirection(HingeBone, OrthoRotation(WX, WY, WZ), vect(0, 0, 0), 1.0, 1);
+
+    // BoomStick's stock Shell_left / Shell_right bones are children of the receiver (not Barrel),
+    // so when Barrel hinges downward they stay floating at the breech. Hide those two stock bones
+    // while open and render real 12-gauge shells seated coaxially INSIDE the hinged barrels!
+    if (BoomStick(Gun) != None)
+    {
+        Rig.Visual.SetBoneScale(4, 0.0, 'Shell_left');
+        Rig.Visual.SetBoneScale(5, 0.0, 'Shell_right');
+        if (bChamberRelCaptured)
+        {
+            EnsureChamberShellProps();
+            Units = Rig.Tracking.UnitsPerMetre;
+            C = Rig.Visual.GetBoneCoords(HingeBone);
+            BarrelOrigin = C.Origin;
+            SX = (vect(1, 0, 0) >> LocalTurn) >> VisRot;
+            SY = (vect(0, 1, 0) >> LocalTurn) >> VisRot;
+            SZ = (vect(0, 0, 1) >> LocalTurn) >> VisRot;
+            ShellRot = OrthoRotation(SX, SY, SZ);
+            // Match 12Guage_Shell diameter (1.005 UU) cleanly to 84% of the measured twin-barrel separation!
+            if (ChamberBarrelSep > 0.1)
+                Scale = FClamp((ChamberBarrelSep * Rig.Visual.DrawScale * 0.84) / 1.005, 0.15, 4.0);
+            else
+                Scale = FClamp((0.036 * Units) / FMax(0.1, ChamberShellRadius), 0.15, 4.0);
+            for (I = 0; I < 2; I++)
+            {
+                if (ChamberShellProps[I] == None) continue;
+                if (Chambers[I] != CH_Empty)
+                {
+                    ShellPos = BarrelOrigin + (((ChamberRel[I] >> LocalTurn) * Rig.Visual.DrawScale) >> VisRot);
+                    ChamberShellProps[I].SetLocation(ShellPos);
+                    ChamberShellProps[I].SetRotation(ShellRot);
+                    ChamberShellProps[I].SetDrawScale(Scale);
+                    ChamberShellProps[I].AmbientGlow = 48;
+                    ChamberShellProps[I].bHidden = False;
+                }
+                else
+                {
+                    ChamberShellProps[I].bHidden = True;
+                }
+            }
+        }
+    }
 }
 
 static function string ShellMeshPathFor(KFWeapon W, out float OutLengthM)
 {
-    OutLengthM = 0.075;
-    if (W == None) return "kf_generic_sm.shells.Guage_Shell";
+    OutLengthM = 0.072;
+    if (W == None) return "kf_generic_sm.Bullet_Shells.12Guage_Shell";
     if (M79GrenadeLauncher(W) != None || SPGrenadeLauncher(W) != None || M32GrenadeLauncher(W) != None)
     {
-        OutLengthM = 0.11;
-        return "kf_generic_sm.shells.Guage_Shell";
+        OutLengthM = 0.105;
+        return "kf_generic_sm.Bullet_Shells.40mm_Warhead";
     }
     if (Magnum44Pistol(W) != None || FlareRevolver(W) != None)
     {
-        OutLengthM = 0.055;
-        return "kf_generic_sm.shells.Handcannon_Shell";
+        OutLengthM = 0.052;
+        return "kf_generic_sm.Bullet_Shells.Handcannon_Shell";
     }
     if (Winchester(W) != None || SPSniperRifle(W) != None)
     {
-        OutLengthM = 0.065;
-        return "kf_generic_sm.shells.winchester_shell";
+        OutLengthM = 0.068;
+        return "kf_generic_sm.Bullet_Shells.winchester_shell";
     }
-    return "kf_generic_sm.shells.Guage_Shell";
+    return "kf_generic_sm.Bullet_Shells.12Guage_Shell";
 }
 
 function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, float Units)
@@ -490,7 +590,8 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
     local StaticMesh SM;
     local plane Bounds;
     local string MeshPath;
-    local float DesiredLenM, Scale;
+    local float DesiredLenM, Scale, InwardY;
+    local vector HX, HY, HZ;
     if (!bShow)
     {
         if (HeldShellProp != None) HeldShellProp.bHidden = True;
@@ -501,6 +602,7 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
     {
         bHeldShellInit = True;
         SM = StaticMesh(DynamicLoadObject(MeshPath, class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.12Guage_Shell", class'StaticMesh', True));
         if (SM == None) SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
         if (SM != None)
         {
@@ -516,8 +618,12 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
     }
     if (HeldShellProp != None && HeldShellRadius > 0.05)
     {
-        Scale = FClamp((DesiredLenM * 0.5 * Units) / HeldShellRadius, 0.08, 4.0);
-        HeldShellProp.SetLocation(HandPos + vector(HandRot) * (0.025 * Units));
+        Scale = FClamp((DesiredLenM * 0.5 * Units) / HeldShellRadius, 0.12, 4.0);
+        GetAxes(HandRot, HX, HY, HZ);
+        InwardY = 1.0;
+        if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
+        // Seat the pinched shell forward in the offhand fingertips (+9.5 cm ahead of wrist cut).
+        HeldShellProp.SetLocation(HandPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units));
         HeldShellProp.SetRotation(HandRot);
         HeldShellProp.SetDrawScale(Scale);
         HeldShellProp.AmbientGlow = 80;
@@ -536,6 +642,7 @@ function Update(float Delta)
     {
         bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
         UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
+        HideChamberShellProps();
         return;
     }
 
@@ -664,6 +771,7 @@ function ClearPose()
 {
     bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
     UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
+    HideChamberShellProps();
     if (Rig != None && Rig.Visual != None)
     {
         if (HingeBone != '') Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
@@ -677,8 +785,11 @@ function ClearPose()
 
 function Destroyed()
 {
+    local int I;
     ClearPose();
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
+    for (I = 0; I < 2; I++)
+        if (ChamberShellProps[I] != None) { ChamberShellProps[I].Destroy(); ChamberShellProps[I] = None; }
     if (DumpShellEmitter != None) { DumpShellEmitter.Destroy(); DumpShellEmitter = None; }
     Super.Destroyed();
 }

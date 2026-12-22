@@ -78,6 +78,9 @@ var bool bHoldingGenericMag, bGenericMagGripPrev;
 var Sound SndGenMagOut, SndGenMagIn, SndGenBolt, SndKsgOut, SndKsgIn, SndRevOpen, SndRevIn, SndRevClose, SndShellLoad;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
+var bool bMenuBtnArmed, bMenuBtnPrev;
+var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
+var float NextCheatSweepTime;
 var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
 var bool bRigEditMode, bTraderTrigArmed, bTraderTrigPrev;
 var Sound FlashlightClickSound;
@@ -774,16 +777,278 @@ function ThrowDosh()
         PulseRight(0.22, 18);
     }
 }
+function MarkStandaloneCheatsUsed()
+{
+    if (KFPlayerController(PC) != None && KFPlayerController(PC).SteamStatsAndAchievements != None)
+        KFPlayerController(PC).SteamStatsAndAchievements.bUsedCheats = True;
+}
+
+function ToggleCheatGodMode()
+{
+    if (Level.NetMode != NM_Standalone || PC == None) return;
+    PC.bGodMode = !PC.bGodMode;
+    if (PC.bGodMode) MarkStandaloneCheatsUsed();
+}
+
+function ToggleCheatInfAmmo()
+{
+    if (Level.NetMode != NM_Standalone || PC == None) return;
+    bCheatInfAmmo = !bCheatInfAmmo;
+    if (bCheatInfAmmo) MarkStandaloneCheatsUsed();
+}
+
+function ToggleCheatInfDosh()
+{
+    if (Level.NetMode != NM_Standalone || PC == None) return;
+    bCheatInfDosh = !bCheatInfDosh;
+    if (bCheatInfDosh)
+    {
+        MarkStandaloneCheatsUsed();
+        if (PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score < 50000)
+            PC.PlayerReplicationInfo.Score = 50000;
+    }
+}
+
+function ToggleCheatGhost()
+{
+    if (Level.NetMode != NM_Standalone || PC == None) return;
+    bCheatGhost = !bCheatGhost;
+    if (bCheatGhost)
+    {
+        MarkStandaloneCheatsUsed();
+        if (PC.Pawn != None) PC.Pawn.Visibility = 0;
+    }
+    else if (PC.Pawn != None)
+    {
+        PC.Pawn.Visibility = PC.Pawn.default.Visibility;
+    }
+}
+
+function OpenTraderAnywhere()
+{
+    if (Level.NetMode != NM_Standalone || PC == None || PC.Pawn == None) return;
+    MarkStandaloneCheatsUsed();
+    if (VRMenu != None && VRMenu.bOpen) VRMenu.CloseMenu();
+    if (Trader == None)
+    {
+        Trader = Spawn(class'KFVRTraderPanel', self);
+        if (Trader != None && !Trader.Initialize(self)) { Trader.Destroy(); Trader = None; }
+    }
+    if (Trader != None) Trader.OpenShopAnywhere();
+}
+
+function SpawnRangeTargetsNow()
+{
+    local KFVRRangeTarget OldT, T;
+    local vector Origin, Fwd, Right, Up, ProbeEnd, HitLoc, HitNorm, FloorLoc, PlaceLoc;
+    local rotator BaseRot, FaceRot;
+    local float Dists[4], Laterals[4], Units, WallDist, UseDist;
+    local int I;
+    if (Level.NetMode != NM_Standalone || PC == None || PC.Pawn == None) return;
+    foreach DynamicActors(class'KFVRRangeTarget', OldT) OldT.Destroy();
+
+    Units = 50.0;
+    if (Tracking.UnitsPerMetre >= 1.0) Units = Tracking.UnitsPerMetre;
+    BaseRot = GetViewForwardRotation();
+    BaseRot.Pitch = 0; BaseRot.Roll = 0;
+    GetAxes(BaseRot, Fwd, Right, Up);
+    Origin = PC.Pawn.Location + vect(0, 0, 28);
+
+    Dists[0] = 4.5;  Laterals[0] = -0.85;
+    Dists[1] = 8.0;  Laterals[1] =  0.85;
+    Dists[2] = 12.5; Laterals[2] = -1.15;
+    Dists[3] = 17.5; Laterals[3] =  1.15;
+
+    for (I = 0; I < 4; I++)
+    {
+        UseDist = Dists[I] * Units;
+        ProbeEnd = Origin + Fwd * UseDist + Right * (Laterals[I] * Units);
+        if (PC.Pawn.Trace(HitLoc, HitNorm, ProbeEnd, Origin, False) != None)
+        {
+            WallDist = VSize(HitLoc - Origin);
+            if (WallDist < 115.0) continue;
+            PlaceLoc = Origin + Normal(ProbeEnd - Origin) * (WallDist - 48.0);
+        }
+        else
+        {
+            PlaceLoc = ProbeEnd;
+        }
+        if (PC.Pawn.Trace(FloorLoc, HitNorm, PlaceLoc - vect(0, 0, 320), PlaceLoc, False) != None)
+            PlaceLoc.Z = FloorLoc.Z + 48.0;
+        else
+            PlaceLoc.Z = PC.Pawn.Location.Z + 4.0;
+
+        FaceRot = rotator(PC.Pawn.Location - PlaceLoc);
+        FaceRot.Pitch = 0; FaceRot.Roll = 0;
+        T = Spawn(class'KFVRRangeTarget', , , PlaceLoc, FaceRot);
+        if (T != None) T.InitializeTarget(VSize(PlaceLoc - PC.Pawn.Location) / Units, FaceRot);
+    }
+    PulseLeft(0.28, 22);
+    PulseRight(0.28, 22);
+}
+
+function TeleportToFiringRange()
+{
+    local ShopVolume S, BestShop;
+    local NavigationPoint Nav, BestNav;
+    local KFGameReplicationInfo KFGRI;
+    local KFGameType KFG;
+    local KFMonster Enemy;
+    local vector Dest, TestEnd, HitLoc, HitNorm, BestDir;
+    local rotator FaceRot;
+    local float BestShopDist, BestNavDist, D, BestClearDist, ClearDist;
+    local int DirIdx;
+    if (Level.NetMode != NM_Standalone || PC == None || PC.Pawn == None) return;
+
+    MarkStandaloneCheatsUsed();
+    bSafeRoomAutoMenu = False;
+    PC.bGodMode = True;
+    bCheatInfAmmo = True;
+    bCheatInfDosh = True;
+    if (PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score < 50000)
+        PC.PlayerReplicationInfo.Score = 50000;
+
+    // Clear active Zeds & keep waves paused so you can test every weapon in peace!
+    KFG = KFGameType(Level.Game);
+    if (KFG != None)
+    {
+        KFG.bWaveInProgress = False;
+        KFG.bTradingDoorsOpen = True;
+        KFG.NextMonsterTime = Level.TimeSeconds + 3600.0;
+    }
+    foreach DynamicActors(class'KFMonster', Enemy) Enemy.Destroy();
+
+    // Locate and open a valid map ShopVolume right beside the player
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    if (KFGRI != None && KFGRI.CurrentShop != None && !KFGRI.CurrentShop.bAlwaysClosed)
+        BestShop = KFGRI.CurrentShop;
+    if (BestShop == None)
+    {
+        BestShopDist = 999999.0;
+        foreach DynamicActors(class'ShopVolume', S)
+        {
+            if (S.bAlwaysClosed) continue;
+            D = VSize(S.Location - PC.Pawn.Location);
+            if (D < BestShopDist) { BestShopDist = D; BestShop = S; }
+        }
+    }
+
+    if (BestShop != None)
+    {
+        BestShop.bCurrentlyOpen = True;
+        BestShop.OpenShop();
+        if (KFGRI != None)
+        {
+            KFGRI.CurrentShop = BestShop;
+            KFGRI.bWaveInProgress = False;
+        }
+        // Pick the closest baked walkable NavigationPoint right beside the open Trader pod
+        BestNavDist = 999999.0;
+        foreach AllActors(class'NavigationPoint', Nav)
+        {
+            if (Nav.bDeleteMe) continue;
+            D = VSize(Nav.Location - BestShop.Location);
+            if (D >= 24.0 && D < BestNavDist) { BestNavDist = D; BestNav = Nav; }
+        }
+        if (BestNav != None) Dest = BestNav.Location + vect(0, 0, 14);
+        else Dest = BestShop.Location + vect(0, 0, 14);
+
+        if (PC.Pawn.SetLocation(Dest))
+        {
+            PC.Pawn.Velocity = vect(0, 0, 0);
+            // Face the clearest open sightline from the Trader so shooting targets line up cleanly downrange!
+            BestClearDist = 0.0;
+            BestDir = vect(1, 0, 0);
+            for (DirIdx = 0; DirIdx < 8; DirIdx++)
+            {
+                FaceRot.Yaw = DirIdx * 8192; FaceRot.Pitch = 0; FaceRot.Roll = 0;
+                TestEnd = PC.Pawn.Location + vect(0, 0, 28) + vector(FaceRot) * 1000.0;
+                if (PC.Pawn.Trace(HitLoc, HitNorm, TestEnd, PC.Pawn.Location + vect(0, 0, 28), False) != None)
+                    ClearDist = VSize(HitLoc - (PC.Pawn.Location + vect(0, 0, 28)));
+                else
+                    ClearDist = 1000.0;
+                if (ClearDist > BestClearDist) { BestClearDist = ClearDist; BestDir = vector(FaceRot); }
+            }
+            FaceRot = rotator(BestDir);
+            FaceRot.Pitch = 0; FaceRot.Roll = 0;
+            PC.SetRotation(FaceRot);
+            PC.Pawn.SetRotation(FaceRot);
+            TorsoRotation = FaceRot;
+        }
+    }
+
+    SpawnRangeTargetsNow();
+}
+
+function UpdateTestingCheats()
+{
+    local Inventory Inv;
+    local KFWeapon W;
+    local KFMonster M;
+    local int MaxA, CurA;
+    if (Level.NetMode != NM_Standalone || PC == None || PC.Pawn == None) return;
+
+    if (bCheatInfDosh && PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score < 50000)
+        PC.PlayerReplicationInfo.Score = 50000;
+
+    if (bCheatGhost)
+    {
+        if (PC.Pawn.Visibility != 0) PC.Pawn.Visibility = 0;
+        if (KFPawn(PC.Pawn) != None && KFPawn(PC.Pawn).bMovementDisabled)
+            KFPawn(PC.Pawn).bMovementDisabled = False;
+    }
+
+    if (Level.TimeSeconds < NextCheatSweepTime) return;
+    NextCheatSweepTime = Level.TimeSeconds + 0.15;
+
+    // Infinite Ammo tops up RESERVE ammo without touching MagAmmoRemaining so physical reloads still work!
+    if (bCheatInfAmmo)
+    {
+        for (Inv = PC.Pawn.Inventory; Inv != None; Inv = Inv.Inventory)
+        {
+            W = KFWeapon(Inv);
+            if (W == None || W.bDeleteMe || W.AmmoClass[0] == None) continue;
+            if (Syringe(W) != None || Welder(W) != None || KFMeleeGun(W) != None) continue;
+            MaxA = W.MaxAmmo(0);
+            CurA = W.AmmoAmount(0);
+            if (MaxA > 0 && CurA < MaxA)
+                W.AddAmmo(MaxA - CurA, 0);
+        }
+    }
+
+    if (bCheatGhost)
+    {
+        foreach DynamicActors(class'KFMonster', M)
+        {
+            if (M.Health <= 0 || M.bDeleteMe || M.Controller == None) continue;
+            if (M.Controller.Enemy == PC.Pawn) M.Controller.Enemy = None;
+            if (M.Controller.Target == PC.Pawn) M.Controller.Target = None;
+            if (M.Controller.Focus == PC.Pawn) M.Controller.Focus = None;
+            if (M.Controller.IsInState('ZombieHunt')) M.Controller.GotoState('Roaming');
+        }
+    }
+}
+
+function bool PollLeftMenuButton()
+{
+    local bool MenuBtn;
+    MenuBtn = (Tracking.Flags & 128) != 0;
+    if (!MenuBtn) bMenuBtnArmed = True;
+    if (bMenuBtnArmed && MenuBtn && !bMenuBtnPrev)
+    {
+        bMenuBtnArmed = False;
+        bMenuBtnPrev = True;
+        ToggleVRMenu();
+        return True;
+    }
+    bMenuBtnPrev = MenuBtn;
+    return False;
+}
+
 function UpdateJumpCrouchAndFlashlight()
 {
-    local bool LightBtn, JumpBtn, CrouchBtn, PhysCrouch;
+    local bool JumpBtn, CrouchBtn, PhysCrouch;
     if (PC == None || PC.Pawn == None) return;
-
-    // Bit 7 (128): Left Menu button -> toggle 6DoF gun flashlight
-    LightBtn = (Tracking.Flags & 128) != 0;
-    if (!LightBtn) bFlashlightArmed = True;
-    if (bFlashlightArmed && LightBtn && !bFlashlightPrevious) ToggleFlashlight();
-    bFlashlightPrevious = LightBtn;
 
     // Bit 8 (256): Right stick up -> Jump
     JumpBtn = (Tracking.Flags & 256) != 0;
@@ -1573,6 +1838,10 @@ function UpdateRig(float Delta)
         }
         ReleaseInput(); return;
     }
+    // Left Menu button (bit 128) toggles the 3D Pause / Cheats Menu cleanly from anywhere (open or close)!
+    PollLeftMenuButton();
+    UpdateTestingCheats();
+
     if (Trader!=None && Trader.bOpen)
     {
         if (Flashlight!=None) Flashlight.SetLightActive(False);

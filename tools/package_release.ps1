@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.10-preview',
+    [string]$Version = 'v0.2.11-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -176,9 +176,10 @@ CONTROLS
 - Left Grip: Two-hand pistol & rifle grip, grab magazine/shells from the visible chest ammo pouch, rack slide, pull rifle mags, grab chest Syringe or Frag grenade without dropping your gun, push/pull doors, toggle headlamp/flashlight at your left temple, or clench fist to punch Zeds!
 - Offhand Utility: Grab chest Syringe with Left Grip -> jab chest/arm or press Left Trigger to heal; grab Frag grenade with Left Grip -> press Left Trigger to pop pin, release Left Grip to throw (with velocity boost & subtle Zed aim assist)!
 - Fist Punching & Weapon Bashing: Clench any free hand (Grip) and punch Zeds, or swing/shove any firearm at close range to bash and stagger Zeds when dry or swarmed!
-- Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; click any Perk Class tab (SHARP/COMM/SUPP/MEDIC/ZERK/FIRE/DEMO/OFF) and pull Trigger with the crimson 3D laser pointer to buy/sell/close!
+- Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; click any Perk Class tab (SHARP/COMM/SUPP/MEDIC/ZERK/FIRE/DEMO/OFF/EQUIP) and pull Trigger with the crimson 3D laser pointer to buy/sell/sell both/close!
 - Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
-- Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Temple + Left Grip (or Left Menu): Toggle flashlight / headlamp
+- Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Menu: Open / Close 3D Pause & Testing Cheats Menu (God Mode, Infinite Ammo, Infinite Dosh, Enemies Ignore You, Open Trader Anywhere, Spawn Shooting Targets) | Left Temple + Left Grip (or Wrist PDA LITE): Toggle flashlight / headlamp
+- Firing Range: Click FIRING RANGE (TRADER + 50K) in the Safe Room or Pause Menu to warp right beside an open Trader with 50,000 Dosh, unlimited reserve ammo, and 4 interactive shooting-range targets!
 - Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; holster your gun and extend your right index finger to poke MENU, PERK, DOSH, LITE, or RIG!
 
 UNINSTALL

@@ -55,8 +55,9 @@ static function rotator HolsterRotationFor(int Slot, rotator BodyRot, bool bLeft
 
     if (Slot == 0 || Slot == 1)
     {
-        // Hip sidearms angled muzzle-down along the thigh
-        R.Pitch = -11500;
+        // Pistol pickup meshes point muzzle along -X; +Pitch tips -X muzzle downward along the thigh!
+        R.Yaw = (BodyRot.Yaw + 32768) & 65535;
+        R.Pitch = 11500;
         R.Roll = int(2048.0 * Mirror);
     }
     else if (Slot == 2 || Slot == 3)

@@ -81,6 +81,21 @@ void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept {
 }
 float CurrentHeadYawOffsetRadians() noexcept { return gHeadYawOffsetRad; }
 
+bool SolveCurrentHeadWorldPose(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,math::Vec3& outPos,ue2::Rotator& outRot) noexcept {
+    if(!gAnchor||gThread!=GetCurrentThreadId())return false;
+    const float extraHeightUU=gLiveSettings.valid?(gLiveSettings.heightOffsetMetres*unitsPerMetre):0.f;
+    const auto currentBody=ReadTrackedBody(refl,world,extraHeightUU);
+    if(!currentBody)return false;
+    const auto head=interaction::SolveTrackedWeapon(currentBody->camera,gTracking.referenceHead,gTracking.head,{},unitsPerMetre);
+    if(!head)return false;
+    if(!std::isfinite(head->fireOrigin.x)||!std::isfinite(head->fireOrigin.y)||!std::isfinite(head->fireOrigin.z))return false;
+    const auto headRot=Rotation(head->weaponWorld);
+    if(!headRot)return false;
+    outPos=head->fireOrigin;
+    outRot=*headRot;
+    return true;
+}
+
 void ResetWeaponRigState() noexcept {
     gBoundRig=0;gAnchor=false;gControlSpace=0;gGenericAim={};
 }

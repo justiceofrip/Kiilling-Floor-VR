@@ -31,6 +31,7 @@ struct LiveVrSettings {
 
 void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept;
 float CurrentHeadYawOffsetRadians() noexcept;
+bool SolveCurrentHeadWorldPose(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,math::Vec3& outPos,ue2::Rotator& outRot) noexcept;
 void ResetWeaponRigState() noexcept;
 void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,bool active) noexcept;
 void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexcept;

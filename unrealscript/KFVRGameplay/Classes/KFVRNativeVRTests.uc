@@ -12,9 +12,10 @@ function Check(bool Cond, string Msg)
 
 function int Main(string Parms)
 {
-    local float Du, Dv, SNear, SFar, RelDeg;
-    local rotator RRight, RLeft, SyrRot;
-    local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff;
+    local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin;
+    local rotator RRight, RLeft, SyrRot, FragRot;
+    local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc;
+    local coords CurlC;
     local bool Vis;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -57,7 +58,7 @@ function int Main(string Parms)
     // 3. Body-holster orientation & left-handed mirror tests
     RRight = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), False);
     RLeft  = class'KFVRHolsterProps'.static.HolsterRotationFor(0, rot(0, 0, 0), True);
-    Check(RRight.Pitch < -8000 && RRight.Roll == -RLeft.Roll, "Hip sidearm angles muzzle-down and mirrors roll for left-handed mode");
+    Check((vect(-1, 0, 0) >> RRight).Z < -0.75 && RRight.Roll == -RLeft.Roll, "Hip sidearm points -X muzzle downward along thigh and mirrors roll for left-handed mode");
     RRight = class'KFVRHolsterProps'.static.HolsterRotationFor(4, rot(0, 0, 0), False);
     Check(RRight.Pitch < 0, "Chest gadget tucks downward instead of pointing toward chin");
 
@@ -137,6 +138,34 @@ function int Main(string Parms)
     Check(class'KFVRGenericDualControl'.static.AdvanceReloadDwell(0.35, False, 0.05) == 0.0, "Dual reload dwell resets immediately on leaving zone");
     Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "EQUIP", "Trader EQUIP tab resolves at index 8");
     Check(class'KFVRWeaponRig'.static.DefaultSlotOffset(2).Z > -0.06, "Default over-shoulder slot sits at natural shoulder height");
+
+    // 11. v0.2.11: Right-hand curled finger roll, verified shell static meshes, palm-centered grenades & Firing Range targets
+    // Simulate a right-hand finger with 180-deg anatomical roll curled 135 deg around +Z (bind pose of Middle/Ring/Little in 9mm_Trip)
+    CurlC.XAxis = Normal(vect(-1.0, -1.0, 0.0));
+    CurlC.YAxis = Normal(vect(-1.0,  1.0, 0.0));
+    CurlC.ZAxis = vect(0.0, 0.0, -1.0);
+    Check(class'KFVRHandVisual'.static.ComputeNativeFingerRoll(CurlC, RCos, RSin) && RCos < -0.95 && Abs(RSin) < 0.05,
+        "ComputeNativeFingerRoll preserves 180-deg anatomical roll on deeply curled right-hand fingers");
+    // Simulate an extended right-hand finger with 180-deg anatomical roll (Index finger in 9mm_Trip)
+    CurlC.XAxis = vect(1.0, 0.0, 0.0);
+    CurlC.YAxis = vect(0.0, -1.0, 0.0);
+    CurlC.ZAxis = vect(0.0, 0.0, -1.0);
+    Check(class'KFVRHandVisual'.static.ComputeNativeFingerRoll(CurlC, RCos, RSin) && RCos < -0.95 && Abs(RSin) < 0.05,
+        "ComputeNativeFingerRoll preserves 180-deg anatomical roll on extended right-hand fingers");
+    // Verify all 4 chamber-reload held/barrel shell meshes resolve directly in stock kf_generic_sm.usx
+    Check(StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.12Guage_Shell", class'StaticMesh', True)) != None, "12Guage_Shell static mesh resolves");
+    Check(StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.40mm_Warhead", class'StaticMesh', True)) != None, "40mm_Warhead static mesh resolves");
+    Check(StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.Handcannon_Shell", class'StaticMesh', True)) != None, "Handcannon_Shell static mesh resolves");
+    Check(StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.winchester_shell", class'StaticMesh', True)) != None, "winchester_shell static mesh resolves");
+    // Verify palm-centered offhand grenade pose on left and right hands
+    class'KFVROffhandTools'.static.PoseOffhandFrag(vect(0, 0, 0), rot(0, 0, 0), 50.0, False, FragLoc, FragRot);
+    Check(FragLoc.X > 3.5 && FragLoc.Y > 0.8 && FragLoc.Z < -1.5, "Offhand Frag sits forward & inward inside left curled palm");
+    class'KFVROffhandTools'.static.PoseOffhandFrag(vect(0, 0, 0), rot(0, 0, 0), 50.0, True, FragLoc, FragRot);
+    Check(FragLoc.X > 3.5 && FragLoc.Y < -0.8 && FragLoc.Z < -1.5, "Offhand Frag sits forward & inward inside right curled palm");
+    // Verify Firing Range mode label & interactive target headshot zone math
+    Check(InStr(class'KFVRMainMenu'.static.ModeNameAt(2), "FIRING RANGE") == 0, "Mode 2 is labeled FIRING RANGE");
+    Check(class'KFVRRangeTarget'.static.IsHeadshotHit(130.0, 100.0, 46.0), "Upper target hit registers as headshot");
+    Check(!class'KFVRRangeTarget'.static.IsHeadshotHit(100.0, 100.0, 46.0), "Center torso hit registers as body shot");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

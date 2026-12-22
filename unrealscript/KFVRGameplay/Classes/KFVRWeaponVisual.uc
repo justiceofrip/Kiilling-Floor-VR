@@ -208,8 +208,20 @@ simulated function bool Initialize(Weapon Source)
     bPistolLeftGripValid=(bLeftPalmPose && bRightPalmPose
         && VSize(GripPose[0].Origin-GripPose[16].Origin)>=1.5
         && VSize(GripPose[0].Origin-GripPose[16].Origin)<=62.0);
-    // Center the Frag grenade squarely inside the dominant palm for comfortable throwing.
-    if (Source.Class==class'Frag') PalmLocal=TipLocal-vect(4,0,0);
+    // Cancel Frag_Trip's 63-degree TossAnim bone tilt so dominant-hand Frag stands upright,
+    // centered inside the curled palm & fingers (+8.2 cm ahead of wrist cut, +2.2 cm into palm).
+    if (Source.Class==class'Frag' && VSize(Tip.XAxis)>0.5 && VSize(Tip.YAxis)>0.5 && VSize(Tip.ZAxis)>0.5)
+    {
+        ToolFrameX=Normal(Tip.XAxis);
+        ToolFrameY=Normal(Tip.YAxis);
+        ToolFrameZ=Normal(Tip.ZAxis);
+        bToolAligned=True;
+        PalmLocal=TipLocal-ToolFrameX*24.5+ToolFrameY*6.6;
+    }
+    else if (Source.Class==class'Frag')
+    {
+        PalmLocal=TipLocal-vect(24.5,-6.6,0.0);
+    }
     if (KFVRTrackedKnife(Source)!=None)
     {
         BladeAxis=Normal(Tip.ZAxis);

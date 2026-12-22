@@ -72,6 +72,43 @@ bool SafeRead(std::uint32_t at,void* data,std::size_t bytes) noexcept {
 }
 std::uint32_t SafeU32(std::uint32_t at) noexcept {std::uint32_t v=0;SafeRead(at,&v,4);return v;}
 
+// Prevents stock KF1/ROPlayer horizontal & vertical recoil kick (SetRecoil / RecoilRotator /
+// HandleRecoil / ShakeView) from rotating PC.Rotation and yanking the VR headset view left/right.
+void ClearControllerRecoil(const ReflectedOffsets& o,std::uint32_t controller) noexcept {
+    if(controller<0x10000u)return;
+    constexpr kfvr::ue2::Rotator kZeroRot{0,0,0};
+    constexpr float kZeroF=0.f;
+    if(o.pcRecoilRotator)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.pcRecoilRotator)=kZeroRot;
+    if(o.pcAppliedRecoil)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.pcAppliedRecoil)=kZeroRot;
+    if(o.pcRecoilRate)*reinterpret_cast<float*>(controller+o.pcRecoilRate)=kZeroF;
+    if(o.pcRecoilSpeed)*reinterpret_cast<float*>(controller+o.pcRecoilSpeed)=kZeroF;
+}
+
+struct ScopedVrCameraLock {
+    const ReflectedOffsets& o;
+    std::uint32_t controller=0;
+    kfvr::ue2::Rotator savedRot{};
+    float savedTurn=0.f,savedLookUp=0.f;
+    bool active=false;
+
+    ScopedVrCameraLock(const ReflectedOffsets& offsets,const ActiveWorld& world) noexcept : o(offsets) {
+        if(!world.valid||world.controller<0x10000u||!o.actorRotation)return;
+        controller=world.controller;
+        if(SafeRead(controller+o.actorRotation,&savedRot,sizeof(savedRot))){
+            savedTurn=*reinterpret_cast<const float*>(controller+o.pcInput[6]);
+            savedLookUp=*reinterpret_cast<const float*>(controller+o.pcInput[9]);
+            active=true;
+        }
+    }
+    ~ScopedVrCameraLock() noexcept {
+        if(!active||!gRefl.IsWorldAlive(gWorld)||gWorld.controller!=controller)return;
+        *reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.actorRotation)=savedRot;
+        if(std::isfinite(savedTurn))*reinterpret_cast<float*>(controller+o.pcInput[6])=savedTurn;
+        if(std::isfinite(savedLookUp))*reinterpret_cast<float*>(controller+o.pcInput[9])=savedLookUp;
+        ClearControllerRecoil(o,controller);
+    }
+};
+
 void Fail(Error error) noexcept {
     if(gRequest){InterlockedCompareExchange(&gRequest->error,error,None);InterlockedExchange(&gRequest->stage,Failed);}
 }
@@ -318,17 +355,46 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
         }
     }
 
-    // 2. Generic stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
+    // 2. Live 6DoF VR HMD pose for PlayerCalcView -> feeds ALAudio (UALAudioSubsystem::Update)
+    // with the player's true headset position and full 360-degree head rotation so 3D spatial
+    // audio left/right ear panning always matches where your head is actually facing!
+    if(gNativeDrawValid&&gWorld.valid&&selfAddr==gWorld.controller&&o.fnPlayerCalcView&&fnName==o.fnPlayerCalcView&&params){
+        gProcessEventOrig(self,function,params,result);
+        std::uint32_t pawn=0;
+        kfvr::math::Vec3 headPos{};
+        kfvr::ue2::Rotator headRot{};
+        if(gRefl.IsLivingLocalPawn(gWorld,pawn)&&
+           *reinterpret_cast<const std::uint32_t*>(params)==pawn&&
+           SolveCurrentHeadWorldPose(gRefl,gWorld,gRequest?gRequest->unitsPerMetre:50.f,headPos,headRot)){
+            auto* outBytes=reinterpret_cast<unsigned char*>(params);
+            *reinterpret_cast<kfvr::math::Vec3*>(outBytes+4u)=headPos;
+            *reinterpret_cast<kfvr::ue2::Rotator*>(outBytes+16u)=headRot;
+        }
+        return;
+    }
+
+    // 3. Generic stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
     const auto& aim=CurrentGenericAim();
     if(aim.active&&selfAddr==aim.weapon){
         if(fnName==o.fnRenderOverlays)return;
         if(fnName==o.fnClientStopFire&&aim.wantsFire&&params&&*reinterpret_cast<const int*>(params)==0)return;
     }
 
-    // 3. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
+    // 3b. Suppress stock controller recoil/shake view knock on ALL weapons in VR.
+    if(gWorld.valid&&gWorld.rig&&gRefl.IsClientOrStandalone(gWorld)&&
+       ((selfAddr==gWorld.controller&&((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView)))||
+        (aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView))))){
+        ScopedVrCameraLock lock(o,gWorld);
+        gProcessEventOrig(self,function,params,result);
+        return;
+    }
+
+    // 4. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
     // Refresh live rig muzzle/aim on entry so generic Dualies can fire independently from Left or Right barrels!
+    // Also lock PC.Rotation + RecoilRotator around stock fire modes so high-calibre/shotgun recoil never knocks VR view left/right.
     if(aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
         if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
+        ScopedVrCameraLock lock(o,gWorld);
         ++gGenericFireDepth;
         gProcessEventOrig(self,function,params,result);
         --gGenericFireDepth;
@@ -410,29 +476,51 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
 
-    // 1. Right-stick snap turning during KFPlayerController.UpdateRotation
-    if(gTickOwned&&!gTurning&&gQueuedTurn!=0.f&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
-        const float degrees=gQueuedTurn;gQueuedTurn=0.f;
-        if(gRefl.IsClientOrStandalone(gWorld)&&std::isfinite(gTickDelta)&&gTickDelta>=0.001f&&gTickDelta<=0.25f){
-            auto* turnAxis=reinterpret_cast<float*>(gWorld.controller+o.pcInput[6]);
-            const float oldAxis=*turnAxis;
-            if(std::isfinite(oldAxis)){
-                *turnAxis=oldAxis+(degrees*(65536.f/360.f))/(32.f*gTickDelta);
-                gTurning=true;
-                gCallFunctionOrig(self,frame,result,function);
-                gTurning=false;
-                if(gRefl.IsWorldAlive(gWorld))*turnAxis=oldAxis;
-                return;
+    // 1. Right-stick snap/smooth turning & recoil suppression during KFPlayerController.UpdateRotation
+    if(gTickOwned&&!gTurning&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
+        if(gRefl.IsClientOrStandalone(gWorld)){
+            // Always zero ROPlayer/KFPlayerController recoil accumulators before UpdateRotation
+            // so high-calibre rifles & shotguns never yank the VR body yaw left/right.
+            ClearControllerRecoil(o,gWorld.controller);
+            if(gQueuedTurn!=0.f){
+                const float degrees=gQueuedTurn;gQueuedTurn=0.f;
+                if(std::isfinite(gTickDelta)&&gTickDelta>=0.001f&&gTickDelta<=0.25f){
+                    auto* turnAxis=reinterpret_cast<float*>(gWorld.controller+o.pcInput[6]);
+                    const float oldAxis=*turnAxis;
+                    if(std::isfinite(oldAxis)){
+                        *turnAxis=oldAxis+(degrees*(65536.f/360.f))/(32.f*gTickDelta);
+                        gTurning=true;
+                        gCallFunctionOrig(self,frame,result,function);
+                        gTurning=false;
+                        if(gRefl.IsWorldAlive(gWorld))*turnAxis=oldAxis;
+                        return;
+                    }
+                }
             }
         }
+    }
+
+    // 1b. Stack-safe VR recoil/shake lock: ALWAYS invoke gCallFunctionOrig to consume UE2 FFrame params,
+    // then restore PC.Rotation & clear ROPlayer RecoilRotator/RecoilRate so firing never knocks VR camera left/right.
+    if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.controller&&gRefl.IsClientOrStandalone(gWorld)&&
+       ((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView))){
+        ScopedVrCameraLock lock(o,gWorld);
+        gCallFunctionOrig(self,frame,result,function);
+        return;
     }
 
     // 2. Generic 6DoF weapon aiming/muzzle overrides (stack-safe: always calls original first, overwrites *result)
     const auto& aim=CurrentGenericAim();
     if(aim.active){
         if(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1]){
+            if((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView)){
+                ScopedVrCameraLock lock(o,gWorld);
+                gCallFunctionOrig(self,frame,result,function);
+                return;
+            }
             if(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect){
                 if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
+                ScopedVrCameraLock lock(o,gWorld);
                 ++gGenericFireDepth;
                 gCallFunctionOrig(self,frame,result,function);
                 --gGenericFireDepth;

@@ -3,7 +3,7 @@
 // (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
-var bool bSandbox, bSafeRoomMenu, bDesktopCompanion;
+var bool bSandbox, bSafeRoomMenu, bDesktopCompanion, bUnattended;
 var Pawn SandboxPawn, InitializedPawn;
 
 // Parse the LAST ?Key=Val occurrence so explicit overrides (e.g. ?KFVRMenu=0)
@@ -39,8 +39,9 @@ function PostBeginPlay()
     Super.PostBeginPlay();
     Url = Level.GetLocalURL();
     bDesktopCompanion = UrlFlagEnabled(Url, "KFVRDesktop");
+    bUnattended = UrlFlagEnabled(Url, "KFVRUnattended");
     bSafeRoomMenu = !bDesktopCompanion && (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
-    bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || UrlFlagEnabled(Url, "KFVRUnattended"));
+    bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || bUnattended);
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
     SetTimer(0.25, True);
@@ -265,14 +266,15 @@ function Timer()
 
         bNewPawn=(InitializedPawn!=PC.Pawn);
 
-        // Give sandbox test weapons silently BEFORE the atomic replacement pass so they
-        // upgrade to tracked adapters on the same tick without blasting Katana_Select.
+        // Give sandbox / firing range starter kit & warp right beside the open Trader with 50,000 DOSH + targets!
         if (bSandbox && SandboxPawn!=PC.Pawn)
         {
             SandboxPawn=PC.Pawn;
             NewGun=Spawn(class'Deagle',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
             NewGun=Spawn(class'Bullpup',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
             NewGun=Spawn(class'Katana',PC.Pawn); if (NewGun!=None) GiveWeaponSilently(PC.Pawn,NewGun);
+            if (!bUnattended && !bSafeRoomMenu)
+                Rig.TeleportToFiringRange();
         }
 
         // Preserve PendingWeapon first: right after KFHumanPawn.AddDefaultInventory(),

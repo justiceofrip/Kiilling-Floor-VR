@@ -9,7 +9,7 @@ var KFLevelRules Rules;
 var KFHumanPawn Customer;
 var KFWeapon PreviousGun;
 var int DualAmmoTransfers, GrenadeFills, TransferredTotal, TransferredLoaded;
-var bool bOpen, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious, bWasHolstered;
+var bool bOpen, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious, bWasHolstered, bCheatAnyShop;
 var int HoverRow, LastHoverRow, OpenCount, CloseCount, ActionCount, BuyCount, SellCount, AmmoCount, ArmorCount, HealCount, RejectedCount;
 var float CursorU, CursorV, DisplayedCash, DisplayedWeight, DisplayedMaxWeight;
 struct RowState { var bool Enabled; };
@@ -240,9 +240,20 @@ function vector PropSlotPosition(int Slot)
 function bool Eligible()
 {
     local ShopVolume S;
-    if (Rig == None || Rig.PC == None || Customer == None || Rig.PC.Pawn != Customer || Customer.Health <= 0 || Shop == None
-        || !Shop.bCurrentlyOpen || Shop.bAlwaysClosed || Level.NetMode == NM_DedicatedServer || !Customer.CanBuyNow()) return False;
+    if (Rig == None || Rig.PC == None || Customer == None || Rig.PC.Pawn != Customer || Customer.Health <= 0 || Level.NetMode == NM_DedicatedServer)
+        return False;
+    if (bCheatAnyShop && Level.NetMode == NM_Standalone)
+        return True;
+    if (Shop == None || !Shop.bCurrentlyOpen || Shop.bAlwaysClosed || !Customer.CanBuyNow()) return False;
     foreach Customer.TouchingActors(class'ShopVolume', S) if (S == Shop) return True;
+    return False;
+}
+
+function bool OpenShopAnywhere()
+{
+    bCheatAnyShop = True;
+    if (OpenShop(None)) return True;
+    bCheatAnyShop = False;
     return False;
 }
 
@@ -252,7 +263,8 @@ function bool OpenShop(ShopVolume S)
     local rotator Tilt;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return False;
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
-    if (!Eligible()) return False;
+    if (S != None) bCheatAnyShop = False;
+    if (!Eligible()) { bCheatAnyShop = False; return False; }
     BuildCatalogForTab(TabIndexForVeteran(Veteran()));
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
@@ -275,7 +287,7 @@ function bool OpenShop(ShopVolume S)
 function CloseShop()
 {
     if (!bOpen) return;
-    bOpen = False; bHidden = True; CloseCount++; HoverRow = -1; LastHoverRow = -1;
+    bOpen = False; bHidden = True; bCheatAnyShop = False; CloseCount++; HoverRow = -1; LastHoverRow = -1;
     bSelectArmed = False; bCloseArmed = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     HideRackProps();
@@ -482,6 +494,17 @@ function SellTracked(KFWeapon W)
     local KFVRTrackedDualies D;
     local KFWeapon Remaining;
     local int Total, Loaded;
+    local float Refund;
+    if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+    {
+        Refund = SalePrice(W);
+        W.StopFire(0); W.StopFire(1);
+        Customer.DeleteInventory(W);
+        W.Destroy();
+        if (Customer.PlayerReplicationInfo != None)
+            Customer.PlayerReplicationInfo.Score += Refund;
+        return;
+    }
     D = KFVRTrackedDualies(W); Total = -1;
     if (D != None) { D.EnsureFeed(); Total = D.AmmoAmount(0); Loaded = D.RightLoaded; }
     Customer.ServerSellWeapon(W.Class);
@@ -499,13 +522,28 @@ function FillAllAmmo()
     local Inventory I;
     local KFWeapon W;
     local int K;
+    local float Cost;
     if (Customer == None || Rig == None) return;
     for (I = Customer.Inventory; I != None; I = I.Inventory)
     {
         W = KFWeapon(I);
-        if (W == None || W.AmmoClass[0] == None || FillPrice(W) <= 0) continue;
-        Customer.ServerBuyAmmo(W.AmmoClass[0], False);
-        AmmoCount++;
+        if (W == None || W.AmmoClass[0] == None) continue;
+        Cost = FillPrice(W);
+        if (Cost <= 0) continue;
+        if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+        {
+            if (Customer.PlayerReplicationInfo != None && Customer.PlayerReplicationInfo.Score >= Cost)
+            {
+                Customer.PlayerReplicationInfo.Score -= Cost;
+                W.AddAmmo(W.MaxAmmo(0), 0);
+                AmmoCount++;
+            }
+        }
+        else
+        {
+            Customer.ServerBuyAmmo(W.AmmoClass[0], False);
+            AmmoCount++;
+        }
         if (KFVRTrackedDualies(W) != None) KFVRTrackedDualies(W).EnsureFeed();
     }
     for (K = 0; K < Rig.InventoryCount; K++) if (Rig.InventoryManuals[K] != None) Rig.InventoryManuals[K].Reconcile();
@@ -516,7 +554,18 @@ function SellBothDual(KFWeapon W)
     local class<Ammunition> SavedAmmo;
     local Inventory Inv;
     local KFWeapon Rem;
+    local float Refund;
     if (W == None || Customer == None) return;
+    if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+    {
+        Refund = SalePrice(W) * 2.0;
+        W.StopFire(0); W.StopFire(1);
+        Customer.DeleteInventory(W);
+        W.Destroy();
+        if (Customer.PlayerReplicationInfo != None)
+            Customer.PlayerReplicationInfo.Score += Refund;
+        return;
+    }
     SavedAmmo = W.AmmoClass[0];
     // 1. Sell the dual pair (stock KF1 downgrades DualX -> Single X and refunds 1 pistol)
     Customer.ServerSellWeapon(W.Class);
@@ -538,7 +587,7 @@ function SellBothDual(KFWeapon W)
 
 function ExecuteRow(int Row)
 {
-    local KFWeapon W;
+    local KFWeapon W, NewW;
     local class<KFWeapon> Kind;
     local class<KFWeaponPickup> P;
     local int Idx, Pages;
@@ -580,8 +629,22 @@ function ExecuteRow(int Row)
             P = class<KFWeaponPickup>(Kind.default.PickupClass);
             if (P == None) return;
             LastPrice = WeaponPrice(Kind);
-            Customer.ServerBuyWeapon(Kind, P.default.Weight);
-            BuyCount++;
+            if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+            {
+                NewW = Spawn(Kind, Customer);
+                if (NewW != None)
+                {
+                    Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
+                    NewW.SellValue = int(LastPrice * 0.75);
+                    NewW.GiveTo(Customer);
+                    BuyCount++;
+                }
+            }
+            else
+            {
+                Customer.ServerBuyWeapon(Kind, P.default.Weight);
+                BuyCount++;
+            }
         }
         if (CashSound != None) Customer.PlaySound(CashSound, SLOT_Interact, 0.9, , 90.0);
     }
@@ -592,12 +655,32 @@ function ExecuteRow(int Row)
     }
     else if (Row == 6)
     {
-        LastPrice = ArmorPrice(); Customer.ServerBuyKevlar(); ArmorCount++;
+        LastPrice = ArmorPrice();
+        if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+        {
+            Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
+            Customer.ShieldStrength = 100;
+        }
+        else
+        {
+            Customer.ServerBuyKevlar();
+        }
+        ArmorCount++;
         if (VestSound != None) Customer.PlaySound(VestSound, SLOT_Interact, 0.9, , 90.0);
     }
     else if (Row == 7)
     {
-        LastPrice = class'FirstAidKit'.default.ItemCost; Customer.ServerBuyFirstAid(); HealCount++;
+        LastPrice = class'FirstAidKit'.default.ItemCost;
+        if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+        {
+            Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
+            Customer.Health = int(Customer.HealthMax);
+        }
+        else
+        {
+            Customer.ServerBuyFirstAid();
+        }
+        HealCount++;
         if (MedSound != None) Customer.PlaySound(MedSound, SLOT_Interact, 0.9, , 90.0);
     }
     else if (Row == 8)

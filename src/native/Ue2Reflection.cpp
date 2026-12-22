@@ -131,8 +131,13 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             if(!ReadName(nameId,nameBuf,96)||!ReadName(outerId,outerBuf,96))continue;
             if(_wcsicmp(nameBuf,L"PlayerTick")==0&&_wcsicmp(outerBuf,L"KFPlayerController")==0)offsets_.fnPlayerTick=nameId;
             else if(_wcsicmp(nameBuf,L"UpdateRotation")==0&&_wcsicmp(outerBuf,L"KFPlayerController")==0)offsets_.fnUpdateRotation=nameId;
+            else if(_wcsicmp(nameBuf,L"PlayerCalcView")==0)offsets_.fnPlayerCalcView=nameId;
             else if(_wcsicmp(nameBuf,L"RenderOverlays")==0)offsets_.fnRenderOverlays=nameId;
             else if(_wcsicmp(nameBuf,L"ClientStopFire")==0)offsets_.fnClientStopFire=nameId;
+            else if(_wcsicmp(nameBuf,L"SetRecoil")==0)offsets_.fnSetRecoil=nameId;
+            else if(_wcsicmp(nameBuf,L"HandleRecoil")==0)offsets_.fnHandleRecoil=nameId;
+            else if(_wcsicmp(nameBuf,L"ShakeView")==0)offsets_.fnShakeView=nameId;
+            else if(_wcsicmp(nameBuf,L"WeaponShakeView")==0)offsets_.fnWeaponShakeView=nameId;
             else if(_wcsicmp(nameBuf,L"ModeDoFire")==0)offsets_.fnModeDoFire=nameId;
             else if(_wcsicmp(nameBuf,L"DoFireEffect")==0)offsets_.fnDoFireEffect=nameId;
             else if(_wcsicmp(nameBuf,L"AdjustAim")==0)offsets_.fnAdjustAim=nameId;
@@ -167,6 +172,11 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(size==4){
                 for(unsigned k=0;k<10;++k)if(_wcsicmp(nameBuf,inputNames[k])==0)offsets_.pcInput[k]=off;
             }
+        }else if((_wcsicmp(outerBuf,L"ROPlayer")==0||_wcsicmp(outerBuf,L"KFPlayerController")==0)&&dim==1){
+            if(_wcsicmp(nameBuf,L"RecoilRotator")==0&&size==12)offsets_.pcRecoilRotator=off;
+            else if(_wcsicmp(nameBuf,L"AppliedRecoil")==0&&size==12)offsets_.pcAppliedRecoil=off;
+            else if(_wcsicmp(nameBuf,L"RecoilRate")==0&&size==4)offsets_.pcRecoilRate=off;
+            else if(_wcsicmp(nameBuf,L"RecoilSpeed")==0&&size==4)offsets_.pcRecoilSpeed=off;
         }else if(_wcsicmp(outerBuf,L"Pawn")==0&&dim==1){
             if(_wcsicmp(nameBuf,L"Health")==0&&size==4)offsets_.pawnHealth=off;
             else if(_wcsicmp(nameBuf,L"Controller")==0&&size==4)offsets_.pawnController=off;
@@ -180,8 +190,13 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
     offsets_.clsKFPlayerController=FindNameId(L"KFPlayerController");
     if(!offsets_.fnPlayerTick)offsets_.fnPlayerTick=FindNameId(L"PlayerTick");
     if(!offsets_.fnUpdateRotation)offsets_.fnUpdateRotation=FindNameId(L"UpdateRotation");
+    if(!offsets_.fnPlayerCalcView)offsets_.fnPlayerCalcView=FindNameId(L"PlayerCalcView");
     if(!offsets_.fnRenderOverlays)offsets_.fnRenderOverlays=FindNameId(L"RenderOverlays");
     if(!offsets_.fnClientStopFire)offsets_.fnClientStopFire=FindNameId(L"ClientStopFire");
+    if(!offsets_.fnSetRecoil)offsets_.fnSetRecoil=FindNameId(L"SetRecoil");
+    if(!offsets_.fnHandleRecoil)offsets_.fnHandleRecoil=FindNameId(L"HandleRecoil");
+    if(!offsets_.fnShakeView)offsets_.fnShakeView=FindNameId(L"ShakeView");
+    if(!offsets_.fnWeaponShakeView)offsets_.fnWeaponShakeView=FindNameId(L"WeaponShakeView");
     if(!offsets_.fnModeDoFire)offsets_.fnModeDoFire=FindNameId(L"ModeDoFire");
     if(!offsets_.fnDoFireEffect)offsets_.fnDoFireEffect=FindNameId(L"DoFireEffect");
     if(!offsets_.fnAdjustAim)offsets_.fnAdjustAim=FindNameId(L"AdjustAim");

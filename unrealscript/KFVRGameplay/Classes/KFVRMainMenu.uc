@@ -3,7 +3,7 @@
 // Poke buttons physically with either hand's index finger (or point + trigger).
 class KFVRMainMenu extends KFVRStatusDisplay;
 
-var bool bOpen, bSafeRoomMode, bSettingsTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
+var bool bOpen, bSafeRoomMode, bSettingsTab, bCheatsTab, bDeployTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
 var int HoverRow, LastHoverRow, SettingsPage;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
@@ -54,7 +54,7 @@ static function string ModeNameAt(int Idx)
     Idx = Idx % 3; if (Idx < 0) Idx += 3;
     if (Idx == 0) return "SOLO MATCH";
     if (Idx == 1) return "HOST CO-OP (LISTEN)";
-    return "SANDBOX (NO ZEDS)";
+    return "FIRING RANGE (TRADER + 50K)";
 }
 
 static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads)
@@ -134,7 +134,7 @@ function RefreshMapPreview()
     local rotator PreviewRot;
     local float Units;
     if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
-    if (!bOpen || bHidden || bSettingsTab)
+    if (!bOpen || bHidden || bSettingsTab || bCheatsTab || (!bSafeRoomMode && !bDeployTab))
     {
         HideMapPreview();
         return;
@@ -189,6 +189,9 @@ function OpenMenu(optional bool SafeRoom)
     local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     bSafeRoomMode = SafeRoom;
+    bSettingsTab = False;
+    bCheatsTab = False;
+    bDeployTab = SafeRoom;
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
@@ -261,7 +264,37 @@ function Snapshot()
     local string Combined;
     local int I;
     if (Surface == None) return;
-    if (bSettingsTab)
+    if (bCheatsTab)
+    {
+        TitleLine = "TESTING CHEATS & RANGE";
+        if (Level.NetMode != NM_Standalone)
+        {
+            HintLine = "CHEATS ARE AVAILABLE IN SOLO / STANDALONE ONLY";
+            Rows[0] = "GOD MODE:  SOLO ONLY";
+            Rows[1] = "INFINITE AMMO:  SOLO ONLY";
+            Rows[2] = "INFINITE DOSH (50,000):  SOLO ONLY";
+            Rows[3] = "ENEMIES IGNORE YOU:  SOLO ONLY";
+            Rows[4] = "OPEN TRADER HERE:  SOLO ONLY";
+            Rows[5] = "SPAWN SHOOTING TARGETS:  SOLO ONLY";
+            Rows[6] = "<  BACK TO PAUSE MENU";
+        }
+        else
+        {
+            HintLine = "STANDALONE WEAPON TESTING & SANDBOX CHEATS";
+            if (Rig != None && Rig.PC != None && Rig.PC.bGodMode) Rows[0] = "GOD MODE:  ON";
+            else Rows[0] = "GOD MODE:  OFF";
+            if (Rig != None && Rig.bCheatInfAmmo) Rows[1] = "INFINITE AMMO:  ON";
+            else Rows[1] = "INFINITE AMMO:  OFF";
+            if (Rig != None && Rig.bCheatInfDosh) Rows[2] = "INFINITE DOSH (50K):  ON";
+            else Rows[2] = "INFINITE DOSH (50K):  OFF";
+            if (Rig != None && Rig.bCheatGhost) Rows[3] = "ENEMIES IGNORE YOU:  ON";
+            else Rows[3] = "ENEMIES IGNORE YOU:  OFF";
+            Rows[4] = "OPEN TRADER HERE (ANYWHERE)";
+            Rows[5] = "SPAWN SHOOTING RANGE TARGETS";
+            Rows[6] = "<  BACK TO PAUSE MENU";
+        }
+    }
+    else if (bSettingsTab)
     {
         if (SettingsPage == 0)
         {
@@ -279,7 +312,7 @@ function Snapshot()
             if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
             else Rows[4] = "SWAP STICKS:  OFF";
             Rows[5] = "OPTICS & BODY (2/3)  >";
-            Rows[6] = "<  BACK TO OPS";
+            Rows[6] = "<  BACK TO MENU";
         }
         else if (SettingsPage == 1)
         {
@@ -312,27 +345,50 @@ function Snapshot()
             Rows[3] = "RESET HOLSTERS & HEIGHT TO DEFAULTS";
             Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
             Rows[5] = "<  OPTICS & BODY (2/3)";
-            Rows[6] = "<  BACK TO OPS";
+            Rows[6] = "<  BACK TO MENU";
         }
     }
-    else
+    else if (bSafeRoomMode || bDeployTab)
     {
         if (bSafeRoomMode) TitleLine = "SAFE ROOM";
-        else TitleLine = "OPS MENU";
+        else TitleLine = "DEPLOY NEW MATCH";
         HintLine = "POKE BUTTONS OR POINT + TRIGGER";
 
         Rows[0] = "MAP:  " $ MapAt(MapIndex);
         Rows[1] = "DIFFICULTY:  " $ DifficultyNameAt(DiffIndex);
         Rows[2] = "MODE:  " $ ModeNameAt(ModeIndex);
         Rows[3] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
-        if (Rig != None && Rig.bCfgFullBodyIK) Rows[4] = "VR SETTINGS:  FULL BODY";
-        else Rows[4] = "VR SETTINGS:  HANDS";
-        Rows[5] = "DEPLOY MATCH";
-        if (bSafeRoomMode) Rows[6] = "TEST WEAPONS";
-        else Rows[6] = "RESUME MATCH";
+        if (bSafeRoomMode)
+        {
+            if (Rig != None && Rig.bCfgFullBodyIK) Rows[4] = "VR SETTINGS:  FULL BODY";
+            else Rows[4] = "VR SETTINGS:  HANDS";
+            Rows[5] = "DEPLOY MATCH";
+            Rows[6] = "FIRING RANGE (TRADER + 50K)";
+        }
+        else
+        {
+            Rows[4] = "TESTING CHEATS & RANGE  >";
+            Rows[5] = "DEPLOY MATCH";
+            Rows[6] = "<  BACK TO PAUSE MENU";
+        }
+    }
+    else
+    {
+        TitleLine = "PAUSE MENU";
+        HintLine = "LEFT MENU / B TO CLOSE  |  POINT + TRIGGER";
+        Rows[0] = "RESUME MATCH";
+        Rows[1] = "TESTING CHEATS & RANGE  >";
+        if (Level.NetMode == NM_Standalone) Rows[2] = "OPEN TRADER HERE";
+        else Rows[2] = "OPEN TRADER (SOLO ONLY)";
+        if (Rig != None && Rig.bCfgFullBodyIK) Rows[3] = "VR SETTINGS:  FULL BODY";
+        else Rows[3] = "VR SETTINGS:  HANDS";
+        Rows[4] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
+        if (Level.NetMode == NM_Standalone) Rows[5] = "FIRING RANGE (TRADER + 50K)";
+        else Rows[5] = "FIRING RANGE (SOLO ONLY)";
+        Rows[6] = "CHANGE MAP / NEW MATCH  >";
     }
 
-    Combined = TitleLine $ "|" $ bSettingsTab $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = TitleLine $ "|" $ bSettingsTab $ "|" $ bCheatsTab $ "|" $ bDeployTab $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 7; I++) Combined = Combined $ "|" $ Rows[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -342,6 +398,41 @@ function ExecuteRow(int Row)
     local KFPlayerController KFPC;
     local string Url;
     if (Rig == None || Rig.PC == None || Row < 0 || Row > 6) return;
+
+    if (bCheatsTab)
+    {
+        if (Row == 6)
+        {
+            bCheatsTab = False;
+            PulseDominant(0.24, 18);
+            Snapshot();
+            return;
+        }
+        if (Level.NetMode != NM_Standalone)
+        {
+            PulseDominant(0.12, 12);
+            return;
+        }
+        if (Row == 0) Rig.ToggleCheatGodMode();
+        else if (Row == 1) Rig.ToggleCheatInfAmmo();
+        else if (Row == 2) Rig.ToggleCheatInfDosh();
+        else if (Row == 3) Rig.ToggleCheatGhost();
+        else if (Row == 4)
+        {
+            CloseMenu();
+            Rig.OpenTraderAnywhere();
+            return;
+        }
+        else if (Row == 5)
+        {
+            CloseMenu();
+            Rig.SpawnRangeTargetsNow();
+            return;
+        }
+        PulseDominant(0.28, 22);
+        Snapshot();
+        return;
+    }
 
     if (bSettingsTab)
     {
@@ -407,31 +498,86 @@ function ExecuteRow(int Row)
         return;
     }
 
-    if (Row == 0) MapIndex = (MapIndex + 1) % 10;
-    else if (Row == 1) DiffIndex = (DiffIndex + 1) % 5;
-    else if (Row == 2) ModeIndex = (ModeIndex + 1) % 3;
+    if (bSafeRoomMode || bDeployTab)
+    {
+        if (Row == 0) MapIndex = (MapIndex + 1) % 10;
+        else if (Row == 1) DiffIndex = (DiffIndex + 1) % 5;
+        else if (Row == 2) ModeIndex = (ModeIndex + 1) % 3;
+        else if (Row == 3)
+        {
+            MenuPerkIndex = (MenuPerkIndex + 1) % 7;
+            KFPC = KFPlayerController(Rig.PC);
+            if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(MenuPerkIndex));
+        }
+        else if (Row == 4)
+        {
+            if (bSafeRoomMode) bSettingsTab = True;
+            else { bDeployTab = False; bCheatsTab = True; }
+        }
+        else if (Row == 5)
+        {
+            Url = BuildDeployUrl(MapIndex, DiffIndex, ModeIndex, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+            CloseMenu();
+            // TRAVEL_Absolute clears any leftover safe-room/sandbox URL flags and defers travel safely out of Tick.
+            Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
+            return;
+        }
+        else if (Row == 6)
+        {
+            if (bSafeRoomMode)
+            {
+                CloseMenu();
+                Rig.TeleportToFiringRange();
+                return;
+            }
+            bDeployTab = False;
+        }
+        PulseDominant(0.28, 22);
+        Snapshot();
+        return;
+    }
+
+    // In-Game Pause Menu actions
+    if (Row == 0)
+    {
+        CloseMenu();
+        return;
+    }
+    else if (Row == 1)
+    {
+        bCheatsTab = True;
+    }
+    else if (Row == 2)
+    {
+        if (Level.NetMode == NM_Standalone)
+        {
+            CloseMenu();
+            Rig.OpenTraderAnywhere();
+            return;
+        }
+    }
     else if (Row == 3)
+    {
+        bSettingsTab = True;
+    }
+    else if (Row == 4)
     {
         MenuPerkIndex = (MenuPerkIndex + 1) % 7;
         KFPC = KFPlayerController(Rig.PC);
         if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(MenuPerkIndex));
     }
-    else if (Row == 4)
-    {
-        bSettingsTab = True;
-    }
     else if (Row == 5)
     {
-        Url = BuildDeployUrl(MapIndex, DiffIndex, ModeIndex, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
-        CloseMenu();
-        // TRAVEL_Absolute clears any leftover safe-room/sandbox URL flags and defers travel safely out of Tick.
-        Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
-        return;
+        if (Level.NetMode == NM_Standalone)
+        {
+            CloseMenu();
+            Rig.TeleportToFiringRange();
+            return;
+        }
     }
     else if (Row == 6)
     {
-        CloseMenu();
-        return;
+        bDeployTab = True;
     }
     PulseDominant(0.28, 22);
     Snapshot();
@@ -589,11 +735,19 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Ink = MakeColor(196, 202, 212);
         ValInk = MakeColor(248, 248, 252);
 
-        if (!bSettingsTab && I == 5)
+        if ((!bSettingsTab && !bCheatsTab && (bSafeRoomMode || bDeployTab) && I == 5)
+            || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && I == 0))
         {
             Fill = MakeColor(18, 62, 40);
             Accent = MakeColor(54, 210, 128);
             Ink = MakeColor(242, 255, 246);
+        }
+        else if ((!bSettingsTab && !bCheatsTab && bSafeRoomMode && I == 6)
+            || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && (I == 1 || I == 5)))
+        {
+            Fill = MakeColor(56, 42, 16);
+            Accent = MakeColor(245, 192, 62);
+            Ink = MakeColor(255, 244, 214);
         }
         if (HoverRow == I)
         {
@@ -601,7 +755,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Accent = MakeColor(255, 210, 110);
             Ink = MakeColor(255, 255, 255);
             ValInk = MakeColor(255, 232, 150);
-            if (!bSettingsTab && I == 5) Fill = MakeColor(32, 138, 84);
+            if ((!bSettingsTab && !bCheatsTab && (bSafeRoomMode || bDeployTab) && I == 5)
+                || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && I == 0))
+                Fill = MakeColor(32, 138, 84);
         }
 
         // Outer beveled metal border + row body + glowing left indicator tab

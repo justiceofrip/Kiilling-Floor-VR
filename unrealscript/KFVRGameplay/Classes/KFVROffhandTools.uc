@@ -232,6 +232,21 @@ function PlayHealAudio(bool bSelf)
         Rig.PC.Pawn.PlaySound(S, SLOT_Interact, 1.6, , 120.0);
 }
 
+static function PoseOffhandFrag(vector OffPos, rotator OffRot, float Units, bool bLeftHanded, out vector OutLoc, out rotator OutRot)
+{
+    local vector X, Y, Z;
+    local float InwardY;
+    GetAxes(OffRot, X, Y, Z);
+    // NativeHand origin is at the wrist cut (X=0); the curled fist center sits +8.2 cm
+    // forward along +X and +2.4 cm inward into the palm (+Y for Left hand, -Y for Right hand).
+    // Frag_pickup has Z=[0..7.93] (base at Z=0, fuse top at +7.93, spoon on +Y).
+    InwardY = 1.0;
+    if (bLeftHanded) InwardY = -1.0;
+    OutLoc = OffPos + X * (0.082 * Units) + Y * (InwardY * 0.024 * Units) - Z * (0.044 * Units);
+    if (InwardY > 0.0) OutRot = OffRot;
+    else OutRot = OrthoRotation(-X, -Y, Z);
+}
+
 static function rotator AlignSyringePickupRotation(rotator HandRot)
 {
     local vector X, Y, Z, MF, MR, MU;
@@ -528,9 +543,10 @@ function Update(KFVRWeaponRig R, float RealDelta)
         }
         else
         {
-            // Center Frag_pickup (Z=[0..7.93], base at Z=0) squarely inside the closed palm upright!
-            ToolProp.SetRotation(OffRot);
-            ToolProp.SetLocation(OffPos + X * (0.025 * R.Tracking.UnitsPerMetre) - Z * (0.042 * R.Tracking.UnitsPerMetre));
+            // Center Frag_pickup upright inside the curled palm & fingers (spoon against palm, fuse at thumb top)!
+            PoseOffhandFrag(OffPos, OffRot, R.Tracking.UnitsPerMetre, R.bCfgLeftHanded, RelPos, PropRot);
+            ToolProp.SetRotation(PropRot);
+            ToolProp.SetLocation(RelPos);
             if (bPinPulled) ToolProp.AmbientGlow = 120;
             else ToolProp.AmbientGlow = 42;
         }

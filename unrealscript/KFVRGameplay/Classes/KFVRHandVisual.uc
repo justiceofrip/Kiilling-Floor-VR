@@ -120,13 +120,41 @@ simulated function bool InitializeHand(Weapon Source, bool LeftHand)
     Log("KFVR_HAND_CAL side=" $ LeftHand $ " palm=" $ PalmLocal $ " index=" $ C.Origin $ " X=" $ C.XAxis $ " Y=" $ C.YAxis $ " Z=" $ C.ZAxis);
     return VSize(PalmLocal)>1.0;
 }
+// Compute anatomical roll of a native finger bone relative to its unrolled
+// bend-plane frame (C.XAxis, RefY, RefZ). Works for both extended fingers and
+// deeply curled (>90 deg) bind-pose fingers (e.g. Right Hand Middle/Ring/Little
+// curled around the 9mm grip, where C.YAxis.Y flips sign in palm space).
+static function bool ComputeNativeFingerRoll(coords C, out float OutCos, out float OutSin)
+{
+    local vector RefY, RefZ;
+    local float Len;
+    RefZ = vect(0, 0, 1) - C.XAxis * C.XAxis.Z;
+    if (VSize(RefZ) < 0.05)
+    {
+        RefY = vect(0, 1, 0) - C.XAxis * C.XAxis.Y;
+        if (VSize(RefY) < 0.05) return False;
+        RefY = Normal(RefY);
+        RefZ = Normal(C.XAxis cross RefY);
+    }
+    else
+    {
+        RefZ = Normal(RefZ);
+        RefY = Normal(RefZ cross C.XAxis);
+    }
+    OutCos = C.YAxis dot RefY;
+    OutSin = C.YAxis dot RefZ;
+    Len = Sqrt(OutCos * OutCos + OutSin * OutSin);
+    if (Len < 0.1) return False;
+    OutCos /= Len;
+    OutSin /= Len;
+    return True;
+}
 // Mesh origin and controller grip origin are identical; no borrowed FP offset.
 simulated function bool InitializeGlove(Weapon Source)
 {
     local coords C;
     local SkeletalMesh NativeMesh;
     local int NativeFinger;
-    local float RollLength;
     local string NativeName;
     SourceWeapon=Source; bStandaloneGlove=True; ModelUnitsPerMetre=100.0;
     // Automatically use the authentic in-game Killing Floor gloved hands whenever
@@ -159,14 +187,12 @@ simulated function bool InitializeGlove(Weapon Source)
     {
         if (KFWeapon(Source)==None) return False;
         // Native finger bones carry anatomical roll, including near-180-degree
-        // right-hand frames. Preserve that roll when driving a pointing axis.
+        // right-hand frames even on fingers curled >90 deg in the bind pose.
         for (NativeFinger=0;NativeFinger<15;NativeFinger++)
         {
             C=GetBoneCoords(FingerBones[NativeFinger]); NativeBind[NativeFinger]=C;
-            RollLength=Sqrt(C.YAxis.Y*C.YAxis.Y+C.YAxis.Z*C.YAxis.Z);
-            if (RollLength<0.1) return False;
-            NativeFingerRollCos[NativeFinger]=C.YAxis.Y/RollLength;
-            NativeFingerRollSin[NativeFinger]=C.YAxis.Z/RollLength;
+            if (!ComputeNativeFingerRoll(C, NativeFingerRollCos[NativeFinger], NativeFingerRollSin[NativeFinger]))
+                return False;
         }
         NativePalmSpan=VSize(NativeBind[6].Origin);
         KFWeapon(Source).HandleSleeveSwapping();
