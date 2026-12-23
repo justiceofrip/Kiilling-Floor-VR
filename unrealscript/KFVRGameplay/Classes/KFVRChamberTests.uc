@@ -20,7 +20,15 @@ event int Main(string Parms)
     Expect(class'KFVRChamberReload'.static.DetectClosureFlick(2, rot(0, 0, 0), rot(0, -3200, 0), 0.05), "Cylinder sideways yaw flick closes");
     Expect(!class'KFVRChamberReload'.static.DetectClosureFlick(2, rot(0, 0, 0), rot(0, 0, 300), 0.05), "Slow roll does NOT close cylinder");
 
-    // 3. Invalid dt rejection
+    // 3. .44 Magnum Hold-Reload wrist flick open & Winchester lever-action flip-cock
+    Expect(class'KFVRChamberReload'.static.DetectCylinderOpenFlick(rot(0, 0, 0), rot(0, 0, -2800), 0.05), "Cylinder wrist roll flick opens .44 Magnum cylinder");
+    Expect(!class'KFVRChamberReload'.static.DetectCylinderOpenFlick(rot(0, 0, 0), rot(0, 0, 200), 0.05), "Slow roll does NOT open .44 Magnum cylinder");
+    Expect(class'KFVRChamberReload'.static.DetectLeverFlick(rot(0, 0, 0), rot(-2800, 0, 0), 0.05), "Wrist pitch flick cycles Winchester lever action");
+    Expect(!class'KFVRChamberReload'.static.DetectLeverFlick(rot(0, 0, 0), rot(-200, 0, 0), 0.05), "Slow pitch does NOT cycle Winchester lever action");
+    Expect(class'KFVRChamberReload'.static.HingeLocalTurn(2, 72.0).Roll < -10000, "Cylinder hinge swings out cleanly to the left (-Roll)");
+    Expect(class'KFVRChamberReload'.static.HingeLocalTurn(4, 58.0).Pitch < -8000, "Lever-action hinge swings cleanly downward (-Pitch)");
+
+    // 4. Invalid dt rejection
     Expect(!class'KFVRChamberReload'.static.DetectClosureFlick(1, rot(0, 0, 0), rot(4000, 0, 0), 0.0), "Zero dt rejected");
     Expect(!class'KFVRChamberReload'.static.DetectClosureFlick(2, rot(0, 0, 0), rot(0, 0, 4000), 0.5), "Stale dt rejected");
 

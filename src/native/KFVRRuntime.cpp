@@ -72,16 +72,18 @@ bool SafeRead(std::uint32_t at,void* data,std::size_t bytes) noexcept {
 }
 std::uint32_t SafeU32(std::uint32_t at) noexcept {std::uint32_t v=0;SafeRead(at,&v,4);return v;}
 
-// Prevents stock KF1/ROPlayer horizontal & vertical recoil kick (SetRecoil / RecoilRotator /
-// HandleRecoil / ShakeView) from rotating PC.Rotation and yanking the VR headset view left/right.
+// Prevents stock KF1/ROPlayer horizontal & vertical recoil kick (SetRecoil / RecoilHandler /
+// RecoilRotator / HandleRecoil / ShakeView) from rotating PC.Rotation and yanking the VR view.
 void ClearControllerRecoil(const ReflectedOffsets& o,std::uint32_t controller) noexcept {
     if(controller<0x10000u)return;
     constexpr kfvr::ue2::Rotator kZeroRot{0,0,0};
     constexpr float kZeroF=0.f;
-    if(o.pcRecoilRotator)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.pcRecoilRotator)=kZeroRot;
-    if(o.pcAppliedRecoil)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.pcAppliedRecoil)=kZeroRot;
-    if(o.pcRecoilRate)*reinterpret_cast<float*>(controller+o.pcRecoilRate)=kZeroF;
-    if(o.pcRecoilSpeed)*reinterpret_cast<float*>(controller+o.pcRecoilSpeed)=kZeroF;
+    if(o.kfPcRecoilRotator)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.kfPcRecoilRotator)=kZeroRot;
+    if(o.kfPcRecoilSpeed)*reinterpret_cast<float*>(controller+o.kfPcRecoilSpeed)=kZeroF;
+    if(o.roPcRecoilRotator)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.roPcRecoilRotator)=kZeroRot;
+    if(o.roPcAppliedRecoil)*reinterpret_cast<kfvr::ue2::Rotator*>(controller+o.roPcAppliedRecoil)=kZeroRot;
+    if(o.roPcRecoilRate)*reinterpret_cast<float*>(controller+o.roPcRecoilRate)=kZeroF;
+    if(o.roPcRecoilSpeed)*reinterpret_cast<float*>(controller+o.roPcRecoilSpeed)=kZeroF;
 }
 
 struct ScopedVrCameraLock {
@@ -257,11 +259,12 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
         for(unsigned i=28;i<aux.size();++i)stateRestored&=aux[i]==0xcd;
         ComPtr<IDirect3DSurface9> restored,restoredDepth;D3DVIEWPORT9 restoredViewport{};
         // Verify RT, depth, viewport, and RI stack pointer are cleanly restored.
-        // Do not reject legitimate ScriptedTexture/material cache updates inside `cache`.
+        // Do not reject legitimate ScriptedTexture/DrawPortal material cache updates inside `0x5940c`.
+        (void)cache;
         stateRestored&=SUCCEEDED(device->GetRenderTarget(0,&restored))&&restored.Get()==original.Get()&&
             SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&restoredDepth.Get()==depth.Get()&&
             SUCCEEDED(device->GetViewport(&restoredViewport))&&std::memcmp(&viewport,&restoredViewport,sizeof(viewport))==0&&
-            SafeU32(address+0x59870u)==stack&&SafeU32(address+0x5940cu)==cache;
+            SafeU32(address+0x59870u)==stack;
     }
     if(!stateRestored){
         BridgeLogLine("RenderBridgePair FAIL: stateRestored=false (D3D9 RT/depth/viewport/stack mismatch); disabling stereo bridge.");
@@ -382,7 +385,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
 
     // 3b. Suppress stock controller recoil/shake view knock on ALL weapons in VR.
     if(gWorld.valid&&gWorld.rig&&gRefl.IsClientOrStandalone(gWorld)&&
-       ((selfAddr==gWorld.controller&&((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView)))||
+       ((selfAddr==gWorld.controller&&((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView)))||
         (aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView))))){
         ScopedVrCameraLock lock(o,gWorld);
         gProcessEventOrig(self,function,params,result);
@@ -501,9 +504,9 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     }
 
     // 1b. Stack-safe VR recoil/shake lock: ALWAYS invoke gCallFunctionOrig to consume UE2 FFrame params,
-    // then restore PC.Rotation & clear ROPlayer RecoilRotator/RecoilRate so firing never knocks VR camera left/right.
+    // then restore PC.Rotation & clear BOTH KFPlayerController and ROPlayer RecoilRotator/RecoilSpeed.
     if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.controller&&gRefl.IsClientOrStandalone(gWorld)&&
-       ((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView))){
+       ((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView))){
         ScopedVrCameraLock lock(o,gWorld);
         gCallFunctionOrig(self,frame,result,function);
         return;

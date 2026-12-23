@@ -38,7 +38,23 @@ simulated function bool InitializeMagazine(KFVRWeaponVisual Source)
         GripPose[I]=C;
     }
     C=GripBone(0); PalmLocal=C.Origin;
-    bLeftGripPose=True; bCalibrated=True;
+    // Deagle & MK23 Reload animations cant the wrist/gun sideways during magazine fetch;
+    // keep their held magazine centered in the ergonomic left-palm pocket (matching 9mm)
+    // and avoid snapping/twisting the visual left hand away from the real VR controller!
+    if (KFVRTrackedDeagle(W)!=None || KFVRTrackedMK23(W)!=None)
+    {
+        PalmLocal.X=FClamp(PalmLocal.X,-24.0,-14.0);
+        PalmLocal.Y=FClamp(PalmLocal.Y,-13.0,-7.0);
+        PalmLocal.Z=FClamp(PalmLocal.Z,-12.0,-3.0);
+        bLeftPalmPose=False;
+        bLeftGripPose=False;
+    }
+    else
+    {
+        bLeftPalmPose=True;
+        bLeftGripPose=True;
+    }
+    bCalibrated=True;
     Log("KFVR_MAGAZINE_GRIP weapon=" $ W.Class $ " sequence=" $ SampleSequence $ " frame=" $ SampleFrame $ " palm=" $ PalmLocal);
     return True;
 }

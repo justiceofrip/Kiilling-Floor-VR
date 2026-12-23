@@ -135,6 +135,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(_wcsicmp(nameBuf,L"RenderOverlays")==0)offsets_.fnRenderOverlays=nameId;
             else if(_wcsicmp(nameBuf,L"ClientStopFire")==0)offsets_.fnClientStopFire=nameId;
             else if(_wcsicmp(nameBuf,L"SetRecoil")==0)offsets_.fnSetRecoil=nameId;
+            else if(_wcsicmp(nameBuf,L"RecoilHandler")==0)offsets_.fnRecoilHandler=nameId;
             else if(_wcsicmp(nameBuf,L"HandleRecoil")==0)offsets_.fnHandleRecoil=nameId;
             else if(_wcsicmp(nameBuf,L"ShakeView")==0)offsets_.fnShakeView=nameId;
             else if(_wcsicmp(nameBuf,L"WeaponShakeView")==0)offsets_.fnWeaponShakeView=nameId;
@@ -172,11 +173,14 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(size==4){
                 for(unsigned k=0;k<10;++k)if(_wcsicmp(nameBuf,inputNames[k])==0)offsets_.pcInput[k]=off;
             }
-        }else if((_wcsicmp(outerBuf,L"ROPlayer")==0||_wcsicmp(outerBuf,L"KFPlayerController")==0)&&dim==1){
-            if(_wcsicmp(nameBuf,L"RecoilRotator")==0&&size==12)offsets_.pcRecoilRotator=off;
-            else if(_wcsicmp(nameBuf,L"AppliedRecoil")==0&&size==12)offsets_.pcAppliedRecoil=off;
-            else if(_wcsicmp(nameBuf,L"RecoilRate")==0&&size==4)offsets_.pcRecoilRate=off;
-            else if(_wcsicmp(nameBuf,L"RecoilSpeed")==0&&size==4)offsets_.pcRecoilSpeed=off;
+        }else if(_wcsicmp(outerBuf,L"KFPlayerController")==0&&dim==1){
+            if(_wcsicmp(nameBuf,L"RecoilRotator")==0&&size==12)offsets_.kfPcRecoilRotator=off;
+            else if(_wcsicmp(nameBuf,L"RecoilSpeed")==0&&size==4)offsets_.kfPcRecoilSpeed=off;
+        }else if(_wcsicmp(outerBuf,L"ROPlayer")==0&&dim==1){
+            if(_wcsicmp(nameBuf,L"RecoilRotator")==0&&size==12)offsets_.roPcRecoilRotator=off;
+            else if(_wcsicmp(nameBuf,L"AppliedRecoil")==0&&size==12)offsets_.roPcAppliedRecoil=off;
+            else if(_wcsicmp(nameBuf,L"RecoilRate")==0&&size==4)offsets_.roPcRecoilRate=off;
+            else if(_wcsicmp(nameBuf,L"RecoilSpeed")==0&&size==4)offsets_.roPcRecoilSpeed=off;
         }else if(_wcsicmp(outerBuf,L"Pawn")==0&&dim==1){
             if(_wcsicmp(nameBuf,L"Health")==0&&size==4)offsets_.pawnHealth=off;
             else if(_wcsicmp(nameBuf,L"Controller")==0&&size==4)offsets_.pawnController=off;
@@ -194,6 +198,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
     if(!offsets_.fnRenderOverlays)offsets_.fnRenderOverlays=FindNameId(L"RenderOverlays");
     if(!offsets_.fnClientStopFire)offsets_.fnClientStopFire=FindNameId(L"ClientStopFire");
     if(!offsets_.fnSetRecoil)offsets_.fnSetRecoil=FindNameId(L"SetRecoil");
+    if(!offsets_.fnRecoilHandler)offsets_.fnRecoilHandler=FindNameId(L"RecoilHandler");
     if(!offsets_.fnHandleRecoil)offsets_.fnHandleRecoil=FindNameId(L"HandleRecoil");
     if(!offsets_.fnShakeView)offsets_.fnShakeView=FindNameId(L"ShakeView");
     if(!offsets_.fnWeaponShakeView)offsets_.fnWeaponShakeView=FindNameId(L"WeaponShakeView");

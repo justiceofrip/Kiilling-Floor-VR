@@ -166,10 +166,28 @@ struct Host {
         Check(api.EnumerateEnvironmentBlendModes(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,UINT(modes.size()),&count,modes.data()),"Environment blend modes");
         Require(count<=modes.size()&&std::find(modes.begin(),modes.begin()+count,XR_ENVIRONMENT_BLEND_MODE_OPAQUE)!=modes.begin()+count,"Opaque HMD presentation required");
         ComPtr<IDXGIFactory1> factory;Hr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"DXGI factory");ComPtr<IDXGIAdapter1> selected;
+        DXGI_ADAPTER_DESC1 selectedDesc{};
+        const bool anyAdapter=(graphics.adapterLuid.LowPart==0&&graphics.adapterLuid.HighPart==0);
+        SIZE_T bestVram=0;
         for(UINT index=0;;++index){ComPtr<IDXGIAdapter1> candidate;const auto result=factory->EnumAdapters1(index,&candidate);
             if(result==DXGI_ERROR_NOT_FOUND)break;Hr(result,"Enumerate graphics adapter");DXGI_ADAPTER_DESC1 desc{};Hr(candidate->GetDesc1(&desc),"Graphics adapter properties");
-            if(desc.AdapterLuid.LowPart==graphics.adapterLuid.LowPart&&desc.AdapterLuid.HighPart==graphics.adapterLuid.HighPart){selected=candidate;break;}}
+            if(!anyAdapter){
+                if(desc.AdapterLuid.LowPart==graphics.adapterLuid.LowPart&&desc.AdapterLuid.HighPart==graphics.adapterLuid.HighPart){selected=candidate;selectedDesc=desc;break;}
+            }else if((desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)==0){
+                if(!selected||desc.DedicatedVideoMemory>bestVram){selected=candidate;selectedDesc=desc;bestVram=desc.DedicatedVideoMemory;}
+            }
+        }
+        if(!selected&&anyAdapter){
+            ComPtr<IDXGIAdapter1> fallback;
+            if(SUCCEEDED(factory->EnumAdapters1(0,&fallback))&&SUCCEEDED(fallback->GetDesc1(&selectedDesc)))selected=fallback;
+        }
         Require(bool(selected),"OpenXR-required graphics adapter not found");
+        if(anyAdapter){
+            req.adapterLow=selectedDesc.AdapterLuid.LowPart;
+            req.adapterHigh=selectedDesc.AdapterLuid.HighPart;
+            std::cerr<<"xr_adapter_fallback=luid_0_0 selected_luid="<<req.adapterLow<<":"<<req.adapterHigh
+                     <<" vram_mb="<<(selectedDesc.DedicatedVideoMemory/(1024*1024))<<std::endl;
+        }
         std::vector<D3D_FEATURE_LEVEL> levels;for(auto level:{D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0})if(level>=graphics.minFeatureLevel)levels.push_back(level);
         Require(!levels.empty(),"Runtime requires an unsupported D3D11 feature level");D3D_FEATURE_LEVEL level{};
         Hr(D3D11CreateDevice(selected.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels.data(),UINT(levels.size()),D3D11_SDK_VERSION,&device,&level,&context),"Create XR graphics device");

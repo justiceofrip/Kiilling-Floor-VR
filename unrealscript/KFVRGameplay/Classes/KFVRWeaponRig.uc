@@ -62,6 +62,7 @@ var bool bDryClickLatched;
 var KFVRMainMenu VRMenu;
 var KFVRFlashlight Flashlight;
 var KFVRHoloSight HoloSight;
+var KFVRScopeLens ScopeLens;
 var KFVRDoorControl DoorControl;
 var KFVRHolsterProps HolsterProps;
 var KFVRWeaponEffects WeaponEffects;
@@ -631,6 +632,7 @@ function ParkForTrader()
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
     if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
     if (HolsterProps!=None) HolsterProps.HideAll();
     if (WeaponEffects!=None) WeaponEffects.ClearLight();
     if (OffhandTools!=None) OffhandTools.ResetTool();
@@ -1341,6 +1343,7 @@ function ReleaseInput()
     if (ChamberReload!=None) ChamberReload.ClearPose();
     if (UniversalReload!=None) UniversalReload.ClearPose();
     if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
     if (DoorControl!=None) DoorControl.ResetGrab();
     if (HolsterProps!=None) HolsterProps.HideAll();
     if (LAW(Gun)!=None) Gun.bAimingRifle=False;
@@ -1381,6 +1384,7 @@ function ReleaseInput()
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
     if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
     if (HolsterProps!=None) HolsterProps.HideAll();
 }
 // A guided seat may remain gripped until release even after Held becomes zero.
@@ -1776,8 +1780,18 @@ function UpdateRig(float Delta)
     if (Level.NetMode==NM_DedicatedServer || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
     { ReleaseInput(); return; }
     if (Level.NetMode==NM_Client) SyncClientInventory();
-    // Prevent flat desktop view-shake and nauseating FOV iron-sight zoom in VR.
+    // Prevent flat desktop view-shake, recoil aimpunch, and nauseating FOV iron-sight zoom in VR.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
+    if (ROPlayer(PC)!=None)
+    {
+        ROPlayer(PC).RecoilRotator=rot(0,0,0);
+        ROPlayer(PC).RecoilSpeed=0.0;
+    }
+    if (KFPlayerController(PC)!=None)
+    {
+        KFPlayerController(PC).RecoilRotator=rot(0,0,0);
+        KFPlayerController(PC).RecoilSpeed=0.0;
+    }
     if (PC.DesiredFOV!=PC.DefaultFOV) PC.DesiredFOV=PC.DefaultFOV;
     // Personal VR comfort option: suppress full-screen Bloat bile blur & blinding
     // blood/damage FlashFog overlays without altering damage, DoT, or achievements.
@@ -1822,6 +1836,7 @@ function UpdateRig(float Delta)
                 if (WeaponEffects!=None) WeaponEffects.ClearLight();
                 RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
                 if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
                 if (HolsterProps!=None) HolsterProps.HideAll();
                 if (StatusDisplay!=None) StatusDisplay.HideDisplay();
                 if (DamageIndicator!=None) DamageIndicator.HideDisplay();
@@ -1848,6 +1863,7 @@ function UpdateRig(float Delta)
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
         RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
         if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         if (HolsterProps!=None) HolsterProps.HideAll();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
@@ -1868,6 +1884,7 @@ function UpdateRig(float Delta)
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
         RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
         if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         if (HolsterProps!=None) HolsterProps.HideAll();
         if (StatusDisplay!=None) StatusDisplay.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
@@ -1936,6 +1953,7 @@ function UpdateRig(float Delta)
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
         RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
         if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         if (HolsterProps!=None) HolsterProps.HideAll();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         return;
@@ -1973,6 +1991,7 @@ function UpdateRig(float Delta)
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
         RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
         if (HoloSight!=None) HoloSight.HideAll();
+    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         Visual.bHidden=True;
         if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
         bTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
@@ -2055,8 +2074,8 @@ function UpdateRig(float Delta)
         }
         else if (ChamberReload!=None && ChamberReload.Gun==Gun)
         {
-            if (ChamberReload.MechType==3) ChamberReload.StartButtonReload();
-            else ChamberReload.ToggleOpen();
+            if (ChamberReload.MechType==3 || ChamberReload.MechType==4) ChamberReload.StartButtonReload();
+            else if (!class'KFVRChamberReload'.static.UsesSpeedLoader(Gun)) ChamberReload.ToggleOpen();
         }
         else if (UniversalReload!=None && UniversalReload.Gun==Gun)
         {
@@ -2143,7 +2162,8 @@ function UpdateRig(float Delta)
     if (DoorControl!=None) DoorControl.Update(self,RealDelta);
     Visual.UpdateFireBlowback(RealDelta,
         (ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)))
-        || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01)));
+        || (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.MechType==4)
+        || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01 || UniversalReload.bBoltActionSingle || UniversalReload.bBoltActionRepeater || UniversalReload.bCrossbowDraw)));
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     else
@@ -2166,6 +2186,8 @@ function UpdateRig(float Delta)
         if (HoloSight!=None && !HoloSight.Initialize(self)) { HoloSight.Destroy(); HoloSight=None; }
     }
     if (HoloSight!=None) HoloSight.UpdateSight(bCfgHoloSights);
+    if (ScopeLens==None) ScopeLens=Spawn(class'KFVRScopeLens',self);
+    if (ScopeLens!=None) ScopeLens.UpdateScope(self);
     if (Flashlight!=None)
     {
         if (bFlashlightOn && (bHolstered || KFMeleeGun(Gun)!=None || Gun.Class==class'Frag' || Syringe(Gun)!=None || Welder(Gun)!=None))
@@ -2198,7 +2220,9 @@ function UpdateRig(float Delta)
     if (!bHolstered && !IsSpecializedWeapon(Gun))
     {
         bGenericAimActive=True;
-        bGenericWantsFire=bTriggerArmed && DominantTrigger()>0.75;
+        bGenericWantsFire=bTriggerArmed && DominantTrigger()>0.75
+            && (ChamberReload==None || ChamberReload.Gun!=Gun || ChamberReload.CanFireNow())
+            && (UniversalReload==None || UniversalReload.Gun!=Gun || UniversalReload.CanFireNow());
         // LAW requires stock bAimingRifle to unlock LAWFire.AllowFire().
         if (LAW(Gun)!=None) { Gun.bAimingRifle=True; Gun.bZoomingIn=False; }
     }
@@ -2313,6 +2337,7 @@ function Destroyed()
     if (VRMenu!=None) VRMenu.Destroy();
     if (Flashlight!=None) Flashlight.Destroy();
     if (HoloSight!=None) HoloSight.Destroy();
+    if (ScopeLens!=None) ScopeLens.Destroy();
     if (DoorControl!=None) DoorControl.Destroy();
     if (HolsterProps!=None) HolsterProps.Destroy();
     if (WeaponEffects!=None) WeaponEffects.Destroy();

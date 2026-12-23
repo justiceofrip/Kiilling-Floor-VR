@@ -25,7 +25,8 @@ var float LastTargetDistM;
 static function int ReticleForWeapon(KFWeapon W)
 {
     if (W == None) return RET_None;
-    if (Crossbow(W) != None || M14EBRBattleRifle(W) != None || M99SniperRifle(W) != None || SPSniperRifle(W) != None)
+    // Crossbow & M99 use live 3D magnified PiP scopes (KFVRScopeLens); SPSniperRifle uses its stock transparent glass scope.
+    if (M14EBRBattleRifle(W) != None)
         return RET_Crosshair;
     if (Bullpup(W) != None || SCARMK17AssaultRifle(W) != None || M4AssaultRifle(W) != None || M4203AssaultRifle(W) != None
         || KrissMMedicGun(W) != None || MP5MMedicGun(W) != None || MP7MMedicGun(W) != None)

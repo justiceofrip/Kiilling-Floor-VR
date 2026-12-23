@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.11-preview'
+$script:KfvrVersion = 'v0.2.12-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -946,9 +946,29 @@ function Invoke-KfvrLaunch {
         $hostNote = if ($mode -eq 'listen') { " | Port $($Settings.host_port) (UDP)" } else { '' }
         Write-KfvrOperation -Layout $Layout -State 'running' -Message "Killing Floor VR active ($summaryLabel • $($eff.Width)x$($eff.Height) • CAS ${casSharp}% • $rtLabel$hostNote). Close Killing Floor to end session."
         Write-Host "Launching Killing Floor VR ($summaryLabel, Scale $($eff.Scale)%, CAS ${casSharp}%, $rtLabel)..."
-        & $Layout.LauncherExe @launchArgs
-        $exitCode = $LASTEXITCODE
-        if ($exitCode -ne 0) { throw "KFVR exited with code $exitCode. Click 'Bug report ZIP' or 'Repair' to recover." }
+        $launchLogPath = Join-Path $Layout.LogDir 'launcher-last.log'
+        $prevEap = $ErrorActionPreference
+        $launchLines = New-Object System.Collections.Generic.List[string]
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $Layout.LauncherExe @launchArgs 2>&1 | ForEach-Object {
+                $line = $_.ToString()
+                $launchLines.Add($line)
+                Write-Host $line
+            }
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        try {
+            [IO.File]::WriteAllText($launchLogPath, ($launchLines -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
+        } catch {}
+        if ($exitCode -ne 0) {
+            $errLine = ($launchLines | Where-Object { $_ -match 'error:|FAIL|exception' } | Select-Object -Last 1)
+            if (!$errLine) { $errLine = ($launchLines | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -Last 1) }
+            $detail = if ($errLine) { " ($errLine)" } else { '' }
+            throw "KFVR exited with code $exitCode$detail. Click 'Bug report ZIP' or 'Repair' to recover."
+        }
     } finally {
         if ($null -eq $prevXrEnv) { Remove-Item Env:XR_RUNTIME_JSON -ErrorAction SilentlyContinue }
         else { $env:XR_RUNTIME_JSON = $prevXrEnv }
@@ -1065,6 +1085,17 @@ function Save-KfvrDiagnosticsZip {
                 $_ -match '^(RenderDevice|UseVSync|MultiSamples|Bloom|Coronas|StartupFullscreen|MaxClientFrameRate|SoundVolume|NVidiaGPU|Use16bit)='
             }
             foreach ($l in $iniLines) { $rep.Add($l) }
+        }
+        foreach ($tailName in @('launcher-last.log', 'kfvr_xrhost.log', 'kfvr_bridge.log')) {
+            $tailPath = Join-Path $Layout.LogDir $tailName
+            if (Test-Path -LiteralPath $tailPath) {
+                $tailLines = @(Get-Content -LiteralPath $tailPath -Tail 25 -ErrorAction SilentlyContinue)
+                if ($tailLines.Count -gt 0) {
+                    $rep.Add('')
+                    $rep.Add("=== $tailName (last $($tailLines.Count) lines) ===")
+                    foreach ($tl in $tailLines) { $rep.Add($tl) }
+                }
+            }
         }
         $repText = Protect-KfvrLogText ($rep -join "`r`n")
         [IO.File]::WriteAllText((Join-Path $stage 'Report.txt'), $repText, (New-Object Text.UTF8Encoding($false)))

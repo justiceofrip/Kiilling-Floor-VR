@@ -11,12 +11,13 @@ class KFVRUniversalReload extends Info;
 
 var KFVRWeaponRig Rig;
 var KFWeapon Gun;
-var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bSingleNoEject, bHasActionRack;
-var bool bBoltOpenForLoad; // M99 .50 BMG: pull bolt back -> insert round -> push bolt forward
+var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRepeater, bCrossbowDraw, bSingleNoEject, bHasActionRack;
+var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or Crossbow drawstring cocked
 var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev;
 var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
-var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel;
+var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift;
 var vector MagPullOrigin;
+var float HeldPropRadius;
 
 // Compact visible 3D ammo prop in offhand whenever a weapon lacks a separable magazine bone
 // or is still finishing its initial 4-frame bone calibration
@@ -45,17 +46,27 @@ static function bool IsBoltActionSingle(KFWeapon W)
     return W != None && W.IsA('M99SniperRifle');
 }
 
+static function bool IsBoltActionRepeater(KFWeapon W)
+{
+    return W != None && W.IsA('SPSniperRifle');
+}
+
+static function bool IsCrossbowDrawWeapon(KFWeapon W)
+{
+    return W != None && W.IsA('Crossbow');
+}
+
 static function bool IsSingleNoEjectWeapon(KFWeapon W)
 {
     if (W == None) return False;
-    return W.IsA('Crossbow') || W.IsA('Crossbuzzsaw') || W.IsA('LAW') || W.IsA('SealSquealHarpoonBomber');
+    return W.IsA('Crossbuzzsaw') || W.IsA('LAW') || W.IsA('SealSquealHarpoonBomber');
 }
 
 static function bool NeedsActionRackOnEmpty(KFWeapon W, bool bVisualHasAction)
 {
     if (W == None || !bVisualHasAction) return False;
     if (W.IsA('FlameThrower') || W.IsA('BlowerThrower') || W.IsA('LAW')
-        || W.IsA('SeekerSixRocketLauncher') || W.IsA('Crossbow') || W.IsA('Crossbuzzsaw')
+        || W.IsA('SeekerSixRocketLauncher') || W.IsA('Crossbuzzsaw')
         || W.IsA('SealSquealHarpoonBomber'))
         return False;
     return True;
@@ -144,6 +155,19 @@ function LoadSoundsFor(KFWeapon W)
         SndBoltBack = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltBack", class'Sound', True));
         SndBoltFwd = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltForward", class'Sound', True));
     }
+    else if (W.IsA('SPSniperRifle'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltUp", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_RifleSnd.Rifle_Reload_037", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltBack", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltForward", class'Sound', True));
+    }
+    else if (W.IsA('Crossbow'))
+    {
+        SndBoltBack = Sound(DynamicLoadObject("KF_AxeSnd.Crossbow_Reload_015", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_AxeSnd.Crossbow_Reload_075", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_AxeSnd.Crossbow_Reload_040", class'Sound', True));
+    }
     else if (W.IsA('FlameThrower') || W.IsA('BlowerThrower'))
     {
         SndMagOut = Sound(DynamicLoadObject("KF_FlamethrowerSnd.FT_Reload1", class'Sound', True));
@@ -189,16 +213,20 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     if (R == None || !SupportsWeapon(W)) return False;
     Rig = R; Gun = W;
     bBoltActionSingle = IsBoltActionSingle(W);
+    bBoltActionRepeater = IsBoltActionRepeater(W);
+    bCrossbowDraw = IsCrossbowDrawWeapon(W);
     bSingleNoEject = IsSingleNoEjectWeapon(W);
     bHasAct = (R.Visual != None && R.Visual.bGenActionFound);
     bHasActionRack = NeedsActionRackOnEmpty(W, bHasAct);
     LastKnownMag = Clamp(W.MagAmmoRemaining, 0, Max(1, W.MagCapacity));
-    bMagInserted = (LastKnownMag > 0) || (!bSingleNoEject && !bBoltActionSingle);
+    bMagInserted = (LastKnownMag > 0) || (!bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw);
     bChambered = (LastKnownMag > 0);
+    bStringCocked = (LastKnownMag > 0);
     bNeedsRack = (!bChambered && bMagInserted && bHasActionRack);
     bBoltOpenForLoad = False;
     bHoldingMag = False; bHeldMagFresh = False; bPullingSeatedMag = False; bActionHeld = False;
-    HeldMagRounds = 0; ActionTravel = 0.0; MaxActionTravel = 0.0;
+    HeldMagRounds = 0; ActionTravel = 0.0; MaxActionTravel = 0.0; BoltLift = 0.0;
+    if (bCrossbowDraw && bStringCocked) ActionTravel = 1.0;
     LoadSoundsFor(W);
     return True;
 }
@@ -207,6 +235,7 @@ function bool CanFireNow()
 {
     if (Gun == None) return False;
     if (bBoltActionSingle && bBoltOpenForLoad) return False;
+    if (bCrossbowDraw && (!bStringCocked || !bMagInserted)) return False;
     if (bNeedsRack) return False;
     return bChambered && Gun.MagAmmoRemaining > 0;
 }
@@ -221,16 +250,20 @@ function bool ReservesOffhand()
     Units = Rig.Tracking.UnitsPerMetre;
     OffPos = Rig.OffhandPosition();
     ChestPos = Rig.ChestAmmoPosition();
-    // Reserve offhand cleanly when reaching to grab a mag from chest or rack bolt/charging handle!
+    // Reserve offhand cleanly when reaching to grab ammo from chest or rack bolt/drawstring/charging handle!
     if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < 0.25 * Units) return True;
-    if ((bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)) && Rig.Visual != None)
+    if ((bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)
+        || (bBoltActionRepeater && !bChambered && bMagInserted)
+        || (bCrossbowDraw && !bStringCocked)
+        || (Gun.IsA('M14EBRBattleRifle') && !Rig.bSupportHeld)) && Rig.Visual != None)
     {
         ActPos = Rig.Visual.GenActionRest();
-        if (VSize(OffPos - ActPos) < 0.20 * Units) return True;
+        if (bCrossbowDraw && !bStringCocked) ActPos += vector(Rig.DominantHandRotation()) * (0.145 * Units);
+        if (VSize(OffPos - ActPos) < 0.22 * Units) return True;
     }
     // Only reserve offhand for seated mag-pull when gun isn't full, not already 2-hand gripping foregrip,
     // and hand is squarely on the magazine (closer to magwell than to foregrip — fixes AA12 drum collision!).
-    if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle
+    if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
         && Rig.Visual != None && Gun.MagAmmoRemaining < Gun.MagCapacity)
     {
         MagPos = Rig.Visual.GenMagRest();
@@ -254,15 +287,33 @@ function bool EjectOrReleaseAction()
     if (Rig == None || Gun == None) return False;
     if (bBoltActionSingle)
     {
-        // M99: B cycles bolt open/closed cleanly if player taps B instead of grabbing bolt
+        // M99: B opens bolt when empty (still requires physically inserting round & pushing bolt forward to lock!)
         if (!bChambered && !bBoltOpenForLoad)
         {
-            bBoltOpenForLoad = True; ActionTravel = 1.0;
+            bBoltOpenForLoad = True; ActionTravel = 1.0; BoltLift = 1.0;
             PlayFoley(SndBoltBack, 0.84);
             Rig.PulseRight(0.28, 20);
             return True;
         }
         return False;
+    }
+    if (bCrossbowDraw)
+    {
+        // Crossbow: B cocks the drawstring if player taps B instead of physically drawing it back
+        if (!bStringCocked)
+        {
+            bStringCocked = True; ActionTravel = 1.0;
+            PlayFoley(SndBoltFwd, 0.84);
+            Rig.PulseRight(0.32, 22);
+            return True;
+        }
+        return False;
+    }
+    if (bBoltActionRepeater && bMagInserted && bNeedsRack && Gun.MagAmmoRemaining > 0)
+    {
+        // Longmusket: B can also cycle bolt if needed
+        CompleteRack();
+        return True;
     }
     // 1. If fresh mag is already seated and bolt just needs release, B acts as bolt catch release!
     if (bMagInserted && bNeedsRack && Gun.MagAmmoRemaining > 0)
@@ -317,10 +368,26 @@ function SeatMagazine(bool bFresh, int PartialRounds)
         if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = Min(1, Total);
         else Gun.ReloadMeNow();
         bChambered = False;
-        bNeedsRack = True; // Must push bolt forward to lock breech!
+        bNeedsRack = True; // Reload is ONLY complete once bolt is pushed all the way forward & locked!
         LastKnownMag = Gun.MagAmmoRemaining;
-        PlayFoley(SndMagIn, 0.85);
-        Rig.PulseLeft(0.35, 22); Rig.PulseRight(0.25, 18);
+        Rig.LastMagAmmo = Gun.MagAmmoRemaining;
+        Rig.LastTotalAmmo = Gun.AmmoAmount(0);
+        PlayFoley(SndMagIn, 0.88);
+        Rig.PulseLeft(0.38, 24); Rig.PulseRight(0.28, 18);
+        return;
+    }
+    if (bCrossbowDraw)
+    {
+        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = Min(1, Total);
+        else Gun.ReloadMeNow();
+        bChambered = bStringCocked;
+        bNeedsRack = !bStringCocked;
+        LastKnownMag = Gun.MagAmmoRemaining;
+        Rig.LastMagAmmo = Gun.MagAmmoRemaining;
+        Rig.LastTotalAmmo = Gun.AmmoAmount(0);
+        PlayFoley(SndMagIn, 0.86);
+        Rig.PulseLeft(0.36, 22); Rig.PulseRight(0.26, 18);
+        Rig.ReloadCount++;
         return;
     }
 
@@ -372,11 +439,13 @@ function CompleteRack()
     bBoltOpenForLoad = False;
     ActionTravel = 0.0;
     MaxActionTravel = 0.0;
+    BoltLift = 0.0;
     RackCount++;
     if (bMagInserted && Gun.MagAmmoRemaining > 0)
     {
         bChambered = True;
         bNeedsRack = False;
+        if (bBoltActionSingle) Rig.ReloadCount++;
     }
     PlayFoley(SndBoltFwd, 0.88);
     Rig.PulseLeft(0.42, 26);
@@ -390,7 +459,24 @@ function ReconcileShots()
     CurMag = Clamp(Gun.MagAmmoRemaining, 0, Max(1, Gun.MagCapacity));
     if (CurMag < LastKnownMag)
     {
-        if (CurMag <= 0)
+        if (bCrossbowDraw)
+        {
+            // Firing Crossbow snaps drawstring forward & launches bolt!
+            bStringCocked = False;
+            bMagInserted = False;
+            bChambered = False;
+            bNeedsRack = True;
+            ActionTravel = 0.0;
+        }
+        else if (bBoltActionRepeater)
+        {
+            // Single Piston Longmusket requires bolt pull-back & push-forward after EVERY shot!
+            bChambered = False;
+            bBoltOpenForLoad = False;
+            if (CurMag <= 0) bNeedsRack = True;
+            else bNeedsRack = True;
+        }
+        else if (CurMag <= 0)
         {
             bChambered = False;
             if (bSingleNoEject)
@@ -420,6 +506,9 @@ function ReconcileShots()
 function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, float Units)
 {
     local StaticMesh SM;
+    local plane Bounds;
+    local vector HX, HY, HZ;
+    local float InwardY, Scale;
     if (!bShow)
     {
         if (HeldProp != None) HeldProp.bHidden = True;
@@ -428,18 +517,42 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
     if (HeldProp == None && !bHeldPropInit)
     {
         bHeldPropInit = True;
-        SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+        if (bBoltActionSingle)
+            SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.winchester_shell", class'StaticMesh', True));
+        if (SM == None)
+            SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
         if (SM != None)
         {
             HeldProp = Spawn(class'KFVRTraderProp', self);
-            if (HeldProp != None) HeldProp.SetupMesh(SM, 0.22, True);
+            if (HeldProp != None)
+            {
+                HeldProp.SetupMesh(SM, 1.0, True);
+                HeldProp.SetDrawScale(1.0);
+                Bounds = HeldProp.GetRenderBoundingSphere();
+                HeldPropRadius = FMax(0.1, Bounds.W);
+            }
         }
     }
     if (HeldProp != None)
     {
-        HeldProp.SetLocation(HandPos);
-        HeldProp.SetRotation(HandRot);
-        HeldProp.SetDrawScale(FClamp(Units * 0.0042, 0.14, 0.32));
+        GetAxes(HandRot, HX, HY, HZ);
+        InwardY = 1.0;
+        if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
+        if (bBoltActionSingle)
+        {
+            // Real 13.8 cm .50 BMG brass cartridge held nose-forward in fingertips!
+            Scale = FClamp((0.069 * Units) / FMax(0.1, HeldPropRadius), 0.35, 5.0);
+            HeldProp.SetLocation(HandPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units));
+            HeldProp.SetRotation(OrthoRotation(-HX, -HY, HZ));
+            HeldProp.SetDrawScale(Scale);
+            HeldProp.AmbientGlow = 80;
+        }
+        else
+        {
+            HeldProp.SetLocation(HandPos + HX * (0.075 * Units) + HY * (InwardY * 0.022 * Units));
+            HeldProp.SetRotation(HandRot);
+            HeldProp.SetDrawScale(FClamp(Units * 0.0042, 0.14, 0.32));
+        }
         HeldProp.bHidden = False;
     }
 }
@@ -470,6 +583,7 @@ function Update(float RealDelta)
     OffRot = Rig.OffhandRotation();
     MagWell = Rig.Visual.GenMagRest();
     ActPos = Rig.Visual.GenActionRest();
+    if (bCrossbowDraw && !bStringCocked) ActPos += vector(GunRot) * (0.145 * Units);
     ChestPos = Rig.ChestAmmoPosition();
     bGrip = Rig.OffhandTracked() && (Rig.OffhandGrip() > 0.65);
 
@@ -485,28 +599,32 @@ function Update(float RealDelta)
             DistChest = VSize(OffPos - ChestPos);
             DistAct = VSize(OffPos - ActPos);
             DistWell = VSize(OffPos - MagWell);
-            bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad);
+            bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)
+                || (bCrossbowDraw && !bStringCocked)
+                || (Gun.IsA('M14EBRBattleRifle') && bMagInserted && !Rig.bSupportHeld);
 
-            if (bNeedsBoltPull && DistAct < 0.21 * Units && (bMagInserted || bBoltActionSingle))
+            if (bNeedsBoltPull && DistAct < 0.23 * Units && (bMagInserted || bBoltActionSingle || bCrossbowDraw))
             {
-                // Physically grab the bolt / charging handle / pump!
+                // Physically grab the bolt / drawstring / charging handle / pump!
                 RelHand = (OffPos - GunPos) << GunRot;
                 bActionHeld = True;
                 ActionStartX = RelHand.X;
-                ActionTravel = 0.0;
+                if (bBoltOpenForLoad) ActionTravel = 1.0;
+                else if (bNeedsRack && Gun.IsA('M14EBRBattleRifle')) ActionTravel = 0.78;
+                else ActionTravel = 0.0;
                 MaxActionTravel = 0.0;
                 PlayFoley(SndBoltBack, 0.72);
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.22, 16); else Rig.PulseLeft(0.22, 16);
             }
-            else if (DistChest < 0.27 * Units && ReserveRounds() > 0)
+            else if (DistChest < 0.27 * Units && ReserveRounds() > 0 && (!bCrossbowDraw || bStringCocked))
             {
-                // Grab fresh magazine/ammo from chest pouch!
+                // Grab fresh magazine/round/arrow from chest pouch!
                 bHoldingMag = True;
                 bHeldMagFresh = True;
                 HeldMagRounds = Min(Gun.MagCapacity, Gun.AmmoAmount(0));
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
-            else if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle
+            else if (!Rig.bSupportHeld && bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
                 && Gun.MagAmmoRemaining < Gun.MagCapacity && DistWell < 0.10 * Units)
             {
                 // Physically grab seated magazine to pull it out (tight 10cm zone & never overrides 2-hand foregrip!)
@@ -543,11 +661,16 @@ function Update(float RealDelta)
                 bHoldingMag = False;
                 bHeldMagFresh = False;
             }
-            else if (DistWell < 0.115 * Units)
+            else if (DistWell < 0.135 * Units)
             {
                 if (bBoltActionSingle)
                 {
                     if (bBoltOpenForLoad && !bMagInserted)
+                        SeatMagazine(True, 1);
+                }
+                else if (bCrossbowDraw)
+                {
+                    if (bStringCocked && !bMagInserted)
                         SeatMagazine(True, 1);
                 }
                 else if (!bMagInserted)
@@ -556,48 +679,90 @@ function Update(float RealDelta)
                 }
                 else if (bHeldMagFresh && Gun.MagAmmoRemaining < Gun.MagCapacity)
                 {
-                    // Tactical AK/MP5-style mag swap: pushing a fresh mag against an empty/partial seated mag knocks it out and seats the fresh one!
+                    // Tactical AK/MP5/M14-style mag swap!
                     EjectOrReleaseAction();
                     SeatMagazine(True, HeldMagRounds);
                 }
             }
         }
 
-        // 4. Physically pulling/racking the bolt, charging handle, or pump!
+        // 4. Physically pulling/pushing the bolt, Crossbow drawstring, or charging handle!
         if (bActionHeld)
         {
             RelHand = (OffPos - GunPos) << GunRot;
             TravelM = 0.075;
-            if (bBoltActionSingle && bMagInserted)
+            if (bCrossbowDraw) TravelM = 0.13;
+            else if (bBoltActionSingle) TravelM = 0.095;
+
+            if (bCrossbowDraw)
             {
-                // Closing M99 bolt after loading round: push forward OR pull-and-release snaps breech shut!
-                PullM = Abs(RelHand.X - ActionStartX) / Units;
+                // Crossbow: physically pull drawstring rearward until it locks into the trigger catch!
+                PullM = (ActionStartX - RelHand.X) / Units;
+                ActionTravel = ComputeActionPullFraction(PullM, TravelM);
+                MaxActionTravel = FMax(MaxActionTravel, ActionTravel);
+                if (ShouldCompleteRack(MaxActionTravel, !bGrip))
+                {
+                    bStringCocked = True;
+                    bActionHeld = False;
+                    ActionTravel = 1.0;
+                    PlayFoley(SndBoltFwd, 0.88);
+                    Rig.PulseLeft(0.40, 24); Rig.PulseRight(0.32, 20);
+                }
+                else if (!bGrip)
+                {
+                    bActionHeld = False;
+                    ActionTravel = 0.0;
+                }
+            }
+            else if ((bBoltActionSingle || bBoltActionRepeater) && bBoltOpenForLoad && bMagInserted)
+            {
+                // M99 & Single Piston Longmusket: MUST physically push bolt FORWARD into locked position!
+                PullM = (RelHand.X - ActionStartX) / Units;
                 ActionTravel = 1.0 - ComputeActionPullFraction(PullM, TravelM);
+                BoltLift = FClamp(0.35 + ActionTravel * 0.65, 0.0, 1.0);
                 MaxActionTravel = FMax(MaxActionTravel, 1.0 - ActionTravel);
                 if (ShouldCompleteRack(MaxActionTravel, !bGrip))
+                {
                     CompleteRack();
+                }
                 else if (!bGrip)
+                {
                     bActionHeld = False;
+                    ActionTravel = 1.0;
+                    BoltLift = 1.0;
+                }
             }
             else
             {
                 PullM = (ActionStartX - RelHand.X) / Units;
-                ActionTravel = ComputeActionPullFraction(PullM, TravelM);
-                MaxActionTravel = FMax(MaxActionTravel, ActionTravel);
-                if (bBoltActionSingle && !bBoltOpenForLoad)
+                if (bNeedsRack && Gun.IsA('M14EBRBattleRifle'))
+                {
+                    ActionTravel = FClamp(0.78 + ComputeActionPullFraction(PullM, 0.045) * 0.22, 0.78, 1.0);
+                    MaxActionTravel = FMax(MaxActionTravel, ComputeActionPullFraction(PullM, 0.045));
+                }
+                else
+                {
+                    ActionTravel = ComputeActionPullFraction(PullM, TravelM);
+                    MaxActionTravel = FMax(MaxActionTravel, ActionTravel);
+                }
+                if (bBoltActionSingle || bBoltActionRepeater)
+                    BoltLift = FClamp(0.45 + ActionTravel * 0.55, 0.0, 1.0);
+                if ((bBoltActionSingle || bBoltActionRepeater) && !bBoltOpenForLoad)
                 {
                     if (ShouldCompleteRack(MaxActionTravel, !bGrip))
                     {
                         bBoltOpenForLoad = True;
                         bActionHeld = False;
                         ActionTravel = 1.0;
+                        BoltLift = 1.0;
                         PlayFoley(SndMagOut, 0.82);
-                        Rig.PulseLeft(0.32, 20); Rig.PulseRight(0.24, 18);
+                        Rig.PulseLeft(0.34, 22); Rig.PulseRight(0.26, 18);
                     }
                     else if (!bGrip)
                     {
                         bActionHeld = False;
                         ActionTravel = 0.0;
+                        BoltLift = 0.0;
                     }
                 }
                 else if (ShouldCompleteRack(MaxActionTravel, !bGrip))
@@ -611,9 +776,26 @@ function Update(float RealDelta)
                 }
             }
         }
-        else if (!bBoltOpenForLoad)
+        else if (bCrossbowDraw)
+        {
+            if (bStringCocked) ActionTravel = 1.0;
+            else ActionTravel = FMax(0.0, ActionTravel - RealDelta * 14.0);
+        }
+        else if (bBoltOpenForLoad)
+        {
+            ActionTravel = 1.0;
+            BoltLift = 1.0;
+        }
+        else if (bNeedsRack && Gun.IsA('M14EBRBattleRifle'))
+        {
+            // M14 EBR bolt visibly locks back when empty until racked!
+            ActionTravel = 0.82;
+            BoltLift = 0.0;
+        }
+        else
         {
             ActionTravel = FMax(0.0, ActionTravel - RealDelta * 12.0);
+            BoltLift = FMax(0.0, BoltLift - RealDelta * 12.0);
         }
     }
     bGripPrev = bGrip;
@@ -632,9 +814,9 @@ function Update(float RealDelta)
         }
     }
 
-    bUseBoneMag = (Rig.Visual.bGenMagFound && Rig.Visual.bGenMagCalibrated);
+    bUseBoneMag = (Rig.Visual.bGenMagFound && Rig.Visual.bGenMagCalibrated && !bBoltActionSingle);
     if (bUseBoneMag || (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated))
-        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag, RenderMagPos, RenderMagRot, ActionTravel);
+        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded);
     UpdateHeldFallbackProp(bHoldingMag && !bUseBoneMag, RenderMagPos, RenderMagRot, Units);
 }
 

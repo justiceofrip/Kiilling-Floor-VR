@@ -18,7 +18,8 @@ struct ReflectedOffsets {
     std::uint32_t levelNetMode=0,levelPauser=0;
     std::uint32_t controllerPawn=0;
     std::uint32_t pcPlayer=0,pcViewTarget=0;
-    std::uint32_t pcRecoilRotator=0,pcAppliedRecoil=0,pcRecoilRate=0,pcRecoilSpeed=0;
+    std::uint32_t kfPcRecoilRotator=0,kfPcRecoilSpeed=0;
+    std::uint32_t roPcRecoilRotator=0,roPcAppliedRecoil=0,roPcRecoilRate=0,roPcRecoilSpeed=0;
     std::array<std::uint32_t,10> pcInput{}; // aBaseX,aBaseY,aBaseZ,aMouseX,aMouseY,aForward,aTurn,aStrafe,aUp,aLookUp
     std::uint32_t pawnHealth=0,pawnController=0,pawnEyeHeight=0,pawnWeapon=0;
     std::uint32_t weaponFireMode=0;
@@ -28,7 +29,7 @@ struct ReflectedOffsets {
     // FName IDs for hot-path event/function checks
     std::uint32_t fnPlayerTick=0,fnUpdateRotation=0,fnRigTick=0,fnPlayerCalcView=0;
     std::uint32_t fnRenderOverlays=0,fnClientStopFire=0;
-    std::uint32_t fnSetRecoil=0,fnHandleRecoil=0,fnShakeView=0,fnWeaponShakeView=0;
+    std::uint32_t fnSetRecoil=0,fnRecoilHandler=0,fnHandleRecoil=0,fnShakeView=0,fnWeaponShakeView=0;
     std::uint32_t fnModeDoFire=0,fnDoFireEffect=0,fnAdjustAim=0,fnGetFireStart=0,fnGetEffectStart=0,fnEyePosition=0;
     // Cached class FName IDs for fast world discovery
     std::uint32_t clsKFPlayerController=0,clsKFVRWeaponRig=0;

@@ -56,8 +56,8 @@ static function vector InsertionFrames(KFWeapon W)
 // A negative marker means no measured native magazine grasp is available.
 static function float MagazineGraspFrame(KFWeapon W)
 {
-    if (KFVRTrackedSingle(W)!=None || KFVRTrackedDeagle(W)!=None) return 0.4;
-    if (KFVRTrackedMK23(W)!=None) return 0.51;
+    if (KFVRTrackedSingle(W)!=None) return 0.4;
+    if (KFVRTrackedDeagle(W)!=None || KFVRTrackedMK23(W)!=None) return 0.56;
     if (KFVRTrackedBullpup(W)!=None) return 0.62;
     if (KFVRTrackedSCAR(W)!=None) return 0.58;
     return -1;

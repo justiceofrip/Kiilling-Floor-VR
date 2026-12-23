@@ -167,6 +167,15 @@ function int Main(string Parms)
     Check(class'KFVRRangeTarget'.static.IsHeadshotHit(130.0, 100.0, 46.0), "Upper target hit registers as headshot");
     Check(!class'KFVRRangeTarget'.static.IsHeadshotHit(100.0, 100.0, 46.0), "Center torso hit registers as body shot");
 
+    // 12. v0.2.12: True 3D PiP scopes (Crossbow & M99), eye proximity gating & Sharpshooter reload mechanics
+    Check(class'Crossbow'.default.lenseMaterialID >= 0, "Crossbow exposes valid stock lenseMaterialID for 3D PiP scope");
+    Check(class'M99SniperRifle'.default.lenseMaterialID >= 0, "M99SniperRifle exposes valid stock lenseMaterialID for 3D PiP scope");
+    Check(class'KFVRScopeLens'.static.IsEyeNearScope(vect(0, 0, 0), vect(14, 0, 0), vect(1, 0, 0), 50.0), "Eye aligned 28cm behind scope activates 3D PiP portal");
+    Check(!class'KFVRScopeLens'.static.IsEyeNearScope(vect(0, 0, 0), vect(45, 0, 0), vect(1, 0, 0), 50.0), "Lowered/distant scope disables PiP portal for zero GPU overhead");
+    Check(!class'KFVRScopeLens'.static.IsEyeNearScope(vect(20, 0, 0), vect(10, 0, 0), vect(1, 0, 0), 50.0), "Eye ahead of scope lens disables PiP portal");
+    Check(!class'KFVRScopeLens'.static.IsEyeNearScope(vect(0, 0, 0), vect(14, 20, 0), vect(1, 0, 0), 50.0), "Scope far off-axis laterally disables PiP portal");
+    Check(class'KFVRScopeLens'.static.ScopeLensSlotFor(None) == -1 && class'KFVRScopeLens'.static.ScopeFovFor(None) == 0, "None weapon reports no 3D PiP scope");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;
