@@ -255,12 +255,18 @@ simulated function bool Initialize(Weapon Source)
         ToolFrameZ=Normal(ToolFrameX cross ToolFrameY); bToolAligned=True;
     }
     Part=GetBoneCoords('Hands_LArmPalm'); SupportLocal=Part.Origin;
-    bGenericOffhandSupport=(VSize(SupportLocal)>1.0 && VSize(SupportLocal-PalmLocal)>=35.0
-        && VSize(SupportLocal-PalmLocal)<=240.0
-        && Dualies(Source)==None && KFVRTrackedKnife(Source)==None
-        && KFVRTrackedSyringe(Source)==None && KFVRTrackedWelder(Source)==None
-        && Source.Class!=class'Frag'
-        && KFVRTrackedSingle(Source)==None && KFVRTrackedDeagle(Source)==None && KFVRTrackedMK23(Source)==None);
+    // Enable two-handed foregrip support for EVERY two-handed firearm (rifles, shotguns, SMGs,
+    // snipers, crossbows, launchers, flamethrowers), falling back cleanly to a forward handguard
+    // anchor if a weapon's authored Hands_LArmPalm bone falls outside typical handguard bounds.
+    if (Dualies(Source)==None && KFMeleeGun(Source)==None && Source.Class!=class'Frag'
+        && KFVRTrackedKnife(Source)==None && KFVRTrackedSyringe(Source)==None && KFVRTrackedWelder(Source)==None
+        && Single(Source)==None && Deagle(Source)==None && MK23Pistol(Source)==None
+        && Magnum44Pistol(Source)==None && FlareRevolver(Source)==None)
+    {
+        if (VSize(SupportLocal)<=1.0 || VSize(SupportLocal-PalmLocal)<25.0 || VSize(SupportLocal-PalmLocal)>260.0)
+            SupportLocal=PalmLocal+vect(85.0,0.0,2.0);
+        bGenericOffhandSupport=True;
+    }
     MagazineBone=class'KFVRWeaponProfile'.static.MagazineBone(KFWeapon(Source));
     ActionBone=class'KFVRWeaponProfile'.static.ActionBone(KFWeapon(Source));
     ActionTravelMetres=class'KFVRWeaponProfile'.static.ActionTravel(KFWeapon(Source));

@@ -175,6 +175,7 @@ function int Main(string Parms)
     Check(!class'KFVRScopeLens'.static.IsEyeNearScope(vect(20, 0, 0), vect(10, 0, 0), vect(1, 0, 0), 50.0), "Eye ahead of scope lens disables PiP portal");
     Check(!class'KFVRScopeLens'.static.IsEyeNearScope(vect(0, 0, 0), vect(14, 20, 0), vect(1, 0, 0), 50.0), "Scope far off-axis laterally disables PiP portal");
     Check(class'KFVRScopeLens'.static.ScopeLensSlotFor(None) == -1 && class'KFVRScopeLens'.static.ScopeFovFor(None) == 0, "None weapon reports no 3D PiP scope");
+    Check(class'KFVRChamberReload'.static.RevShellBoneName(0) == 'bullet_Shell' && class'KFVRChamberReload'.static.RevShellBoneName(5) == 'Bullet_Shell05', "Revolver chamber shell bone names resolve 0..5");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -100,9 +100,9 @@ var bool bMeleeTest,bArmTest,bNativeHandTest,bPhysicalReloadDefault;
 var bool bGenericAimActive,bGenericWantsFire,bAltFiring,bAltTriggerArmed;
 var KFVRMeleeTarget MeleeTarget;
 var KFVRSupportGripState SupportGrip;
-var bool bSupportHeld,bSupportArmed,bSupportPrevious;
+var bool bSupportHeld,bSupportArmed,bSupportPrevious,bUseGrabbedSupport;
 var int SupportGrabs,SupportReleases,SupportFrames;
-var vector SupportPosition;
+var vector SupportPosition,GrabbedSupportLocal;
 var float SupportDirectionDot;
 var vector MuzzleLocation, LastTraceStart, LastTraceDirection, HolsterLocation;
 var rotator AimRotation, TorsoRotation;
@@ -529,16 +529,18 @@ function PublishSupport()
 function ResetSupport()
 {
     if (SupportGrip!=None) SupportGrip.Reset();
-    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False;
+    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False; bUseGrabbedSupport=False;
     PublishSupport();
 }
 function rotator SupportedRotation()
 {
     local bool Down,ValidSupport,Reserved,WithinReach,NearSupport;
-    local vector Hands,LocalSupport;
+    local vector Hands,LocalSupport,BoreDir;
+    local float Units,AlongM,PerpM;
     local rotator Result;
     local int PreviousGrabs;
     Result=DominantHandRotation();
+    Units=Tracking.UnitsPerMetre;
     Down=(OffhandGrip()>0.70) || ((bSupportHeld || bPistolSupportHeld) && OffhandGrip()>0.28);
     ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
@@ -551,18 +553,41 @@ function rotator SupportedRotation()
     if (ValidSupport && !Reserved)
     {
         LocalSupport=Visual.SupportLocal-Visual.PalmLocal;
-        SupportPosition=DominantHandPosition()+((LocalSupport*(Tracking.UnitsPerMetre/Visual.ModelUnitsPerMetre))>>Result);
+        SupportPosition=DominantHandPosition()+((LocalSupport*(Units/Visual.ModelUnitsPerMetre))>>Result);
         Hands=OffhandPosition()-DominantHandPosition();
-        WithinReach=!(VSize(Hands)>0.85*Tracking.UnitsPerMetre || VSize(Hands)<0.1*Tracking.UnitsPerMetre || Abs(VSize(Hands)-VSize(LocalSupport)*(Tracking.UnitsPerMetre/Visual.ModelUnitsPerMetre))>0.18*Tracking.UnitsPerMetre);
-        NearSupport=VSize(OffhandPosition()-SupportPosition)<0.18*Tracking.UnitsPerMetre;
+        BoreDir=vector(Result);
+        AlongM=(Hands dot BoreDir)/Units;
+        PerpM=VSize(Hands-BoreDir*(Hands dot BoreDir))/Units;
+        // Allow freely grabbing ANYWHERE along a 2-handed firearm's forend/handguard (11..56cm ahead of grip),
+        // and keep generous retained reach once held so recoil kick never forces the player to let go!
+        NearSupport=(VSize(OffhandPosition()-SupportPosition)<0.17*Units)
+            || (AlongM>=0.11 && AlongM<=0.56 && PerpM<=0.15);
+        if (bSupportHeld)
+            WithinReach=(VSize(Hands)>=0.08*Units && VSize(Hands)<=0.92*Units);
+        else
+            WithinReach=(VSize(Hands)>=0.10*Units && VSize(Hands)<=0.85*Units);
     }
     PreviousGrabs=SupportGrip.Grabs;
     SupportGrip.Update(ValidSupport,Reserved,Down,NearSupport,WithinReach);
     PublishSupport();
-    if (SupportGrabs!=PreviousGrabs) PulseLeft(0.2,15);
+    if (!bSupportHeld) bUseGrabbedSupport=False;
+    if (SupportGrabs!=PreviousGrabs)
+    {
+        PulseLeft(0.2,15);
+        if (VSize(OffhandPosition()-SupportPosition)<0.12*Units)
+        {
+            bUseGrabbedSupport=False;
+        }
+        else
+        {
+            GrabbedSupportLocal=(Hands<<Result)*(Visual.ModelUnitsPerMetre/Units);
+            bUseGrabbedSupport=(VSize(GrabbedSupportLocal)>15.0);
+        }
+    }
     if (bSupportHeld)
     {
         bPistolSupportHeld=False;
+        if (bUseGrabbedSupport) LocalSupport=GrabbedSupportLocal;
         Result=class'KFVRPoseMath'.static.AlignSupport(Result,LocalSupport,Hands);
         SupportDirectionDot=Normal(LocalSupport>>Result) dot Normal(Hands);
     }
@@ -1575,7 +1600,7 @@ function UpdateHands()
             if (GuidedMagazine)
             { LeftPosition=ManualReload.MagazinePalmWorld; LeftRotation=ManualReload.MagazinePalmRotation; }
         }
-        else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && !bUseGrabbedSupport && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             LeftGrasp=Visual;
         }

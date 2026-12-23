@@ -28,7 +28,7 @@ var byte Chambers[12]; // Up to 12 shells (KSG)
 var bool bOpen, bHoldingRound, bNeedsPump, bPumpPulled, bButtonReloading;
 var bool bGripPrevious, bPumpPrevious, bReloadBtnPrev, bFlickedWhileHoldingB;
 var float OpenAngleDeg, PumpStartX, LastSampleTime, ButtonReloadTimer;
-var float LeverCycleTimer, ExtractorAnim, ReloadHoldTime;
+var float LeverCycleTimer, ExtractorAnim, ReloadHoldTime, FlickCooldownUntil;
 var rotator PrevAimRot;
 var bool bHasPrevAim;
 var int LastKnownMag, DumpedCount, InsertedCount, ClosedCount, PumpCount;
@@ -43,6 +43,10 @@ var KFVRTraderProp ChamberShellProps[2];
 var vector ChamberRel[2];
 var bool bChamberRelCaptured, bChamberPropsInit;
 var float ChamberShellRadius, ChamberBarrelSep;
+var KFVRTraderProp RevShellProps[6];
+var vector RevShellRel[6];
+var bool bRevRelCaptured, bRevPropsInit;
+var float RevChamberSep;
 var Emitter DumpShellEmitter;
 
 static function int MechanismFor(KFWeapon W)
@@ -226,8 +230,8 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         else Chambers[I] = CH_Empty;
     }
     bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False;
-    bHasPrevAim = False; bHingeRestCaptured = False; bChamberRelCaptured = False;
-    bReloadBtnPrev = False; bFlickedWhileHoldingB = False; ReloadHoldTime = 0.0;
+    bHasPrevAim = False; bHingeRestCaptured = False; bChamberRelCaptured = False; bRevRelCaptured = False;
+    bReloadBtnPrev = False; bFlickedWhileHoldingB = False; ReloadHoldTime = 0.0; FlickCooldownUntil = 0.0;
     OpenAngleDeg = 0.0; ButtonReloadTimer = 0.0; LeverCycleTimer = 0.0; ExtractorAnim = 0.0;
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
     bHeldShellInit = False;
@@ -271,9 +275,8 @@ function ReconcileFiredShots()
         }
         if (MechType == MECH_LeverAction)
         {
-            // Animate authentic Winchester lever throw + bolt reciprocation on every shot!
-            LeverCycleTimer = 0.42;
-            if (CurMag == 0) bNeedsPump = True;
+            // Require manual downward arm flick (or lever pull) after EVERY shot before the next round can fire!
+            bNeedsPump = True;
         }
         else if (MechType == MECH_TubeShotgun && CurMag == 0) bNeedsPump = True;
     }
@@ -291,6 +294,7 @@ function OpenMechanism()
     if (bOpen || (MechType != MECH_BreakAction && MechType != MECH_Cylinder)) return;
     bOpen = True;
     bHasPrevAim = False;
+    FlickCooldownUntil = Level.TimeSeconds + 0.38;
     EnsureSounds();
     PlayChamberSound(SndOpen, 0.82);
     if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
@@ -443,6 +447,7 @@ function CloseMechanism()
     bOpen = False;
     bHoldingRound = False;
     bHasPrevAim = False;
+    FlickCooldownUntil = Level.TimeSeconds + 0.38;
     ClosedCount++;
     SyncToGun();
     EnsureSounds();
@@ -450,7 +455,7 @@ function CloseMechanism()
     if (Rig != None) Rig.PulseRight(0.45, 32);
 }
 
-// Pure gesture detector for unit-testing flick closure (pitch-up for break-action, roll/yaw for cylinder).
+// Pure gesture detector for unit-testing flick closure (pitch-up for break-action, strong sideways snap for cylinder).
 static function bool DetectClosureFlick(int Mech, rotator PrevRot, rotator CurRot, float Dt)
 {
     local float dPitch, dRoll, dYaw, DegPerSec;
@@ -466,9 +471,9 @@ static function bool DetectClosureFlick(int Mech, rotator PrevRot, rotator CurRo
     }
     if (Mech == MECH_Cylinder)
     {
-        // Fast sideways wrist snap (roll or yaw) closes M32 / Revolver cylinder!
+        // Deliberate, crisp sideways wrist snap (roll or yaw) closes M32 / Revolver cylinder (never normal aiming).
         DegPerSec = FMax(Abs(dRoll), Abs(dYaw)) / Dt;
-        return DegPerSec >= 210.0 && FMax(Abs(dRoll), Abs(dYaw)) >= 7.0;
+        return DegPerSec >= 340.0 && FMax(Abs(dRoll), Abs(dYaw)) >= 12.0;
     }
     return False;
 }
@@ -480,27 +485,42 @@ static function bool DetectCylinderOpenFlick(rotator PrevRot, rotator CurRot, fl
     dRoll = float(class'KFVRBodyIKMath'.static.NormalizeAngle(CurRot.Roll - PrevRot.Roll)) * (360.0 / 65536.0);
     dYaw  = float(class'KFVRBodyIKMath'.static.NormalizeAngle(CurRot.Yaw - PrevRot.Yaw)) * (360.0 / 65536.0);
     DegPerSec = FMax(Abs(dRoll), Abs(dYaw)) / Dt;
-    return DegPerSec >= 165.0 && FMax(Abs(dRoll), Abs(dYaw)) >= 5.5;
+    return DegPerSec >= 320.0 && FMax(Abs(dRoll), Abs(dYaw)) >= 11.0;
 }
 
+// Winchester lever-action manual cycle: deliberate DOWNWARD wrist/arm flick!
 static function bool DetectLeverFlick(rotator PrevRot, rotator CurRot, float Dt)
 {
     local float dPitch;
     if (Dt < 0.002 || Dt > 0.15) return False;
     dPitch = float(class'KFVRBodyIKMath'.static.NormalizeAngle(CurRot.Pitch - PrevRot.Pitch)) * (360.0 / 65536.0);
-    return (Abs(dPitch) / Dt) >= 175.0 && Abs(dPitch) >= 6.0;
+    return (-dPitch / Dt) >= 165.0 && dPitch <= -6.5;
 }
 
-// Pure testable gun-space hinge rotation: negative Pitch bends break-action barrels & Winchester lever
-// cleanly DOWNWARD toward the ground; cylinder swings cleanly out to the left side!
+// Pure testable gun-space hinge rotation:
+//  - Break-action: -Pitch swings front (+X) barrels DOWNWARD toward floor.
+//  - Lever-action: +Pitch swings rear (-X) lever loop DOWNWARD toward floor!
+//  - Cylinder:     -Roll swings cylinder out cleanly to the LEFT side.
 static function rotator HingeLocalTurn(int Mech, float AngleDeg)
 {
     local rotator R;
     if (Mech == MECH_Cylinder)
         R.Roll = -int(AngleDeg * (65536.0 / 360.0));
+    else if (Mech == MECH_LeverAction)
+        R.Pitch = int(AngleDeg * (65536.0 / 360.0));
     else
         R.Pitch = -int(AngleDeg * (65536.0 / 360.0));
     return R;
+}
+
+static function name RevShellBoneName(int Idx)
+{
+    if (Idx == 0) return 'bullet_Shell';
+    if (Idx == 1) return 'Bullet_Shell01';
+    if (Idx == 2) return 'Bullet_Shell02';
+    if (Idx == 3) return 'Bullet_Shell03';
+    if (Idx == 4) return 'Bullet_Shell04';
+    return 'Bullet_Shell05';
 }
 
 function HideChamberShellProps()
@@ -508,6 +528,28 @@ function HideChamberShellProps()
     local int I;
     for (I = 0; I < 2; I++)
         if (ChamberShellProps[I] != None) ChamberShellProps[I].bHidden = True;
+    for (I = 0; I < 6; I++)
+        if (RevShellProps[I] != None) RevShellProps[I].bHidden = True;
+}
+
+function EnsureRevShellProps()
+{
+    local StaticMesh SM;
+    local int I;
+    if (bRevPropsInit) return;
+    bRevPropsInit = True;
+    SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.Handcannon_Shell", class'StaticMesh', True));
+    if (SM == None) return;
+    for (I = 0; I < 6; I++)
+    {
+        RevShellProps[I] = Spawn(class'KFVRTraderProp', self);
+        if (RevShellProps[I] != None)
+        {
+            RevShellProps[I].SetupMesh(SM, 1.0, True);
+            RevShellProps[I].SetDrawScale(1.0);
+            RevShellProps[I].bHidden = True;
+        }
+    }
 }
 
 function EnsureChamberShellProps()
@@ -577,6 +619,18 @@ function ApplyVisualHinge(float Delta)
                     bChamberRelCaptured = True;
                 }
             }
+            if (Magnum44Pistol(Gun) != None && Rig.Visual.DrawScale > 0.001)
+            {
+                bRevRelCaptured = True;
+                for (I = 0; I < 6; I++)
+                {
+                    SL = Rig.Visual.GetBoneCoords(RevShellBoneName(I));
+                    if (VSize(SL.Origin - C.Origin) < 0.05) { bRevRelCaptured = False; break; }
+                    RevShellRel[I] = ((SL.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
+                }
+                if (bRevRelCaptured)
+                    RevChamberSep = VSize(RevShellRel[1] - RevShellRel[0]);
+            }
         }
     }
 
@@ -618,7 +672,7 @@ function ApplyVisualHinge(float Delta)
         OpenAngleDeg += (TargetDeg - OpenAngleDeg) * FClamp(Delta * 16.0, 0.0, 1.0);
     }
 
-    // .44 Magnum chamber bullet visibility + ejector rod unloading animation!
+    // .44 Magnum ejector rod unloading animation!
     if (Magnum44Pistol(Gun) != None)
     {
         if (ExtractorAnim > 0.0)
@@ -630,18 +684,6 @@ function ApplyVisualHinge(float Delta)
         {
             Rig.Visual.SetBoneLocation('Bullet_Ejector_Button', vect(0, 0, 0), 1.0);
         }
-        if (Chambers[0] != CH_Empty) Rig.Visual.SetBoneScale(6, 1.0, 'bullet_Shell');
-        else Rig.Visual.SetBoneScale(6, 0.0, 'bullet_Shell');
-        if (Chambers[1] != CH_Empty) Rig.Visual.SetBoneScale(7, 1.0, 'Bullet_Shell01');
-        else Rig.Visual.SetBoneScale(7, 0.0, 'Bullet_Shell01');
-        if (Chambers[2] != CH_Empty) Rig.Visual.SetBoneScale(8, 1.0, 'Bullet_Shell02');
-        else Rig.Visual.SetBoneScale(8, 0.0, 'Bullet_Shell02');
-        if (Chambers[3] != CH_Empty) Rig.Visual.SetBoneScale(9, 1.0, 'Bullet_Shell03');
-        else Rig.Visual.SetBoneScale(9, 0.0, 'Bullet_Shell03');
-        if (Chambers[4] != CH_Empty) Rig.Visual.SetBoneScale(10, 1.0, 'Bullet_Shell04');
-        else Rig.Visual.SetBoneScale(10, 0.0, 'Bullet_Shell04');
-        if (Chambers[5] != CH_Empty) Rig.Visual.SetBoneScale(11, 1.0, 'Bullet_Shell05');
-        else Rig.Visual.SetBoneScale(11, 0.0, 'Bullet_Shell05');
     }
     if (OpenAngleDeg < 0.5 || !bHingeRestCaptured)
     {
@@ -654,16 +696,63 @@ function ApplyVisualHinge(float Delta)
             if (Chambers[1] != CH_Empty) Rig.Visual.SetBoneScale(5, 1.0, 'Shell_right');
             else Rig.Visual.SetBoneScale(5, 0.0, 'Shell_right');
         }
+        if (Magnum44Pistol(Gun) != None)
+        {
+            for (I = 0; I < 6; I++)
+            {
+                if (Chambers[I] != CH_Empty) Rig.Visual.SetBoneScale(6 + I, 1.0, RevShellBoneName(I));
+                else Rig.Visual.SetBoneScale(6 + I, 0.0, RevShellBoneName(I));
+            }
+        }
         return;
     }
 
     // Rotate the captured bone rest frame in GUN SPACE (not ambiguous bone-local space!)
-    // so break-action barrels ALWAYS hinge downward toward the floor!
     LocalTurn = HingeLocalTurn(MechType, OpenAngleDeg);
     WX = (HingeRestX >> LocalTurn) >> VisRot;
     WY = (HingeRestY >> LocalTurn) >> VisRot;
     WZ = (HingeRestZ >> LocalTurn) >> VisRot;
     Rig.Visual.SetBoneDirection(HingeBone, OrthoRotation(WX, WY, WZ), vect(0, 0, 0), 1.0, 1);
+
+    // .44 Magnum's stock bullet_Shell..05 bones are children of the Revolver frame (not Chamber_Fulcrum),
+    // so hide them while swung open and render 6 real Handcannon_Shells seated INSIDE the swung-out cylinder!
+    if (Magnum44Pistol(Gun) != None)
+    {
+        for (I = 0; I < 6; I++)
+            Rig.Visual.SetBoneScale(6 + I, 0.0, RevShellBoneName(I));
+        if (bRevRelCaptured)
+        {
+            EnsureRevShellProps();
+            Units = Rig.Tracking.UnitsPerMetre;
+            C = Rig.Visual.GetBoneCoords(HingeBone);
+            BarrelOrigin = C.Origin;
+            SX = (vect(1, 0, 0) >> LocalTurn) >> VisRot;
+            SY = (vect(0, 1, 0) >> LocalTurn) >> VisRot;
+            SZ = (vect(0, 0, 1) >> LocalTurn) >> VisRot;
+            ShellRot = OrthoRotation(SX, SY, SZ);
+            if (RevChamberSep > 0.1)
+                Scale = FClamp((RevChamberSep * Rig.Visual.DrawScale * 0.72) / 0.737, 0.12, 3.0);
+            else
+                Scale = FClamp((0.011 * Units) / 0.737, 0.12, 3.0);
+            for (I = 0; I < 6; I++)
+            {
+                if (RevShellProps[I] == None) continue;
+                if (Chambers[I] != CH_Empty)
+                {
+                    ShellPos = BarrelOrigin + (((RevShellRel[I] >> LocalTurn) * Rig.Visual.DrawScale) >> VisRot);
+                    RevShellProps[I].SetLocation(ShellPos);
+                    RevShellProps[I].SetRotation(ShellRot);
+                    RevShellProps[I].SetDrawScale(Scale);
+                    RevShellProps[I].AmbientGlow = 56;
+                    RevShellProps[I].bHidden = False;
+                }
+                else
+                {
+                    RevShellProps[I].bHidden = True;
+                }
+            }
+        }
+    }
 
     // BoomStick's stock Shell_left / Shell_right bones are children of the receiver (not Barrel),
     // so when Barrel hinges downward they stay floating at the breech. Hide those two stock bones
@@ -848,7 +937,7 @@ function Update(float Delta)
     LeftGrip = Rig.OffhandGrip() > 0.7;
     bReloadBtn = (Rig.Tracking.Flags & 32) != 0;
 
-    // 0. .44 Magnum Hold-Reload (Right B) + physical wrist flick to swing cylinder OUT and snap IN!
+    // 0. .44 Magnum Hold-Reload (Right B) + deliberate sideways wrist flick to swing cylinder OUT and snap IN!
     // Quick-tapping B without flicking still toggles open/closed cleanly.
     if (UsesSpeedLoader(Gun))
     {
@@ -857,7 +946,7 @@ function Update(float Delta)
         {
             if (!bReloadBtnPrev) { ReloadHoldTime = 0.0; bFlickedWhileHoldingB = False; }
             ReloadHoldTime += Delta;
-            if (bHasPrevAim && !bHoldingRound)
+            if (bHasPrevAim && !bHoldingRound && Level.TimeSeconds >= FlickCooldownUntil)
             {
                 Dt = Now - LastSampleTime;
                 if (!bOpen && DetectCylinderOpenFlick(PrevAimRot, CurAim, Dt))
@@ -872,7 +961,7 @@ function Update(float Delta)
                 }
             }
         }
-        else if (bReloadBtnPrev && !bFlickedWhileHoldingB && ReloadHoldTime < 0.45)
+        else if (bReloadBtnPrev && !bFlickedWhileHoldingB && ReloadHoldTime < 0.45 && Level.TimeSeconds >= FlickCooldownUntil)
         {
             ToggleOpen();
         }
@@ -886,7 +975,7 @@ function Update(float Delta)
             DumpSpentShells();
 
         Now = Rig.Tracking.InputSeconds;
-        if (bHasPrevAim && !bHoldingRound)
+        if (bHasPrevAim && !bHoldingRound && Level.TimeSeconds >= FlickCooldownUntil)
         {
             Dt = Now - LastSampleTime;
             if (DetectClosureFlick(MechType, PrevAimRot, CurAim, Dt))
@@ -900,13 +989,16 @@ function Update(float Delta)
     }
     else if (MechType == MECH_LeverAction)
     {
-        // Lever-action wrist flip-cock (Terminator flip) cycles lever cleanly when dry!
+        // Lever-action manual downward arm/wrist flick cycles the lever after every shot!
         Now = Rig.Tracking.InputSeconds;
-        if (bNeedsPump && CountState(CH_Live) > 0 && bHasPrevAim && !bHoldingRound)
+        if (bNeedsPump && CountState(CH_Live) > 0 && bHasPrevAim && !bHoldingRound && Level.TimeSeconds >= FlickCooldownUntil)
         {
             Dt = Now - LastSampleTime;
             if (DetectLeverFlick(PrevAimRot, CurAim, Dt))
+            {
+                FlickCooldownUntil = Level.TimeSeconds + 0.28;
                 CompleteLeverCycle();
+            }
         }
         PrevAimRot = CurAim; LastSampleTime = Now; bHasPrevAim = True;
     }
@@ -919,15 +1011,27 @@ function Update(float Delta)
         bHasPrevAim = False;
     }
 
-    // 2. Grab round / speedloader from chest pouch & insert into open breech / cylinder / loading port!
+    // 2. Grab round / speedloader from chest pouch & insert into REAL open breech / swung-out cylinder / side gate!
     ChestPos = Rig.ChestAmmoPosition();
     BreechPos = GunPos + AimDir * (0.14 * Units);
+    if (Magnum44Pistol(Gun) != None && bOpen && Rig.Visual != None)
+    {
+        // Load directly into the swung-out cylinder outside the left side of the frame (not center of frame)!
+        BreechPos = Rig.Visual.GetBoneCoords('Chamber').Origin;
+        if (VSize(BreechPos - GunPos) > 0.45 * Units || VSize(BreechPos - GunPos) < 0.02 * Units)
+            BreechPos = GunPos + AimDir * (0.13 * Units) - (vect(0, 1, 0) >> CurAim) * (0.045 * Units);
+    }
+    else if (Winchester(Gun) != None)
+    {
+        // Winchester side loading gate sits cleanly on the right receiver face ahead of the grip.
+        BreechPos = GunPos + AimDir * (0.14 * Units) + (vect(0, 1, 0) >> CurAim) * (0.025 * Units) + (vect(0, 0, 1) >> CurAim) * (0.02 * Units);
+    }
     if (Rig.OffhandTracked())
     {
         if (!bHoldingRound && LeftGrip && !bGripPrevious)
         {
             if ((bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && ReserveRounds() > 0 && CountState(CH_Empty) > 0
-                && VSize(HandPos - ChestPos) < 0.28 * Units)
+                && VSize(HandPos - ChestPos) < 0.24 * Units)
             {
                 bHoldingRound = True;
                 bButtonReloading = False;
@@ -940,7 +1044,7 @@ function Update(float Delta)
             {
                 bHoldingRound = False;
             }
-            else if (VSize(HandPos - BreechPos) < 0.22 * Units)
+            else if (VSize(HandPos - BreechPos) < 0.090 * Units)
             {
                 if (UsesSpeedLoader(Gun))
                 {
@@ -950,11 +1054,11 @@ function Update(float Delta)
             }
         }
 
-        // 3a. Lever-Action (Winchester): grab lever under grip/receiver & swing down to chamber!
-        if (MechType == MECH_LeverAction && bNeedsPump && CountState(CH_Live) > 0 && !bHoldingRound)
+        // 3a. Lever-Action (Winchester): grab lever loop under grip & swing down to chamber (tightened radius, never steals foregrip!)
+        if (MechType == MECH_LeverAction && bNeedsPump && CountState(CH_Live) > 0 && !bHoldingRound && !Rig.bSupportHeld)
         {
             RelHand = (HandPos - GunPos) << CurAim;
-            if (!bPumpPulled && LeftGrip && !bPumpPrevious && VSize(HandPos - (GunPos + AimDir * (0.06 * Units) - vect(0, 0, 1) * (0.05 * Units))) < 0.22 * Units)
+            if (!bPumpPulled && LeftGrip && !bPumpPrevious && VSize(HandPos - (GunPos + AimDir * (0.05 * Units) - vect(0, 0, 1) * (0.04 * Units))) < 0.11 * Units)
             {
                 bPumpPulled = True; PumpStartX = RelHand.Z;
                 Rig.PulseLeft(0.16, 12);
@@ -971,7 +1075,7 @@ function Update(float Delta)
         if (MechType == MECH_TubeShotgun && bNeedsPump && CountState(CH_Live) > 0 && !bHoldingRound)
         {
             RelHand = (HandPos - GunPos) << CurAim;
-            if (!bPumpPulled && LeftGrip && !bPumpPrevious && RelHand.X > 0.14 * Units && VSize(HandPos - (GunPos + AimDir * (0.28 * Units))) < 0.24 * Units)
+            if (!bPumpPulled && LeftGrip && !bPumpPrevious && RelHand.X > 0.14 * Units && VSize(HandPos - (GunPos + AimDir * (0.28 * Units))) < 0.14 * Units)
             {
                 bPumpPulled = True; PumpStartX = RelHand.X;
                 Rig.PulseLeft(0.15, 12);
@@ -1034,6 +1138,8 @@ function Destroyed()
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
     for (I = 0; I < 2; I++)
         if (ChamberShellProps[I] != None) { ChamberShellProps[I].Destroy(); ChamberShellProps[I] = None; }
+    for (I = 0; I < 6; I++)
+        if (RevShellProps[I] != None) { RevShellProps[I].Destroy(); RevShellProps[I] = None; }
     if (DumpShellEmitter != None) { DumpShellEmitter.Destroy(); DumpShellEmitter = None; }
     Super.Destroyed();
 }

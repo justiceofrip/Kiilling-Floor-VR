@@ -27,8 +27,10 @@ static function int ScopeLensSlotFor(KFWeapon W)
 
 static function int ScopeFovFor(KFWeapon W)
 {
-    if (Crossbow(W) != None) return 16;      // ~4.5x magnification
-    if (M99SniperRifle(W) != None) return 10; // ~6.5x magnification
+    // A ~3.5cm physical 3D ocular lens held ~15cm from the eye spans ~12-13 deg of VR FOV;
+    // magnification = lens_angular_width / PortalFOV (3 deg -> ~4x Crossbow, 2 deg -> ~6x M99).
+    if (Crossbow(W) != None) return 3;
+    if (M99SniperRifle(W) != None) return 2;
     return 0;
 }
 
@@ -61,7 +63,7 @@ function bool EnsureResources()
     {
         ScopeTex = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
         if (ScopeTex == None) return False;
-        ScopeTex.SetSize(256, 256);
+        ScopeTex.SetSize(512, 512);
         ScopeTex.Client = self;
     }
     if (InkWhite == None)
@@ -164,56 +166,56 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (bPortalActive && Rig != None && Rig.PC != None && Rig.PC.Pawn != None && PortalFOV > 0)
     {
-        Tex.DrawPortal(0, 0, 256, 256, Rig.PC.Pawn, PortalLoc, PortalRot, PortalFOV, True);
+        Tex.DrawPortal(0, 0, 512, 512, Rig.PC.Pawn, PortalLoc, PortalRot, PortalFOV, True);
     }
     else
     {
-        Tex.DrawTile(0, 0, 256, 256, 0, 0, 1, 1, InkWhite, GlassBg);
+        Tex.DrawTile(0, 0, 512, 512, 0, 0, 1, 1, InkWhite, GlassBg);
     }
 
-    CX = 128; CY = 128;
+    CX = 256; CY = 256;
 
     // Thick outer sniper duplex bars + fine center crosshair
-    Tex.DrawTile(0, CY - 3, 56, 6, 0, 0, 1, 1, InkWhite, Black);
-    Tex.DrawTile(200, CY - 3, 56, 6, 0, 0, 1, 1, InkWhite, Black);
-    Tex.DrawTile(CX - 3, 0, 6, 56, 0, 0, 1, 1, InkWhite, Black);
-    Tex.DrawTile(CX - 3, 200, 6, 56, 0, 0, 1, 1, InkWhite, Black);
+    Tex.DrawTile(0, CY - 5, 112, 10, 0, 0, 1, 1, InkWhite, Black);
+    Tex.DrawTile(400, CY - 5, 112, 10, 0, 0, 1, 1, InkWhite, Black);
+    Tex.DrawTile(CX - 5, 0, 10, 112, 0, 0, 1, 1, InkWhite, Black);
+    Tex.DrawTile(CX - 5, 400, 10, 112, 0, 0, 1, 1, InkWhite, Black);
 
-    Tex.DrawTile(56, CY - 1, 144, 2, 0, 0, 1, 1, InkWhite, CrossCol);
-    Tex.DrawTile(CX - 1, 56, 2, 144, 0, 0, 1, 1, InkWhite, CrossCol);
+    Tex.DrawTile(112, CY - 1, 288, 2, 0, 0, 1, 1, InkWhite, CrossCol);
+    Tex.DrawTile(CX - 1, 112, 2, 288, 0, 0, 1, 1, InkWhite, CrossCol);
 
     if (bIsCrossbow)
     {
         // Crossbow ballistic drop stadia ladder below center
-        Tex.DrawTile(CX - 16, CY + 22, 32, 2, 0, 0, 1, 1, InkWhite, Black);
-        Tex.DrawTile(CX - 12, CY + 44, 24, 2, 0, 0, 1, 1, InkWhite, Black);
-        Tex.DrawTile(CX - 8,  CY + 66, 16, 2, 0, 0, 1, 1, InkWhite, Black);
+        Tex.DrawTile(CX - 32, CY + 44, 64, 3, 0, 0, 1, 1, InkWhite, Black);
+        Tex.DrawTile(CX - 24, CY + 88, 48, 3, 0, 0, 1, 1, InkWhite, Black);
+        Tex.DrawTile(CX - 16, CY + 132, 32, 3, 0, 0, 1, 1, InkWhite, Black);
     }
     else
     {
         // M99 AMR precision mil-dot ticks along all 4 axes
         for (I = 1; I <= 3; I++)
         {
-            Tex.DrawTile(CX - 5, CY + I * 20 - 1, 10, 2, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(CX - 5, CY - I * 20 - 1, 10, 2, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(CX + I * 20 - 1, CY - 5, 2, 10, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(CX - I * 20 - 1, CY - 5, 2, 10, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(CX - 10, CY + I * 40 - 1, 20, 3, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(CX - 10, CY - I * 40 - 1, 20, 3, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(CX + I * 40 - 1, CY - 10, 3, 20, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(CX - I * 40 - 1, CY - 10, 3, 20, 0, 0, 1, 1, InkWhite, Black);
         }
     }
 
     // Crisp glowing crimson center aim dot (visible even in dark KF1 maps!)
-    Tex.DrawTile(CX - 2, CY - 2, 5, 5, 0, 0, 1, 1, InkWhite, RedDot);
+    Tex.DrawTile(CX - 3, CY - 3, 7, 7, 0, 0, 1, 1, InkWhite, RedDot);
 
     // Subtle circular ocular shadow bezel around corners
-    for (I = 0; I < 20; I++)
+    for (I = 0; I < 40; I++)
     {
-        EdgeW = 28 - I;
+        EdgeW = 56 - I;
         if (EdgeW > 0)
         {
             Tex.DrawTile(0, I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(256 - EdgeW, I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(0, 254 - I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
-            Tex.DrawTile(256 - EdgeW, 254 - I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(512 - EdgeW, I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(0, 510 - I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
+            Tex.DrawTile(512 - EdgeW, 510 - I * 2, EdgeW, 2, 0, 0, 1, 1, InkWhite, Black);
         }
     }
 }
