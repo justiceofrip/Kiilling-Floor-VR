@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.13-preview',
+    [string]$Version = 'v0.2.14-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +19,8 @@ $files = @(
     @{ Src = (Join-Path $root 'launcher\KFVR-Core.ps1'); Dst = 'launcher\KFVR-Core.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Launcher.ps1'); Dst = 'launcher\KFVR-Launcher.ps1' },
+    @{ Src = (Join-Path $root 'tools\ukx_mesh.py'); Dst = 'tools\ukx_mesh.py' },
+    @{ Src = (Join-Path $root 'tools\prepare_local_weapons.py'); Dst = 'tools\prepare_local_weapons.py' },
     @{ Src = (Join-Path $root 'tools\prepare_native_hands.py'); Dst = 'tools\prepare_native_hands.py' },
     @{ Src = (Join-Path $root 'tools\generate_hand_mesh.py'); Dst = 'tools\generate_hand_mesh.py' },
     @{ Src = (Join-Path $root 'KFVR-Launcher.bat'); Dst = 'KFVR-Launcher.bat' },
@@ -150,7 +152,7 @@ HOW TO PLAY (DESKTOP LAUNCHER - RECOMMENDED)
    - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
    - Click Repair after crash if KF1 ever closed unexpectedly
    - Click Bug report ZIP to drop an anonymized diagnostics archive onto your Desktop for Discord/GitHub
-   - Optional: under Graphics & Tools, click Build local KF1 hands... (requires Steam KF SDK + umodel.exe) to generate native Killing Floor hands locally
+   - Optional: under Graphics & Tools, click Build KF1 hands & 360-deg guns... (requires Steam KF SDK + Python 3 - NO umodel.exe needed!) to build native Killing Floor hands (KFVRLocalHands.u) AND solid 360-degree repaired VR meshes for all 9 incomplete stock viewmodels (M14, AK47, Bullpup, SCAR, Flamethrower, M32, Winchester, M79, FAL -> KFVRLocalWeapons.u) directly from your own Steam install!
 
 QUICK CLI LAUNCH
 - Double-click Play-KFVR.bat to boot straight into the 3D Safe-Room Menu with Physical Reloads enabled.

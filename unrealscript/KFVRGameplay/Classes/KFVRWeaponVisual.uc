@@ -42,7 +42,44 @@ var vector BoltRestX, BoltRestY, BoltRestZ;
 var vector BowLRestX, BowLRestY, BowLRestZ, BowRRestX, BowRRestY, BowRRestZ;
 var KFVRHoloFrame StockCap;
 var ConstantColor StockCapColor;
-var FinalBlend StockCapMat;
+var FinalBlend StockCapMat, BodyTwoSidedMat;
+var bool bUsingLocalRepairedMesh;
+
+// Measured directly from KF1 stock UKX meshes: rifles sit near real-world scale at 300 UU/m,
+// while single & dual pistols were authored ~20% undersized relative to rifles; 250 UU/m brings
+// 9mm, Desert Eagle, MK23, and revolvers up to true-to-life handgun scale in VR.
+static function float ModelScaleForWeapon(Weapon Source)
+{
+    if (Source!=None && (Single(Source)!=None || Deagle(Source)!=None || MK23Pistol(Source)!=None
+        || Magnum44Pistol(Source)!=None || FlareRevolver(Source)!=None || Dualies(Source)!=None))
+        return 250.0;
+    return 300.0;
+}
+
+// Optional locally-repaired 360-degree solid VR meshes (built via tools/prepare_local_weapons.py
+// into KFVRLocalWeapons.u directly from the player's installed Steam KF1 .ukx packages).
+static function string LocalRepairedMeshName(Weapon Source)
+{
+    if (Source==None) return "";
+    if (Source.IsA('M14EBRBattleRifle')) return "KFVRLocalWeapons.M14_EBR_VR";
+    if (Source.IsA('AK47AssaultRifle')) return "KFVRLocalWeapons.AK47_VR";
+    if (Source.IsA('Bullpup')) return "KFVRLocalWeapons.Bullpup_VR";
+    if (Source.IsA('SCARMK17AssaultRifle')) return "KFVRLocalWeapons.SCAR_VR";
+    if (Source.IsA('FlameThrower')) return "KFVRLocalWeapons.Flamethrower_VR";
+    if (Source.IsA('M32GrenadeLauncher')) return "KFVRLocalWeapons.M32_MGL_VR";
+    if (Source.IsA('Winchester')) return "KFVRLocalWeapons.Winchester_VR";
+    if (Source.IsA('M79GrenadeLauncher')) return "KFVRLocalWeapons.M79_VR";
+    if (Source.IsA('FNFAL_ACOG_AssaultRifle')) return "KFVRLocalWeapons.FAL_ACOG_VR";
+    return "";
+}
+
+static function bool NeedsTwoSidedBodyFallback(Weapon Source)
+{
+    if (Source==None) return False;
+    return Source.IsA('M14EBRBattleRifle') || Source.IsA('AK47AssaultRifle')
+        || Source.IsA('Bullpup') || Source.IsA('SCARMK17AssaultRifle')
+        || Source.IsA('FlameThrower') || Source.IsA('M32GrenadeLauncher');
+}
 static function bool IsDualRevolver(Weapon Source)
 {
     return Source!=None && (Source.IsA('Dual44Magnum') || Source.IsA('DualFlareRevolver'));
@@ -164,9 +201,38 @@ simulated function bool Initialize(Weapon Source)
 {
     local coords Palm,Tip,Part;
     local name PoseSequence,ParentBone;
+    local string RepairedPath;
+    local SkeletalMesh RepairedMesh;
     bHidden=True;
     if (Source==None || Source.Mesh==None) return false;
-    SourceWeapon=Source; LinkMesh(Source.Mesh); Skins=Source.Skins;
+    SourceWeapon=Source;
+    ModelUnitsPerMetre=ModelScaleForWeapon(Source);
+    bUsingLocalRepairedMesh=False;
+    RepairedPath=LocalRepairedMeshName(Source);
+    if (RepairedPath!="")
+    {
+        RepairedMesh=SkeletalMesh(DynamicLoadObject(RepairedPath,class'SkeletalMesh',True));
+        if (RepairedMesh!=None)
+        {
+            LinkMesh(RepairedMesh);
+            bUsingLocalRepairedMesh=True;
+        }
+    }
+    if (!bUsingLocalRepairedMesh) LinkMesh(Source.Mesh);
+    Skins=Source.Skins;
+    // Fallback when KFVRLocalWeapons.u has not been built yet: render the main opaque body material
+    // two-sided on the 6 stock viewmodels with omitted right-side faces so they don't look transparent.
+    if (!bUsingLocalRepairedMesh && NeedsTwoSidedBodyFallback(Source) && Level.NetMode!=NM_DedicatedServer
+        && Skins.Length>0 && Skins[0]!=None && FinalBlend(Skins[0])==None)
+    {
+        BodyTwoSidedMat=new(None) class'FinalBlend';
+        BodyTwoSidedMat.Material=Skins[0];
+        BodyTwoSidedMat.FrameBufferBlending=FB_Overwrite;
+        BodyTwoSidedMat.ZTest=True;
+        BodyTwoSidedMat.ZWrite=True;
+        BodyTwoSidedMat.TwoSided=True;
+        Skins[0]=BodyTwoSidedMat;
+    }
     bUnlit=Source.bUnlit; AmbientGlow=Source.AmbientGlow;
     SetLocation(vect(0,0,0)); SetRotation(rot(0,0,0));
     SetDrawScale(1.0); SetDrawScale3D(vect(1,1,1));
@@ -332,8 +398,8 @@ simulated function bool Initialize(Weapon Source)
     {
         SetBoneScale(4,0.0,'Shell');
     }
-    // M14 EBR stock has an open hollow rear face in stock KF1 (unseen on flatscreen); attach a clean 2-sided gunmetal cap!
-    if (Source.IsA('M14EBRBattleRifle') && Level.NetMode!=NM_DedicatedServer)
+    // Fallback M14 rear buttstock cap only when KFVRLocalWeapons.u (M14_EBR_VR) is not installed.
+    if (Source.IsA('M14EBRBattleRifle') && !bUsingLocalRepairedMesh && Level.NetMode!=NM_DedicatedServer)
     {
         StockCapColor=new(None) class'ConstantColor';
         StockCapColor.Color.R=30; StockCapColor.Color.G=32; StockCapColor.Color.B=36; StockCapColor.Color.A=255;
@@ -548,6 +614,7 @@ simulated function Destroyed()
 {
     if (StockCap!=None) { StockCap.Skins[0]=None; StockCap.Destroy(); StockCap=None; }
     if (StockCapMat!=None) { StockCapMat.Material=None; StockCapMat=None; }
+    if (BodyTwoSidedMat!=None) { BodyTwoSidedMat.Material=None; BodyTwoSidedMat=None; }
     StockCapColor=None;
     if (MagazineGrip!=None) MagazineGrip.Destroy();
     if (MagazineSocket!=None) MagazineSocket.Destroy();

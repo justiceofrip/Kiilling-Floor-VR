@@ -5,8 +5,11 @@ converter is distributable. PSK structure and mirror convention reference:
 https://github.com/gildor2/UEViewer/blob/master/Exporters/ExportPsk.cpp
 No exporter source or game geometry is embedded here.
 """
-import argparse, collections, hashlib, json, math, pathlib, struct, subprocess
+import argparse, collections, hashlib, json, math, pathlib, struct, subprocess, sys
+if str(pathlib.Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from generate_hand_mesh import chunk, pack
+from ukx_mesh import build_psk_bytes, extract_skeletal_mesh
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -128,15 +131,23 @@ def extract_hand(chunks,left):
     return mesh,anim,dict(vertices=len(new_points),triangles=len(new_faces),wrist_cap_triangles=len(ring),bones=16,bounds=[[min(v[a] for v in new_points),max(v[a] for v in new_points)] for a in range(3)],original_selected_bones=[names[b] for b in selected],units_per_metre=60,skin_source_slot=1)
 
 
-def build(game,umodel):
+def build(game,umodel=None):
     work=ROOT/'local/native-hands';source=work/'export';source.mkdir(parents=True,exist_ok=True)
     # Refresh this one generated export; never reuse stale geometry after a game update.
     psk=source/'KF_Weapons_Trip/SkeletalMesh/9mm_Trip.psk'
+    psk.parent.mkdir(parents=True,exist_ok=True)
     psk.unlink(missing_ok=True)
-    command=[str(umodel),'-export','-noanim','-notex','-path='+str(game),'-out='+str(source),'KF_Weapons_Trip','9mm_Trip']
-    result=subprocess.run(command,capture_output=True,text=True,timeout=60,creationflags=subprocess.CREATE_NO_WINDOW)
-    (work/'export.log').write_text(result.stdout+result.stderr)
-    if result.returncode:raise RuntimeError('Installed hand export failed')
+    exporter_sha='pure-python-ukx-v1'
+    if umodel is not None and umodel.exists():
+        command=[str(umodel),'-export','-noanim','-notex','-path='+str(game),'-out='+str(source),'KF_Weapons_Trip','9mm_Trip']
+        result=subprocess.run(command,capture_output=True,text=True,timeout=60,creationflags=subprocess.CREATE_NO_WINDOW)
+        (work/'export.log').write_text(result.stdout+result.stderr)
+        if result.returncode:raise RuntimeError('Installed hand export failed')
+        exporter_sha=hashlib.sha256(umodel.read_bytes()).hexdigest()
+    else:
+        raw=extract_skeletal_mesh(game/'Animations/KF_Weapons_Trip.ukx','9mm_Trip')
+        psk.write_bytes(build_psk_bytes(raw))
+        (work/'export.log').write_text('Extracted 9mm_Trip directly from KF_Weapons_Trip.ukx via pure-Python ukx_mesh.py\n')
     chunks=read_mesh(psk)
     compiler=ROOT/'local/compiler';package=compiler/'KFVRLocalHands';models=package/'Models';classes=package/'Classes';models.mkdir(parents=True,exist_ok=True);classes.mkdir(exist_ok=True)
     lines=['class KFVRLocalHandAssets extends Object;'];stats={}
@@ -152,9 +163,9 @@ def build(game,umodel):
     (work/'compile.log').write_bytes(result.stdout+result.stderr)
     if result.returncode or not output.exists():raise RuntimeError('Local hand package build failed; inspect local/native-hands/compile.log')
     data=output.read_bytes();(work/'KFVRLocalHands.u').write_bytes(data)
-    manifest=dict(source_package=str(game/'Animations/KF_Weapons_Trip.ukx'),source_sha256=hashlib.sha256((game/'Animations/KF_Weapons_Trip.ukx').read_bytes()).hexdigest(),exporter_sha256=hashlib.sha256(umodel.read_bytes()).hexdigest(),source_psk_sha256=hashlib.sha256(psk.read_bytes()).hexdigest(),package_sha256=hashlib.sha256(data).hexdigest(),hands=stats,redistributable=False,headset_accepted=False)
+    manifest=dict(source_package=str(game/'Animations/KF_Weapons_Trip.ukx'),source_sha256=hashlib.sha256((game/'Animations/KF_Weapons_Trip.ukx').read_bytes()).hexdigest(),exporter_sha256=exporter_sha,source_psk_sha256=hashlib.sha256(psk.read_bytes()).hexdigest(),package_sha256=hashlib.sha256(data).hexdigest(),hands=stats,redistributable=False,headset_accepted=False)
     (work/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n');print(json.dumps(manifest,indent=2))
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--game',type=pathlib.Path,required=True);p.add_argument('--umodel',type=pathlib.Path,required=True);a=p.parse_args();build(a.game.resolve(),a.umodel.resolve())
+    p=argparse.ArgumentParser();p.add_argument('--game',type=pathlib.Path,required=True);p.add_argument('--umodel',type=pathlib.Path,default=None);a=p.parse_args();build(a.game.resolve(),a.umodel.resolve() if a.umodel else None)

@@ -67,7 +67,7 @@ static function float MagazineGraspFrame(KFWeapon W)
 static function float MagazineGraspLimit(KFWeapon W)
 {
     if (KFVRTrackedSCAR(W)!=None) return 0.19;
-    return 0.15;
+    return 0.18;
 }
 static function bool SupportsOffhand(KFWeapon W)
 {

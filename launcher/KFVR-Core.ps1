@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.13-preview'
+$script:KfvrVersion = 'v0.2.14-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -597,7 +597,19 @@ function Test-KfvrLocalHandsStatus {
     return [pscustomobject]@{
         Installed  = $installed
         SdkPresent = $sdkPresent
-        Label      = if ($installed) { 'Native KF1 hands installed (KFVRLocalHands.u)' } else { 'Standalone tactical gloves (optional: build local KF1 hands)' }
+        Label      = if ($installed) { 'Native KF1 hands installed (KFVRLocalHands.u)' } else { 'Standalone tactical gloves (optional: build local KF1 assets)' }
+    }
+}
+
+function Test-KfvrLocalWeaponsStatus {
+    param([string]$GameDir)
+    $installed = $false
+    if ($GameDir) {
+        $installed = Test-Path -LiteralPath (Join-Path $GameDir 'System\KFVRLocalWeapons.u')
+    }
+    return [pscustomobject]@{
+        Installed = $installed
+        Label     = if ($installed) { 'Solid 360-deg VR weapons installed (KFVRLocalWeapons.u - 9 repaired meshes)' } else { 'Stock viewmodels (two-sided fallback active; build local assets for solid 360-deg meshes)' }
     }
 }
 
@@ -633,16 +645,19 @@ function Get-KfvrHandsPrereqs {
     elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyExe = (Get-Command python).Source }
     $umodel = Find-KfvrUmodel -Layout $Layout -HintPath ([string]$Settings.umodel_path)
     $installed = ($gameOk -and (Test-Path -LiteralPath (Join-Path $kfGame 'System\KFVRLocalHands.u')))
+    $weaponsInstalled = ($gameOk -and (Test-Path -LiteralPath (Join-Path $kfGame 'System\KFVRLocalWeapons.u')))
     return [pscustomobject]@{
-        GameOk      = [bool]$gameOk
-        SdkOk       = [bool]$sdkOk
-        SdkPath     = $uccPath
-        PythonOk    = [bool]($null -ne $pyExe)
-        PythonPath  = if ($pyExe) { $pyExe } else { '' }
-        UmodelOk    = [bool]($null -ne $umodel)
-        UmodelPath  = if ($umodel) { $umodel } else { '' }
-        Installed   = [bool]$installed
-        AllReady    = [bool]($gameOk -and $sdkOk -and ($null -ne $pyExe) -and ($null -ne $umodel))
+        GameOk           = [bool]$gameOk
+        SdkOk            = [bool]$sdkOk
+        SdkPath          = $uccPath
+        PythonOk         = [bool]($null -ne $pyExe)
+        PythonPath       = if ($pyExe) { $pyExe } else { '' }
+        UmodelOk         = [bool]($null -ne $umodel)
+        UmodelPath       = if ($umodel) { $umodel } else { '' }
+        Installed        = [bool]$installed
+        WeaponsInstalled = [bool]$weaponsInstalled
+        # Pure-Python UKX extractor removes the umodel.exe requirement!
+        AllReady         = [bool]($gameOk -and $sdkOk -and ($null -ne $pyExe))
     }
 }
 
@@ -660,15 +675,11 @@ function Build-KfvrLocalHands {
     if (!(Test-Path -LiteralPath $prepScript)) {
         throw "Local hand builder script missing: $prepScript"
     }
-    $umodel = Find-KfvrUmodel -Layout $Layout -HintPath ([string]$Settings.umodel_path)
-    if (!$umodel) {
-        throw "UEViewer (umodel.exe) not found. Download umodel_win32 from gildor.org, place umodel.exe in $($Layout.PersistRoot)\tools\umodel.exe (or select it when prompted), and retry."
-    }
     $pyCmd = $null
     if (Get-Command py -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'py'; Prefix = @('-3') } }
     elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'python'; Prefix = @() } }
     if (!$pyCmd) {
-        throw 'Python 3 was not found in PATH. Install Python 3 from python.org (or Microsoft Store) to build local KF1 hands.'
+        throw 'Python 3 was not found in PATH. Install Python 3 from python.org (or Microsoft Store) to build local KF1 assets.'
     }
 
     # Ensure isolated compiler workspace exists with KFVRMake.ini & KFVRGameplay.u
@@ -706,7 +717,7 @@ function Build-KfvrLocalHands {
     }
     Copy-Item -LiteralPath (Join-Path $kfGame 'System\defuser.ini') -Destination (Join-Path $compSys 'User.ini') -Force
 
-    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame, '--umodel', $umodel)
+    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame)
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -723,6 +734,44 @@ function Build-KfvrLocalHands {
     $dstHands = Join-Path $kfGame 'System\KFVRLocalHands.u'
     Copy-Item -LiteralPath $built -Destination $dstHands -Force
     return $dstHands
+}
+
+function Build-KfvrLocalWeapons {
+    param($Layout, $Settings)
+    $kfGame = [IO.Path]::GetFullPath($Settings.game_dir).TrimEnd('\')
+    if (!$kfGame -or !(Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe'))) {
+        throw 'Select a valid Killing Floor 1 install folder first.'
+    }
+    $ucc = Join-Path $kfGame 'System\ucc.exe'
+    if (!(Test-Path -LiteralPath $ucc)) {
+        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
+    }
+    $prepScript = Join-Path $Layout.Root 'tools\prepare_local_weapons.py'
+    if (!(Test-Path -LiteralPath $prepScript)) {
+        throw "Local 360-degree weapon builder script missing: $prepScript"
+    }
+    $pyCmd = $null
+    if (Get-Command py -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'py'; Prefix = @('-3') } }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyCmd = @{ Exe = 'python'; Prefix = @() } }
+    if (!$pyCmd) {
+        throw 'Python 3 was not found in PATH. Install Python 3 from python.org (or Microsoft Store) to build local KF1 assets.'
+    }
+
+    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame, '--install')
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $pyCmd.Exe @args 2>&1
+        $ec = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($ec -ne 0) {
+        throw ("Local 360-degree weapon build failed (exit $ec):`r`n" + (($out | ForEach-Object { "$_" }) -join "`r`n"))
+    }
+    $dstWeapons = Join-Path $kfGame 'System\KFVRLocalWeapons.u'
+    if (!(Test-Path -LiteralPath $dstWeapons)) { throw "Expected output missing: $dstWeapons" }
+    return $dstWeapons
 }
 
 function Test-KfvrGameInstall {
@@ -774,8 +823,10 @@ function Invoke-KfvrSetupCheck {
     if ($gameCheck.Ok) {
         $mapsCount = @(Get-KfvrInstalledMaps -GameDir $Settings.game_dir).Count
         $hands = Test-KfvrLocalHandsStatus -GameDir $Settings.game_dir
+        $weaps = Test-KfvrLocalWeaponsStatus -GameDir $Settings.game_dir
         $lines.Add("[OK] Killing Floor 1 (build 1065) verified ($mapsCount maps) at: $($Settings.game_dir)")
         $lines.Add("[INFO] Hands: $($hands.Label)")
+        $lines.Add("[INFO] Weapons: $($weaps.Label)")
     } else {
         $ok = $false
         foreach ($iss in $gameCheck.Issues) { $lines.Add("[FAIL] $iss") }
@@ -1426,7 +1477,7 @@ function Uninstall-KfvrMod {
     if ($auto) { $dirs.Add($auto) }
     $removed = @()
     foreach ($d in ($dirs | Select-Object -Unique)) {
-        foreach ($pkg in @('KFVRGameplay.u', 'KFVRLocalHands.u')) {
+        foreach ($pkg in @('KFVRGameplay.u', 'KFVRLocalHands.u', 'KFVRLocalWeapons.u')) {
             $u = Join-Path $d "System\$pkg"
             if (Test-Path -LiteralPath $u) {
                 Remove-Item -LiteralPath $u -Force

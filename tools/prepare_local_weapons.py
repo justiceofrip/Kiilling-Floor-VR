@@ -1,0 +1,465 @@
+"""Build optional solid 360-degree VR weapon meshes (KFVRLocalWeapons.u) directly
+from the owner's locally installed Killing Floor 1 .ukx packages.
+
+Fixes the 9 first-person Tripwire viewmodels that originally omitted right-side
+or rear buttstock polygons (invisible on 2009 flat-screen, visible in 6DoF VR):
+  - Right-side + rear cap: M14_EBR_Trip, SCAR_Trip, Flamethrower_Trip
+  - Right-side mirror:     AK47_Trip, Bullpup_Trip, M32_MGL_Trip
+  - Rear buttstock cap:    Winchester_Trip, M79_Trip, FAL_ACOG
+
+Preserves 100% of original RefSkeleton bones, bone weights, high-res 1st-person
+material slots/UVs, and links directly to the stock Tripwire MeshAnimation.
+Requires NO umodel.exe — only Python 3 and Steam's Killing Floor SDK (ucc.exe).
+Generated game assets remain strictly local and are never redistributed.
+"""
+import argparse
+import collections
+import hashlib
+import json
+import math
+import pathlib
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(pathlib.Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from ukx_mesh import build_psk_bytes, extract_skeletal_mesh
+
+# (ukx_filename, stock_mesh, stock_anim, output_mesh, mirror_right, max_mirror_dy, cap_rear)
+WEAPON_SPECS = [
+    ('KF_Weapons2_Trip.ukx', 'M14_EBR_Trip',      'M14_EBR_anim',      'M14_EBR_VR',      True,  None, True),
+    ('KF_Weapons2_Trip.ukx', 'AK47_Trip',         'AK47_anim',         'AK47_VR',         True,  None, False),
+    ('KF_Weapons_Trip.ukx',  'Bullpup_Trip',      'BullPup_anim',      'Bullpup_VR',      True,  None, False),
+    ('KF_Weapons2_Trip.ukx', 'SCAR_Trip',         'SCAR_anim',         'SCAR_VR',         True,  None, True),
+    ('KF_Weapons_Trip.ukx',  'Flamethrower_Trip', 'Flamethrower_anim', 'Flamethrower_VR', True,  3.4,  True),
+    ('KF_Weapons2_Trip.ukx', 'M32_MGL_Trip',      'M32_MGL_anim',      'M32_MGL_VR',      True,  2.4,  False),
+    ('KF_Weapons_Trip.ukx',  'Winchester_Trip',   'Winchester_anim',   'Winchester_VR',   False, None, True),
+    ('KF_Weapons2_Trip.ukx', 'M79_Trip',          'M79_anim',          'M79_VR',          False, None, True),
+    ('KF_Wep_Fal_Acog.ukx',  'FAL_ACOG',          'FAL_ACOG_anim',     'FAL_ACOG_VR',     False, None, True),
+]
+
+SKIP_MIRROR_BONE_KEYWORDS = (
+    'bolt', 'charging', 'eject', 'shell', 'bullet', 'hammer',
+    'release', 'selector', 'safety', 'light', 'laser', 'gauge', 'pressure', 'dial',
+)
+
+
+def _qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _qconj(q):
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _qrot(q, v):
+    x, y, z, w = q
+    vx, vy, vz = v
+    tx = 2.0 * (y * vz - z * vy)
+    ty = 2.0 * (z * vx - x * vz)
+    tz = 2.0 * (x * vy - y * vx)
+    return (
+        vx + w * tx + (y * tz - z * ty),
+        vy + w * ty + (z * tx - x * tz),
+        vz + w * tz + (x * ty - y * tx),
+    )
+
+
+def _bone_world_positions(bones):
+    wpos = {}
+    wrot = {}
+    for i, (bn, _, q, t, _, _, _, par) in enumerate(bones):
+        if i == 0:
+            wpos[i] = t
+            wrot[i] = q
+        else:
+            pq = wrot[par]
+            pp = wpos[par]
+            rt = _qrot(_qconj(pq), t)
+            wpos[i] = (pp[0] + rt[0], pp[1] + rt[1], pp[2] + rt[2])
+            wrot[i] = _qmul(q, pq)
+    return {bn: wpos[i] for i, (bn, *_) in enumerate(bones)}
+
+
+def _tri_normal(a, b, c):
+    ab = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    ac = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    nx = -(ab[1] * ac[2] - ab[2] * ac[1])
+    ny = -(ab[2] * ac[0] - ab[0] * ac[2])
+    nz = -(ab[0] * ac[1] - ab[1] * ac[0])
+    nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if nl < 1e-7:
+        return (0.0, 0.0, 0.0), 0.0
+    return (nx / nl, ny / nl, nz / nl), 0.5 * nl
+
+
+def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=True):
+    """Return a copy of mesh with missing right-side walls mirrored and hollow rear stocks capped."""
+    bones = mesh['bones']
+    points = list(mesh['points'])
+    wedges = list(mesh['wedges'])
+    faces = list(mesh['faces'])
+    influences = list(mesh['influences'])
+
+    wmap = _bone_world_positions(bones)
+    hand_bones = {
+        i for i, (bn, *_) in enumerate(bones)
+        if any(k in bn.lower() for k in ('hand', 'sleeve', 'arm'))
+    }
+    skip_bones = set(hand_bones)
+    for i, (bn, *_) in enumerate(bones):
+        low = bn.lower()
+        if any(k in low for k in SKIP_MIRROR_BONE_KEYWORDS):
+            skip_bones.add(i)
+
+    pt_infs = collections.defaultdict(list)
+    pt_dom_bone = {}
+    for w, pi, bi in influences:
+        pt_infs[pi].append((w, bi))
+        if pi not in pt_dom_bone or w > pt_dom_bone[pi][0]:
+            pt_dom_bone[pi] = (w, bi)
+
+    # Determine gun centerline Y_sym
+    y_sym = 0.0
+    for cand in ('tip', 'Tip_Right', 'M14_EBR', 'AK47', 'Bullpup', 'SCAR', 'Flamethrower', 'M32', 'Upper_Reciever', 'Trigger'):
+        for bn, pos in wmap.items():
+            if bn.lower() == cand.lower():
+                y_sym = pos[1]
+                break
+        else:
+            continue
+        break
+
+    gun_pts = [points[pi] for pi in range(len(points)) if pt_dom_bone.get(pi, (0.0, -1))[1] not in hand_bones]
+    xbins = collections.defaultdict(list)
+    for x, y, _ in gun_pts:
+        xbins[int(round(x / 2.0))].append(y)
+    mids = [0.5 * (min(ys) + max(ys)) for ys in xbins.values() if len(ys) >= 12 and (max(ys) - min(ys)) < 6.0]
+    if mids:
+        mids.sort()
+        est = mids[len(mids) // 2]
+        if abs(est - y_sym) < 1.5:
+            y_sym = est
+
+    cell = 0.40
+    grid = collections.defaultdict(list)
+    gun_tris = []
+    for fi, (w0, w1, w2, mat, aux, sm) in enumerate(faces):
+        i0, i1, i2 = wedges[w0][0], wedges[w1][0], wedges[w2][0]
+        if pt_dom_bone.get(i0, (0.0, -1))[1] in hand_bones and pt_dom_bone.get(i1, (0.0, -1))[1] in hand_bones:
+            continue
+        a, b, c = points[i0], points[i1], points[i2]
+        nrm, area = _tri_normal(a, b, c)
+        if area < 1e-6:
+            continue
+        gun_tris.append((fi, a, b, c, nrm, area, (i0, i1, i2), (w0, w1, w2), mat, aux, sm))
+        cx = (a[0] + b[0] + c[0]) / 3.0
+        cy = (a[1] + b[1] + c[1]) / 3.0
+        cz = (a[2] + b[2] + c[2]) / 3.0
+        for sx, sy, sz in (
+            (cx, cy, cz), a, b, c,
+            (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])),
+            (0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1]), 0.5 * (b[2] + c[2])),
+            (0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1]), 0.5 * (c[2] + a[2])),
+        ):
+            gx, gy, gz = int(math.floor(sx / cell)), int(math.floor(sy / cell)), int(math.floor(sz / cell))
+            grid[(gx, gy, gz)].append((sx, sy, sz, nrm[0], nrm[1], nrm[2]))
+
+    def has_existing_surface(px, py, pz, nx, ny, nz, radius=0.38):
+        r2 = radius * radius
+        gx, gy, gz = int(math.floor(px / cell)), int(math.floor(py / cell)), int(math.floor(pz / cell))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for sx, sy, sz, snx, sny, snz in grid.get((gx + dx, gy + dy, gz + dz), ()):
+                        dd = (px - sx) ** 2 + (py - sy) ** 2 + (pz - sz) ** 2
+                        if dd <= r2 and (nx * snx + ny * sny + nz * snz) > 0.55:
+                            return True
+        return False
+
+    mirrored_pt_map = {}
+    mirrored_wedge_map = {}
+    added_mirror_faces = 0
+    mirrored_verts_for_cap = []
+
+    def get_mirrored_point(orig_pi):
+        if orig_pi in mirrored_pt_map:
+            return mirrored_pt_map[orig_pi]
+        x, y, z = points[orig_pi]
+        new_pi = len(points)
+        points.append((x, 2.0 * y_sym - y, z))
+        for w, bi in pt_infs[orig_pi]:
+            influences.append((w, new_pi, bi))
+        mirrored_pt_map[orig_pi] = new_pi
+        return new_pi
+
+    def get_mirrored_wedge(orig_wi):
+        if orig_wi in mirrored_wedge_map:
+            return mirrored_wedge_map[orig_wi]
+        pi, u, v = wedges[orig_wi]
+        new_wi = len(wedges)
+        wedges.append((get_mirrored_point(pi), u, v))
+        mirrored_wedge_map[orig_wi] = new_wi
+        return new_wi
+
+    if mirror_right:
+        for _, a, b, c, nrm, _, (i0, i1, i2), (w0, w1, w2), mat, aux, sm in gun_tris:
+            if (
+                pt_dom_bone.get(i0, (0.0, -1))[1] in skip_bones
+                or pt_dom_bone.get(i1, (0.0, -1))[1] in skip_bones
+                or pt_dom_bone.get(i2, (0.0, -1))[1] in skip_bones
+            ):
+                continue
+            cy = (a[1] + b[1] + c[1]) / 3.0
+            if cy > y_sym + 0.15 or nrm[1] > 0.10:
+                continue
+            if max_mirror_dy is not None:
+                if max(abs(a[1] - y_sym), abs(b[1] - y_sym), abs(c[1] - y_sym)) > max_mirror_dy:
+                    continue
+            ma = (a[0], 2.0 * y_sym - a[1], a[2])
+            mb = (b[0], 2.0 * y_sym - b[1], b[2])
+            mc = (c[0], 2.0 * y_sym - c[1], c[2])
+            mnrm = (nrm[0], -nrm[1], nrm[2])
+            mcx = (ma[0] + mb[0] + mc[0]) / 3.0
+            mcy = (ma[1] + mb[1] + mc[1]) / 3.0
+            mcz = (ma[2] + mb[2] + mc[2]) / 3.0
+            test_pts = (
+                (mcx, mcy, mcz),
+                (0.65 * ma[0] + 0.175 * mb[0] + 0.175 * mc[0], 0.65 * ma[1] + 0.175 * mb[1] + 0.175 * mc[1], 0.65 * ma[2] + 0.175 * mb[2] + 0.175 * mc[2]),
+                (0.175 * ma[0] + 0.65 * mb[0] + 0.175 * mc[0], 0.175 * ma[1] + 0.65 * mb[1] + 0.175 * mc[1], 0.175 * ma[2] + 0.65 * mb[2] + 0.175 * mc[2]),
+                (0.175 * ma[0] + 0.175 * mb[0] + 0.65 * mc[0], 0.175 * ma[1] + 0.175 * mb[1] + 0.65 * mc[1], 0.175 * ma[2] + 0.175 * mb[2] + 0.65 * mc[2]),
+            )
+            covered = sum(1 for tp in test_pts if has_existing_surface(tp[0], tp[1], tp[2], mnrm[0], mnrm[1], mnrm[2]))
+            if covered <= 1:
+                mw0 = get_mirrored_wedge(w0)
+                mw1 = get_mirrored_wedge(w1)
+                mw2 = get_mirrored_wedge(w2)
+                # Flip winding (mw0, mw2, mw1) so outward normal points +Y!
+                faces.append((mw0, mw2, mw1, mat, aux, sm))
+                added_mirror_faces += 1
+                mirrored_verts_for_cap.append((mw0, mw2, mw1, mat))
+
+    added_cap_faces = 0
+    if cap_rear:
+        # Build open boundary edges along the rear buttstock (X <= min_x + 1.0)
+        combined = [((w0, w1, w2), mat) for _, _, _, _, _, _, _, (w0, w1, w2), mat, _, _ in gun_tris]
+        combined += [((w0, w1, w2), mat) for (w0, w1, w2, mat) in mirrored_verts_for_cap]
+        min_x = min(min(points[wedges[w0][0]][0], points[wedges[w1][0]][0], points[wedges[w2][0]][0]) for (w0, w1, w2), _ in combined)
+        edge_use = collections.Counter()
+        q_to_wedge = {}
+        q_to_mat = {}
+        for (w0, w1, w2), mat in combined:
+            ws = (w0, w1, w2)
+            qs = tuple(tuple(round(c, 2) for c in points[wedges[w][0]]) for w in ws)
+            for idx in range(3):
+                q_to_wedge[qs[idx]] = ws[idx]
+                q_to_mat[qs[idx]] = mat
+            for u, v in ((qs[0], qs[1]), (qs[1], qs[2]), (qs[2], qs[0])):
+                edge_use[(u, v) if u < v else (v, u)] += 1
+        rear_pts = []
+        for (u, v), cnt in edge_use.items():
+            if cnt == 1 and u[0] <= min_x + 1.0 and v[0] <= min_x + 1.0:
+                rear_pts.append(u)
+                rear_pts.append(v)
+        uniq = list(dict.fromkeys(rear_pts))
+        if len(uniq) >= 6:
+            rear_existing = sum(
+                area for _, a, b, c, nrm, area, *_ in gun_tris
+                if nrm[0] < -0.7 and (a[0] + b[0] + c[0]) / 3.0 <= min_x + 1.2
+            )
+            ys = [p[1] for p in uniq]
+            zs = [p[2] for p in uniq]
+            bbox = (max(ys) - min(ys)) * (max(zs) - min(zs))
+            if bbox > 1.0 and rear_existing < bbox * 0.35:
+                cx = sum(p[0] for p in uniq) / len(uniq)
+                cy = sum(p[1] for p in uniq) / len(uniq)
+                cz = sum(p[2] for p in uniq) / len(uniq)
+                ring = sorted(uniq, key=lambda p: math.atan2(p[2] - cz, p[1] - cy))
+                # Pick dominant bone & UV from the rim wedges so the cap matches the stock texture & moves with the gun
+                rim_wedges = [q_to_wedge[p] for p in ring]
+                cap_mat = collections.Counter(q_to_mat[p] for p in ring).most_common(1)[0][0]
+                cap_bone = collections.Counter(pt_dom_bone.get(wedges[w][0], (0.0, 0))[1] for w in rim_wedges).most_common(1)[0][0]
+                avg_u = sum(wedges[w][1] for w in rim_wedges) / len(rim_wedges)
+                avg_v = sum(wedges[w][2] for w in rim_wedges) / len(rim_wedges)
+                center_pi = len(points)
+                points.append((cx, cy, cz))
+                influences.append((1.0, center_pi, cap_bone))
+                center_wi = len(wedges)
+                wedges.append((center_pi, avg_u, avg_v))
+                for idx in range(len(ring)):
+                    wa = rim_wedges[idx]
+                    wb = rim_wedges[(idx + 1) % len(ring)]
+                    nrm, _ = _tri_normal(points[center_pi], points[wedges[wa][0]], points[wedges[wb][0]])
+                    if nrm[0] < 0.0:
+                        faces.append((center_wi, wa, wb, cap_mat, 0, 1))
+                    else:
+                        faces.append((center_wi, wb, wa, cap_mat, 0, 1))
+                    added_cap_faces += 1
+
+    if len(points) >= 65535 or len(wedges) >= 65535:
+        raise ValueError(f"{mesh['name']} exceeded UE2 16-bit vertex/wedge limit ({len(points)}/{len(wedges)})")
+
+    repaired = dict(mesh)
+    repaired['points'] = points
+    repaired['wedges'] = wedges
+    repaired['faces'] = faces
+    repaired['influences'] = influences
+    stats = dict(
+        y_sym=round(y_sym, 4),
+        original_faces=len(mesh['faces']),
+        added_mirror_faces=added_mirror_faces,
+        added_cap_faces=added_cap_faces,
+        total_faces=len(faces),
+        total_wedges=len(wedges),
+        total_points=len(points),
+        bones=len(bones),
+        materials=mesh['materials'],
+    )
+    return repaired, stats
+
+
+def ensure_compiler_env(game):
+    source = game / 'System'
+    work = ROOT / 'local/compiler'
+    system = work / 'System'
+    system.mkdir(parents=True, exist_ok=True)
+    if not (source / 'ucc.exe').exists():
+        raise FileNotFoundError('Install official Killing Floor SDK (Steam app 1260) to obtain ucc.exe')
+    for p in source.iterdir():
+        if not p.is_file() or (p.suffix.lower() not in ('.dll', '.u', '.int') and p.name.lower() != 'ucc.exe'):
+            continue
+        dest = system / p.name
+        if not dest.exists() or dest.stat().st_size != p.stat().st_size or dest.stat().st_mtime_ns != p.stat().st_mtime_ns:
+            shutil.copy2(p, dest)
+    # Build an isolated ucc.exe ini pointing Paths= at the user's real Steam KF1 Animations/Textures/Sounds!
+    configuration = (source / 'Default.ini').read_text(encoding='utf-8-sig')
+    lines = []
+    for line in configuration.splitlines():
+        if line.lower().startswith('editpackages='):
+            name = line.split('=', 1)[1].strip()
+            if not (system / (name + '.u')).exists():
+                continue
+        if line.lower().startswith('paths='):
+            value = line.split('=', 1)[1].strip().replace('\\', '/')
+            if value.lower().startswith('../system/'):
+                line = 'Paths=../System/*.u'
+            elif value.startswith('../'):
+                line = 'Paths=' + str(game / value[3:])
+        lines.append(line)
+    last = max(i for i, line in enumerate(lines) if line.lower().startswith('editpackages='))
+    lines.insert(last + 1, 'EditPackages=KFVRLocalWeapons')
+    ini_path = system / 'KFVRWeaponsMake.ini'
+    ini_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    shutil.copy2(source / 'defuser.ini', system / 'User.ini')
+    return work, system, ini_path
+
+
+def build(game, install=False):
+    anims_dir = game / 'Animations'
+    work_out = ROOT / 'local/local-weapons'
+    work_out.mkdir(parents=True, exist_ok=True)
+    compiler, system, ini_path = ensure_compiler_env(game)
+
+    pkg_dir = compiler / 'KFVRLocalWeapons'
+    models_dir = pkg_dir / 'Models'
+    classes_dir = pkg_dir / 'Classes'
+    models_dir.mkdir(parents=True, exist_ok=True)
+    classes_dir.mkdir(parents=True, exist_ok=True)
+
+    uc_lines = [
+        '// Locally generated 360-degree VR weapon meshes from the owner\'s installed KF1 assets.',
+        'class KFVRLocalWeaponAssets extends Object;',
+        '',
+    ]
+    loaded_ukx = set()
+    loaded_utx = set()
+    textures_dir = game / 'Textures'
+    stats = {}
+    hashes = {}
+    for ukx_name, stock_mesh, stock_anim, out_mesh, mirror_right, max_dy, cap_rear in WEAPON_SPECS:
+        ukx_path = anims_dir / ukx_name
+        if not ukx_path.exists():
+            print(f'Skipping {out_mesh}: missing {ukx_path}')
+            continue
+        if ukx_name not in loaded_ukx:
+            loaded_ukx.add(ukx_name)
+            hashes[ukx_name] = hashlib.sha256(ukx_path.read_bytes()).hexdigest()
+            uc_lines.append(f'#exec OBJ LOAD FILE="{ukx_path}"')
+        raw = extract_skeletal_mesh(ukx_path, stock_mesh)
+        repaired, st = repair_weapon_mesh(raw, mirror_right=mirror_right, max_mirror_dy=max_dy, cap_rear=cap_rear)
+        psk_bytes = build_psk_bytes(repaired)
+        (models_dir / f'{out_mesh}.psk').write_bytes(psk_bytes)
+        sx, sy, sz = repaired['scale']
+        for mat_path in repaired.get('material_paths', []):
+            if '.' in mat_path:
+                pkg = mat_path.split('.', 1)[0]
+                if pkg not in loaded_utx:
+                    utx_path = textures_dir / f'{pkg}.utx'
+                    if utx_path.exists():
+                        loaded_utx.add(pkg)
+                        uc_lines.append(f'#exec OBJ LOAD FILE="{utx_path}"')
+        uc_lines.extend([
+            f'#exec MESH MODELIMPORT MESH={out_mesh} MODELFILE=Models\\{out_mesh}.psk',
+            f'#exec MESH ORIGIN MESH={out_mesh} X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0',
+            f'#exec MESH SCALE MESH={out_mesh} X={sx:.4f} Y={sy:.4f} Z={sz:.4f}',
+            f'#exec MESH DEFAULTANIM MESH={out_mesh} ANIM={stock_anim}',
+        ])
+        for slot_idx, mat_path in enumerate(repaired.get('material_paths', [])):
+            if mat_path and mat_path != 'None':
+                uc_lines.append(f'#exec MESHMAP SETTEXTURE MESHMAP={out_mesh} NUM={slot_idx} TEXTURE={mat_path}')
+        uc_lines.append('')
+        stats[out_mesh] = st
+        print(f"  Repaired {stock_mesh:18s} -> {out_mesh:16s} (+{st['added_mirror_faces']} right, +{st['added_cap_faces']} rear cap)")
+
+    (classes_dir / 'KFVRLocalWeaponAssets.uc').write_text('\n'.join(uc_lines) + '\n', encoding='utf-8')
+
+    output = system / 'KFVRLocalWeapons.u'
+    output.unlink(missing_ok=True)
+    result = subprocess.run(
+        [str(system / 'ucc.exe'), 'make', 'ini=KFVRWeaponsMake.ini', '-unattended'],
+        cwd=system,
+        capture_output=True,
+        timeout=120,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
+    log_bytes = result.stdout + result.stderr
+    (work_out / 'compile.log').write_bytes(log_bytes)
+    if result.returncode or not output.exists():
+        tail = log_bytes.decode('utf-8', errors='replace')[-2500:]
+        raise RuntimeError(f'KFVRLocalWeapons.u compile failed:\n{tail}')
+
+    pkg_data = output.read_bytes()
+    local_pkg = work_out / 'KFVRLocalWeapons.u'
+    local_pkg.write_bytes(pkg_data)
+    if install:
+        shutil.copy2(local_pkg, game / 'System/KFVRLocalWeapons.u')
+
+    manifest = dict(
+        package=str(local_pkg),
+        package_sha256=hashlib.sha256(pkg_data).hexdigest(),
+        package_bytes=len(pkg_data),
+        sources=hashes,
+        weapons=stats,
+        redistributable=False,
+    )
+    (work_out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    print(f'Built {local_pkg} ({len(pkg_data) / 1024:.1f} KB, {len(stats)} solid 360-deg VR weapons).')
+    return local_pkg
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Build local 360-degree repaired KF1 VR weapon meshes (KFVRLocalWeapons.u).')
+    parser.add_argument('--game', type=pathlib.Path, required=True)
+    parser.add_argument('--install', action='store_true', help='Also copy KFVRLocalWeapons.u into KillingFloor\\System')
+    args = parser.parse_args()
+    build(args.game.resolve(), install=args.install)

@@ -67,9 +67,18 @@ try {
             Write-Output $staged.target_tag
         }
         'BuildHands' {
-            Write-KfvrOperation -Layout $layout -State 'running' -Message 'Building local KF1 native hands (KFVRLocalHands.u) from your installed game assets...'
-            $dst = Build-KfvrLocalHands -Layout $layout -Settings $settings
-            $msg = "Built and installed local authentic KF1 hands:`r`n$dst`r`nYour next VR session will automatically use native Killing Floor gloved hands!"
+            Write-KfvrOperation -Layout $layout -State 'running' -Message 'Step 1/2: Building authentic KF1 native hands (KFVRLocalHands.u) from your installed game assets...'
+            $dstHands = Build-KfvrLocalHands -Layout $layout -Settings $settings
+            Write-KfvrOperation -Layout $layout -State 'running' -Message 'Step 2/2: Repairing 9 KF1 weapon meshes into solid 360-degree VR models (KFVRLocalWeapons.u)...'
+            $dstWeapons = Build-KfvrLocalWeapons -Layout $layout -Settings $settings
+            $msg = "Built and installed local KF1 VR assets:`r`n- Hands:   $dstHands`r`n- Weapons: $dstWeapons (M14, AK47, Bullpup, SCAR, Flamethrower, M32, Winchester, M79, FAL)`r`nYour next VR session will automatically load both!"
+            Write-KfvrOperation -Layout $layout -State 'ok' -Message $msg
+            Write-Output $msg
+        }
+        'BuildWeapons' {
+            Write-KfvrOperation -Layout $layout -State 'running' -Message 'Repairing 9 KF1 weapon meshes into solid 360-degree VR models (KFVRLocalWeapons.u)...'
+            $dstWeapons = Build-KfvrLocalWeapons -Layout $layout -Settings $settings
+            $msg = "Built and installed solid 360-degree VR weapons:`r`n$dstWeapons`r`nYour next VR session will automatically use the repaired meshes!"
             Write-KfvrOperation -Layout $layout -State 'ok' -Message $msg
             Write-Output $msg
         }

@@ -382,7 +382,7 @@ function Show-KfvrSetupWizard {
             <CheckBox x:Name="Prerelease" Content="Include preview builds"/>
           </WrapPanel>
           <DockPanel LastChildFill="True">
-            <Button x:Name="BuildHandsBtn" Content="Build local KF1 hands..." DockPanel.Dock="Right" Margin="10,0,0,0" Padding="12,6"/>
+            <Button x:Name="BuildHandsBtn" Content="Build KF1 hands &amp; 360-deg guns..." DockPanel.Dock="Right" Margin="10,0,0,0" Padding="12,6"/>
             <TextBlock x:Name="HandsStatusText" VerticalAlignment="Center" Foreground="#B4C0CA" FontSize="12" TextTrimming="CharacterEllipsis"/>
           </DockPanel>
         </StackPanel>
@@ -521,7 +521,10 @@ function Refresh-MapDropdown {
 
 function Refresh-HandsStatus {
     $hs = Test-KfvrLocalHandsStatus -GameDir $settings.game_dir
-    $c.HandsStatusText.Text = "Hands: $($hs.Label)"
+    $ws = Test-KfvrLocalWeaponsStatus -GameDir $settings.game_dir
+    $hLbl = if ($hs.Installed) { 'KF1 Hands' } else { 'Gloves' }
+    $wLbl = if ($ws.Installed) { '360-deg Solid Guns' } else { 'Stock Guns' }
+    $c.HandsStatusText.Text = "Local assets: $hLbl  |  $wLbl"
 }
 
 function Refresh-DynamicRowsAndLaunchLabel {
@@ -768,7 +771,7 @@ function Show-KfvrBuildHandsDialog {
     [xml]$handsXml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Build Local Killing Floor 1 Hands" Width="610" Height="470"
+        Title="Build Local Killing Floor 1 VR Assets" Width="610" Height="420"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         Background="#14171A" Foreground="#EDF0F2" FontFamily="Segoe UI" FontSize="13">
   <Grid Margin="22">
@@ -778,9 +781,9 @@ function Show-KfvrBuildHandsDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,14">
-      <TextBlock Text="OPTIONAL NATIVE KF1 HANDS BUILDER" Foreground="#DC383C" FontSize="11" FontWeight="Bold"/>
-      <TextBlock Text="Extract authentic Killing Floor 1 hands locally" FontSize="19" FontWeight="Bold" Foreground="#F4F6F8" Margin="0,2,0,4"/>
-      <TextBlock Text="Because Tripwire game assets cannot be redistributed, this extracts the glove meshes straight from your own Steam install into KFVRLocalHands.u. Complete the 3 quick checks below:" Foreground="#9AA6B0" FontSize="12" TextWrapping="Wrap"/>
+      <TextBlock Text="LOCAL KF1 VR ASSET BUILDER (NO UMODEL NEEDED)" Foreground="#DC383C" FontSize="11" FontWeight="Bold"/>
+      <TextBlock Text="Build native KF1 hands &amp; solid 360-deg VR weapons locally" FontSize="19" FontWeight="Bold" Foreground="#F4F6F8" Margin="0,2,0,4"/>
+      <TextBlock Text="Extracts native gloved hands (KFVRLocalHands.u) AND repairs missing right-side/rear polygons on 9 stock weapons (M14, AK47, Bullpup, SCAR, Flamethrower, M32, Winchester, M79, FAL -> KFVRLocalWeapons.u) directly from your own Steam install:" Foreground="#9AA6B0" FontSize="12" TextWrapping="Wrap"/>
     </StackPanel>
 
     <StackPanel Grid.Row="1">
@@ -794,34 +797,14 @@ function Show-KfvrBuildHandsDialog {
         </DockPanel>
       </Border>
 
-      <Border Background="#1D2227" Padding="12,10" CornerRadius="4" Margin="0,0,0,8">
+      <Border Background="#1D2227" Padding="12,10" CornerRadius="4" Margin="0,0,0,12">
         <DockPanel>
           <Button x:Name="GetPyBtn" Content="Get Python 3" DockPanel.Dock="Right" Padding="12,6" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand"/>
           <StackPanel>
             <TextBlock x:Name="PyStatus" FontWeight="Bold" FontSize="13"/>
-            <TextBlock Text="Python 3 (check 'Add python.exe to PATH' if installing fresh)" Foreground="#9AA6B0" FontSize="11"/>
+            <TextBlock Text="Python 3 (check 'Add python.exe to PATH' if installing fresh — reads .ukx directly!)" Foreground="#9AA6B0" FontSize="11"/>
           </StackPanel>
         </DockPanel>
-      </Border>
-
-      <Border Background="#1D2227" Padding="12,10" CornerRadius="4" Margin="0,0,0,10">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <DockPanel Grid.Row="0">
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-              <Button x:Name="GetUmodelBtn" Content="Download umodel" Padding="10,6" Margin="0,0,6,0" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand"/>
-              <Button x:Name="BrowseUmodelBtn" Content="Browse umodel.exe..." Padding="10,6" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand"/>
-            </StackPanel>
-            <StackPanel>
-              <TextBlock x:Name="UmodelStatus" FontWeight="Bold" FontSize="13"/>
-              <TextBlock Text="Download UEViewer (umodel_win32.zip) from gildor.org, extract it, and browse to umodel.exe" Foreground="#9AA6B0" FontSize="11" TextWrapping="Wrap"/>
-            </StackPanel>
-          </DockPanel>
-          <TextBlock x:Name="UmodelPathText" Grid.Row="1" Margin="0,4,0,0" Foreground="#7A8691" FontSize="11" TextTrimming="CharacterEllipsis"/>
-        </Grid>
       </Border>
 
       <TextBlock x:Name="HandsReadyHint" Foreground="#B4C0CA" FontSize="12" TextWrapping="Wrap"/>
@@ -832,7 +815,7 @@ function Show-KfvrBuildHandsDialog {
         <Button x:Name="RefreshHandsBtn" Content="Refresh checks" Padding="12,8" Margin="0,0,8,0" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand"/>
         <Button x:Name="CancelHandsBtn" Content="Close" Padding="12,8" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand"/>
       </StackPanel>
-      <Button x:Name="RunHandsBuildBtn" Content="Build &amp; Install KF1 Hands" Padding="18,8" Background="#C8282C" Foreground="#FFFFFF" FontWeight="Bold" BorderThickness="0" DockPanel.Dock="Right" Cursor="Hand"/>
+      <Button x:Name="RunHandsBuildBtn" Content="Build &amp; Install Local KF1 Assets" Padding="18,8" Background="#C8282C" Foreground="#FFFFFF" FontWeight="Bold" BorderThickness="0" DockPanel.Dock="Right" Cursor="Hand"/>
     </DockPanel>
   </Grid>
 </Window>
@@ -842,8 +825,6 @@ function Show-KfvrBuildHandsDialog {
 
     $sdkTxt    = $dlg.FindName('SdkStatus')
     $pyTxt     = $dlg.FindName('PyStatus')
-    $umTxt     = $dlg.FindName('UmodelStatus')
-    $umPathTxt = $dlg.FindName('UmodelPathText')
     $hintTxt   = $dlg.FindName('HandsReadyHint')
     $runBtn    = $dlg.FindName('RunHandsBuildBtn')
 
@@ -857,30 +838,18 @@ function Show-KfvrBuildHandsDialog {
             $sdkTxt.Foreground = [Windows.Media.Brushes]::Salmon
         }
         if ($p.PythonOk) {
-            $pyTxt.Text = '[OK] 2. Python 3 detected'
+            $pyTxt.Text = '[OK] 2. Python 3 detected (pure-Python UKX extractor ready)'
             $pyTxt.Foreground = [Windows.Media.Brushes]::LightGreen
         } else {
             $pyTxt.Text = '[MISSING] 2. Python 3 not found in PATH'
             $pyTxt.Foreground = [Windows.Media.Brushes]::Salmon
         }
-        if ($p.UmodelOk) {
-            $umTxt.Text = '[OK] 3. UEViewer (umodel.exe) ready'
-            $umTxt.Foreground = [Windows.Media.Brushes]::LightGreen
-            $umPathTxt.Text = $p.UmodelPath
-            if ($SettingsObj.umodel_path -ne $p.UmodelPath) {
-                $SettingsObj.umodel_path = $p.UmodelPath
-                Save-KfvrSettings -Layout $LayoutObj -Settings $SettingsObj
-            }
-        } else {
-            $umTxt.Text = '[MISSING] 3. UEViewer (umodel.exe)'
-            $umTxt.Foreground = [Windows.Media.Brushes]::Salmon
-            $umPathTxt.Text = 'Not found automatically (checked Downloads, Desktop, and %LOCALAPPDATA%\KFVR\tools).'
-        }
         $runBtn.IsEnabled = $p.AllReady
         if ($p.AllReady) {
-            $hintTxt.Text = if ($p.Installed) { 'All 3 requirements are ready (KFVRLocalHands.u is already installed — click below to rebuild).' } else { 'All 3 requirements are ready! Click Build & Install KF1 Hands to generate and install native hands automatically.' }
+            $bothDone = ($p.Installed -and $p.WeaponsInstalled)
+            $hintTxt.Text = if ($bothDone) { 'Both requirements are ready (KFVRLocalHands.u & KFVRLocalWeapons.u are already installed — click below to rebuild).' } else { 'Both requirements are ready! Click Build & Install Local KF1 Assets to generate native KF1 hands and all 9 solid 360-degree VR weapon meshes automatically (~35 seconds).' }
         } else {
-            $hintTxt.Text = 'Install any item marked [MISSING] above, then click Refresh checks. Once all 3 are green, click Build & Install KF1 Hands.'
+            $hintTxt.Text = 'Install any item marked [MISSING] above, then click Refresh checks. No umodel.exe download is required anymore!'
         }
     }
 
@@ -888,17 +857,6 @@ function Show-KfvrBuildHandsDialog {
 
     $dlg.FindName('InstallSdkBtn').Add_Click({ Start-Process 'steam://install/1260' })
     $dlg.FindName('GetPyBtn').Add_Click({ Start-Process 'https://www.python.org/downloads/' })
-    $dlg.FindName('GetUmodelBtn').Add_Click({ Start-Process 'https://www.gildor.org/en/projects/umodel' })
-    $dlg.FindName('BrowseUmodelBtn').Add_Click({
-        $ofd = New-Object Windows.Forms.OpenFileDialog
-        $ofd.Title = 'Select umodel.exe (UEViewer)'
-        $ofd.Filter = 'UEViewer (umodel.exe)|umodel.exe|Executables (*.exe)|*.exe'
-        if ($ofd.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
-            $SettingsObj.umodel_path = $ofd.FileName
-            Save-KfvrSettings -Layout $LayoutObj -Settings $SettingsObj
-            & $refreshPrereqs
-        }
-    })
     $dlg.FindName('RefreshHandsBtn').Add_Click({ & $refreshPrereqs })
     $dlg.FindName('CancelHandsBtn').Add_Click({ $dlg.DialogResult = $false; $dlg.Close() })
     $runBtn.Add_Click({ $dlg.DialogResult = $true; $dlg.Close() })
@@ -954,7 +912,7 @@ $c.Diagnostics.Add_Click({
 $c.UpdateCheck.Add_Click({ Start-WorkerAction 'UpdateCheck' })
 $c.UninstallBtn.Add_Click({
     $confirm = [Windows.MessageBox]::Show(
-        "Remove KFVRGameplay.u and optional KFVRLocalHands.u from KillingFloor\System?`nStock Killing Floor files and saves are untouched.",
+        "Remove KFVRGameplay.u and optional KFVRLocalHands.u / KFVRLocalWeapons.u from KillingFloor\System?`nStock Killing Floor files and saves are untouched.",
         'Uninstall Killing Floor VR',
         [Windows.MessageBoxButton]::YesNo,
         [Windows.MessageBoxImage]::Question
