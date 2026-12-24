@@ -129,53 +129,62 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
         if pi not in pt_dom_bone or w > pt_dom_bone[pi][0]:
             pt_dom_bone[pi] = (w, bi)
 
-    # Determine gun centerline Y_sym
+    # Determine gun centerline Y_sym: trust exact CAD bone symmetry plane (e.g. tip/M14_EBR at Y=0)
+    # instead of letting asymmetric right-side bolts/charging handles skew bin midpoints off-center!
     y_sym = 0.0
+    found_bone_sym = False
     for cand in ('tip', 'Tip_Right', 'M14_EBR', 'AK47', 'Bullpup', 'SCAR', 'Flamethrower', 'M32', 'Upper_Reciever', 'Trigger'):
         for bn, pos in wmap.items():
             if bn.lower() == cand.lower():
                 y_sym = pos[1]
+                found_bone_sym = True
                 break
         else:
             continue
         break
 
     gun_pts = [points[pi] for pi in range(len(points)) if pt_dom_bone.get(pi, (0.0, -1))[1] not in hand_bones]
-    xbins = collections.defaultdict(list)
-    for x, y, _ in gun_pts:
-        xbins[int(round(x / 2.0))].append(y)
-    mids = [0.5 * (min(ys) + max(ys)) for ys in xbins.values() if len(ys) >= 12 and (max(ys) - min(ys)) < 6.0]
-    if mids:
-        mids.sort()
-        est = mids[len(mids) // 2]
-        if abs(est - y_sym) < 1.5:
-            y_sym = est
+    if not found_bone_sym or abs(y_sym) > 0.05:
+        xbins = collections.defaultdict(list)
+        for x, y, _ in gun_pts:
+            xbins[int(round(x / 2.0))].append(y)
+        mids = [0.5 * (min(ys) + max(ys)) for ys in xbins.values() if len(ys) >= 12 and (max(ys) - min(ys)) < 6.0]
+        if mids:
+            mids.sort()
+            est = mids[len(mids) // 2]
+            if abs(est - y_sym) < 1.5:
+                y_sym = est
 
-    cell = 0.40
+    cell = 0.30
     grid = collections.defaultdict(list)
     gun_tris = []
     for fi, (w0, w1, w2, mat, aux, sm) in enumerate(faces):
         i0, i1, i2 = wedges[w0][0], wedges[w1][0], wedges[w2][0]
-        if pt_dom_bone.get(i0, (0.0, -1))[1] in hand_bones and pt_dom_bone.get(i1, (0.0, -1))[1] in hand_bones:
+        b0 = pt_dom_bone.get(i0, (0.0, -1))[1]
+        b1 = pt_dom_bone.get(i1, (0.0, -1))[1]
+        b2 = pt_dom_bone.get(i2, (0.0, -1))[1]
+        if b0 in hand_bones and b1 in hand_bones:
             continue
         a, b, c = points[i0], points[i1], points[i2]
         nrm, area = _tri_normal(a, b, c)
         if area < 1e-6:
             continue
-        gun_tris.append((fi, a, b, c, nrm, area, (i0, i1, i2), (w0, w1, w2), mat, aux, sm))
-        cx = (a[0] + b[0] + c[0]) / 3.0
-        cy = (a[1] + b[1] + c[1]) / 3.0
-        cz = (a[2] + b[2] + c[2]) / 3.0
-        for sx, sy, sz in (
-            (cx, cy, cz), a, b, c,
-            (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])),
-            (0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1]), 0.5 * (b[2] + c[2])),
-            (0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1]), 0.5 * (c[2] + a[2])),
-        ):
-            gx, gy, gz = int(math.floor(sx / cell)), int(math.floor(sy / cell)), int(math.floor(sz / cell))
-            grid[(gx, gy, gz)].append((sx, sy, sz, nrm[0], nrm[1], nrm[2]))
+        is_skip = (b0 in skip_bones or b1 in skip_bones or b2 in skip_bones)
+        gun_tris.append((fi, a, b, c, nrm, area, (i0, i1, i2), (w0, w1, w2), mat, aux, sm, is_skip))
+        if not is_skip:
+            cx = (a[0] + b[0] + c[0]) / 3.0
+            cy = (a[1] + b[1] + c[1]) / 3.0
+            cz = (a[2] + b[2] + c[2]) / 3.0
+            for sx, sy, sz in (
+                (cx, cy, cz), a, b, c,
+                (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])),
+                (0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1]), 0.5 * (b[2] + c[2])),
+                (0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1]), 0.5 * (c[2] + a[2])),
+            ):
+                gx, gy, gz = int(math.floor(sx / cell)), int(math.floor(sy / cell)), int(math.floor(sz / cell))
+                grid[(gx, gy, gz)].append((sx, sy, sz, nrm[0], nrm[1], nrm[2]))
 
-    def has_existing_surface(px, py, pz, nx, ny, nz, radius=0.38):
+    def has_existing_surface(px, py, pz, nx, ny, nz, radius=0.22):
         r2 = radius * radius
         gx, gy, gz = int(math.floor(px / cell)), int(math.floor(py / cell)), int(math.floor(pz / cell))
         for dx in (-1, 0, 1):
@@ -183,7 +192,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 for dz in (-1, 0, 1):
                     for sx, sy, sz, snx, sny, snz in grid.get((gx + dx, gy + dy, gz + dz), ()):
                         dd = (px - sx) ** 2 + (py - sy) ** 2 + (pz - sz) ** 2
-                        if dd <= r2 and (nx * snx + ny * sny + nz * snz) > 0.55:
+                        if dd <= r2 and (nx * snx + ny * sny + nz * snz) > 0.72:
                             return True
         return False
 
@@ -213,15 +222,11 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
         return new_wi
 
     if mirror_right:
-        for _, a, b, c, nrm, _, (i0, i1, i2), (w0, w1, w2), mat, aux, sm in gun_tris:
-            if (
-                pt_dom_bone.get(i0, (0.0, -1))[1] in skip_bones
-                or pt_dom_bone.get(i1, (0.0, -1))[1] in skip_bones
-                or pt_dom_bone.get(i2, (0.0, -1))[1] in skip_bones
-            ):
+        for _, a, b, c, nrm, _, (i0, i1, i2), (w0, w1, w2), mat, aux, sm, is_skip in gun_tris:
+            if is_skip:
                 continue
             cy = (a[1] + b[1] + c[1]) / 3.0
-            if cy > y_sym + 0.15 or nrm[1] > 0.10:
+            if cy > y_sym + 0.20 or nrm[1] > 0.25:
                 continue
             if max_mirror_dy is not None:
                 if max(abs(a[1] - y_sym), abs(b[1] - y_sym), abs(c[1] - y_sym)) > max_mirror_dy:
@@ -240,7 +245,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 (0.175 * ma[0] + 0.175 * mb[0] + 0.65 * mc[0], 0.175 * ma[1] + 0.175 * mb[1] + 0.65 * mc[1], 0.175 * ma[2] + 0.175 * mb[2] + 0.65 * mc[2]),
             )
             covered = sum(1 for tp in test_pts if has_existing_surface(tp[0], tp[1], tp[2], mnrm[0], mnrm[1], mnrm[2]))
-            if covered <= 1:
+            if covered <= 2:
                 mw0 = get_mirrored_wedge(w0)
                 mw1 = get_mirrored_wedge(w1)
                 mw2 = get_mirrored_wedge(w2)
@@ -249,10 +254,74 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 added_mirror_faces += 1
                 mirrored_verts_for_cap.append((mw0, mw2, mw1, mat))
 
+        # Seal open underside / top-seam slots left where Tripwire omitted BOTH left and right
+        # bottom faces (e.g. underside of M14 EBR buttstock, pistol grip, and handguard seam):
+        # any single-use boundary edge on the left chassis whose mirrored right edge is also
+        # single-use and has no existing horizontal surface spanning between them gets a clean
+        # outward-facing bridge quad (u, v, mv, mu).
+        all_chassis = [((w0, w1, w2), mat) for _, _, _, _, _, _, _, (w0, w1, w2), mat, _, _, is_skip in gun_tris if not is_skip]
+        all_chassis += [((w0, w1, w2), mat) for (w0, w1, w2, mat) in mirrored_verts_for_cap]
+        q_edge_cnt = collections.Counter()
+        left_edge_meta = {}
+        for (w0, w1, w2), mat in all_chassis:
+            ws = (w0, w1, w2)
+            qs = tuple(tuple(round(c, 2) for c in points[wedges[w][0]]) for w in ws)
+            for idx in range(3):
+                qa, qb = qs[idx], qs[(idx + 1) % 3]
+                key = (qa, qb) if qa < qb else (qb, qa)
+                q_edge_cnt[key] += 1
+                if qa[1] < y_sym - 0.08 and qb[1] < y_sym - 0.08:
+                    left_edge_meta[key] = (ws[idx], ws[(idx + 1) % 3], mat)
+        added_bridge_faces = 0
+        for key, (wa, wb, mat) in left_edge_meta.items():
+            if q_edge_cnt[key] != 1:
+                continue
+            pa = points[wedges[wa][0]]
+            pb = points[wedges[wb][0]]
+            # Skip vertical edges (only bridge longitudinal/angled underside & top seams) and wide gaps
+            if abs(pa[0] - pb[0]) < 0.05 and abs(pa[2] - pb[2]) > 0.15:
+                continue
+            if max(abs(pa[1] - y_sym), abs(pb[1] - y_sym)) > 1.85:
+                continue
+            if abs(pa[1] - pb[1]) > 0.45:
+                continue
+            mwa = get_mirrored_wedge(wa)
+            mwb = get_mirrored_wedge(wb)
+            mpa = points[wedges[mwa][0]]
+            mpb = points[wedges[mwb][0]]
+            mid_x = 0.5 * (pa[0] + pb[0])
+            mid_z = 0.5 * (pa[2] + pb[2])
+            # Determine outward normal sign for the bridge quad (downward for underside, upward for top)
+            n1, a1 = _tri_normal(pa, pb, mpb)
+            if a1 < 1e-5 or abs(n1[2]) < 0.55:
+                continue
+            # Check if a horizontal surface ALREADY covers the midpoint at y_sym
+            if has_existing_surface(mid_x, y_sym, mid_z, 0.0, 0.0, -1.0, radius=0.45) or has_existing_surface(mid_x, y_sym, mid_z, 0.0, 0.0, 1.0, radius=0.45):
+                continue
+            # Only bridge genuine underside seams (below local Z centerline of the gun at this X)
+            x_win = max(2.5, abs(pa[0] - pb[0]) * 0.65)
+            local_zs = [p[2] for p in gun_pts if abs(p[0] - mid_x) <= x_win]
+            if not local_zs:
+                continue
+            z_mid_local = 0.5 * (min(local_zs) + max(local_zs))
+            want_nz = -1.0 if mid_z < z_mid_local else 1.0
+            if want_nz > 0.0:
+                continue  # Keep top iron-sight / Picatinny channels open; seal underside holes!
+            if (n1[2] * want_nz) > 0.0:
+                faces.append((wa, wb, mwb, mat, 0, 1))
+                faces.append((wa, mwb, mwa, mat, 0, 1))
+            else:
+                faces.append((wa, mwb, wb, mat, 0, 1))
+                faces.append((wa, mwa, mwb, mat, 0, 1))
+            added_bridge_faces += 2
+            mirrored_verts_for_cap.append((wa, wb, mwb, mat))
+            mirrored_verts_for_cap.append((wa, mwb, mwa, mat))
+        added_mirror_faces += added_bridge_faces
+
     added_cap_faces = 0
     if cap_rear:
         # Build open boundary edges along the rear buttstock (X <= min_x + 1.0)
-        combined = [((w0, w1, w2), mat) for _, _, _, _, _, _, _, (w0, w1, w2), mat, _, _ in gun_tris]
+        combined = [((w0, w1, w2), mat) for _, _, _, _, _, _, _, (w0, w1, w2), mat, _, _, _ in gun_tris]
         combined += [((w0, w1, w2), mat) for (w0, w1, w2, mat) in mirrored_verts_for_cap]
         min_x = min(min(points[wedges[w0][0]][0], points[wedges[w1][0]][0], points[wedges[w2][0]][0]) for (w0, w1, w2), _ in combined)
         edge_use = collections.Counter()

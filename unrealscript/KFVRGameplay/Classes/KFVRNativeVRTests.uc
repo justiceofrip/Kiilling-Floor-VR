@@ -180,6 +180,20 @@ function int Main(string Parms)
     Check(class'KFVRWeaponVisual'.static.LocalRepairedMeshName(None) == "", "None weapon returns empty local repaired mesh name");
     Check(!class'KFVRWeaponVisual'.static.NeedsTwoSidedBodyFallback(None), "None weapon skips two-sided body fallback");
 
+    // 13. v0.2.15: Crossbow full-string/rail segment math, Dual Magnum shell/bullet bones, pump-action & manual-cycle flags
+    Check(Abs(class'KFVRUniversalReload'.static.DistPointToSegment(vect(0, 10, 0), vect(0, -13, 0), vect(0, 13, 0))) < 0.01,
+        "Point anywhere along full Crossbow drawstring segment has zero distance");
+    Check(Abs(class'KFVRUniversalReload'.static.DistPointToSegment(vect(0, 20, 0), vect(0, -13, 0), vect(0, 13, 0)) - 7.0) < 0.01,
+        "Point past Crossbow drawstring endpoint clamps to limb tip distance");
+    Check(class'KFVRWeaponVisual'.static.DualRevShellBone(False, 0) == 'bullet_Shell'
+        && class'KFVRWeaponVisual'.static.DualRevShellBone(True, 0) == 'Bullet_Shell07'
+        && class'KFVRWeaponVisual'.static.DualRevBulletBone(True, 5) == 'Bullet12',
+        "Dual .44 Magnum left & right shell/bullet bone names resolve cleanly");
+    Check(!class'KFVRChamberReload'.static.IsPumpAction(None) && !class'KFVRWeaponRig'.static.IsManualCycleWeapon(None),
+        "Null weapon reports non-pump and non-manual-cycle safely");
+    Check(!class'KFVRTraderPanel'.static.CanSellBothDual(None) && class'KFVRTraderPanel'.static.SingleCounterpartForDual(None) == None,
+        "Trader dual-sell guard handles null cleanly");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

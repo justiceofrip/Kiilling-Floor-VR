@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.14-preview',
+    [string]$Version = 'v0.2.15-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -170,7 +170,7 @@ CONTROLS
 - Physical Manual Reloads (ALL KF1 Firearms when Physical Reloads = ON):
   * Magazine/Drum/Canister guns (9mm, Deagle, MK23, Bullpup, SCAR, HSG-1/KSG, AK47, M4, M4203, M7A3, M14, AA12, MP7, MP5, Kriss, MAC10, FAL, MKb42, Thompson, NailGun, FlameThrower, etc.): Press B (or grip & pull the mag out) -> grab a fresh 3D magazine from your visible Chest Ammo Pouch (Left Grip) -> physically insert into the magwell -> on empty reload, physically grip & pull the slide / charging handle / bolt / pump rearward (or press B for bolt release)!
   * Break-Action & Revolvers (BoomStick, M79, M32, .44 Magnum, Flare Revolver): Press B (or on .44 Magnum, HOLD Right B + flick wrist sideways) to swing open -> tilt up to dump spent brass -> grab rounds (or 6-round SpeedLoader on .44 Magnum) from chest pouch -> insert -> flick wrist shut!
-  * Lever Action & Tube Shotguns (Winchester, Shotgun, Benelli, TrenchGun): Grab shells from chest pouch & insert into loading port -> cycle the lever under the receiver (or flip-cock your wrist on Winchester) / rack foregrip if dry (or press B for sequential feed, interruptible anytime by firing)!
+  * Lever Action & Tube Shotguns (Winchester, Shotgun, Benelli, TrenchGun): Grab shells from chest pouch & insert into loading port -> flick wrist downward after every shot on Winchester, or pull your offhand back & forward directly while holding the two-handed foregrip after every shot on Pump/Trench Shotguns (or press B for sequential feed, interruptible anytime by firing)!
   * Scoped Bolt-Action Rifles & Crossbow (Single Piston Longmusket, M99 AMR, Crossbow): Crossbow & M99 feature true 3D magnified PiP scopes when raised to your eye! Pull Crossbow drawstring back then seat bolt; pull Longmusket/M99 bolt back, insert .50 BMG round on M99, and physically push the bolt FORWARD to lock before firing!
   * Single-Shot Launchers (Crossbuzzsaw, LAW, SeekerSix): Grab sawblade/rocket from chest pouch -> seat into breech/rail!
   * Dual Wielding (9mm, Deagles, MK23s, .44 Magnums, Flare Revolvers): Independent Left & Right hand tracking, independent per-hand ammo counts drawing from your shared reserve pool, and per-hand reloads (dip either gun to your hip, tap chest pouch with Grip, or press B) with pistol mag/slide or revolver cylinder animations!

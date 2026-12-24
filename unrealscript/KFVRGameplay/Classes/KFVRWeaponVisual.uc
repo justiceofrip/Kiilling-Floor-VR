@@ -44,6 +44,10 @@ var KFVRHoloFrame StockCap;
 var ConstantColor StockCapColor;
 var FinalBlend StockCapMat, BodyTwoSidedMat;
 var bool bUsingLocalRepairedMesh;
+var KFVRTraderProp DualRevShells[6];
+var vector DualRevLocalRel[6], DualRevBarrelX, DualRevBarrelY, DualRevBarrelZ;
+var bool bDualRevCaptured, bDualRevPropsInit;
+var float DualRevChamberSep;
 
 // Measured directly from KF1 stock UKX meshes: rifles sit near real-world scale at 300 UU/m,
 // while single & dual pistols were authored ~20% undersized relative to rifles; 250 UU/m brings
@@ -156,6 +160,42 @@ static function name DualChamberSpinBone(Weapon Source, bool bOffhand)
     }
     return '';
 }
+static function name DualRevShellBone(bool bOffhand, int Idx)
+{
+    if (bOffhand)
+    {
+        if (Idx==0) return 'Bullet_Shell07';
+        if (Idx==1) return 'Bullet_Shell08';
+        if (Idx==2) return 'Bullet_Shell09';
+        if (Idx==3) return 'Bullet_Shell10';
+        if (Idx==4) return 'Bullet_Shell11';
+        return 'Bullet_Shell12';
+    }
+    if (Idx==0) return 'bullet_Shell';
+    if (Idx==1) return 'Bullet_Shell01';
+    if (Idx==2) return 'Bullet_Shell02';
+    if (Idx==3) return 'Bullet_Shell03';
+    if (Idx==4) return 'Bullet_Shell04';
+    return 'Bullet_Shell05';
+}
+static function name DualRevBulletBone(bool bOffhand, int Idx)
+{
+    if (bOffhand)
+    {
+        if (Idx==0) return 'Bullet07';
+        if (Idx==1) return 'Bullet08';
+        if (Idx==2) return 'Bullet09';
+        if (Idx==3) return 'Bullet10';
+        if (Idx==4) return 'Bullet11';
+        return 'Bullet12';
+    }
+    if (Idx==0) return 'Bullet';
+    if (Idx==1) return 'Bullet01';
+    if (Idx==2) return 'Bullet02';
+    if (Idx==3) return 'Bullet03';
+    if (Idx==4) return 'Bullet04';
+    return 'Bullet05';
+}
 simulated function bool CaptureGripPose(bool Left)
 {
     local int I,GripBase;
@@ -220,9 +260,9 @@ simulated function bool Initialize(Weapon Source)
     }
     if (!bUsingLocalRepairedMesh) LinkMesh(Source.Mesh);
     Skins=Source.Skins;
-    // Fallback when KFVRLocalWeapons.u has not been built yet: render the main opaque body material
-    // two-sided on the 6 stock viewmodels with omitted right-side faces so they don't look transparent.
-    if (!bUsingLocalRepairedMesh && NeedsTwoSidedBodyFallback(Source) && Level.NetMode!=NM_DedicatedServer
+    // Render the main opaque body material two-sided as a fallback when KFVRLocalWeapons.u has not
+    // been built yet, and also on M14 EBR to seal tiny stock Picatinny/rail underside micro-slits.
+    if ((!bUsingLocalRepairedMesh || Source.IsA('M14EBRBattleRifle')) && NeedsTwoSidedBodyFallback(Source) && Level.NetMode!=NM_DedicatedServer
         && Skins.Length>0 && Skins[0]!=None && FinalBlend(Skins[0])==None)
     {
         BodyTwoSidedMat=new(None) class'FinalBlend';
@@ -612,10 +652,12 @@ simulated function Tick(float Delta)
 }
 simulated function Destroyed()
 {
+    local int I;
     if (StockCap!=None) { StockCap.Skins[0]=None; StockCap.Destroy(); StockCap=None; }
     if (StockCapMat!=None) { StockCapMat.Material=None; StockCapMat=None; }
     if (BodyTwoSidedMat!=None) { BodyTwoSidedMat.Material=None; BodyTwoSidedMat=None; }
     StockCapColor=None;
+    for (I=0;I<6;I++) if (DualRevShells[I]!=None) { DualRevShells[I].Destroy(); DualRevShells[I]=None; }
     if (MagazineGrip!=None) MagazineGrip.Destroy();
     if (MagazineSocket!=None) MagazineSocket.Destroy();
     Super.Destroyed();
@@ -625,9 +667,36 @@ simulated function TriggerFireBlowback()
     FireBlowback=1.0;
     bBlowbackActive=True;
 }
+simulated function HideDualRevShellProps()
+{
+    local int I;
+    for (I=0;I<6;I++)
+        if (DualRevShells[I]!=None) DualRevShells[I].bHidden=True;
+}
+simulated function EnsureDualRevShellProps()
+{
+    local StaticMesh SM;
+    local int I;
+    if (bDualRevPropsInit || Level.NetMode==NM_DedicatedServer) return;
+    bDualRevPropsInit=True;
+    SM=StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.Handcannon_Shell",class'StaticMesh',True));
+    if (SM==None) return;
+    for (I=0;I<6;I++)
+    {
+        DualRevShells[I]=Spawn(class'KFVRTraderProp',self);
+        if (DualRevShells[I]!=None)
+        {
+            DualRevShells[I].SetupMesh(SM,1.0,True);
+            DualRevShells[I].SetDrawScale(1.0);
+            DualRevShells[I].bHidden=True;
+        }
+    }
+}
 simulated function ClearDualReloadAnim()
 {
     local name MagB, SlideB, CylB, SpinB, RootB;
+    local int I;
+    HideDualRevShellProps();
     if (!bDualAnimActive || SourceWeapon==None) return;
     MagB=DualMagBone(SourceWeapon,bOffhandGun);
     SlideB=DualSlideBone(SourceWeapon,bOffhandGun);
@@ -639,6 +708,14 @@ simulated function ClearDualReloadAnim()
     if (CylB!='') SetBoneRotation(CylB,rot(0,0,0),0,0.0);
     if (SpinB!='') SetBoneRotation(SpinB,rot(0,0,0),0,0.0);
     if (RootB!='') SetBoneRotation(RootB,rot(0,0,0),0,0.0);
+    if (SourceWeapon.IsA('Dual44Magnum'))
+    {
+        for (I=0;I<6;I++)
+        {
+            SetBoneScale(6+I,1.0,DualRevShellBone(bOffhandGun,I));
+            SetBoneScale(12+I,1.0,DualRevBulletBone(bOffhandGun,I));
+        }
+    }
     bDualAnimActive=False;
 }
 // Weapon-type-specific reload animation on an individual dual-wielded hand:
@@ -647,8 +724,12 @@ simulated function ClearDualReloadAnim()
 simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
 {
     local name MagB, SlideB, CylB, SpinB, RootB;
-    local float T, DropUnits, SlidePull, OpenDeg, SpinDeg, TiltDeg, SideSign;
-    local rotator R;
+    local float T, DropUnits, SlidePull, OpenDeg, SpinDeg, TiltDeg, SideSign, Scale;
+    local rotator R, ShellRot;
+    local coords SpinC, ShellC;
+    local vector D, GX, GY, GZ, SX, SY, SZ, SPos;
+    local int I;
+    local bool bShowShells;
     if (SourceWeapon==None || Dualies(SourceWeapon)==None) return;
     if (Phase<=0.001 || Phase>=0.999) { ClearDualReloadAnim(); return; }
     bDualAnimActive=True;
@@ -659,6 +740,33 @@ simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
     {
         CylB=DualCylinderBone(SourceWeapon,bOffhandGun);
         SpinB=DualChamberSpinBone(SourceWeapon,bOffhandGun);
+        // Capture exact rest-pose chamber offsets in SpinB's local frame BEFORE swinging the cylinder out!
+        if (SourceWeapon.IsA('Dual44Magnum') && !bDualRevCaptured && SpinB!='' && DrawScale>0.0001)
+        {
+            SetBoneRotation(CylB,rot(0,0,0),0,0.0);
+            SetBoneRotation(SpinB,rot(0,0,0),0,0.0);
+            BoneRefresh();
+            SpinC=GetBoneCoords(SpinB);
+            if (VSize(SpinC.XAxis)>0.5 && VSize(SpinC.YAxis)>0.5 && VSize(SpinC.ZAxis)>0.5)
+            {
+                GetAxes(Rotation,GX,GY,GZ);
+                DualRevBarrelX.X=GX dot SpinC.XAxis; DualRevBarrelX.Y=GX dot SpinC.YAxis; DualRevBarrelX.Z=GX dot SpinC.ZAxis;
+                DualRevBarrelY.X=GY dot SpinC.XAxis; DualRevBarrelY.Y=GY dot SpinC.YAxis; DualRevBarrelY.Z=GY dot SpinC.ZAxis;
+                DualRevBarrelZ.X=GZ dot SpinC.XAxis; DualRevBarrelZ.Y=GZ dot SpinC.YAxis; DualRevBarrelZ.Z=GZ dot SpinC.ZAxis;
+                bDualRevCaptured=True;
+                for (I=0;I<6;I++)
+                {
+                    ShellC=GetBoneCoords(DualRevShellBone(bOffhandGun,I));
+                    D=(ShellC.Origin-SpinC.Origin)/DrawScale;
+                    if (VSize(D)<0.05 || VSize(D)>20.0) { bDualRevCaptured=False; break; }
+                    DualRevLocalRel[I].X=D dot SpinC.XAxis;
+                    DualRevLocalRel[I].Y=D dot SpinC.YAxis;
+                    DualRevLocalRel[I].Z=D dot SpinC.ZAxis;
+                }
+                if (bDualRevCaptured)
+                    DualRevChamberSep=VSize(DualRevLocalRel[1]-DualRevLocalRel[0]);
+            }
+        }
         if (Phase<0.22)
         {
             T=Phase/0.22;
@@ -692,6 +800,55 @@ simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
             R=rot(0,0,0);
             R.Roll=int(SpinDeg*(65536.0/360.0));
             SetBoneRotation(SpinB,R,0,1.0);
+        }
+        // Dual44Magnum's stock shell/bullet bones are children of the Revolver frame (NOT Chamber_Fulcrum),
+        // so hide them while swung open and render 6 real Handcannon_Shells seated INSIDE the swung-out cylinder!
+        if (SourceWeapon.IsA('Dual44Magnum'))
+        {
+            if (OpenDeg>3.0)
+            {
+                for (I=0;I<6;I++)
+                {
+                    SetBoneScale(6+I,0.0,DualRevShellBone(bOffhandGun,I));
+                    SetBoneScale(12+I,0.0,DualRevBulletBone(bOffhandGun,I));
+                }
+                bShowShells=(Phase<0.34 || Phase>=0.56);
+                if (bShowShells && bDualRevCaptured && SpinB!='')
+                {
+                    EnsureDualRevShellProps();
+                    BoneRefresh();
+                    SpinC=GetBoneCoords(SpinB);
+                    SX=Normal(SpinC.XAxis*DualRevBarrelX.X+SpinC.YAxis*DualRevBarrelX.Y+SpinC.ZAxis*DualRevBarrelX.Z);
+                    SY=Normal(SpinC.XAxis*DualRevBarrelY.X+SpinC.YAxis*DualRevBarrelY.Y+SpinC.ZAxis*DualRevBarrelY.Z);
+                    SZ=Normal(SpinC.XAxis*DualRevBarrelZ.X+SpinC.YAxis*DualRevBarrelZ.Y+SpinC.ZAxis*DualRevBarrelZ.Z);
+                    ShellRot=OrthoRotation(SX,SY,SZ);
+                    if (DualRevChamberSep>0.1) Scale=FClamp((DualRevChamberSep*DrawScale*0.72)/0.737,0.12,3.0);
+                    else Scale=FClamp((0.011*DrawScale*ModelUnitsPerMetre)/0.737,0.12,3.0);
+                    for (I=0;I<6;I++)
+                    {
+                        if (DualRevShells[I]==None) continue;
+                        SPos=SpinC.Origin+(SpinC.XAxis*DualRevLocalRel[I].X+SpinC.YAxis*DualRevLocalRel[I].Y+SpinC.ZAxis*DualRevLocalRel[I].Z)*DrawScale;
+                        DualRevShells[I].SetLocation(SPos);
+                        DualRevShells[I].SetRotation(ShellRot);
+                        DualRevShells[I].SetDrawScale(Scale);
+                        DualRevShells[I].AmbientGlow=56;
+                        DualRevShells[I].bHidden=False;
+                    }
+                }
+                else
+                {
+                    HideDualRevShellProps();
+                }
+            }
+            else
+            {
+                HideDualRevShellProps();
+                for (I=0;I<6;I++)
+                {
+                    SetBoneScale(6+I,1.0,DualRevShellBone(bOffhandGun,I));
+                    SetBoneScale(12+I,1.0,DualRevBulletBone(bOffhandGun,I));
+                }
+            }
         }
         return;
     }
@@ -803,7 +960,7 @@ simulated function bool TryPickGenericBone(name Cand, out coords OutC)
 }
 simulated function DiscoverGenericReloadBones(Weapon Source)
 {
-    local name MagCands[15], ActCands[11];
+    local name MagCands[15], ActCands[12];
     local int I;
     local coords C;
     if (Dualies(Source)!=None && !IsDualRevolver(Source))
@@ -832,7 +989,8 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
 
     ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging_Bolt';
     ActCands[3]='Mac11_Bolt'; ActCands[4]='Launcher'; ActCands[5]='Bolt';
-    ActCands[6]='Pump'; ActCands[7]='Slide'; ActCands[8]='PumpBone'; ActCands[9]='SlideBone'; ActCands[10]='LeverBone';
+    ActCands[6]='Pump Handle'; ActCands[7]='Pump'; ActCands[8]='Slide';
+    ActCands[9]='PumpBone'; ActCands[10]='SlideBone'; ActCands[11]='LeverBone';
 
     for (I=0;I<15;I++)
     {
@@ -845,7 +1003,7 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
             break;
         }
     }
-    for (I=0;I<11;I++)
+    for (I=0;I<12;I++)
     {
         if (ActCands[I]==GenMagBone) continue;
         if (TryPickGenericBone(ActCands[I],C))

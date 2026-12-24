@@ -99,8 +99,20 @@ static function bool CanSellBothDual(KFWeapon W)
 {
     if (W == None || Dualies(W) == None || W.bKFNeverThrow) return False;
     // Base Dual 9mm leaves the unsellable free starter 9mm; all bought dual pistols/revolvers can sell BOTH!
-    if (W.Class == class'Dualies' || KFVRTrackedDualies(W) != None) return False;
+    if (W.Class == class'Dualies' || KFVRTrackedDualies(W) != None || W.Class.Name == 'GoldenDualies') return False;
     return True;
+}
+
+static function class<KFWeapon> SingleCounterpartForDual(KFWeapon W)
+{
+    if (W == None || Dualies(W) == None) return None;
+    if (KFVRTrackedDualies(W) != None || W.Class == class'Dualies' || W.Class.Name == 'GoldenDualies')
+        return class'KFVRTrackedSingle';
+    if (W.IsA('DualDeagle')) return class'KFVRTrackedDeagle';
+    if (W.IsA('DualMK23Pistol')) return class'KFVRTrackedMK23';
+    if (W.IsA('Dual44Magnum')) return class'Magnum44Pistol';
+    if (W.IsA('DualFlareRevolver')) return class'FlareRevolver';
+    return None;
 }
 
 static function int TabIndexForVeteran(class<KFVeterancyTypes> Vet)
@@ -492,15 +504,26 @@ function Snapshot()
 function SellTracked(KFWeapon W)
 {
     local KFVRTrackedDualies D;
-    local KFWeapon Remaining;
+    local KFWeapon Remaining, Downgrade;
+    local class<KFWeapon> SingleCls;
     local int Total, Loaded;
     local float Refund;
     if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
     {
         Refund = SalePrice(W);
+        SingleCls = SingleCounterpartForDual(W);
         W.StopFire(0); W.StopFire(1);
         Customer.DeleteInventory(W);
         W.Destroy();
+        if (SingleCls != None && Owned(SingleCls) == None)
+        {
+            Downgrade = Spawn(SingleCls, Customer);
+            if (Downgrade != None)
+            {
+                Downgrade.GiveTo(Customer);
+                if (Rig != None) Rig.RegisterWeapon(Downgrade, Rig.DefaultSlotFor(Downgrade));
+            }
+        }
         if (Customer.PlayerReplicationInfo != None)
             Customer.PlayerReplicationInfo.Score += Refund;
         return;
@@ -556,6 +579,11 @@ function SellBothDual(KFWeapon W)
     local KFWeapon Rem;
     local float Refund;
     if (W == None || Customer == None) return;
+    if (!CanSellBothDual(W))
+    {
+        SellTracked(W);
+        return;
+    }
     if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
     {
         Refund = SalePrice(W) * 2.0;

@@ -203,11 +203,21 @@ function PruneInventory()
     if (Gun==None && InventoryCount>0) { Gun=InventoryWeapons[0]; ActiveIndex=0; }
     ManualReload=InventoryManuals[ActiveIndex];
 }
+static function bool IsManualCycleWeapon(KFWeapon W)
+{
+    if (W == None) return False;
+    return Winchester(W) != None || SPSniperRifle(W) != None || M99SniperRifle(W) != None
+        || Shotgun(W) != None || TrenchGun(W) != None;
+}
 function SanitizeWeaponAudio(KFWeapon W)
 {
     if (W==None) return;
     if (KFMeleeGun(W)!=None) { if (W.TransientSoundVolume>0.55) W.TransientSoundVolume=0.55; }
     else if (W.TransientSoundVolume>1.0) W.TransientSoundVolume=1.0;
+    // Silence stock hidden-viewmodel Fire animation sound notifies (lever/bolt/pump foley)
+    // on manual-cycle weapons so cycling audio ONLY plays when the player physically cycles!
+    if (bPhysicalReloadDefault && IsManualCycleWeapon(W))
+        W.EnableChannelNotify(0, 0);
 }
 function SyncActiveWeapon(KFWeapon Desired, optional bool bUnholster)
 {
@@ -558,10 +568,11 @@ function rotator SupportedRotation()
         BoreDir=vector(Result);
         AlongM=(Hands dot BoreDir)/Units;
         PerpM=VSize(Hands-BoreDir*(Hands dot BoreDir))/Units;
-        // Allow freely grabbing ANYWHERE along a 2-handed firearm's forend/handguard (11..56cm ahead of grip),
-        // and keep generous retained reach once held so recoil kick never forces the player to let go!
-        NearSupport=(VSize(OffhandPosition()-SupportPosition)<0.17*Units)
-            || (AlongM>=0.11 && AlongM<=0.56 && PerpM<=0.15);
+        // Tight, realistic forend/handguard cylinder (18..52cm ahead of grip, 8.5cm radius) so
+        // rifle foregrips never balloon to 1ft wide or swallow the M14/sniper charging handle,
+        // while keeping generous retained reach once held so recoil kick never drops your grip!
+        NearSupport=(VSize(OffhandPosition()-SupportPosition)<0.105*Units)
+            || (AlongM>=0.18 && AlongM<=0.52 && PerpM<=0.085);
         if (bSupportHeld)
             WithinReach=(VSize(Hands)>=0.08*Units && VSize(Hands)<=0.92*Units);
         else
@@ -1468,6 +1479,7 @@ function Tick(float Delta)
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
     if (LeftHand!=None) LeftHand.bActionAttached=False;
+    if (RightHand!=None) RightHand.bActionAttached=False;
     if (bTracking)
     {
         UpdateHands();
@@ -1662,7 +1674,13 @@ function UpdateHands()
             LeftHand.bActionAttached=True; LeftHand.ActionPalmTarget=ManualReload.ActionPalmWorld;
             LeftHand.ActionPalmRotation=ManualReload.ActionPalmRotation;
         }
-        LeftHand.bHidden=(Tracking.Flags & 1)==0 || (bCfgFullBodyIK && BodyReplica!=None && BodyReplica.bLocalFullBodyActive);
+        else if (!bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.bActionHeld && UniversalReload.bActionPalmValid
+            && !bHolstered && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            LeftHand.bActionAttached=True; LeftHand.ActionPalmTarget=UniversalReload.ActionPalmWorld;
+            LeftHand.ActionPalmRotation=UniversalReload.ActionPalmRotation;
+        }
+        LeftHand.bHidden=(Tracking.Flags & 1)==0;
         if ((Tracking.Flags & 1)!=0)
         {
             LeftHand.PoseHand(LeftPosition,LeftRotation,Tracking.UnitsPerMetre,Tracking.LeftThumb,Tracking.LeftIndex,Tracking.LeftCurl,LeftRole,LeftGrasp,True);
@@ -1677,7 +1695,13 @@ function UpdateHands()
     }
     if (RightHand!=None)
     {
-        RightHand.bHidden=(Tracking.Flags & 2)==0 || (bCfgFullBodyIK && BodyReplica!=None && BodyReplica.bLocalFullBodyActive);
+        if (bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.bActionHeld && UniversalReload.bActionPalmValid
+            && !bHolstered && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            RightHand.bActionAttached=True; RightHand.ActionPalmTarget=UniversalReload.ActionPalmWorld;
+            RightHand.ActionPalmRotation=UniversalReload.ActionPalmRotation;
+        }
+        RightHand.bHidden=(Tracking.Flags & 2)==0;
         if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(RightPosition,RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
     }
 }
@@ -2185,9 +2209,11 @@ function UpdateRig(float Delta)
     if (HolsterProps!=None) HolsterProps.UpdateHolsters(self);
     if (DoorControl==None) DoorControl=Spawn(class'KFVRDoorControl',self);
     if (DoorControl!=None) DoorControl.Update(self,RealDelta);
+    if (bPhysicalReloadDefault && IsManualCycleWeapon(Gun))
+        Gun.EnableChannelNotify(0, 0);
     Visual.UpdateFireBlowback(RealDelta,
         (ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)))
-        || (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.MechType==4)
+        || (ChamberReload!=None && ChamberReload.Gun==Gun && (ChamberReload.MechType==4 || class'KFVRChamberReload'.static.IsPumpAction(Gun)))
         || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01 || UniversalReload.bBoltActionSingle || UniversalReload.bBoltActionRepeater || UniversalReload.bCrossbowDraw)));
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);

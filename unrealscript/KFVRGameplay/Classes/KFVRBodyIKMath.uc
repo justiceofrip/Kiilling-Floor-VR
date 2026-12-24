@@ -132,7 +132,8 @@ static function vector ArmPoleHint(int BodyYaw, bool bLeft, vector Shoulder, vec
     GetAxes(YawRot, Fwd, Right, Up);
     Sign = 1.0; if (bLeft) Sign = -1.0;
     ReachDir = Normal(HandTarget - Shoulder);
-    // When lifting a hand high to wave, bias the elbow outward and slightly forward/down.
+    // Keep elbows naturally tucked down & slightly behind the ribs (never flaring sideways);
+    // only ease outward modestly when raising a hand high overhead.
     Raise = FClamp(ReachDir.Z, 0.0, 1.0);
-    return Normal(Right * (Sign * (0.65 + 0.25 * Raise)) - Up * (0.70 - 0.15 * Raise) - Fwd * (0.28 - 0.20 * Raise));
+    return Normal(Right * (Sign * (0.30 + 0.22 * Raise)) - Up * (0.86 - 0.18 * Raise) - Fwd * (0.40 - 0.18 * Raise));
 }

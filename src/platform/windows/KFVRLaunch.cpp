@@ -273,7 +273,7 @@ int wmain(int argc,wchar_t** argv){
         Require(snap>=15.f&&snap<=90.f,"Snap degrees must be 15..90");
 
         const fs::path game=Canonical(opts[L"--game"]),dll=Canonical(opts[L"--dll"]);
-        Require(fs::is_regular_file(dll)&&!Below(dll,game),"Runtime DLL must exist outside game folder");
+        Require(fs::is_regular_file(dll)&&!Below(dll,game/L"System"),"Runtime DLL must not be placed inside KillingFloor\\System");
         const auto exe=Canonical(game/L"System"/L"KillingFloor.exe"),renderer=Canonical(game/L"System"/L"D3D9Drv.dll");
         ValidateImages(game,dll);
         NoExistingGame();

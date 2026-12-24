@@ -13,16 +13,19 @@ var KFVRWeaponRig Rig;
 var KFWeapon Gun;
 var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRepeater, bCrossbowDraw, bSingleNoEject, bHasActionRack;
 var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or Crossbow drawstring cocked
-var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev;
+var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid;
 var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
 var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift;
-var vector MagPullOrigin;
+var vector MagPullOrigin, ActionPalmWorld;
+var rotator ActionPalmRotation;
 var float HeldPropRadius;
 
 // Compact visible 3D ammo prop in offhand whenever a weapon lacks a separable magazine bone
-// or is still finishing its initial 4-frame bone calibration
-var KFVRTraderProp HeldProp;
-var bool bHeldPropInit;
+// or is still finishing its initial 4-frame bone calibration, PLUS visible seated .50 BMG
+// cartridge inside the open M99 AMR breech until the bolt is pushed forward & locked!
+var KFVRTraderProp HeldProp, BreechRoundProp;
+var bool bHeldPropInit, bBreechRoundInit;
+var float BreechRoundRadius;
 
 // Weapon-matched authentic KF1 foley sounds
 var Sound SndMagOut, SndMagIn, SndBoltBack, SndBoltFwd, SndDryClick;
@@ -70,6 +73,17 @@ static function bool NeedsActionRackOnEmpty(KFWeapon W, bool bVisualHasAction)
         || W.IsA('SealSquealHarpoonBomber'))
         return False;
     return True;
+}
+
+static function float DistPointToSegment(vector P, vector A, vector B)
+{
+    local vector AB;
+    local float LenSq, T;
+    AB = B - A;
+    LenSq = AB dot AB;
+    if (LenSq < 0.0001) return VSize(P - A);
+    T = FClamp(((P - A) dot AB) / LenSq, 0.0, 1.0);
+    return VSize(P - (A + AB * T));
 }
 
 static function float ComputeActionPullFraction(float DeltaBackMetres, float TravelMetres)
@@ -157,10 +171,10 @@ function LoadSoundsFor(KFWeapon W)
     }
     else if (W.IsA('SPSniperRifle'))
     {
-        SndMagOut = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltUp", class'Sound', True));
-        SndMagIn = Sound(DynamicLoadObject("KF_RifleSnd.Rifle_Reload_037", class'Sound', True));
-        SndBoltBack = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltBack", class'Sound', True));
-        SndBoltFwd = Sound(DynamicLoadObject("KF_M99Snd.M99_BoltForward", class'Sound', True));
+        SndMagOut = Sound(DynamicLoadObject("KF_SP_LongmusketSnd.KFO_Sniper_Mag_A", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_SP_LongmusketSnd.KFO_Sniper_Mag_B", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_SP_LongmusketSnd.KFO_Sniper_Bolt_B", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_SP_LongmusketSnd.KFO_Sniper_Bolt_C", class'Sound', True));
     }
     else if (W.IsA('Crossbow'))
     {
@@ -225,6 +239,7 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     bNeedsRack = (!bChambered && bMagInserted && bHasActionRack);
     bBoltOpenForLoad = False;
     bHoldingMag = False; bHeldMagFresh = False; bPullingSeatedMag = False; bActionHeld = False;
+    bPullSoundPlayed = False; bActionPalmValid = False;
     HeldMagRounds = 0; ActionTravel = 0.0; MaxActionTravel = 0.0; BoltLift = 0.0;
     if (bCrossbowDraw && bStringCocked) ActionTravel = 1.0;
     LoadSoundsFor(W);
@@ -246,18 +261,119 @@ function vector BreechLoadTarget(float Units)
     if (Rig == None || Rig.Visual == None) return vect(0, 0, 0);
     if (bBoltActionSingle)
     {
-        // M99 AMR loads directly into the open right-side breech just ahead of the Bolt (NOT bottom of receiver!).
+        // M99 AMR Empty_Shell chamber sits right at +0.8cm ahead of the Bolt bone (NOT 4.5cm forward!).
         GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
         ActPos = Rig.Visual.GenActionRest();
-        return ActPos + GX * (0.045 * Units) + GY * (0.036 * Units);
+        return ActPos + GX * (0.008 * Units) + GY * (0.024 * Units);
     }
     return Rig.Visual.GenMagRest();
 }
 
+// Compute the actual rendered center of the held magazine / cartridge / crossbow bolt
+// matching KFVRWeaponVisual.PoseGenericReload so insertion aligns 1:1 with the visual model!
+function vector HeldMagWorldPos(vector OffPos, rotator OffRot, float Units)
+{
+    local vector HX, HY, HZ, P;
+    local float InwardY;
+    GetAxes(OffRot, HX, HY, HZ);
+    InwardY = 1.0;
+    if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
+    if (bBoltActionSingle)
+        return OffPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
+    P = OffPos + HX * (0.076 * Units) + HY * (InwardY * 0.024 * Units) + HZ * (0.012 * Units);
+    if (Gun != None && Gun.IsA('M14EBRBattleRifle'))
+        P += HZ * (0.048 * Units);
+    return P;
+}
+
+// Exact live world position of the physical bolt knob / charging handle / drawstring center
+// (shifted from bone root onto the right-side knob and tracking rearward with ActionTravel!).
+function vector ActionHandleWorld(float Units)
+{
+    local vector GX, GY, GZ, ActPos;
+    if (Rig == None || Rig.Visual == None) return vect(0, 0, 0);
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    ActPos = Rig.Visual.GenActionRest();
+    if (bCrossbowDraw)
+        return ActPos + GX * ((1.0 - FClamp(ActionTravel, 0.0, 1.0)) * 0.145 * Units);
+    if (bBoltActionSingle)
+        return ActPos + GY * (0.052 * Units) - GX * ((0.018 + ActionTravel * 0.115) * Units) + GZ * ((BoltLift * 0.032 - 0.006) * Units);
+    if (bBoltActionRepeater)
+        return ActPos + GY * (0.048 * Units) - GX * ((0.014 + ActionTravel * 0.078) * Units) + GZ * (BoltLift * 0.028 * Units);
+    if (Gun != None && Gun.IsA('M14EBRBattleRifle'))
+        return ActPos + GY * (0.032 * Units) - GX * (ActionTravel * 0.078 * Units);
+    return ActPos - GX * (ActionTravel * 0.078 * Units);
+}
+
+// Distance from OffPos to the active charging handle / bolt knob / full horizontal Crossbow drawstring.
+function float DistanceToActionHandle(vector OffPos, float Units)
+{
+    local vector Center, GX, GY, GZ;
+    Center = ActionHandleWorld(Units);
+    if (bCrossbowDraw)
+    {
+        GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+        // Full horizontal drawstring span (+/-26 cm across the bow limbs) instead of a single center dot!
+        return DistPointToSegment(OffPos, Center - GY * (0.26 * Units), Center + GY * (0.26 * Units));
+    }
+    return VSize(OffPos - Center);
+}
+
+// Distance from the visual held mag/bolt/round to the magwell, M99 breech, or full Crossbow bolt rail.
+function float DistanceToLoadWell(vector HeldPos, vector MagWell, float Units)
+{
+    local vector GX, GY, GZ;
+    if (bCrossbowDraw)
+    {
+        GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+        // Forgiving full top bolt rail segment (-13 cm .. +15 cm along track) so bolts seat smoothly!
+        return DistPointToSegment(HeldPos, MagWell - GX * (0.13 * Units), MagWell + GX * (0.15 * Units));
+    }
+    return VSize(HeldPos - MagWell);
+}
+
+// Compute a clean physical grasp pose on the right-side bolt handle / charging handle / drawstring!
+function UpdateActionHandPose(float Units)
+{
+    local vector HandlePos, GX, GY, GZ, PX, PY, PZ;
+    local float HandSign;
+    if (!bActionHeld || Rig == None || Rig.Visual == None)
+    {
+        bActionPalmValid = False;
+        return;
+    }
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    HandlePos = ActionHandleWorld(Units);
+    if (bCrossbowDraw)
+    {
+        // Hook fingers over drawstring: hand stays laterally where the player grabbed along the string!
+        ActionPalmWorld = HandlePos + GY * FClamp(((Rig.OffhandPosition() - HandlePos) dot GY), -0.22 * Units, 0.22 * Units)
+            - GX * (0.045 * Units) + GZ * (0.022 * Units);
+        PX = Normal(GX * 0.85 - GZ * 0.52);
+        PY = GY;
+        PZ = Normal(PX cross PY);
+        ActionPalmRotation = OrthoRotation(PX, PY, PZ);
+        bActionPalmValid = True;
+        return;
+    }
+    // Bolt-action knob (Longmusket / M99) & M14 right-side charging handle:
+    // Reach cleanly from the right/top so curled fingers pinch the bolt knob directly!
+    HandSign = 1.0;
+    if (Rig.bCfgLeftHanded) HandSign = -1.0;
+    PX = Normal(GX * 0.48 - GY * (HandSign * 0.78) - GZ * 0.38);
+    PZ = Normal(GZ * 0.88 + GX * 0.35);
+    PY = Normal(PZ cross PX);
+    PZ = Normal(PX cross PY);
+    ActionPalmWorld = HandlePos - PX * (0.072 * Units) + GY * (0.014 * Units) + GZ * (0.012 * Units);
+    ActionPalmRotation = OrthoRotation(PX, PY, PZ);
+    bActionPalmValid = True;
+}
+
 function bool ReservesOffhand()
 {
-    local vector OffPos, MagPos, ActPos, ChestPos, SupPos;
+    local vector OffPos, MagPos, ChestPos, SupPos;
     local float Units, DistWell, DistAct, DistSup, ActRad;
+    local bool bPriorityRack;
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered || Rig.bRigEditMode) return False;
     if (bHoldingMag || bPullingSeatedMag || bActionHeld) return True;
     // NEVER steal an already-held two-handed foregrip (prevents guns forcing you to let go right after firing!).
@@ -269,23 +385,22 @@ function bool ReservesOffhand()
     OffPos = Rig.OffhandPosition();
     ChestPos = Rig.ChestAmmoPosition();
     if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < 0.22 * Units) return True;
-    if ((bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)
+    bPriorityRack = bNeedsRack || (bBoltActionSingle && !bChambered)
         || (bBoltActionRepeater && !bChambered && bMagInserted)
-        || (bCrossbowDraw && !bStringCocked)
-        || (Gun.IsA('M14EBRBattleRifle') && bMagInserted)) && Rig.Visual != None)
+        || (bCrossbowDraw && !bStringCocked);
+    if ((bPriorityRack || (Gun.IsA('M14EBRBattleRifle') && bMagInserted)) && Rig.Visual != None)
     {
-        ActPos = Rig.Visual.GenActionRest();
-        ActRad = 0.095 * Units;
-        if (bCrossbowDraw && !bStringCocked) { ActPos += vector(Rig.DominantHandRotation()) * (0.145 * Units); ActRad = 0.125 * Units; }
-        else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.075 * Units;
-        DistAct = VSize(OffPos - ActPos);
+        ActRad = 0.110 * Units;
+        if (bCrossbowDraw && !bStringCocked) ActRad = 0.125 * Units;
+        else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.085 * Units;
+        DistAct = DistanceToActionHandle(OffPos, Units);
         if (DistAct < ActRad)
         {
-            if (Rig.Visual.bGenericOffhandSupport)
+            // When the gun actively needs bolt/charging-handle racking, NEVER let the foregrip steal the grab!
+            if (!bPriorityRack && Rig.Visual.bGenericOffhandSupport)
             {
                 SupPos = Rig.DominantHandPosition() + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
                 DistSup = VSize(OffPos - SupPos);
-                // If hand is closer to the foregrip than to the charging handle, let foregrip win!
                 if (DistSup < DistAct + 0.025 * Units) return False;
             }
             return True;
@@ -296,7 +411,7 @@ function bool ReservesOffhand()
     {
         MagPos = Rig.Visual.GenMagRest();
         DistWell = VSize(OffPos - MagPos);
-        if (DistWell < 0.070 * Units)
+        if (DistWell < 0.075 * Units)
         {
             if (Rig.Visual.bGenericOffhandSupport)
             {
@@ -585,17 +700,62 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
     }
 }
 
+function UpdateBreechRoundVisual(float Units)
+{
+    local StaticMesh SM;
+    local plane Bounds;
+    local vector GX, GY, GZ, ActPos, RoundPos;
+    local float Scale, ChamberSlide;
+    if (!bBoltActionSingle || !bMagInserted || (!bBoltOpenForLoad && ActionTravel <= 0.05) || Rig == None || Rig.Visual == None)
+    {
+        if (BreechRoundProp != None) BreechRoundProp.bHidden = True;
+        return;
+    }
+    if (BreechRoundProp == None && !bBreechRoundInit)
+    {
+        bBreechRoundInit = True;
+        SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.winchester_shell", class'StaticMesh', True));
+        if (SM != None)
+        {
+            BreechRoundProp = Spawn(class'KFVRTraderProp', self);
+            if (BreechRoundProp != None)
+            {
+                BreechRoundProp.SetupMesh(SM, 1.0, True);
+                BreechRoundProp.SetDrawScale(1.0);
+                Bounds = BreechRoundProp.GetRenderBoundingSphere();
+                BreechRoundRadius = FMax(0.1, Bounds.W);
+            }
+        }
+    }
+    if (BreechRoundProp != None)
+    {
+        GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+        ActPos = Rig.Visual.GenActionRest();
+        // Visibly seat the loaded .50 BMG cartridge inside the open M99 breech; slides forward into
+        // the chamber as the player pushes the bolt forward!
+        ChamberSlide = (1.0 - FClamp(ActionTravel, 0.0, 1.0)) * 0.075;
+        RoundPos = ActPos + GX * ((0.008 + ChamberSlide) * Units) + GY * (0.006 * Units);
+        Scale = FClamp((0.069 * Units) / FMax(0.1, BreechRoundRadius), 0.35, 5.0);
+        BreechRoundProp.SetLocation(RoundPos);
+        BreechRoundProp.SetRotation(OrthoRotation(-GX, -GY, GZ));
+        BreechRoundProp.SetDrawScale(Scale);
+        BreechRoundProp.AmbientGlow = 85;
+        BreechRoundProp.bHidden = False;
+    }
+}
+
 function Update(float RealDelta)
 {
-    local vector OffPos, GunPos, MagWell, ActPos, ChestPos, RelHand, RenderMagPos;
+    local vector OffPos, GunPos, MagWell, HeldPos, ChestPos, RelHand, RenderMagPos;
     local rotator OffRot, GunRot, RenderMagRot;
     local float Units, DistWell, DistChest, DistAct, GuideAlpha, PullM, TravelM, ActRad, SeatRad;
     local bool bGrip, bUseBoneMag, bNeedsBoltPull;
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.Visual == None || Rig.bHolstered)
     {
-        bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False;
+        bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False;
         UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
+        UpdateBreechRoundVisual(50.0);
         return;
     }
 
@@ -610,10 +770,9 @@ function Update(float RealDelta)
     OffPos = Rig.OffhandPosition();
     OffRot = Rig.OffhandRotation();
     MagWell = BreechLoadTarget(Units);
-    ActPos = Rig.Visual.GenActionRest();
-    ActRad = 0.095 * Units;
-    if (bCrossbowDraw && !bStringCocked) { ActPos += vector(GunRot) * (0.145 * Units); ActRad = 0.125 * Units; }
-    else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.075 * Units;
+    ActRad = 0.110 * Units;
+    if (bCrossbowDraw && !bStringCocked) ActRad = 0.125 * Units;
+    else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.085 * Units;
     ChestPos = Rig.ChestAmmoPosition();
     bGrip = Rig.OffhandTracked() && (Rig.OffhandGrip() > 0.65);
 
@@ -627,23 +786,31 @@ function Update(float RealDelta)
         if (!Rig.bSupportHeld && !bHoldingMag && !bPullingSeatedMag && !bActionHeld && bGrip && !bGripPrev)
         {
             DistChest = VSize(OffPos - ChestPos);
-            DistAct = VSize(OffPos - ActPos);
+            DistAct = DistanceToActionHandle(OffPos, Units);
             DistWell = VSize(OffPos - MagWell);
-            bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered && !bBoltOpenForLoad)
+            bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered)
+                || (bBoltActionRepeater && !bChambered && bMagInserted)
                 || (bCrossbowDraw && !bStringCocked)
                 || (Gun.IsA('M14EBRBattleRifle') && bMagInserted);
 
             if (bNeedsBoltPull && DistAct < ActRad && (bMagInserted || bBoltActionSingle || bCrossbowDraw))
             {
-                // Physically grab the bolt / drawstring / charging handle / pump!
+                // Physically grab the bolt knob / full drawstring / right-side charging handle!
                 RelHand = (OffPos - GunPos) << GunRot;
                 bActionHeld = True;
+                bPullSoundPlayed = False;
                 ActionStartX = RelHand.X;
                 if (bBoltOpenForLoad) ActionTravel = 1.0;
                 else if (bNeedsRack && Gun.IsA('M14EBRBattleRifle')) ActionTravel = 0.78;
                 else ActionTravel = 0.0;
                 MaxActionTravel = 0.0;
-                PlayFoley(SndBoltBack, 0.72);
+                // Only play pull-back sound immediately on non-bolt weapons (bolt actions play crisp
+                // pull-back ONCE when pulling rearward and push-forward ONCE when locking forward!).
+                if (!bBoltActionSingle && !bBoltActionRepeater)
+                {
+                    PlayFoley(SndBoltBack, 0.72);
+                    bPullSoundPlayed = True;
+                }
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.22, 16); else Rig.PulseLeft(0.22, 16);
             }
             else if (DistChest < 0.22 * Units && ReserveRounds() > 0 && (!bCrossbowDraw || bStringCocked))
@@ -655,9 +822,9 @@ function Update(float RealDelta)
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
             else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
-                && Gun.MagAmmoRemaining < Gun.MagCapacity && DistWell < 0.070 * Units)
+                && Gun.MagAmmoRemaining < Gun.MagCapacity && DistWell < 0.075 * Units)
             {
-                // Physically grab seated magazine to pull it out (tight 7cm zone & never overrides 2-hand foregrip!)
+                // Physically grab seated magazine to pull it out (tight zone & never overrides 2-hand foregrip!)
                 bPullingSeatedMag = True;
                 MagPullOrigin = OffPos;
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.16, 12); else Rig.PulseLeft(0.16, 12);
@@ -681,12 +848,16 @@ function Update(float RealDelta)
             }
         }
 
-        // 3. Holding a detached or fresh magazine -> insert physically into magwell/breech (tight deliberate radius!)
+        // 3. Holding a detached or fresh magazine -> insert physically into magwell/breech/bolt-rail!
+        // Measure from HeldMagWorldPos (the ACTUAL visual magazine/round center, NOT the wrist!)
+        // so M14 magazines, M99 .50 BMG rounds, and Crossbow bolts insert right where they visually meet!
         if (bHoldingMag)
         {
-            DistWell = VSize(OffPos - MagWell);
-            SeatRad = 0.068 * Units;
-            if (bBoltActionSingle || bCrossbowDraw) SeatRad = 0.078 * Units;
+            HeldPos = HeldMagWorldPos(OffPos, OffRot, Units);
+            DistWell = DistanceToLoadWell(HeldPos, MagWell, Units);
+            SeatRad = 0.072 * Units;
+            if (bBoltActionSingle) SeatRad = 0.082 * Units;
+            else if (bCrossbowDraw) SeatRad = 0.110 * Units;
             if (!bGrip)
             {
                 // Released magazine outside magwell -> drops/returns safely to ammo ledger
@@ -748,7 +919,7 @@ function Update(float RealDelta)
             }
             else if ((bBoltActionSingle || bBoltActionRepeater) && bBoltOpenForLoad && bMagInserted)
             {
-                // M99 & Single Piston Longmusket: MUST physically push bolt FORWARD into locked position!
+                // M99 & Single Piston Longmusket: physically push bolt FORWARD into locked position!
                 PullM = (RelHand.X - ActionStartX) / Units;
                 ActionTravel = 1.0 - ComputeActionPullFraction(PullM, TravelM);
                 BoltLift = FClamp(0.35 + ActionTravel * 0.65, 0.0, 1.0);
@@ -778,7 +949,14 @@ function Update(float RealDelta)
                     MaxActionTravel = FMax(MaxActionTravel, ActionTravel);
                 }
                 if (bBoltActionSingle || bBoltActionRepeater)
+                {
                     BoltLift = FClamp(0.45 + ActionTravel * 0.55, 0.0, 1.0);
+                    if (!bPullSoundPlayed && ActionTravel >= 0.25)
+                    {
+                        bPullSoundPlayed = True;
+                        PlayFoley(SndBoltBack, 0.86);
+                    }
+                }
                 if ((bBoltActionSingle || bBoltActionRepeater) && !bBoltOpenForLoad)
                 {
                     if (ShouldCompleteRack(MaxActionTravel, !bGrip))
@@ -787,7 +965,11 @@ function Update(float RealDelta)
                         bActionHeld = False;
                         ActionTravel = 1.0;
                         BoltLift = 1.0;
-                        PlayFoley(SndMagOut, 0.82);
+                        if (!bPullSoundPlayed)
+                        {
+                            bPullSoundPlayed = True;
+                            PlayFoley(SndBoltBack, 0.86);
+                        }
                         Rig.PulseLeft(0.34, 22); Rig.PulseRight(0.26, 18);
                     }
                     else if (!bGrip)
@@ -831,17 +1013,19 @@ function Update(float RealDelta)
         }
     }
     bGripPrev = bGrip;
+    UpdateActionHandPose(Units);
 
     // 5. Render the weapon's REAL 3D magazine/action bones (subtle close-range guide near magwell!)
     RenderMagPos = OffPos;
     RenderMagRot = OffRot;
     if (bHoldingMag)
     {
-        DistWell = VSize(OffPos - MagWell);
-        if (DistWell < 0.105 * Units)
+        HeldPos = HeldMagWorldPos(OffPos, OffRot, Units);
+        DistWell = DistanceToLoadWell(HeldPos, MagWell, Units);
+        if (DistWell < 0.115 * Units)
         {
-            GuideAlpha = FClamp(1.0 - (DistWell / (0.105 * Units)), 0.0, 0.72);
-            RenderMagPos = OffPos + (MagWell - OffPos) * (GuideAlpha * 0.28);
+            GuideAlpha = FClamp(1.0 - (DistWell / (0.115 * Units)), 0.0, 0.72);
+            RenderMagPos = OffPos + (MagWell - HeldPos) * (GuideAlpha * 0.28);
             RenderMagRot = class'KFVRBodyIKMath'.static.LerpRotator(OffRot, Rig.Visual.Rotation, GuideAlpha * 0.65);
         }
     }
@@ -850,20 +1034,23 @@ function Update(float RealDelta)
     if (bUseBoneMag || (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated))
         Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded);
     UpdateHeldFallbackProp(bHoldingMag && !bUseBoneMag, RenderMagPos, RenderMagRot, Units);
+    UpdateBreechRoundVisual(Units);
 }
 
 function ClearPose()
 {
-    bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False;
+    bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False;
     ActionTravel = 0.0;
     if (Rig != None && Rig.Visual != None) Rig.Visual.ClearGenericPhysicalPose();
     UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
+    if (BreechRoundProp != None) BreechRoundProp.bHidden = True;
 }
 
 function Destroyed()
 {
     ClearPose();
     if (HeldProp != None) { HeldProp.Destroy(); HeldProp = None; }
+    if (BreechRoundProp != None) { BreechRoundProp.Destroy(); BreechRoundProp = None; }
     Super.Destroyed();
 }
 

@@ -8,7 +8,7 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.14-preview";
+const KFVR_NET_VERSION = "v0.2.15-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
@@ -136,6 +136,8 @@ simulated function RestoreLocalFullBody(Pawn P)
         {
             P.SetBoneScale(0, 1.0, 'CHR_Head');
             P.SetBoneScale(1, 1.0, 'CHR_Neck');
+            P.SetBoneScale(2, 1.0, 'CHR_LArmPalm');
+            P.SetBoneScale(3, 1.0, 'CHR_RArmPalm');
         }
         if (bLocalFullBodyActive)
         {
@@ -177,9 +179,12 @@ simulated function ApplyLocalFullBodyPose(bool bEnable, byte Flags, int BodyYaw,
     if (xPawn(P) != None && xPawn(P).WeaponAttachment != None)
         xPawn(P).WeaponAttachment.bOwnerNoSee = True;
 
-    // Shrink only the local head/neck so the character's helmet/jaw never clips the HMD eyes.
+    // Shrink local head/neck (prevents helmet clipping HMD) and 3rd-person palms (so crisp
+    // finger-tracked 1st-person VR hands grip weapons & touch the Wrist PDA with zero obstruction).
     P.SetBoneScale(0, 0.001, 'CHR_Head');
     P.SetBoneScale(1, 0.001, 'CHR_Neck');
+    P.SetBoneScale(2, 0.001, 'CHR_LArmPalm');
+    P.SetBoneScale(3, 0.001, 'CHR_RArmPalm');
     bHeadHiddenLocal = True;
     bLocalFullBodyActive = True;
 
@@ -311,21 +316,24 @@ simulated function ApplyArmIK(Pawn P, bool bLeft, vector HandTarget, rotator Han
     if (!class'KFVRBodyIKMath'.static.SolveArm(Shoulder, HandTarget, Pole, UpperLen, LowerLen, ClampedHand, Elbow))
         return;
 
-    // BendHint points from shoulder/hand line toward the elbow so the arm twists naturally when waving.
+    // BendHint points UP (opposite the lowered elbow), matching PZ (+Z) used in CalibratePawn
+    // so upper arm & forearm never flip 180 deg upside-down!
     BendHint = Normal(Shoulder + ClampedHand - Elbow * 2.0);
     if (VSize(BendHint) < 0.01) BendHint = vect(0, 0, 1);
 
-    class'KFVRBodyIKMath'.static.MakeFrame(Elbow - Shoulder, -BendHint, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.MakeFrame(Elbow - Shoulder, BendHint, FX, FY, FZ);
     if (bLeft) UpperRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, LUppBindX, LUppBindY, LUppBindZ);
     else UpperRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, RUppBindX, RUppBindY, RUppBindZ);
 
-    class'KFVRBodyIKMath'.static.MakeFrame(ClampedHand - Elbow, -BendHint, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.MakeFrame(ClampedHand - Elbow, BendHint, FX, FY, FZ);
     if (bLeft) ForeRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, LForeBindX, LForeBindY, LForeBindZ);
     else ForeRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, RForeBindX, RForeBindY, RForeBindZ);
 
+    // Align T-pose palm frame (thumb=+FY on left / -FY on right, back-of-hand=+FZ) to VR hand axes
+    // (fingers=+HX, thumb=+HZ, back-of-hand=-HY on left / +HY on right).
     GetAxes(HandRot, HX, HY, HZ);
-    if (bLeft) PalmRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(HX, HY, HZ, LPalmBindX, LPalmBindY, LPalmBindZ);
-    else PalmRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(HX, HY, HZ, RPalmBindX, RPalmBindY, RPalmBindZ);
+    if (bLeft) PalmRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(HX, HZ, -HY, LPalmBindX, LPalmBindY, LPalmBindZ);
+    else PalmRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(HX, -HZ, HY, RPalmBindX, RPalmBindY, RPalmBindZ);
 
     P.SetBoneDirection(UpperBone, UpperRot, , 1.0, 1);
     P.SetBoneDirection(ForeBone, ForeRot, , 1.0, 1);
