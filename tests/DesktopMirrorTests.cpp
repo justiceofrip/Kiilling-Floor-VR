@@ -126,12 +126,58 @@ void TestLiveD3D11Mirror() {
     Require(mirror.UserClosed() && !mirror.Active() && mirror.Handle() == nullptr, "WM_CLOSE closes mirror cleanly");
     Require(!mirror.PresentTexture(device.Get(), ctx.Get(), eyeTex.Get()), "PresentTexture is safe no-op after user close");
 }
+
+void RunHiddenLaunchChild() {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                   levels, 2, D3D11_SDK_VERSION, &device, nullptr, &ctx);
+    if (FAILED(hr)) {
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                               levels, 2, D3D11_SDK_VERSION, &device, nullptr, &ctx);
+    }
+    Require(SUCCEEDED(hr) && device && ctx, "child D3D11 device");
+    kfvr::xr::DesktopMirrorWindow mirror;
+    Require(mirror.Initialize(device.Get(), L"KFVR Hidden-Launch Visibility Test", 320, 180, true, 0), "child mirror init");
+    // Even though parent launched us with STARTF_USESHOWWINDOW + SW_HIDE,
+    // the mirror window MUST be genuinely visible.
+    Require(mirror.Visible(), "mirror window must be visible even when parent passed STARTF_USESHOWWINDOW|SW_HIDE");
+    mirror.Reset();
+}
+
+void TestVisibilityUnderSwHideLaunch() {
+    wchar_t exePath[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    Require(len > 0 && len < MAX_PATH, "locate DesktopMirrorTests.exe");
+    std::wstring cmd = L"\"";
+    cmd += exePath;
+    cmd += L"\" --child-hidden-launch";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    Require(CreateProcessW(exePath, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != 0,
+            "spawn hidden-launch child process");
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 15000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    Require(wait == WAIT_OBJECT_0 && exitCode == 0, "hidden-launch child verified mirror window is visible");
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--child-hidden-launch") {
+        RunHiddenLaunchChild();
+        return 0;
+    }
     TestCropMath();
     TestFormatHelpers();
     TestLiveD3D11Mirror();
-    std::cout << "{\"desktop_mirror_crop\":true,\"desktop_mirror_formats\":true,\"desktop_mirror_d3d11_render\":true}\n";
+    TestVisibilityUnderSwHideLaunch();
+    std::cout << "{\"desktop_mirror_crop\":true,\"desktop_mirror_formats\":true,\"desktop_mirror_d3d11_render\":true,\"desktop_mirror_sw_hide_visible\":true}\n";
     return 0;
 }

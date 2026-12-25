@@ -174,7 +174,10 @@ std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,unsigned casShar
 
     std::wstring cmd=Quote(hostExe.wstring())+L" --ipc --persistent --frame-budget 50 --render-scale "+std::to_wstring(scale)+L" --cas-sharpness "+std::to_wstring(casSharpness);
     if(mirrorWindow)cmd+=L" --mirror";
-    STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
+    // Use CREATE_NO_WINDOW without STARTF_USESHOWWINDOW/SW_HIDE: passing SW_HIDE
+    // causes Windows to override the child process's first ShowWindow() call and
+    // silently hide the desktop mirror window.
+    STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;
     si.hStdError=wPipe;si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
     PROCESS_INFORMATION pi{};
     Require(CreateProcessW(hostExe.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,hostExe.parent_path().c_str(),&si,&pi)!=0,"Launch KFVRXrHost.exe");

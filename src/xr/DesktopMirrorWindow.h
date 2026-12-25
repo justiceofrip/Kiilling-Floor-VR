@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace kfvr::xr {
 
@@ -94,20 +95,24 @@ public:
                     bool showWindow = true,
                     unsigned minPresentIntervalMs = 15) noexcept {
         Reset();
-        if (!device || !initW || !initH) return false;
+        lastError_.clear();
+        if (!device || !initW || !initH) { lastError_ = "invalid_args"; return false; }
 
         showWindow_ = showWindow;
         minIntervalMs_ = minPresentIntervalMs;
 
         if (!CompilePipeline(device)) {
+            if (lastError_.empty()) lastError_ = "compile_pipeline_failed";
             Reset();
             return false;
         }
         if (!CreateMirrorWindow(title ? title : L"Killing Floor 1 VR - Desktop Mirror", initW, initH)) {
+            if (lastError_.empty()) lastError_ = "create_window_failed";
             Reset();
             return false;
         }
         if (!CreateSwapChain(device, clientWidth_, clientHeight_)) {
+            if (lastError_.empty()) lastError_ = "create_swapchain_failed";
             Reset();
             return false;
         }
@@ -120,19 +125,29 @@ public:
         }
 
         if (showWindow_ && hwnd_) {
+            // Windows ignores nCmdShow on a process's very first ShowWindow()
+            // call if the parent passed STARTF_USESHOWWINDOW (e.g. SW_HIDE).
+            // Calling ShowWindow twice + SWP_SHOWWINDOW guarantees visibility
+            // regardless of how KFVRXrHost.exe was spawned.
             ShowWindow(hwnd_, SW_SHOWNORMAL);
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+            SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             UpdateWindow(hwnd_);
+            PumpMessages();
         }
         ready_ = true;
         return true;
     }
 
     bool Active() const noexcept { return ready_ && !userClosed_ && hwnd_ != nullptr; }
+    bool Visible() const noexcept { return hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE; }
     bool UserClosed() const noexcept { return userClosed_; }
     HWND Handle() const noexcept { return hwnd_; }
     UINT ClientWidth() const noexcept { return clientWidth_; }
     UINT ClientHeight() const noexcept { return clientHeight_; }
     ID3D11Texture2D* BackBuffer() const noexcept { return backBuffer_.Get(); }
+    const std::string& LastError() const noexcept { return lastError_; }
 
     void PumpMessages() noexcept {
         if (!hwnd_) {
@@ -249,10 +264,13 @@ public:
 
         if (!raisedOnFirstFrame_ && showWindow_ && hwnd_ && !IsIconic(hwnd_)) {
             raisedOnFirstFrame_ = true;
+            if (!IsWindowVisible(hwnd_)) {
+                ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+            }
             // Pop cleanly above KillingFloor.exe once live frames start arriving
             // without stealing keyboard focus or sticking always-on-top.
-            SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         return true;
     }
@@ -632,6 +650,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     LONG savedStyle_ = 0, savedExStyle_ = 0;
     WINDOWPLACEMENT savedPlacement_{};
     std::chrono::steady_clock::time_point lastPresentAt_{};
+    std::string lastError_;
 
     Microsoft::WRL::ComPtr<IDXGISwapChain> swapChain_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer_;

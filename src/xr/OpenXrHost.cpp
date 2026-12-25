@@ -237,9 +237,10 @@ struct Host {
         }
         if(options.enableDesktopMirror){
             if(desktopMirror.Initialize(device.Get())){
-                std::cerr<<"desktop_mirror=ready ("<<desktopMirror.ClientWidth()<<"x"<<desktopMirror.ClientHeight()<<")"<<std::endl;
+                std::cerr<<"desktop_mirror=ready ("<<desktopMirror.ClientWidth()<<"x"<<desktopMirror.ClientHeight()
+                         <<" visible="<<(desktopMirror.Visible()?1:0)<<")"<<std::endl;
             }else{
-                std::cerr<<"desktop_mirror=failed"<<std::endl;
+                std::cerr<<"desktop_mirror=failed ("<<desktopMirror.LastError()<<")"<<std::endl;
             }
         }
     }
