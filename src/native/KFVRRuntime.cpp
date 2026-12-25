@@ -206,6 +206,18 @@ void DrawComfortVignette(IDirect3DDevice9* device,unsigned width,unsigned height
     if(hasIb)device->SetIndices(savedIb.Get());
 }
 
+bool SameComSurface(IDirect3DSurface9* a,IDirect3DSurface9* b) noexcept {
+    if(a==b)return true;
+    if(!a||!b)return false;
+    ComPtr<IUnknown> ua,ub;
+    return SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&ua)))&&SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&ub)))&&ua.Get()==ub.Get();
+}
+
+bool SameViewport(const D3DVIEWPORT9& a,const D3DVIEWPORT9& b) noexcept {
+    return a.X==b.X&&a.Y==b.Y&&a.Width==b.Width&&a.Height==b.Height&&
+           std::fabs(a.MinZ-b.MinZ)<=1e-5f&&std::fabs(a.MaxZ-b.MaxZ)<=1e-5f;
+}
+
 EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
     const kfvr::runtime::TrackingFrame& tracking,NativeSurfaces& surfaces){
     const float units=gRequest?gRequest->unitsPerMetre:50.f;
@@ -219,7 +231,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const auto address=reinterpret_cast<std::uint32_t>(ri);
     const auto renderer=SafeU32(address+4u);
     auto* device=reinterpret_cast<IDirect3DDevice9*>(SafeU32(renderer+0x495cu));
-    const auto stack=SafeU32(address+0x59870u),cache=SafeU32(address+0x5940cu);
+    const auto stack=SafeU32(address+0x59870u);
     ComPtr<IDirect3DSurface9> original,depth;D3DVIEWPORT9 viewport{};
     if(!device||stack>240u||
        FAILED(device->GetRenderTarget(0,&original))||FAILED(device->GetDepthStencilSurface(&depth))||
@@ -232,45 +244,124 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     const auto setViewport=reinterpret_cast<void(__thiscall*)(void*,int,int,int,int)>(gTargetMethods[3]);
     const auto clear=reinterpret_cast<void(__thiscall*)(void*,int,unsigned,int,float,int,unsigned)>(gTargetMethods[4]);
 
-    bool okay=true,stateRestored=true;
+    static bool sLoggedAutoHeal=false;
+    static ULONGLONG sLastSkipLogTick=0;
+    bool okay=true,stackSafe=true,d3dRestored=true;
+    unsigned failEye=0;
+    bool lastBindOk=true,lastCamOk=true,lastSurfOk=true;
+    bool lastAuxOk=true,lastStackOk=true,lastRtOk=true,lastDepthOk=true,lastVpOk=true;
+    std::uint32_t lastStackAfter=stack;
+    D3DVIEWPORT9 lastRestoredViewport{};
+    D3DSURFACE_DESC lastSurfDesc{};
+    CameraRenderDiag lastCamDiag{};
+
     StereoEyePairScope eyePairScope(gWorld);
-    for(unsigned eye=0;eye<2&&okay&&stateRestored;++eye){
+    for(unsigned eye=0;eye<2&&okay&&stackSafe&&d3dRestored;++eye){
+        failEye=eye;
         if(eye==1)eyePairScope.PrepareSecondEye();
         alignas(16) std::array<unsigned char,64> aux;aux.fill(0xcd);
         gAuxCtor(aux.data(),int(requirements.width),int(requirements.height),5);
         push(ri);
-        if(!bind(ri,aux.data()))okay=false;
-        else {
+        lastBindOk=bind(ri,aux.data())!=0;
+        lastCamOk=false;lastSurfOk=false;lastCamDiag={};lastSurfDesc={};
+        if(!lastBindOk){
+            okay=false;
+        }else{
             setViewport(ri,0,0,int(requirements.width),int(requirements.height));
             clear(ri,1,0xff000000,1,1.f,1,0);
             const bool prevEye=gPrivateEye;gPrivateEye=true;
-            okay=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU);
+            lastCamOk=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU,&lastCamDiag);
             gPrivateEye=prevEye;
-            if(!okay)stateRestored=false;
+            if(lastCamDiag.stackCorrupted)stackSafe=false;
+            okay=lastCamOk;
             if(okay&&gVignetteAlpha>0.015f)DrawComfortVignette(device,requirements.width,requirements.height,gVignetteAlpha);
             if(okay)okay=SUCCEEDED(device->GetRenderTarget(0,&surfaces[eye]));
             if(okay){
-                D3DSURFACE_DESC desc{};
-                okay=SUCCEEDED(surfaces[eye]->GetDesc(&desc))&&desc.Width==requirements.width&&desc.Height==requirements.height&&
-                     desc.MultiSampleType==D3DMULTISAMPLE_NONE&&desc.Format==D3DFMT_A8R8G8B8&&surfaces[eye].Get()!=original.Get();
+                okay=SUCCEEDED(surfaces[eye]->GetDesc(&lastSurfDesc))&&lastSurfDesc.Width==requirements.width&&lastSurfDesc.Height==requirements.height&&
+                     lastSurfDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&lastSurfDesc.Format==D3DFMT_A8R8G8B8&&!SameComSurface(surfaces[eye].Get(),original.Get());
             }
+            lastSurfOk=okay;
         }
         pop(ri);gAuxDtor(aux.data());
-        for(unsigned i=28;i<aux.size();++i)stateRestored&=aux[i]==0xcd;
-        ComPtr<IDirect3DSurface9> restored,restoredDepth;D3DVIEWPORT9 restoredViewport{};
-        // Verify RT, depth, viewport, and RI stack pointer are cleanly restored.
-        // Do not reject legitimate ScriptedTexture/DrawPortal material cache updates inside `0x5940c`.
-        (void)cache;
-        stateRestored&=SUCCEEDED(device->GetRenderTarget(0,&restored))&&restored.Get()==original.Get()&&
-            SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&restoredDepth.Get()==depth.Get()&&
-            SUCCEEDED(device->GetViewport(&restoredViewport))&&std::memcmp(&viewport,&restoredViewport,sizeof(viewport))==0&&
-            SafeU32(address+0x59870u)==stack;
+
+        lastAuxOk=true;
+        for(unsigned i=28;i<aux.size();++i)lastAuxOk&=aux[i]==0xcd;
+        lastStackAfter=SafeU32(address+0x59870u);
+        lastStackOk=(lastStackAfter==stack);
+        if(!lastAuxOk||!lastStackOk)stackSafe=false;
+
+        ComPtr<IDirect3DSurface9> restored,restoredDepth;
+        D3DVIEWPORT9 restoredViewport{};
+        lastRtOk=SUCCEEDED(device->GetRenderTarget(0,&restored))&&SameComSurface(restored.Get(),original.Get());
+        lastDepthOk=SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&SameComSurface(restoredDepth.Get(),depth.Get());
+        lastVpOk=SUCCEEDED(device->GetViewport(&restoredViewport))&&SameViewport(viewport,restoredViewport);
+        lastRestoredViewport=restoredViewport;
+
+        // Self-heal D3D9 RT/depth/viewport if D3D9Drv::PopState left MinZ/MaxZ or an overlay/PostFX
+        // state slightly out of sync with the pre-pair D3D9 device state!
+        if(!lastRtOk||!lastDepthOk||!lastVpOk){
+            if(!sLoggedAutoHeal){
+                sLoggedAutoHeal=true;
+                char warnBuf[384]{};
+                std::snprintf(warnBuf,sizeof(warnBuf),
+                    "RenderBridgePair WARN: pop(ri) D3D9 mismatch eye=%u rtOk=%d depthOk=%d vpOk=%d "
+                    "origVP=(%lu,%lu,%lu,%lu %.3f..%.3f) restVP=(%lu,%lu,%lu,%lu %.3f..%.3f) — explicitly restoring.",
+                    eye,int(lastRtOk),int(lastDepthOk),int(lastVpOk),
+                    static_cast<unsigned long>(viewport.X),static_cast<unsigned long>(viewport.Y),
+                    static_cast<unsigned long>(viewport.Width),static_cast<unsigned long>(viewport.Height),
+                    viewport.MinZ,viewport.MaxZ,
+                    static_cast<unsigned long>(restoredViewport.X),static_cast<unsigned long>(restoredViewport.Y),
+                    static_cast<unsigned long>(restoredViewport.Width),static_cast<unsigned long>(restoredViewport.Height),
+                    restoredViewport.MinZ,restoredViewport.MaxZ);
+                BridgeLogLine(warnBuf);
+            }
+            if(!lastRtOk)device->SetRenderTarget(0,original.Get());
+            if(!lastDepthOk)device->SetDepthStencilSurface(depth.Get());
+            if(!lastVpOk)device->SetViewport(&viewport);
+
+            restored.Reset();restoredDepth.Reset();restoredViewport={};
+            lastRtOk=SUCCEEDED(device->GetRenderTarget(0,&restored))&&SameComSurface(restored.Get(),original.Get());
+            lastDepthOk=SUCCEEDED(device->GetDepthStencilSurface(&restoredDepth))&&SameComSurface(restoredDepth.Get(),depth.Get());
+            lastVpOk=SUCCEEDED(device->GetViewport(&restoredViewport))&&SameViewport(viewport,restoredViewport);
+            lastRestoredViewport=restoredViewport;
+            if(!lastRtOk||!lastDepthOk||!lastVpOk)d3dRestored=false;
+        }
     }
-    if(!stateRestored){
-        BridgeLogLine("RenderBridgePair FAIL: stateRestored=false (D3D9 RT/depth/viewport/stack mismatch); disabling stereo bridge.");
+    if(!stackSafe||!d3dRestored){
+        char errBuf[512]{};
+        std::snprintf(errBuf,sizeof(errBuf),
+            "RenderBridgePair FAIL: eye=%u stackSafe=%d(aux=%d riStack=%u->%u camStack=%d) d3dRestored=%d(rt=%d depth=%d vp=%d) "
+            "bind=%d cam=%d(%s) origVP=(%lu,%lu,%lu,%lu %.3f..%.3f) restVP=(%lu,%lu,%lu,%lu %.3f..%.3f); disabling stereo bridge.",
+            failEye,int(stackSafe),int(lastAuxOk),stack,lastStackAfter,int(!lastCamDiag.stackCorrupted),
+            int(d3dRestored),int(lastRtOk),int(lastDepthOk),int(lastVpOk),
+            int(lastBindOk),int(lastCamOk),lastCamDiag.reason,
+            static_cast<unsigned long>(viewport.X),static_cast<unsigned long>(viewport.Y),
+            static_cast<unsigned long>(viewport.Width),static_cast<unsigned long>(viewport.Height),
+            viewport.MinZ,viewport.MaxZ,
+            static_cast<unsigned long>(lastRestoredViewport.X),static_cast<unsigned long>(lastRestoredViewport.Y),
+            static_cast<unsigned long>(lastRestoredViewport.Width),static_cast<unsigned long>(lastRestoredViewport.Height),
+            lastRestoredViewport.MinZ,lastRestoredViewport.MaxZ);
+        BridgeLogLine(errBuf);
         return EyeRenderResult::FailedUnsafe;
     }
-    return okay&&surfaces[0]&&surfaces[1]&&surfaces[0].Get()!=surfaces[1].Get()?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
+    if(!okay){
+        const auto now=GetTickCount64();
+        if(now-sLastSkipLogTick>=4000){
+            sLastSkipLogTick=now;
+            char skipBuf[512]{};
+            std::snprintf(skipBuf,sizeof(skipBuf),
+                "RenderBridgePair SKIP: eye=%u bind=%d cam=%d(%s m22=%.4f m32=%.4f diff=0x%X:%08X->%08X) "
+                "surf=%d(%ux%u fmt=%u msaa=%u req=%ux%u) — D3D9 restored cleanly, retrying next frame.",
+                failEye,int(lastBindOk),int(lastCamOk),lastCamDiag.reason,lastCamDiag.m22,lastCamDiag.m32,
+                lastCamDiag.diffOffset,lastCamDiag.diffBefore,lastCamDiag.diffAfter,
+                int(lastSurfOk),unsigned(lastSurfDesc.Width),unsigned(lastSurfDesc.Height),
+                unsigned(lastSurfDesc.Format),unsigned(lastSurfDesc.MultiSampleType),
+                requirements.width,requirements.height);
+            BridgeLogLine(skipBuf);
+        }
+        return EyeRenderResult::FailedRestored;
+    }
+    return surfaces[0]&&surfaces[1]&&!SameComSurface(surfaces[0].Get(),surfaces[1].Get())?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
 }
 
 EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) noexcept {

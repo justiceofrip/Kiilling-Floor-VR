@@ -208,34 +208,42 @@ std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,c
 }
 
 bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void* original,void* target,void* ri,
-    const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU) noexcept {
-    if(eye>1||!tracking.headValid||!tracking.focused||!construct||!destroy||!render)return false;
+    const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU,
+    CameraRenderDiag* diag) noexcept {
+    auto fail=[&](const char* r,bool stackBad=false){
+        if(diag){diag->reason=r;diag->stackCorrupted=stackBad;}
+        return false;
+    };
+    if(diag)*diag={};
+    if(eye>1||!tracking.headValid||!tracking.focused||!construct||!destroy||!render)return fail("head_or_fn_invalid");
     std::array<unsigned char,0x1e4> before{},after{};
     const auto address=reinterpret_cast<std::uint32_t>(original);
-    if(!Read(address,before.data(),before.size()))return false;
+    if(!Read(address,before.data(),before.size()))return fail("read_scene_failed");
     const auto viewport=Field<std::uint32_t>(before.data(),4);
     const auto actor=Field<std::uint32_t>(before.data(),0x1c4);
     const auto level=Field<std::uint32_t>(before.data(),0x1bc);
     const auto model=Field<std::uint32_t>(before.data(),0x1c0);
-    if(!viewport||!actor||!level||!model||!U32(model+0xe0)||!U32(level+0x1154)||U32(U32(viewport+kViewportActorOffset)+0x9c)!=level)return false;
+    if(!viewport||!actor||!level||!model||!U32(model+0xe0)||!U32(level+0x1154)||U32(U32(viewport+kViewportActorOffset)+0x9c)!=level)
+        return fail("scene_ptrs_invalid");
 
     // Extract nearZ/farZ in double precision to avoid float32 catastrophic cancellation in (m22 - 1).
     // Raise nearZ floor from UE2's 1.0 UU (2 cm) to 2.5 UU (5 cm) for 2.5x better 24-bit Z-buffer
     // precision on outdoor ground shadows/projectors/decals without clipping held VR weapons.
     const auto nativeProjection=Field<math::Matrix4>(before.data(),0x94);
     const double m22=nativeProjection.values[2][2],m32=nativeProjection.values[3][2];
-    if(!std::isfinite(m22)||!std::isfinite(m32)||m22<=1.0||m32>=0.0)return false;
+    if(diag){diag->m22=m22;diag->m32=m32;}
+    if(!std::isfinite(m22)||!std::isfinite(m32)||m22<=1.0||m32>=0.0)return fail("proj_matrix_invalid");
     const float nearZ=static_cast<float>(std::clamp(-m32/m22,2.5,500.0));
     const float farZ=static_cast<float>(std::clamp(-m32/(m22-1.0),double(nearZ)+100.0,131072.0));
     auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
     if(!body)body=ReadLeveledFallbackCamera(refl,world,before.data());
-    if(!body)return false;
+    if(!body)return fail("no_camera_body");
 
     auto eyeMatrices=ue2::BuildEye(body->camera,tracking.referenceHead,tracking.eyes[eye],tracking.fov[eye],units,nearZ,farZ);
-    if(!eyeMatrices)return false;
+    if(!eyeMatrices)return fail("build_eye_failed");
     auto rotation=ue2::CameraRotation(eyeMatrices->camera);
     auto complete=ue2::MakeSceneView(eyeMatrices->camera,eyeMatrices->projection,width,height);
-    if(!rotation||!complete)return false;
+    if(!rotation||!complete)return fail("scene_view_failed");
 
     const float desktopFov=Field<float>(before.data(),0x1e0);
     const float eyeFovDeg=HorizontalFovDegrees(tracking.fov[eye],desktopFov);
@@ -261,9 +269,23 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
         destroy(scene);
     }
 
-    bool intact=Read(address,after.data(),after.size())&&before==after;
-    for(unsigned i=0;i<16;++i)intact&=storage[i]==0xcd;
-    for(unsigned i=16+0x1e4;i<storage.size();++i)intact&=storage[i]==0xcd;
-    return intact;
+    bool guardOk=true;
+    for(unsigned i=0;i<16;++i)guardOk&=storage[i]==0xcd;
+    for(unsigned i=16+0x1e4;i<storage.size();++i)guardOk&=storage[i]==0xcd;
+    if(!guardOk)return fail("stack_guard_corrupt",true);
+
+    if(!Read(address,after.data(),after.size()))return fail("reread_scene_failed");
+    if(before!=after){
+        if(diag){
+            for(unsigned i=0;i+4<=before.size();i+=4){
+                std::uint32_t b=0,a=0;
+                std::memcpy(&b,before.data()+i,4);
+                std::memcpy(&a,after.data()+i,4);
+                if(b!=a){diag->diffOffset=i;diag->diffBefore=b;diag->diffAfter=a;break;}
+            }
+        }
+        return fail("scene_mutated");
+    }
+    return true;
 }
 }
