@@ -33,7 +33,7 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
@@ -53,7 +53,9 @@ var KFVRHandVisual LeftHand, RightHand;
 var KFVRStatusDisplay StatusDisplay;
 var KFVRWeaponWheel WeaponWheel;
 var KFVRVisorHUD VisorHUD;
-var bool bWeaponWheelFailed, bVisorHudFailed;
+var KFVRHintTooltip HintTooltip;
+var bool bWeaponWheelFailed, bVisorHudFailed, bHintTooltipFailed;
+var int DualManualCompletions;
 var KFVRAmmoSupplyVisual AmmoSupply;
 var bool bAmmoSupplyFailed;
 var KFVRTraderPanel Trader;
@@ -163,6 +165,11 @@ function bool EnableManualReload()
     Gun.StopFire(0); bFiring=False; bTriggerArmed=False;
     return True;
 }
+function bool UseClassicDualAutoReload()
+{
+    return bCfgDualAutoReload || !bPhysicalReloadDefault;
+}
+
 function ToggleManualReload()
 {
     if (Gun==None || Visual==None || Gun.bIsReloading || bHolstered) return;
@@ -673,6 +680,7 @@ function ParkForTrader()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
     if (VisorHUD!=None) VisorHUD.HideDisplay();
+    if (HintTooltip!=None) HintTooltip.HideDisplay();
     CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
@@ -1428,6 +1436,7 @@ function ReleaseInput()
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
     if (VisorHUD!=None) VisorHUD.HideDisplay();
+    if (HintTooltip!=None) HintTooltip.HideDisplay();
     CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
@@ -1910,6 +1919,7 @@ function UpdateRig(float Delta)
                 if (HolsterProps!=None) HolsterProps.HideAll();
                 if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
                 if (VisorHUD!=None) VisorHUD.HideDisplay();
+                if (HintTooltip!=None) HintTooltip.HideDisplay();
                 if (StatusDisplay!=None) StatusDisplay.HideDisplay();
                 if (DamageIndicator!=None) DamageIndicator.HideDisplay();
                 if (GenericDual!=None) GenericDual.HideVisual();
@@ -1939,6 +1949,7 @@ function UpdateRig(float Delta)
         if (HolsterProps!=None) HolsterProps.HideAll();
         if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
         if (VisorHUD!=None) VisorHUD.HideDisplay();
+        if (HintTooltip!=None) HintTooltip.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
         if (ChamberReload!=None) ChamberReload.ClearPose();
@@ -1962,6 +1973,7 @@ function UpdateRig(float Delta)
         if (HolsterProps!=None) HolsterProps.HideAll();
         if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
         if (VisorHUD!=None) VisorHUD.HideDisplay();
+        if (HintTooltip!=None) HintTooltip.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
         if (ChamberReload!=None) ChamberReload.ClearPose();
@@ -2075,6 +2087,13 @@ function UpdateRig(float Delta)
         if (VisorHUD!=None) VisorHUD.UpdateVisor(RealDelta);
     }
     else if (VisorHUD!=None) VisorHUD.HideDisplay();
+    if (HintTooltip==None && !bHintTooltipFailed)
+    {
+        HintTooltip=Spawn(class'KFVRHintTooltip',self);
+        if (HintTooltip==None) bHintTooltipFailed=True;
+        else if (!HintTooltip.Initialize(self)) { HintTooltip.Destroy(); HintTooltip=None; bHintTooltipFailed=True; }
+    }
+    if (HintTooltip!=None) HintTooltip.UpdateHint(RealDelta);
     if (DamageIndicator!=None) DamageIndicator.UpdateDisplay(RealDelta);
     if (!DominantTracked())
     {
@@ -2156,11 +2175,11 @@ function UpdateRig(float Delta)
         if (KFVRTrackedDualies(Gun)!=None)
         {
             if (KFVRTrackedDualies(Gun).Belt!=None) { KFVRTrackedDualies(Gun).ResetInput(True); KFVRTrackedDualies(Gun).Belt.EjectDownward(); }
-            else KFVRTrackedDualies(Gun).StartBothNeededReloads();
+            else KFVRTrackedDualies(Gun).PressMagEject();
         }
         else if (Dualies(Gun)!=None && GenericDual!=None && GenericDual.Gun==Gun)
         {
-            GenericDual.StartBothNeededReloads();
+            GenericDual.PressMagEject();
         }
         else if (ManualReload!=None && ManualReload.Gun==Gun)
         {
@@ -2478,6 +2497,7 @@ function Destroyed()
     if (StatusDisplay!=None) StatusDisplay.Destroy();
     if (WeaponWheel!=None) WeaponWheel.Destroy();
     if (VisorHUD!=None) VisorHUD.Destroy();
+    if (HintTooltip!=None) HintTooltip.Destroy();
     if (AmmoSupply!=None) AmmoSupply.Destroy();
     if (Trader!=None) Trader.Destroy();
     if (VRMenu!=None) VRMenu.Destroy();
@@ -2507,6 +2527,7 @@ defaultproperties
     bCfgHoloSights=False
     bCfgScopeSmoothing=True
     bCfgWheelSlowMo=False
+    bCfgDualAutoReload=False
     bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0

@@ -17,6 +17,8 @@ function int Main(string Parms)
     local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc;
     local coords CurlC;
     local bool Vis;
+    local int AddR, AddL, HStep;
+    local string HTitle, HLine1, HLine2;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
     Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
@@ -302,6 +304,42 @@ function int Main(string Parms)
         && !class'KFVRWeaponWheel'.static.ShouldUseWheelSlowMo(True, 2, 1.0)
         && !class'KFVRWeaponWheel'.static.ShouldUseWheelSlowMo(False, 0, 1.0),
         "Radial weapon wheel ZED-time slow-mo activates ONLY when enabled in Solo/Standalone");
+
+    // 19. v0.2.22: 3-step manual dual pistol reload (pouch zone, multi-angle dual slide-rack,
+    // fair low-reserve refill split, classic toggle default, and 1:1 KF1 Hint Tooltip logic)
+    Check(!class'KFVRWeaponRig'.default.bCfgDualAutoReload,
+        "Manual 3-step dual pistol reload is enabled by default (classic auto reload defaults OFF)");
+    class'KFVRGenericDualControl'.static.ComputeDualRackRefill(0, 8, 0, 8, 32, True, True, AddR, AddL);
+    Check(AddR == 8 && AddL == 8,
+        "Simultaneous dual slide-rack fills both pistols to capacity when reserve is ample");
+    class'KFVRGenericDualControl'.static.ComputeDualRackRefill(0, 8, 0, 8, 5, True, True, AddR, AddL);
+    Check(AddR == 3 && AddL == 2,
+        "Simultaneous dual slide-rack splits scarce reserve fairly across both pistols");
+    class'KFVRGenericDualControl'.static.ComputeDualRackRefill(2, 8, 8, 8, 20, True, False, AddR, AddL);
+    Check(AddR == 6 && AddL == 0,
+        "Single-hand dual rack refills only the racked pistol");
+    Check(class'KFVRGenericDualControl'.static.IsInDualPouchZone(vect(2, 0, 0), vect(0, 0, 0), vect(0, 20, -25), vect(0, -20, -25), 50.0),
+        "Chest ammo pouch accepts ejected dual pistol for mag insertion");
+    Check(class'KFVRGenericDualControl'.static.IsInDualPouchZone(vect(0, 22, -25), vect(0, 0, 0), vect(0, 20, -25), vect(0, -20, -25), 50.0),
+        "Hip pouch accepts ejected dual pistol for mag insertion");
+    Check(!class'KFVRGenericDualControl'.static.IsInDualPouchZone(vect(30, 0, 10), vect(0, 0, 0), vect(0, 20, -25), vect(0, -20, -25), 50.0),
+        "Aiming pistols far from pouches never false-triggers mag insertion");
+    Check(class'KFVRGenericDualControl'.static.MeasureDualClackTravel(vect(0, 4.0, 0), vect(3.0, 4.0, 0), vect(1, 0, 0), vect(-1, 0, 0), 50.0) > 0.055,
+        "Opposite-angled or crossed dual pistol slide-rack registers crisp slide travel");
+    Check(class'KFVRGenericDualControl'.static.MeasureDualClackTravel(vect(0, 20.0, 0), vect(3.0, 20.0, 0), vect(1, 0, 0), vect(1, 0, 0), 50.0) == 0.0,
+        "Far-apart dual pistols do not register slide-rack travel");
+    Check(!class'KFVRHintTooltip'.static.BuildDualHintState(False, 1, 1, 0, 0, 30, 0, 5.0, 3.0, HTitle, HLine1, HLine2, HStep),
+        "KF1 Hint Tooltip stays hidden in classic auto dual reload mode");
+    Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 0, 0, 0, 8, 30, 0, 0.0, 0.0, HTitle, HLine1, HLine2, HStep) && HStep == 1,
+        "KF1 Hint Tooltip shows Step 1 eject prompt when new player runs a dual pistol dry");
+    Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 1, 0, 0, 8, 30, 1, 0.0, 0.1, HTitle, HLine1, HLine2, HStep) && HStep == 2,
+        "KF1 Hint Tooltip shows Step 2 pouch prompt while magazine is ejected");
+    Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 2, 2, 0, 0, 30, 1, 0.0, 0.1, HTitle, HLine1, HLine2, HStep) && HStep == 3,
+        "KF1 Hint Tooltip shows Step 3 slide-rack prompt once mags are seated");
+    Check(!class'KFVRHintTooltip'.static.BuildDualHintState(True, 1, 1, 0, 0, 30, 4, 0.0, 0.4, HTitle, HLine1, HLine2, HStep),
+        "KF1 Hint Tooltip auto-hides clutter once player has mastered dual reloads");
+    Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 2, 0, 0, 8, 30, 4, 0.0, 2.0, HTitle, HLine1, HLine2, HStep) && HStep == 3,
+        "KF1 Hint Tooltip re-appears gently if mastered player pauses mid-reload or dry-clicks");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

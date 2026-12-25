@@ -21,10 +21,17 @@ var float LeftPitchDeg, LeftKickM, LeftYawDeg;
 var vector LeftMuzzle, RightMuzzle;
 var rotator LeftAim, RightAim;
 
-// Independent per-hand reload timers (left hand can reload while right keeps firing & vice versa!)
+// Independent per-hand reload timers (Classic Auto mode & Dual Revolvers)
 var bool bLeftReloading, bRightReloading, bLeftFromEmpty, bRightFromEmpty;
 var float LeftReloadElapsed, RightReloadElapsed, LeftReloadDur, RightReloadDur;
 var int LeftReloadStage, RightReloadStage;
+
+// 3-step physical manual dual pistol reload state (0=Ready, 1=MagOut, 2=NeedsRack)
+var int LeftManualStep, RightManualStep;
+var float LeftStepTimer, RightStepTimer, LeftSlideSnap, RightSlideSnap, ManualStepIdleSec;
+var bool bLeftBodyRackLatched, bRightBodyRackLatched;
+var vector LeftBodyRackAnchor, RightBodyRackAnchor;
+
 var bool bHasPrevDualDelta;
 var vector PrevDualDelta;
 var float DualClackTravel, DualClackCooldown;
@@ -44,6 +51,81 @@ static function int ComputeHandRefill(int CurHandLoaded, int HandCap, int OtherH
     Reserve = Max(0, TotalPool - (CurHandLoaded + OtherHandLoaded));
     Need = Max(0, HandCap - CurHandLoaded);
     return Min(Need, Reserve);
+}
+
+// Pure testable simultaneous dual slide-rack refill: fills both racked hands up to capacity,
+// splitting remaining reserve fairly when reserve is smaller than the combined need.
+static function ComputeDualRackRefill(int CurR, int CapR, int CurL, int CapL, int TotalPool,
+    bool bRackR, bool bRackL, out int OutAddR, out int OutAddL)
+{
+    local int Reserve, NeedR, NeedL, Half, Extra;
+    OutAddR = 0;
+    OutAddL = 0;
+    CapR = Max(0, CapR);
+    CapL = Max(0, CapL);
+    CurR = Clamp(CurR, 0, CapR);
+    CurL = Clamp(CurL, 0, CapL);
+    Reserve = Max(0, TotalPool - (CurR + CurL));
+    if (Reserve <= 0) return;
+
+    if (bRackR && !bRackL)
+    {
+        OutAddR = Min(Max(0, CapR - CurR), Reserve);
+        return;
+    }
+    if (bRackL && !bRackR)
+    {
+        OutAddL = Min(Max(0, CapL - CurL), Reserve);
+        return;
+    }
+    if (!bRackR && !bRackL) return;
+
+    NeedR = Max(0, CapR - CurR);
+    NeedL = Max(0, CapL - CurL);
+    if (Reserve >= NeedR + NeedL)
+    {
+        OutAddR = NeedR;
+        OutAddL = NeedL;
+        return;
+    }
+    Half = (Reserve + 1) / 2;
+    OutAddR = Min(NeedR, Half);
+    OutAddL = Min(NeedL, Reserve - OutAddR);
+    Extra = Reserve - (OutAddR + OutAddL);
+    if (Extra > 0 && OutAddR < NeedR)
+        OutAddR += Min(NeedR - OutAddR, Extra);
+    Extra = Reserve - (OutAddR + OutAddL);
+    if (Extra > 0 && OutAddL < NeedL)
+        OutAddL += Min(NeedL - OutAddL, Extra);
+}
+
+// Generous pouch zone (chest ammo rig OR either hip holster) for inserting fresh mags into ejected dual pistols!
+static function bool IsInDualPouchZone(vector HandPos, vector ChestPos, vector HipR, vector HipL, float Units)
+{
+    local float Rad;
+    if (Units < 1.0) return False;
+    Rad = 0.24 * Units;
+    return VSize(HandPos - ChestPos) <= Rad
+        || VSize(HandPos - HipR) <= Rad
+        || VSize(HandPos - HipL) <= Rad;
+}
+
+// Measures incremental slide-against-each-other travel (metres) along EITHER pistol's slide axis,
+// so parallel, crossed, or opposite-angled dual pistol slide-racking all register crisply!
+static function float MeasureDualClackTravel(vector PrevDelta, vector CurDelta, vector RightFwd, vector LeftFwd, float Units)
+{
+    local float DistNow, DistPrev, MoveR, MoveL;
+    local vector Move;
+    if (Units < 1.0) return 0.0;
+    DistNow = VSize(CurDelta) / Units;
+    DistPrev = VSize(PrevDelta) / Units;
+    if (DistNow > 0.18 || DistPrev > 0.20) return 0.0;
+    Move = CurDelta - PrevDelta;
+    MoveR = 0.0;
+    MoveL = 0.0;
+    if (VSize(RightFwd) >= 0.1) MoveR = Abs((Move dot Normal(RightFwd)) / Units);
+    if (VSize(LeftFwd) >= 0.1) MoveL = Abs((Move dot Normal(LeftFwd)) / Units);
+    return FMax(MoveR, MoveL);
 }
 
 // Pure testable dwell helper: requires holding a dual gun deliberately in the
@@ -122,6 +204,11 @@ function BindTo(KFVRWeaponRig R, Dualies W)
     LeftHipDwell = 0.0; RightHipDwell = 0.0;
     bLeftDwellTicked = False; bRightDwellTicked = False;
     bLeftReloading = False; bRightReloading = False;
+    LeftManualStep = 0; RightManualStep = 0;
+    LeftStepTimer = 0.0; RightStepTimer = 0.0;
+    LeftSlideSnap = 0.0; RightSlideSnap = 0.0;
+    ManualStepIdleSec = 0.0;
+    bLeftBodyRackLatched = False; bRightBodyRackLatched = False;
     bHasPrevDualDelta = False; DualClackTravel = 0.0; DualClackCooldown = 0.0;
     LeftPitchDeg = 0.0; LeftKickM = 0.0; LeftYawDeg = 0.0;
     NextLeftFireTime = 0.0; NextRightFireTime = 0.0;
@@ -138,6 +225,11 @@ function ClearCurrent()
         LeftVisual = None;
     }
     bLeftReloading = False; bRightReloading = False;
+    LeftManualStep = 0; RightManualStep = 0;
+    LeftStepTimer = 0.0; RightStepTimer = 0.0;
+    LeftSlideSnap = 0.0; RightSlideSnap = 0.0;
+    ManualStepIdleSec = 0.0;
+    bLeftBodyRackLatched = False; bRightBodyRackLatched = False;
     bLeftArmed = False; bRightArmed = False;
     bLeftHipLatched = False; bRightHipLatched = False;
     LeftHipDwell = 0.0; RightHipDwell = 0.0;
@@ -211,6 +303,89 @@ function StartHandReload(int Hand)
         PlayHandSound(SndRevOpen, 0.78);
     else
         PlayHandSound(SndPistolOut, 0.75);
+}
+
+function bool IsManualDualMode()
+{
+    return Gun != None && !class'KFVRWeaponVisual'.static.IsDualRevolver(Gun)
+        && Rig != None && !Rig.UseClassicDualAutoReload();
+}
+
+function PressMagEject()
+{
+    local int Reserve;
+    local bool bEjected;
+    if (Gun == None || Feed == None || Rig == None) return;
+    if (!IsManualDualMode())
+    {
+        StartBothNeededReloads();
+        return;
+    }
+    EnsureSounds();
+    Reserve = ReserveAmmo();
+    bEjected = False;
+    if (RightManualStep == 0 && Feed.RightLoaded < Feed.RightCapacity && Reserve > 0)
+    {
+        RightManualStep = 1;
+        RightStepTimer = 0.0;
+        RightSlideSnap = 0.0;
+        bRightBodyRackLatched = False;
+        bEjected = True;
+        Rig.PulseRight(0.34, 22);
+    }
+    if (LeftManualStep == 0 && Feed.LeftLoaded < Feed.LeftCapacity && Reserve > 0)
+    {
+        LeftManualStep = 1;
+        LeftStepTimer = 0.0;
+        LeftSlideSnap = 0.0;
+        bLeftBodyRackLatched = False;
+        bEjected = True;
+        Rig.PulseLeft(0.34, 22);
+    }
+    if (bEjected)
+    {
+        ManualStepIdleSec = 0.0;
+        PlayHandSound(SndPistolOut, 0.80);
+    }
+    else if (RightManualStep > 0 || LeftManualStep > 0)
+    {
+        // Re-surface the KF1 hint tooltip immediately if the player presses eject again mid-reload.
+        ManualStepIdleSec = FMax(ManualStepIdleSec, 2.0);
+    }
+}
+
+function CompleteManualRack(bool bRackR, bool bRackL)
+{
+    local int AddR, AddL;
+    if (Gun == None || Feed == None || Rig == None) return;
+    if (!bRackR && !bRackL) return;
+    EnsureSounds();
+    ComputeDualRackRefill(Feed.RightLoaded, Feed.RightCapacity, Feed.LeftLoaded, Feed.LeftCapacity,
+        Gun.AmmoAmount(0), bRackR, bRackL, AddR, AddL);
+    if (bRackR)
+    {
+        Feed.RightLoaded += AddR;
+        RightManualStep = 0;
+        RightStepTimer = 0.0;
+        RightSlideSnap = 1.0;
+        bRightBodyRackLatched = False;
+        Rig.PulseRight(0.46, 28);
+    }
+    if (bRackL)
+    {
+        Feed.LeftLoaded += AddL;
+        LeftManualStep = 0;
+        LeftStepTimer = 0.0;
+        LeftSlideSnap = 1.0;
+        bLeftBodyRackLatched = False;
+        Rig.PulseLeft(0.46, 28);
+    }
+    Gun.MagAmmoRemaining = Feed.Total();
+    Gun.bIsReloading = False;
+    ManualStepIdleSec = 0.0;
+    PlayHandSound(SndPistolSlide, 0.90);
+    Rig.ReloadCount++;
+    Rig.DualManualCompletions++;
 }
 
 function StartBothNeededReloads()
@@ -334,6 +509,13 @@ function bool FireSide(int Side)
     if (Side == 1)
     {
         if (bLeftReloading) return False;
+        if (LeftManualStep != 0)
+        {
+            ManualStepIdleSec = FMax(ManualStepIdleSec, 2.0);
+            PlayHandSound(SndDryClick, 0.55);
+            Rig.PulseLeft(0.14, 12);
+            return False;
+        }
         if (Feed.LeftLoaded <= 0)
         {
             PlayHandSound(SndDryClick, 0.55);
@@ -347,6 +529,13 @@ function bool FireSide(int Side)
     else
     {
         if (bRightReloading) return False;
+        if (RightManualStep != 0)
+        {
+            ManualStepIdleSec = FMax(ManualStepIdleSec, 2.0);
+            PlayHandSound(SndDryClick, 0.55);
+            Rig.PulseRight(0.14, 12);
+            return False;
+        }
         if (Feed.RightLoaded <= 0)
         {
             PlayHandSound(SndDryClick, 0.55);
@@ -423,11 +612,11 @@ function bool FireSide(int Side)
 
 function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
 {
-    local vector LPos, HipR, HipL, ChestPos, DirR, DirL, CurDelta, SlideAxis;
+    local vector LPos, HipR, HipL, ChestPos, DirR, DirL, CurDelta, RightFwd, LeftFwd;
     local rotator LR;
     local coords Mz;
-    local float Units, Decay, DistR, DistL, ClackStep;
-    local bool bLeftTracked, bRightTracked, bRevGun;
+    local float Units, Decay, DistR, DistL, ClackStep, AnimR, AnimL;
+    local bool bLeftTracked, bRightTracked, bRevGun, bManualMode;
 
     if (R == None || W == None || R.bHolstered || !R.bTracking)
     {
@@ -439,7 +628,7 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     if (Feed == None) return;
 
     // Keep Feed reconciled if player bought ammo at Trader or picked up ammo box
-    if (!bLeftReloading && !bRightReloading)
+    if (!bLeftReloading && !bRightReloading && LeftManualStep == 0 && RightManualStep == 0)
     {
         if (Gun.MagCapacity > 0 && (Feed.LeftCapacity + Feed.RightCapacity) != Gun.MagCapacity)
             Feed.Initialize(Gun.MagCapacity, Clamp(Gun.MagAmmoRemaining, 0, Gun.MagCapacity));
@@ -504,103 +693,215 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     LeftYawDeg *= (1.0 - Decay);
     if (Abs(LeftYawDeg) < 0.05) LeftYawDeg = 0.0;
 
-    // Deliberate per-hand hip-dip or chest-pouch hold reload (tight 18cm/15cm zone + 0.45s dwell
-    // so merely moving guns near your body NEVER triggers an accidental reload!)
     HipR = Rig.DockPosition(0);
     HipL = Rig.DockPosition(1);
     ChestPos = Rig.ChestAmmoPosition();
-
-    if (bRightTracked && !bRightReloading && Feed.RightLoaded < Feed.RightCapacity && ReserveAmmo() > 0)
-    {
-        DirR = vector(Rig.Tracking.RightRotation);
-        DistR = VSize(Rig.Tracking.RightPosition - HipR);
-        if ((DistR < 0.18 * Units && DirR.Z < -0.68)
-            || (VSize(Rig.Tracking.RightPosition - ChestPos) < 0.15 * Units && Rig.Tracking.RightGrip > 0.70))
-        {
-            if (!bRightHipLatched)
-            {
-                RightHipDwell = AdvanceReloadDwell(RightHipDwell, True, RealDelta);
-                if (RightHipDwell >= 0.15 && !bRightDwellTicked) { bRightDwellTicked = True; Rig.PulseRight(0.14, 10); }
-                if (RightHipDwell >= 0.45) { bRightHipLatched = True; RightHipDwell = 0.0; bRightDwellTicked = False; StartHandReload(0); }
-            }
-        }
-        else
-        {
-            RightHipDwell = 0.0; bRightDwellTicked = False;
-            if (DistR > 0.24 * Units) bRightHipLatched = False;
-        }
-    }
-    else if (!bRightReloading) { RightHipDwell = 0.0; bRightDwellTicked = False; bRightHipLatched = False; }
-
-    if (bLeftTracked && !bLeftReloading && Feed.LeftLoaded < Feed.LeftCapacity && ReserveAmmo() > 0)
-    {
-        DirL = vector(Rig.Tracking.LeftRotation);
-        DistL = VSize(Rig.Tracking.LeftPosition - HipL);
-        if ((DistL < 0.18 * Units && DirL.Z < -0.68)
-            || (VSize(Rig.Tracking.LeftPosition - ChestPos) < 0.15 * Units && Rig.Tracking.LeftGrip > 0.70))
-        {
-            if (!bLeftHipLatched)
-            {
-                LeftHipDwell = AdvanceReloadDwell(LeftHipDwell, True, RealDelta);
-                if (LeftHipDwell >= 0.15 && !bLeftDwellTicked) { bLeftDwellTicked = True; Rig.PulseLeft(0.14, 10); }
-                if (LeftHipDwell >= 0.45) { bLeftHipLatched = True; LeftHipDwell = 0.0; bLeftDwellTicked = False; StartHandReload(1); }
-            }
-        }
-        else
-        {
-            LeftHipDwell = 0.0; bLeftDwellTicked = False;
-            if (DistL > 0.24 * Units) bLeftHipLatched = False;
-        }
-    }
-    else if (!bLeftReloading) { LeftHipDwell = 0.0; bLeftDwellTicked = False; bLeftHipLatched = False; }
-
-    // Advance per-hand reload animations & sounds
-    UpdateHandReload(0, RealDelta);
-    UpdateHandReload(1, RealDelta);
-
-    // Action-hero Dual Pistol Slide-Clack Rack: bring two non-revolver dual pistols together
-    // and slide them along each other to rack slides immediately (snaps reload shut or kicks off
-    // a fast action-hero reload if either pistol is empty/low)!
     bRevGun = class'KFVRWeaponVisual'.static.IsDualRevolver(Gun);
+    bManualMode = IsManualDualMode();
     if (DualClackCooldown > 0.0) DualClackCooldown = FMax(0.0, DualClackCooldown - RealDelta);
-    if (!bRevGun && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
-    {
-        CurDelta = Rig.Tracking.LeftPosition - Rig.Tracking.RightPosition;
-        if (bHasPrevDualDelta)
-        {
-            SlideAxis = Normal(vector(Rig.Tracking.RightRotation) + vector(Rig.Tracking.LeftRotation));
-            if (VSize(SlideAxis) < 0.1) SlideAxis = vector(Rig.Tracking.RightRotation);
-            ClackStep = class'KFVRManualReload'.static.MeasureDualSlideClackStep(PrevDualDelta, CurDelta, SlideAxis, Units);
-            if (ClackStep > 0.002) DualClackTravel += ClackStep;
-            else DualClackTravel = FMax(0.0, DualClackTravel - RealDelta * 0.25);
 
-            if (DualClackTravel >= 0.055)
+    if (bManualMode)
+    {
+        // Cancel any lingering classic timed reload if the player switched into manual mode
+        bLeftReloading = False;
+        bRightReloading = False;
+        RightStepTimer += RealDelta;
+        LeftStepTimer += RealDelta;
+        RightSlideSnap = FMax(0.0, RightSlideSnap - RealDelta * 8.5);
+        LeftSlideSnap = FMax(0.0, LeftSlideSnap - RealDelta * 8.5);
+        if (RightManualStep > 0 || LeftManualStep > 0) ManualStepIdleSec += RealDelta;
+        else ManualStepIdleSec = 0.0;
+
+        // Step 2: Bring ejected pistol(s) down to chest or hip pouch to seat fresh magazines!
+        if (RightManualStep == 1 && RightStepTimer >= 0.20 && bRightTracked)
+        {
+            if (IsInDualPouchZone(Rig.Tracking.RightPosition, ChestPos, HipR, HipL, Units))
             {
-                DualClackTravel = 0.0;
-                DualClackCooldown = 0.45;
-                if (bRightReloading || bLeftReloading)
-                {
-                    // Instant crisp slide-rack completion if already inserting/finishing reload!
-                    if (bRightReloading) { RightReloadElapsed = RightReloadDur; UpdateHandReload(0, 0.01); }
-                    if (bLeftReloading)  { LeftReloadElapsed = LeftReloadDur; UpdateHandReload(1, 0.01); }
-                    PlayHandSound(SndPistolSlide, 0.90);
-                    Rig.PulseLeft(0.45, 28); Rig.PulseRight(0.45, 28);
-                }
-                else if (ReserveAmmo() > 0 && (Feed.RightLoaded < Feed.RightCapacity || Feed.LeftLoaded < Feed.LeftCapacity))
-                {
-                    StartBothNeededReloads();
-                    PlayHandSound(SndPistolSlide, 0.85);
-                    Rig.PulseLeft(0.42, 26); Rig.PulseRight(0.42, 26);
-                }
+                RightManualStep = 2;
+                RightStepTimer = 0.0;
+                ManualStepIdleSec = 0.0;
+                bRightBodyRackLatched = False;
+                PlayHandSound(SndPistolIn, 0.84);
+                Rig.PulseRight(0.38, 24);
             }
         }
-        PrevDualDelta = CurDelta;
-        bHasPrevDualDelta = True;
+        if (LeftManualStep == 1 && LeftStepTimer >= 0.20 && bLeftTracked)
+        {
+            if (IsInDualPouchZone(Rig.Tracking.LeftPosition, ChestPos, HipR, HipL, Units))
+            {
+                LeftManualStep = 2;
+                LeftStepTimer = 0.0;
+                ManualStepIdleSec = 0.0;
+                bLeftBodyRackLatched = False;
+                PlayHandSound(SndPistolIn, 0.84);
+                Rig.PulseLeft(0.38, 24);
+            }
+        }
+
+        // Step 3A: Action-hero dual slide-rack — bring both pistols together and slide them along each other!
+        if ((RightManualStep == 2 || LeftManualStep == 2) && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
+        {
+            CurDelta = Rig.Tracking.LeftPosition - Rig.Tracking.RightPosition;
+            if (bHasPrevDualDelta)
+            {
+                RightFwd = vector(Rig.Tracking.RightRotation);
+                LeftFwd = vector(Rig.Tracking.LeftRotation);
+                ClackStep = MeasureDualClackTravel(PrevDualDelta, CurDelta, RightFwd, LeftFwd, Units);
+                if (ClackStep > 0.002) DualClackTravel += ClackStep;
+                else DualClackTravel = FMax(0.0, DualClackTravel - RealDelta * 0.22);
+
+                if (DualClackTravel >= 0.045)
+                {
+                    DualClackTravel = 0.0;
+                    DualClackCooldown = 0.35;
+                    CompleteManualRack(RightManualStep == 2, LeftManualStep == 2);
+                }
+            }
+            PrevDualDelta = CurDelta;
+            bHasPrevDualDelta = True;
+        }
+        else
+        {
+            bHasPrevDualDelta = False;
+            DualClackTravel = 0.0;
+        }
+
+        // Step 3B: Single-pistol body slide-rack fallback (swipe an inserted pistol against chest/hip)
+        if (RightManualStep == 2 && RightStepTimer >= 0.16 && bRightTracked)
+        {
+            if (class'KFVRManualReload'.static.IsNearBodyRackZone(Rig.Tracking.RightPosition, Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Units))
+            {
+                if (!bRightBodyRackLatched) { bRightBodyRackLatched = True; RightBodyRackAnchor = Rig.Tracking.RightPosition; }
+                else if (Abs(((Rig.Tracking.RightPosition - RightBodyRackAnchor) dot vector(Rig.Tracking.RightRotation)) / Units) >= 0.060)
+                    CompleteManualRack(True, False);
+            }
+            else bRightBodyRackLatched = False;
+        }
+        else bRightBodyRackLatched = False;
+
+        if (LeftManualStep == 2 && LeftStepTimer >= 0.16 && bLeftTracked)
+        {
+            if (class'KFVRManualReload'.static.IsNearBodyRackZone(Rig.Tracking.LeftPosition, Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Units))
+            {
+                if (!bLeftBodyRackLatched) { bLeftBodyRackLatched = True; LeftBodyRackAnchor = Rig.Tracking.LeftPosition; }
+                else if (Abs(((Rig.Tracking.LeftPosition - LeftBodyRackAnchor) dot vector(Rig.Tracking.LeftRotation)) / Units) >= 0.060)
+                    CompleteManualRack(False, True);
+            }
+            else bLeftBodyRackLatched = False;
+        }
+        else bLeftBodyRackLatched = False;
+
+        // Pose physical magazine & slide bones cleanly on both visuals!
+        AnimR = 0.0;
+        if (RightManualStep == 1) AnimR = FClamp(RightStepTimer / 0.20, 0.0, 1.0);
+        else if (RightManualStep == 2) AnimR = FClamp(RightStepTimer / 0.16, 0.0, 1.0);
+        if (Rig.Visual != None)
+        {
+            Rig.Visual.ApplyDualManualPose(RightManualStep, AnimR, Feed.RightLoaded <= 0, RightSlideSnap);
+            Rig.Visual.BoneRefresh();
+        }
+        AnimL = 0.0;
+        if (LeftManualStep == 1) AnimL = FClamp(LeftStepTimer / 0.20, 0.0, 1.0);
+        else if (LeftManualStep == 2) AnimL = FClamp(LeftStepTimer / 0.16, 0.0, 1.0);
+        if (LeftVisual != None)
+        {
+            LeftVisual.ApplyDualManualPose(LeftManualStep, AnimL, Feed.LeftLoaded <= 0, LeftSlideSnap);
+            LeftVisual.BoneRefresh();
+        }
     }
     else
     {
-        bHasPrevDualDelta = False;
-        DualClackTravel = 0.0;
+        LeftManualStep = 0; RightManualStep = 0;
+        LeftSlideSnap = 0.0; RightSlideSnap = 0.0;
+        ManualStepIdleSec = 0.0;
+
+        // Classic Auto mode & Dual Revolvers: deliberate per-hand hip-dip or chest-pouch hold reload
+        if (bRightTracked && !bRightReloading && Feed.RightLoaded < Feed.RightCapacity && ReserveAmmo() > 0)
+        {
+            DirR = vector(Rig.Tracking.RightRotation);
+            DistR = VSize(Rig.Tracking.RightPosition - HipR);
+            if ((DistR < 0.18 * Units && DirR.Z < -0.68)
+                || (VSize(Rig.Tracking.RightPosition - ChestPos) < 0.15 * Units && Rig.Tracking.RightGrip > 0.70))
+            {
+                if (!bRightHipLatched)
+                {
+                    RightHipDwell = AdvanceReloadDwell(RightHipDwell, True, RealDelta);
+                    if (RightHipDwell >= 0.15 && !bRightDwellTicked) { bRightDwellTicked = True; Rig.PulseRight(0.14, 10); }
+                    if (RightHipDwell >= 0.45) { bRightHipLatched = True; RightHipDwell = 0.0; bRightDwellTicked = False; StartHandReload(0); }
+                }
+            }
+            else
+            {
+                RightHipDwell = 0.0; bRightDwellTicked = False;
+                if (DistR > 0.24 * Units) bRightHipLatched = False;
+            }
+        }
+        else if (!bRightReloading) { RightHipDwell = 0.0; bRightDwellTicked = False; bRightHipLatched = False; }
+
+        if (bLeftTracked && !bLeftReloading && Feed.LeftLoaded < Feed.LeftCapacity && ReserveAmmo() > 0)
+        {
+            DirL = vector(Rig.Tracking.LeftRotation);
+            DistL = VSize(Rig.Tracking.LeftPosition - HipL);
+            if ((DistL < 0.18 * Units && DirL.Z < -0.68)
+                || (VSize(Rig.Tracking.LeftPosition - ChestPos) < 0.15 * Units && Rig.Tracking.LeftGrip > 0.70))
+            {
+                if (!bLeftHipLatched)
+                {
+                    LeftHipDwell = AdvanceReloadDwell(LeftHipDwell, True, RealDelta);
+                    if (LeftHipDwell >= 0.15 && !bLeftDwellTicked) { bLeftDwellTicked = True; Rig.PulseLeft(0.14, 10); }
+                    if (LeftHipDwell >= 0.45) { bLeftHipLatched = True; LeftHipDwell = 0.0; bLeftDwellTicked = False; StartHandReload(1); }
+                }
+            }
+            else
+            {
+                LeftHipDwell = 0.0; bLeftDwellTicked = False;
+                if (DistL > 0.24 * Units) bLeftHipLatched = False;
+            }
+        }
+        else if (!bLeftReloading) { LeftHipDwell = 0.0; bLeftDwellTicked = False; bLeftHipLatched = False; }
+
+        UpdateHandReload(0, RealDelta);
+        UpdateHandReload(1, RealDelta);
+
+        // Classic Auto mode slide-clack bonus: snap-finish an active non-revolver reload
+        if (!bRevGun && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
+        {
+            CurDelta = Rig.Tracking.LeftPosition - Rig.Tracking.RightPosition;
+            if (bHasPrevDualDelta)
+            {
+                RightFwd = vector(Rig.Tracking.RightRotation);
+                LeftFwd = vector(Rig.Tracking.LeftRotation);
+                ClackStep = MeasureDualClackTravel(PrevDualDelta, CurDelta, RightFwd, LeftFwd, Units);
+                if (ClackStep > 0.002) DualClackTravel += ClackStep;
+                else DualClackTravel = FMax(0.0, DualClackTravel - RealDelta * 0.25);
+
+                if (DualClackTravel >= 0.050)
+                {
+                    DualClackTravel = 0.0;
+                    DualClackCooldown = 0.45;
+                    if (bRightReloading || bLeftReloading)
+                    {
+                        if (bRightReloading) { RightReloadElapsed = RightReloadDur; UpdateHandReload(0, 0.01); }
+                        if (bLeftReloading)  { LeftReloadElapsed = LeftReloadDur; UpdateHandReload(1, 0.01); }
+                        PlayHandSound(SndPistolSlide, 0.90);
+                        Rig.PulseLeft(0.45, 28); Rig.PulseRight(0.45, 28);
+                    }
+                    else if (ReserveAmmo() > 0 && (Feed.RightLoaded < Feed.RightCapacity || Feed.LeftLoaded < Feed.LeftCapacity))
+                    {
+                        StartBothNeededReloads();
+                        PlayHandSound(SndPistolSlide, 0.85);
+                        Rig.PulseLeft(0.42, 26); Rig.PulseRight(0.42, 26);
+                    }
+                }
+            }
+            PrevDualDelta = CurDelta;
+            bHasPrevDualDelta = True;
+        }
+        else
+        {
+            bHasPrevDualDelta = False;
+            DualClackTravel = 0.0;
+        }
     }
 
     // Independent Left & Right Trigger semi-auto firing!

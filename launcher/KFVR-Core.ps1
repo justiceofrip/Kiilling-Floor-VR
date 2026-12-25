@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.21-preview'
+$script:KfvrVersion = 'v0.2.22-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -226,6 +226,7 @@ function Read-KfvrSettings {
         holo_sights         = $false
         visor_hud           = $false
         single_round_reload = $false
+        dual_auto_reload    = $false
         scope_smoothing     = $true
         wheel_slow_mo       = $false
         hide_bile_blood     = $true
@@ -273,6 +274,7 @@ function Read-KfvrSettings {
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHoloSights';    if ($null -ne $v) { $defaults['holo_sights']     = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgVisorHUD';          if ($null -ne $v) { $defaults['visor_hud']           = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgSingleRoundReload'; if ($null -ne $v) { $defaults['single_round_reload'] = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgDualAutoReload';    if ($null -ne $v) { $defaults['dual_auto_reload']    = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgScopeSmoothing';    if ($null -ne $v) { $defaults['scope_smoothing']     = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgWheelSlowMo';       if ($null -ne $v) { $defaults['wheel_slow_mo']       = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHideBileBlood';     if ($null -ne $v) { $defaults['hide_bile_blood']     = ($v -ieq 'True') }
@@ -523,6 +525,7 @@ function Prepare-KfvrProfile {
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHoloSights'    ([string][bool]$Settings.holo_sights)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgVisorHUD'          ([string][bool]$Settings.visor_hud)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgSingleRoundReload' ([string][bool]$Settings.single_round_reload)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgDualAutoReload'    ([string][bool]$Settings.dual_auto_reload)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgScopeSmoothing'    ([string][bool]$Settings.scope_smoothing)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgWheelSlowMo'       ([string][bool]$Settings.wheel_slow_mo)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHideBileBlood'     ([string][bool]$Settings.hide_bile_blood)
@@ -1169,7 +1172,7 @@ function Save-KfvrDiagnosticsZip {
         $rep.Add("Game Dir: $($Settings.game_dir)")
         $rep.Add("Profile Dir: $($Layout.ProfileDir)")
         $rep.Add("Mode=$($Settings.start_mode) Map=$($Settings.map) Diff=$($Settings.difficulty) Runtime=$($Settings.runtime) Scale=$($Settings.scale)% CAS=$($Settings.cas_sharpness)% Desktop=$($Settings.desktop_mode) CpuFallback=$($Settings.cpu_fallback) NoMirror=$($Settings.no_mirror)")
-        $rep.Add("VR Prefs: LeftHanded=$($Settings.left_handed) Seated=$($Settings.seated_mode) SmoothTurn=$($Settings.smooth_turn) PhysReloads=$($Settings.physical_reloads) SingleRound=$($Settings.single_round_reload) ScopeSmooth=$($Settings.scope_smoothing) WheelSlowMo=$($Settings.wheel_slow_mo) FullBodyIK=$($Settings.full_body_ik) HoloSights=$($Settings.holo_sights) VisorHUD=$($Settings.visor_hud) HideBileBlood=$($Settings.hide_bile_blood) Vignette=$($Settings.vignette_level)")
+        $rep.Add("VR Prefs: LeftHanded=$($Settings.left_handed) Seated=$($Settings.seated_mode) SmoothTurn=$($Settings.smooth_turn) PhysReloads=$($Settings.physical_reloads) SingleRound=$($Settings.single_round_reload) DualAuto=$($Settings.dual_auto_reload) ScopeSmooth=$($Settings.scope_smoothing) WheelSlowMo=$($Settings.wheel_slow_mo) FullBodyIK=$($Settings.full_body_ik) HoloSights=$($Settings.holo_sights) VisorHUD=$($Settings.visor_hud) HideBileBlood=$($Settings.hide_bile_blood) Vignette=$($Settings.vignette_level)")
         $rep.Add('')
         $rep.Add('=== Setup Check ===')
         $rep.Add($check.Summary)

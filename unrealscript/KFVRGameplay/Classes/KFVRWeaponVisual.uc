@@ -904,6 +904,72 @@ simulated function ApplyDualReloadAnim(float Phase, bool bFromEmpty)
             SetBoneLocation(SlideB,MechanicalOffset(vect(-1,0,0)*(SlidePull*0.048*ModelUnitsPerMetre),True),1.0);
     }
 }
+// Poses an individual non-revolver dual pistol during the 3-step physical reload:
+//   Step 0 (Ready):     mag seated; slide locked back on empty or snapping forward from SlideSnap.
+//   Step 1 (MagOut):    AnimT 0..1 drops old mag 14cm out of grip then hides it; slide locked back.
+//   Step 2 (NeedsRack): AnimT 0..1 slides fresh mag 14cm up into grip; slide held back until racked.
+simulated function ApplyDualManualPose(int Step, float AnimT, bool bEmptyLock, optional float SlideSnap)
+{
+    local name MagB, SlideB;
+    local float T, DropUnits, SlidePull;
+    if (SourceWeapon==None || Dualies(SourceWeapon)==None || IsDualRevolver(SourceWeapon)) return;
+    if (Step==0 && !bEmptyLock && SlideSnap<=0.001)
+    {
+        ClearDualReloadAnim();
+        return;
+    }
+    bDualAnimActive=True;
+    MagB=DualMagBone(SourceWeapon,bOffhandGun);
+    SlideB=DualSlideBone(SourceWeapon,bOffhandGun);
+    DropUnits=0.0;
+    SlidePull=0.0;
+    T=FClamp(AnimT,0.0,1.0);
+
+    if (Step==1)
+    {
+        SlidePull=1.0;
+        if (MagB!='')
+        {
+            if (T<1.0)
+            {
+                DropUnits=T*0.14*ModelUnitsPerMetre;
+                SetBoneScale(2,1.0,MagB);
+                if (bGenMagCalibrated) SetBoneLocation(MagB,GenModelToBoneOffset(vect(0,0,-1)*DropUnits,False),1.0);
+                else if (bTranslationCalibrated) SetBoneLocation(MagB,MechanicalOffset(vect(0,0,-1)*DropUnits,False),1.0);
+            }
+            else
+            {
+                SetBoneScale(2,0.0,MagB);
+                SetBoneLocation(MagB,vect(0,0,0),1.0);
+            }
+        }
+    }
+    else if (Step==2)
+    {
+        SlidePull=1.0;
+        DropUnits=(1.0-T)*0.14*ModelUnitsPerMetre;
+        if (MagB!='')
+        {
+            SetBoneScale(2,1.0,MagB);
+            if (bGenMagCalibrated) SetBoneLocation(MagB,GenModelToBoneOffset(vect(0,0,-1)*DropUnits,False),1.0);
+            else if (bTranslationCalibrated) SetBoneLocation(MagB,MechanicalOffset(vect(0,0,-1)*DropUnits,False),1.0);
+        }
+    }
+    else
+    {
+        if (MagB!='') { SetBoneScale(2,1.0,MagB); SetBoneLocation(MagB,vect(0,0,0),1.0); }
+        if (bEmptyLock) SlidePull=1.0;
+        else SlidePull=FClamp(SlideSnap,0.0,1.0);
+    }
+
+    if (SlideB!='')
+    {
+        if (bGenActionCalibrated)
+            SetBoneLocation(SlideB,GenModelToBoneOffset(vect(-1,0,0)*(SlidePull*0.048*ModelUnitsPerMetre),True),1.0);
+        else if (bTranslationCalibrated)
+            SetBoneLocation(SlideB,MechanicalOffset(vect(-1,0,0)*(SlidePull*0.048*ModelUnitsPerMetre),True),1.0);
+    }
+}
 simulated function ClearGenericMagReloadAnim()
 {
     local name MagB;

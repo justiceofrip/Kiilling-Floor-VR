@@ -535,7 +535,8 @@ function Snapshot()
             if (Rig != None && Rig.bRigEditMode) Rows[1] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
             else Rows[1] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
             Rows[2] = "RESET HOLSTERS & HEIGHT";
-            Rows[3] = "PISTOL BODY & DUAL SLIDE RACK:  ON";
+            if (Rig != None && Rig.bCfgDualAutoReload) Rows[3] = "DUAL PISTOL RELOAD:  CLASSIC (AUTO)";
+            else Rows[3] = "DUAL PISTOL RELOAD:  MANUAL (POUCH+RACK)";
             Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
             Rows[5] = "<  BODY & CHARACTER (3/4)";
             Rows[6] = "<  BACK TO MENU";
@@ -716,6 +717,10 @@ function ExecuteRow(int Row)
                 Rig.CfgHeightOffsetM = 0.0;
                 Rig.ResetHolsterPositions();
                 Rig.PulseLeft(0.28, 20);
+            }
+            else if (Row == 3)
+            {
+                Rig.bCfgDualAutoReload = !Rig.bCfgDualAutoReload;
             }
             else if (Row == 5) SettingsPage = 2;
             else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }

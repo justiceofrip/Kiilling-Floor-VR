@@ -9,10 +9,14 @@ var float LeftRecoil,RightRecoil,LeftPitchDeg,LeftKickM,LeftYawDeg;
 var bool bLeftHandReloading,bRightHandReloading,bLeftReloadEmpty,bRightReloadEmpty,bLeftHipDip,bRightHipDip;
 var float LeftReloadElapsed,RightReloadElapsed,LeftReloadDur,RightReloadDur,LeftHipDwell,RightHipDwell,LastDwellTime;
 var bool bLeftDwellTicked,bRightDwellTicked,bHasPrevDualDelta;
+var int LeftManualStep,RightManualStep;
+var float LeftStepTimer,RightStepTimer,LeftSlideSnap,RightSlideSnap,ManualStepIdleSec;
+var bool bLeftBodyRackLatched,bRightBodyRackLatched;
+var vector LeftBodyRackAnchor,RightBodyRackAnchor;
 var vector PrevDualDelta;
 var float DualClackTravel,DualClackCooldown;
 var int LeftReloadStage,RightReloadStage;
-var Sound SndMagOut,SndMagIn,SndSlide;
+var Sound SndMagOut,SndMagIn,SndSlide,SndDryClick;
 var vector LeftMuzzle,LeftTraceStart,RightTraceStart,LeftTraceDirection,RightTraceDirection;
 var rotator LeftAim;
 function EnsureFeed()
@@ -83,14 +87,66 @@ function ToggleBelt()
 function bool WantsFire(int Mode)
 {
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || VRRig.IsUiPointerBlockingFire()) return False;
-    if (Mode==1) return !bLeftHandReloading && bLeftArmed && (VRRig.Tracking.Flags & 1)!=0 && VRRig.Tracking.LeftTrigger>0.75;
-    return !bRightHandReloading && bRightArmed && (VRRig.Tracking.Flags & 2)!=0 && VRRig.Tracking.RightTrigger>0.75;
+    if (Mode==1) return !bLeftHandReloading && LeftManualStep==0 && bLeftArmed && (VRRig.Tracking.Flags & 1)!=0 && VRRig.Tracking.LeftTrigger>0.75;
+    return !bRightHandReloading && RightManualStep==0 && bRightArmed && (VRRig.Tracking.Flags & 2)!=0 && VRRig.Tracking.RightTrigger>0.75;
 }
 function EnsureDualSounds()
 {
     if (SndMagOut==None) SndMagOut=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_000",class'Sound',True));
     if (SndMagIn==None) SndMagIn=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_036",class'Sound',True));
     if (SndSlide==None) SndSlide=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049",class'Sound',True));
+    if (SndDryClick==None) SndDryClick=Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick",class'Sound',True));
+}
+function bool IsManualDualMode()
+{
+    return Belt==None && VRRig!=None && !VRRig.UseClassicDualAutoReload();
+}
+function PressMagEject()
+{
+    local int Reserve;
+    local bool bEjected;
+    if (Belt!=None || VRRig==None) return;
+    if (!IsManualDualMode()) { StartBothNeededReloads(); return; }
+    EnsureFeed(); EnsureDualSounds();
+    Reserve=Max(0,AmmoAmount(0)-Feed.Total());
+    bEjected=False;
+    if (RightManualStep==0 && Feed.RightLoaded<Feed.RightCapacity && Reserve>0)
+    {
+        RightManualStep=1; RightStepTimer=0.0; RightSlideSnap=0.0; bRightBodyRackLatched=False;
+        StopFire(0); bRightFiring=False; bEjected=True; VRRig.PulseRight(0.34,22);
+    }
+    if (LeftManualStep==0 && Feed.LeftLoaded<Feed.LeftCapacity && Reserve>0)
+    {
+        LeftManualStep=1; LeftStepTimer=0.0; LeftSlideSnap=0.0; bLeftBodyRackLatched=False;
+        StopFire(1); bLeftFiring=False; bEjected=True; VRRig.PulseLeft(0.34,22);
+    }
+    if (bEjected) { ManualStepIdleSec=0.0; PlayDualSound(SndMagOut,0.80); }
+    else if (RightManualStep>0 || LeftManualStep>0) ManualStepIdleSec=FMax(ManualStepIdleSec,2.0);
+}
+function CompleteManualRack(bool bRackR, bool bRackL)
+{
+    local int AddR, AddL;
+    if (VRRig==None || (!bRackR && !bRackL)) return;
+    EnsureFeed(); EnsureDualSounds();
+    class'KFVRGenericDualControl'.static.ComputeDualRackRefill(Feed.RightLoaded,Feed.RightCapacity,
+        Feed.LeftLoaded,Feed.LeftCapacity,AmmoAmount(0),bRackR,bRackL,AddR,AddL);
+    if (bRackR)
+    {
+        Feed.RightLoaded+=AddR; RightManualStep=0; RightStepTimer=0.0; RightSlideSnap=1.0; bRightBodyRackLatched=False;
+        VRRig.PulseRight(0.46,28);
+    }
+    if (bRackL)
+    {
+        Feed.LeftLoaded+=AddL; LeftManualStep=0; LeftStepTimer=0.0; LeftSlideSnap=1.0; bLeftBodyRackLatched=False;
+        VRRig.PulseLeft(0.46,28);
+    }
+    MagAmmoRemaining=Feed.Total();
+    LeftLoaded=Feed.LeftLoaded; RightLoaded=Feed.RightLoaded;
+    ManualStepIdleSec=0.0;
+    PlayDualSound(SndSlide,0.90);
+    ReloadCompletions++;
+    VRRig.ReloadCount++;
+    VRRig.DualManualCompletions++;
 }
 function PlayDualSound(Sound S, optional float Vol)
 {
@@ -235,6 +291,9 @@ function ResetInput(optional bool KeepVisual)
     if (Belt!=None) Belt.Suspend();
     bLeftArmed=False; bRightArmed=False; bLeftFiring=False; bRightFiring=False;
     bLeftHandReloading=False; bRightHandReloading=False; bLeftHipDip=False; bRightHipDip=False;
+    LeftManualStep=0; RightManualStep=0; LeftStepTimer=0.0; RightStepTimer=0.0;
+    LeftSlideSnap=0.0; RightSlideSnap=0.0; ManualStepIdleSec=0.0;
+    bLeftBodyRackLatched=False; bRightBodyRackLatched=False;
     LeftHipDwell=0.0; RightHipDwell=0.0; bLeftDwellTicked=False; bRightDwellTicked=False;
     bHasPrevDualDelta=False; DualClackTravel=0.0; DualClackCooldown=0.0;
     if (LeftVisual!=None) LeftVisual.ClearDualReloadAnim();
@@ -282,8 +341,11 @@ function PoseLeft(bool Equipped,float Delta)
     LeftVisual.UpdateFireBlowback(RealDelta, Belt!=None || bLeftHandReloading);
     if (Equipped && !VRRig.bHolstered && Belt==None)
     {
-        UpdateOneHandReload(0,RealDelta);
-        UpdateOneHandReload(1,RealDelta);
+        if (!IsManualDualMode())
+        {
+            UpdateOneHandReload(0,RealDelta);
+            UpdateOneHandReload(1,RealDelta);
+        }
         LeftVisual.BoneRefresh();
     }
     LeftVisual.bHidden=!Equipped || VRRig.bHolstered || (VRRig.Tracking.Flags & 1)==0;
@@ -296,8 +358,9 @@ function PoseLeft(bool Equipped,float Delta)
 }
 function UpdateControls()
 {
-    local vector HipR, HipL, ChestPos, DirR, DirL, CurDelta, SlideAxis;
-    local float Units, DistR, DistL, Dt, ClackStep;
+    local vector HipR, HipL, ChestPos, DirR, DirL, CurDelta, RightFwd, LeftFwd;
+    local float Units, DistR, DistL, Dt, ClackStep, AnimR, AnimL;
+    local bool bLeftTracked, bRightTracked;
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || LeftVisual==None) { ResetInput(VRRig!=None && VRRig.bTracking && VRRig.bHolstered); return; }
     EnsureFeed();
     if (LastDwellTime>0.0 && Level.TimeSeconds>=LastDwellTime)
@@ -305,89 +368,196 @@ function UpdateControls()
     else Dt=0.016;
     LastDwellTime=Level.TimeSeconds;
     Units=VRRig.Tracking.UnitsPerMetre;
-    // Deliberate per-hand hip-dip or chest-pouch hold reload (tight 18cm/15cm zone + 0.45s dwell!)
-    if (Belt==None && Max(0,AmmoAmount(0)-Feed.Total())>0)
-    {
-        HipR=VRRig.DockPosition(0); HipL=VRRig.DockPosition(1); ChestPos=VRRig.ChestAmmoPosition();
-        if ((VRRig.Tracking.Flags & 2)!=0 && !bRightHandReloading && Feed.RightLoaded<Feed.RightCapacity)
-        {
-            DirR=vector(VRRig.Tracking.RightRotation);
-            DistR=VSize(VRRig.Tracking.RightPosition-HipR);
-            if ((DistR<0.18*Units && DirR.Z<-0.68) || (VSize(VRRig.Tracking.RightPosition-ChestPos)<0.15*Units && VRRig.Tracking.RightGrip>0.70))
-            {
-                if (!bRightHipDip)
-                {
-                    RightHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(RightHipDwell,True,Dt);
-                    if (RightHipDwell>=0.15 && !bRightDwellTicked) { bRightDwellTicked=True; VRRig.PulseRight(0.14,10); }
-                    if (RightHipDwell>=0.45) { bRightHipDip=True; RightHipDwell=0.0; bRightDwellTicked=False; StartHandReload(0); }
-                }
-            }
-            else
-            {
-                RightHipDwell=0.0; bRightDwellTicked=False;
-                if (DistR>0.24*Units) bRightHipDip=False;
-            }
-        }
-        else if (!bRightHandReloading) { RightHipDwell=0.0; bRightDwellTicked=False; bRightHipDip=False; }
-        if ((VRRig.Tracking.Flags & 1)!=0 && !bLeftHandReloading && Feed.LeftLoaded<Feed.LeftCapacity)
-        {
-            DirL=vector(VRRig.Tracking.LeftRotation);
-            DistL=VSize(VRRig.Tracking.LeftPosition-HipL);
-            if ((DistL<0.18*Units && DirL.Z<-0.68) || (VSize(VRRig.Tracking.LeftPosition-ChestPos)<0.15*Units && VRRig.Tracking.LeftGrip>0.70))
-            {
-                if (!bLeftHipDip)
-                {
-                    LeftHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(LeftHipDwell,True,Dt);
-                    if (LeftHipDwell>=0.15 && !bLeftDwellTicked) { bLeftDwellTicked=True; VRRig.PulseLeft(0.14,10); }
-                    if (LeftHipDwell>=0.45) { bLeftHipDip=True; LeftHipDwell=0.0; bLeftDwellTicked=False; StartHandReload(1); }
-                }
-            }
-            else
-            {
-                LeftHipDwell=0.0; bLeftDwellTicked=False;
-                if (DistL>0.24*Units) bLeftHipDip=False;
-            }
-        }
-        else if (!bLeftHandReloading) { LeftHipDwell=0.0; bLeftDwellTicked=False; bLeftHipDip=False; }
-    }
-    // Action-hero Dual 9mm Slide-Clack Rack: slide the two 9mms along each other to rack slides!
+    bLeftTracked=(VRRig.Tracking.Flags & 1)!=0;
+    bRightTracked=(VRRig.Tracking.Flags & 2)!=0;
+    HipR=VRRig.DockPosition(0); HipL=VRRig.DockPosition(1); ChestPos=VRRig.ChestAmmoPosition();
     if (DualClackCooldown>0.0) DualClackCooldown=FMax(0.0,DualClackCooldown-Dt);
-    if (Belt==None && (VRRig.Tracking.Flags & 3)==3 && DualClackCooldown<=0.0)
+
+    if (IsManualDualMode())
     {
-        CurDelta=VRRig.Tracking.LeftPosition-VRRig.Tracking.RightPosition;
-        if (bHasPrevDualDelta)
+        bLeftHandReloading=False; bRightHandReloading=False;
+        RightStepTimer+=Dt; LeftStepTimer+=Dt;
+        RightSlideSnap=FMax(0.0,RightSlideSnap-Dt*8.5);
+        LeftSlideSnap=FMax(0.0,LeftSlideSnap-Dt*8.5);
+        if (RightManualStep>0 || LeftManualStep>0) ManualStepIdleSec+=Dt;
+        else ManualStepIdleSec=0.0;
+
+        // Step 2: Dip ejected pistol(s) to chest or hip pouch to insert fresh mags!
+        if (RightManualStep==1 && RightStepTimer>=0.20 && bRightTracked)
         {
-            SlideAxis=Normal(vector(VRRig.Tracking.RightRotation)+vector(VRRig.Tracking.LeftRotation));
-            if (VSize(SlideAxis)<0.1) SlideAxis=vector(VRRig.Tracking.RightRotation);
-            ClackStep=class'KFVRManualReload'.static.MeasureDualSlideClackStep(PrevDualDelta,CurDelta,SlideAxis,Units);
-            if (ClackStep>0.002) DualClackTravel+=ClackStep;
-            else DualClackTravel=FMax(0.0,DualClackTravel-Dt*0.25);
-            if (DualClackTravel>=0.055)
+            if (class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.RightPosition,ChestPos,HipR,HipL,Units))
             {
-                DualClackTravel=0.0; DualClackCooldown=0.45;
-                if (bRightHandReloading || bLeftHandReloading)
-                {
-                    if (bRightHandReloading) { RightReloadElapsed=RightReloadDur; UpdateOneHandReload(0,0.01); }
-                    if (bLeftHandReloading)  { LeftReloadElapsed=LeftReloadDur; UpdateOneHandReload(1,0.01); }
-                    EnsureDualSounds(); PlayDualSound(SndSlide,0.90);
-                    VRRig.PulseLeft(0.44,28); VRRig.PulseRight(0.44,28);
-                }
-                else if (Max(0,AmmoAmount(0)-Feed.Total())>0 && (Feed.RightLoaded<Feed.RightCapacity || Feed.LeftLoaded<Feed.LeftCapacity))
-                {
-                    StartBothNeededReloads();
-                    EnsureDualSounds(); PlayDualSound(SndSlide,0.85);
-                    VRRig.PulseLeft(0.40,26); VRRig.PulseRight(0.40,26);
-                }
+                RightManualStep=2; RightStepTimer=0.0; ManualStepIdleSec=0.0; bRightBodyRackLatched=False;
+                EnsureDualSounds(); PlayDualSound(SndMagIn,0.84); VRRig.PulseRight(0.38,24);
             }
         }
-        PrevDualDelta=CurDelta; bHasPrevDualDelta=True;
+        if (LeftManualStep==1 && LeftStepTimer>=0.20 && bLeftTracked)
+        {
+            if (class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.LeftPosition,ChestPos,HipR,HipL,Units))
+            {
+                LeftManualStep=2; LeftStepTimer=0.0; ManualStepIdleSec=0.0; bLeftBodyRackLatched=False;
+                EnsureDualSounds(); PlayDualSound(SndMagIn,0.84); VRRig.PulseLeft(0.38,24);
+            }
+        }
+
+        // Step 3A: Slide the two 9mms along each other to rack slides!
+        if ((RightManualStep==2 || LeftManualStep==2) && bLeftTracked && bRightTracked && DualClackCooldown<=0.0)
+        {
+            CurDelta=VRRig.Tracking.LeftPosition-VRRig.Tracking.RightPosition;
+            if (bHasPrevDualDelta)
+            {
+                RightFwd=vector(VRRig.Tracking.RightRotation);
+                LeftFwd=vector(VRRig.Tracking.LeftRotation);
+                ClackStep=class'KFVRGenericDualControl'.static.MeasureDualClackTravel(PrevDualDelta,CurDelta,RightFwd,LeftFwd,Units);
+                if (ClackStep>0.002) DualClackTravel+=ClackStep;
+                else DualClackTravel=FMax(0.0,DualClackTravel-Dt*0.22);
+                if (DualClackTravel>=0.045)
+                {
+                    DualClackTravel=0.0; DualClackCooldown=0.35;
+                    CompleteManualRack(RightManualStep==2,LeftManualStep==2);
+                }
+            }
+            PrevDualDelta=CurDelta; bHasPrevDualDelta=True;
+        }
+        else { bHasPrevDualDelta=False; DualClackTravel=0.0; }
+
+        // Step 3B: Single-pistol body slide-rack fallback
+        if (RightManualStep==2 && RightStepTimer>=0.16 && bRightTracked)
+        {
+            if (class'KFVRManualReload'.static.IsNearBodyRackZone(VRRig.Tracking.RightPosition,VRRig.Tracking.HeadPosition,VRRig.GetTorsoRotation(),Units))
+            {
+                if (!bRightBodyRackLatched) { bRightBodyRackLatched=True; RightBodyRackAnchor=VRRig.Tracking.RightPosition; }
+                else if (Abs(((VRRig.Tracking.RightPosition-RightBodyRackAnchor) dot vector(VRRig.Tracking.RightRotation))/Units)>=0.060)
+                    CompleteManualRack(True,False);
+            }
+            else bRightBodyRackLatched=False;
+        }
+        else bRightBodyRackLatched=False;
+
+        if (LeftManualStep==2 && LeftStepTimer>=0.16 && bLeftTracked)
+        {
+            if (class'KFVRManualReload'.static.IsNearBodyRackZone(VRRig.Tracking.LeftPosition,VRRig.Tracking.HeadPosition,VRRig.GetTorsoRotation(),Units))
+            {
+                if (!bLeftBodyRackLatched) { bLeftBodyRackLatched=True; LeftBodyRackAnchor=VRRig.Tracking.LeftPosition; }
+                else if (Abs(((VRRig.Tracking.LeftPosition-LeftBodyRackAnchor) dot vector(VRRig.Tracking.LeftRotation))/Units)>=0.060)
+                    CompleteManualRack(False,True);
+            }
+            else bLeftBodyRackLatched=False;
+        }
+        else bLeftBodyRackLatched=False;
+
+        AnimR=0.0;
+        if (RightManualStep==1) AnimR=FClamp(RightStepTimer/0.20,0.0,1.0);
+        else if (RightManualStep==2) AnimR=FClamp(RightStepTimer/0.16,0.0,1.0);
+        if (VRRig.Visual!=None)
+        {
+            VRRig.Visual.ApplyDualManualPose(RightManualStep,AnimR,Feed.RightLoaded<=0,RightSlideSnap);
+            VRRig.Visual.BoneRefresh();
+        }
+        AnimL=0.0;
+        if (LeftManualStep==1) AnimL=FClamp(LeftStepTimer/0.20,0.0,1.0);
+        else if (LeftManualStep==2) AnimL=FClamp(LeftStepTimer/0.16,0.0,1.0);
+        if (LeftVisual!=None)
+        {
+            LeftVisual.ApplyDualManualPose(LeftManualStep,AnimL,Feed.LeftLoaded<=0,LeftSlideSnap);
+            LeftVisual.BoneRefresh();
+        }
     }
-    else { bHasPrevDualDelta=False; DualClackTravel=0.0; }
+    else
+    {
+        LeftManualStep=0; RightManualStep=0; LeftSlideSnap=0.0; RightSlideSnap=0.0; ManualStepIdleSec=0.0;
+        // Classic Auto mode: deliberate per-hand hip-dip or chest-pouch hold reload
+        if (Belt==None && Max(0,AmmoAmount(0)-Feed.Total())>0)
+        {
+            if (bRightTracked && !bRightHandReloading && Feed.RightLoaded<Feed.RightCapacity)
+            {
+                DirR=vector(VRRig.Tracking.RightRotation);
+                DistR=VSize(VRRig.Tracking.RightPosition-HipR);
+                if ((DistR<0.18*Units && DirR.Z<-0.68) || (VSize(VRRig.Tracking.RightPosition-ChestPos)<0.15*Units && VRRig.Tracking.RightGrip>0.70))
+                {
+                    if (!bRightHipDip)
+                    {
+                        RightHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(RightHipDwell,True,Dt);
+                        if (RightHipDwell>=0.15 && !bRightDwellTicked) { bRightDwellTicked=True; VRRig.PulseRight(0.14,10); }
+                        if (RightHipDwell>=0.45) { bRightHipDip=True; RightHipDwell=0.0; bRightDwellTicked=False; StartHandReload(0); }
+                    }
+                }
+                else
+                {
+                    RightHipDwell=0.0; bRightDwellTicked=False;
+                    if (DistR>0.24*Units) bRightHipDip=False;
+                }
+            }
+            else if (!bRightHandReloading) { RightHipDwell=0.0; bRightDwellTicked=False; bRightHipDip=False; }
+            if (bLeftTracked && !bLeftHandReloading && Feed.LeftLoaded<Feed.LeftCapacity)
+            {
+                DirL=vector(VRRig.Tracking.LeftRotation);
+                DistL=VSize(VRRig.Tracking.LeftPosition-HipL);
+                if ((DistL<0.18*Units && DirL.Z<-0.68) || (VSize(VRRig.Tracking.LeftPosition-ChestPos)<0.15*Units && VRRig.Tracking.LeftGrip>0.70))
+                {
+                    if (!bLeftHipDip)
+                    {
+                        LeftHipDwell=class'KFVRGenericDualControl'.static.AdvanceReloadDwell(LeftHipDwell,True,Dt);
+                        if (LeftHipDwell>=0.15 && !bLeftDwellTicked) { bLeftDwellTicked=True; VRRig.PulseLeft(0.14,10); }
+                        if (LeftHipDwell>=0.45) { bLeftHipDip=True; LeftHipDwell=0.0; bLeftDwellTicked=False; StartHandReload(1); }
+                    }
+                }
+                else
+                {
+                    LeftHipDwell=0.0; bLeftDwellTicked=False;
+                    if (DistL>0.24*Units) bLeftHipDip=False;
+                }
+            }
+            else if (!bLeftHandReloading) { LeftHipDwell=0.0; bLeftDwellTicked=False; bLeftHipDip=False; }
+        }
+        // Classic Auto mode slide-clack bonus
+        if (Belt==None && bLeftTracked && bRightTracked && DualClackCooldown<=0.0)
+        {
+            CurDelta=VRRig.Tracking.LeftPosition-VRRig.Tracking.RightPosition;
+            if (bHasPrevDualDelta)
+            {
+                RightFwd=vector(VRRig.Tracking.RightRotation);
+                LeftFwd=vector(VRRig.Tracking.LeftRotation);
+                ClackStep=class'KFVRGenericDualControl'.static.MeasureDualClackTravel(PrevDualDelta,CurDelta,RightFwd,LeftFwd,Units);
+                if (ClackStep>0.002) DualClackTravel+=ClackStep;
+                else DualClackTravel=FMax(0.0,DualClackTravel-Dt*0.25);
+                if (DualClackTravel>=0.050)
+                {
+                    DualClackTravel=0.0; DualClackCooldown=0.45;
+                    if (bRightHandReloading || bLeftHandReloading)
+                    {
+                        if (bRightHandReloading) { RightReloadElapsed=RightReloadDur; UpdateOneHandReload(0,0.01); }
+                        if (bLeftHandReloading)  { LeftReloadElapsed=LeftReloadDur; UpdateOneHandReload(1,0.01); }
+                        EnsureDualSounds(); PlayDualSound(SndSlide,0.90);
+                        VRRig.PulseLeft(0.44,28); VRRig.PulseRight(0.44,28);
+                    }
+                    else if (Max(0,AmmoAmount(0)-Feed.Total())>0 && (Feed.RightLoaded<Feed.RightCapacity || Feed.LeftLoaded<Feed.LeftCapacity))
+                    {
+                        StartBothNeededReloads();
+                        EnsureDualSounds(); PlayDualSound(SndSlide,0.85);
+                        VRRig.PulseLeft(0.40,26); VRRig.PulseRight(0.40,26);
+                    }
+                }
+            }
+            PrevDualDelta=CurDelta; bHasPrevDualDelta=True;
+        }
+        else { bHasPrevDualDelta=False; DualClackTravel=0.0; }
+    }
 
     if ((VRRig.Tracking.Flags & 1)==0) { bLeftArmed=False; StopFire(1); bLeftFiring=False; }
     else if (VRRig.Tracking.LeftTrigger<0.15) bLeftArmed=True;
+    else if (bLeftArmed && LeftManualStep!=0 && VRRig.Tracking.LeftTrigger>0.75)
+    {
+        bLeftArmed=False; ManualStepIdleSec=FMax(ManualStepIdleSec,2.0);
+        EnsureDualSounds(); PlayDualSound(SndDryClick,0.55); VRRig.PulseLeft(0.14,12);
+    }
     if ((VRRig.Tracking.Flags & 2)==0) { bRightArmed=False; StopFire(0); bRightFiring=False; }
     else if (VRRig.Tracking.RightTrigger<0.15) bRightArmed=True;
+    else if (bRightArmed && RightManualStep!=0 && VRRig.Tracking.RightTrigger>0.75)
+    {
+        bRightArmed=False; ManualStepIdleSec=FMax(ManualStepIdleSec,2.0);
+        EnsureDualSounds(); PlayDualSound(SndDryClick,0.55); VRRig.PulseRight(0.14,12);
+    }
     if (WantsFire(0)) { if (!bRightFiring) bRightFiring=StartFire(0); }
     else if (bRightFiring) { StopFire(0); bRightFiring=False; }
     if (WantsFire(1)) { if (!bLeftFiring) bLeftFiring=StartFire(1); }
