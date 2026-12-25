@@ -22,9 +22,11 @@ var float HeldPropRadius;
 
 // Compact visible 3D ammo prop in offhand whenever a weapon lacks a separable magazine bone
 // or is still finishing its initial 4-frame bone calibration, PLUS visible seated .50 BMG
-// cartridge inside the open M99 AMR breech, PLUS tumbling flick-ejected magazine prop!
+// cartridge inside the open M99 AMR breech, PLUS real isolated skeletal magazine actors
+// for holding a 2nd fresh mag during AK tactical mag-flick & tumbling the knocked-out mag!
 var KFVRTraderProp HeldProp, BreechRoundProp, EjectedMagProp;
-var bool bHeldPropInit, bBreechRoundInit, bEjectedMagInit;
+var KFVRHeldMagActor HeldRealMag, EjectedRealMag;
+var bool bHeldPropInit, bBreechRoundInit, bEjectedMagInit, bHeldRealMagInit, bEjectedRealMagInit;
 var float BreechRoundRadius, EjectedMagTimer;
 var vector EjectedMagPos, EjectedMagVel;
 var rotator EjectedMagRot;
@@ -257,6 +259,9 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     HeldMagRounds = 0; ActionTravel = 0.0; MaxActionTravel = 0.0; BoltLift = 0.0;
     MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
     if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
+    if (HeldRealMag != None) { HeldRealMag.Destroy(); HeldRealMag = None; }
+    if (EjectedRealMag != None) { EjectedRealMag.Destroy(); EjectedRealMag = None; }
+    bHeldRealMagInit = False; bEjectedRealMagInit = False;
     if (bCrossbowDraw && bStringCocked) ActionTravel = 1.0;
     LoadSoundsFor(W);
     return True;
@@ -512,6 +517,26 @@ function bool EjectSeatedMagazine(optional bool bFlicked)
 function SpawnTumblingEjectedMag(vector StartPos, vector StartVel, rotator StartRot, float Units)
 {
     local StaticMesh SM;
+    if (Rig != None && Rig.Visual != None && Rig.Visual.bGenMagFound && !bBoltActionSingle && !bEjectedRealMagInit)
+    {
+        bEjectedRealMagInit = True;
+        EjectedRealMag = Spawn(class'KFVRHeldMagActor', self);
+        if (EjectedRealMag != None && !EjectedRealMag.InitializeFromVisual(Rig.Visual))
+        {
+            EjectedRealMag.Destroy();
+            EjectedRealMag = None;
+        }
+    }
+    if (EjectedRealMag != None && EjectedRealMag.bMagIsolated)
+    {
+        EjectedMagPos = StartPos;
+        EjectedMagVel = StartVel;
+        EjectedMagRot = StartRot;
+        EjectedMagTimer = 0.65;
+        EjectedRealMag.PoseAtWorld(EjectedMagPos, EjectedMagRot, Units);
+        if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
+        return;
+    }
     if (EjectedMagProp == None && !bEjectedMagInit)
     {
         bEjectedMagInit = True;
@@ -540,8 +565,9 @@ function SpawnTumblingEjectedMag(vector StartPos, vector StartVel, rotator Start
 
 function UpdateTumblingEjectedMag(float Delta, float Units)
 {
-    if (EjectedMagTimer <= 0.0 || EjectedMagProp == None)
+    if (EjectedMagTimer <= 0.0)
     {
+        if (EjectedRealMag != None) EjectedRealMag.bHidden = True;
         if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
         return;
     }
@@ -550,9 +576,18 @@ function UpdateTumblingEjectedMag(float Delta, float Units)
     EjectedMagPos += EjectedMagVel * Delta;
     EjectedMagRot.Pitch = (EjectedMagRot.Pitch - int(Delta * 82000.0)) & 65535;
     EjectedMagRot.Roll = (EjectedMagRot.Roll + int(Delta * 26000.0)) & 65535;
-    EjectedMagProp.SetLocation(EjectedMagPos);
-    EjectedMagProp.SetRotation(EjectedMagRot);
-    EjectedMagProp.bHidden = (EjectedMagTimer <= 0.0);
+    if (EjectedRealMag != None && EjectedRealMag.bMagIsolated)
+    {
+        if (EjectedMagTimer > 0.0) EjectedRealMag.PoseAtWorld(EjectedMagPos, EjectedMagRot, Units);
+        else EjectedRealMag.bHidden = True;
+        if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
+    }
+    else if (EjectedMagProp != None)
+    {
+        EjectedMagProp.SetLocation(EjectedMagPos);
+        EjectedMagProp.SetRotation(EjectedMagRot);
+        EjectedMagProp.bHidden = (EjectedMagTimer <= 0.0);
+    }
 }
 
 function bool EjectOrReleaseAction()
@@ -756,13 +791,37 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
 {
     local StaticMesh SM;
     local plane Bounds;
-    local vector HX, HY, HZ;
+    local vector HX, HY, HZ, MagPos;
     local float InwardY, Scale;
     if (!bShow)
     {
+        if (HeldRealMag != None) HeldRealMag.bHidden = True;
         if (HeldProp != None) HeldProp.bHidden = True;
         return;
     }
+    // Prefer the weapon's REAL isolated 3D magazine mesh (e.g. AK-47 curved banana magazine!)
+    // whenever holding a 2nd fresh mag while the old mag is still seated in the rifle!
+    if (!bBoltActionSingle && Rig != None && Rig.Visual != None && Rig.Visual.bGenMagFound)
+    {
+        if (HeldRealMag == None && !bHeldRealMagInit)
+        {
+            bHeldRealMagInit = True;
+            HeldRealMag = Spawn(class'KFVRHeldMagActor', self);
+            if (HeldRealMag != None && !HeldRealMag.InitializeFromVisual(Rig.Visual))
+            {
+                HeldRealMag.Destroy();
+                HeldRealMag = None;
+            }
+        }
+        if (HeldRealMag != None && HeldRealMag.bMagIsolated)
+        {
+            MagPos = HeldMagWorldPos(HandPos, HandRot, Units);
+            HeldRealMag.PoseAtWorld(MagPos, HandRot, Units);
+            if (HeldProp != None) HeldProp.bHidden = True;
+            return;
+        }
+    }
+    if (HeldRealMag != None) HeldRealMag.bHidden = True;
     if (HeldProp == None && !bHeldPropInit)
     {
         bHeldPropInit = True;
@@ -1028,7 +1087,9 @@ function Update(float RealDelta)
             }
             else if ((bBoltActionSingle || bBoltActionRepeater) && bBoltOpenForLoad && bMagInserted)
             {
-                // M99 & Single Piston Longmusket: physically push bolt FORWARD into locked position!
+                // M99 & Single Piston Longmusket: push bolt FORWARD into locked position!
+                // Re-anchor ActionStartX at the rear-most point if player continues pulling slightly before pushing.
+                if (RelHand.X < ActionStartX) ActionStartX = RelHand.X;
                 PullM = (RelHand.X - ActionStartX) / Units;
                 ActionTravel = 1.0 - ComputeActionPullFraction(PullM, TravelM);
                 BoltLift = FClamp(0.35 + ActionTravel * 0.65, 0.0, 1.0);
@@ -1043,6 +1104,13 @@ function Update(float RealDelta)
                     ActionTravel = 1.0;
                     BoltLift = 1.0;
                 }
+            }
+            else if (bBoltActionSingle && bBoltOpenForLoad && !bMagInserted)
+            {
+                // Empty M99 breech already opened: stay smoothly held open until player releases to grab .50 BMG!
+                ActionTravel = 1.0;
+                BoltLift = 1.0;
+                if (!bGrip) bActionHeld = False;
             }
             else
             {
@@ -1071,7 +1139,6 @@ function Update(float RealDelta)
                     if (ShouldCompleteRack(MaxActionTravel, !bGrip))
                     {
                         bBoltOpenForLoad = True;
-                        bActionHeld = False;
                         ActionTravel = 1.0;
                         BoltLift = 1.0;
                         if (!bPullSoundPlayed)
@@ -1080,6 +1147,17 @@ function Update(float RealDelta)
                             PlayFoley(SndBoltBack, 0.86);
                         }
                         Rig.PulseLeft(0.34, 22); Rig.PulseRight(0.26, 18);
+                        // Keep hand latched on the bolt handle while Grip stays held so the player can
+                        // immediately push the bolt forward in ONE continuous motion (no re-grabbing required!).
+                        if (bGrip)
+                        {
+                            ActionStartX = RelHand.X;
+                            MaxActionTravel = 0.0;
+                        }
+                        else
+                        {
+                            bActionHeld = False;
+                        }
                     }
                     else if (!bGrip)
                     {
@@ -1156,14 +1234,17 @@ function ClearPose()
     UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
     if (BreechRoundProp != None) BreechRoundProp.bHidden = True;
     if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
+    if (EjectedRealMag != None) EjectedRealMag.bHidden = True;
 }
 
 function Destroyed()
 {
     ClearPose();
     if (HeldProp != None) { HeldProp.Destroy(); HeldProp = None; }
+    if (HeldRealMag != None) { HeldRealMag.Destroy(); HeldRealMag = None; }
     if (BreechRoundProp != None) { BreechRoundProp.Destroy(); BreechRoundProp = None; }
     if (EjectedMagProp != None) { EjectedMagProp.Destroy(); EjectedMagProp = None; }
+    if (EjectedRealMag != None) { EjectedRealMag.Destroy(); EjectedRealMag = None; }
     Super.Destroyed();
 }
 

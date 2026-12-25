@@ -208,6 +208,12 @@ function int Main(string Parms)
     Check(class'KFVRWeaponRig'.static.DefaultSlotFor(None) == 2,
         "Null weapon defaults safely to primary slot 2");
 
+    // 15. v0.2.17: Real isolated skeletal magazine actor defaults & pump-hand slide support
+    Check(class'KFVRHeldMagActor'.default.DrawType == DT_Mesh && class'KFVRHeldMagActor'.default.bHidden,
+        "KFVRHeldMagActor defaults to hidden DT_Mesh skeletal magazine presenter");
+    Check(VSize(class'KFVRHandVisual'.default.PalmSlideOffset) < 0.001,
+        "KFVRHandVisual PalmSlideOffset defaults cleanly to zero");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

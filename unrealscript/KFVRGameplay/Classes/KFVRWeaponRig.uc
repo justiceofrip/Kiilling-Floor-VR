@@ -1478,8 +1478,8 @@ function Tick(float Delta)
     UpdateRig(Delta);
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
-    if (LeftHand!=None) LeftHand.bActionAttached=False;
-    if (RightHand!=None) RightHand.bActionAttached=False;
+    if (LeftHand!=None) { LeftHand.bActionAttached=False; LeftHand.PalmSlideOffset=vect(0,0,0); }
+    if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.PalmSlideOffset=vect(0,0,0); }
     if (bTracking)
     {
         UpdateHands();
@@ -1619,6 +1619,8 @@ function UpdateHands()
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && !bUseGrabbedSupport && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             LeftGrasp=Visual;
+            if (ChamberReload!=None && ChamberReload.Gun==Gun && class'KFVRChamberReload'.static.IsPumpAction(Gun) && ChamberReload.PumpSlide01>0.005 && LeftHand!=None)
+                LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(ChamberReload.PumpSlide01*0.095*Tracking.UnitsPerMetre);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {

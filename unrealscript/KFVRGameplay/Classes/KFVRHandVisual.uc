@@ -1,7 +1,7 @@
 // Sleeve-free hand presentation: authored defaults or optional locally built KF art.
 class KFVRHandVisual extends KFVRWeaponVisual;
 var bool bActionAttached;
-var vector ActionPalmTarget;
+var vector ActionPalmTarget, PalmSlideOffset;
 var rotator ActionPalmRotation;
 #exec MESH MODELIMPORT MESH=KFVRGloveRight MODELFILE=Models\KFVRGloveRight.psk
 #exec MESH ORIGIN MESH=KFVRGloveRight X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0
@@ -240,6 +240,8 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
         // fallback glove palm and fingers wrap squarely around the weapon handle & trigger.
         if (!bNativeHandMesh)
             Position += X * (0.052 * Units);
+        // Translate the snapped foregrip hand 1:1 along with a moving pump-action shotgun forend!
+        Position += PalmSlideOffset;
     }
     GripPalmTarget=Position;
     HandScale=Units/ModelUnitsPerMetre;
