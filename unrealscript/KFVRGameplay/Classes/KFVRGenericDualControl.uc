@@ -29,8 +29,7 @@ var int LeftReloadStage, RightReloadStage;
 // 3-step physical manual dual pistol reload state (0=Ready, 1=MagOut, 2=NeedsRack)
 var int LeftManualStep, RightManualStep;
 var float LeftStepTimer, RightStepTimer, LeftSlideSnap, RightSlideSnap, ManualStepIdleSec;
-var bool bLeftBodyRackLatched, bRightBodyRackLatched;
-var vector LeftBodyRackAnchor, RightBodyRackAnchor;
+var bool bLeftClearedPouch, bRightClearedPouch;
 
 var bool bHasPrevDualDelta;
 var vector PrevDualDelta;
@@ -110,6 +109,21 @@ static function bool IsInDualPouchZone(vector HandPos, vector ChestPos, vector H
         || VSize(HandPos - HipL) <= Rad;
 }
 
+// Dual pistol slide-rack ONLY arms after at least one mag-inserted (Step 2) pistol
+// has cleared the chest/hip pouch zone (prevents withdrawing hands from the pouch from
+// falsely completing Step 3!).
+static function bool CanDualSlideRackNow(
+    int RightStep, int LeftStep,
+    bool bRightCleared, bool bLeftCleared,
+    float RightTimer, float LeftTimer,
+    bool bRightInPouch, bool bLeftInPouch)
+{
+    local bool bReadyR, bReadyL;
+    bReadyR = (RightStep == 2 && bRightCleared && RightTimer >= 0.22 && !bRightInPouch);
+    bReadyL = (LeftStep == 2 && bLeftCleared && LeftTimer >= 0.22 && !bLeftInPouch);
+    return bReadyR || bReadyL;
+}
+
 // Measures incremental slide-against-each-other travel (metres) along EITHER pistol's slide axis,
 // so parallel, crossed, or opposite-angled dual pistol slide-racking all register crisply!
 static function float MeasureDualClackTravel(vector PrevDelta, vector CurDelta, vector RightFwd, vector LeftFwd, float Units)
@@ -119,7 +133,7 @@ static function float MeasureDualClackTravel(vector PrevDelta, vector CurDelta, 
     if (Units < 1.0) return 0.0;
     DistNow = VSize(CurDelta) / Units;
     DistPrev = VSize(PrevDelta) / Units;
-    if (DistNow > 0.18 || DistPrev > 0.20) return 0.0;
+    if (DistNow > 0.17 || DistPrev > 0.19) return 0.0;
     Move = CurDelta - PrevDelta;
     MoveR = 0.0;
     MoveL = 0.0;
@@ -208,7 +222,7 @@ function BindTo(KFVRWeaponRig R, Dualies W)
     LeftStepTimer = 0.0; RightStepTimer = 0.0;
     LeftSlideSnap = 0.0; RightSlideSnap = 0.0;
     ManualStepIdleSec = 0.0;
-    bLeftBodyRackLatched = False; bRightBodyRackLatched = False;
+    bLeftClearedPouch = False; bRightClearedPouch = False;
     bHasPrevDualDelta = False; DualClackTravel = 0.0; DualClackCooldown = 0.0;
     LeftPitchDeg = 0.0; LeftKickM = 0.0; LeftYawDeg = 0.0;
     NextLeftFireTime = 0.0; NextRightFireTime = 0.0;
@@ -229,7 +243,7 @@ function ClearCurrent()
     LeftStepTimer = 0.0; RightStepTimer = 0.0;
     LeftSlideSnap = 0.0; RightSlideSnap = 0.0;
     ManualStepIdleSec = 0.0;
-    bLeftBodyRackLatched = False; bRightBodyRackLatched = False;
+    bLeftClearedPouch = False; bRightClearedPouch = False;
     bLeftArmed = False; bRightArmed = False;
     bLeftHipLatched = False; bRightHipLatched = False;
     LeftHipDwell = 0.0; RightHipDwell = 0.0;
@@ -329,7 +343,7 @@ function PressMagEject()
         RightManualStep = 1;
         RightStepTimer = 0.0;
         RightSlideSnap = 0.0;
-        bRightBodyRackLatched = False;
+        bRightClearedPouch = False;
         bEjected = True;
         Rig.PulseRight(0.34, 22);
     }
@@ -338,7 +352,7 @@ function PressMagEject()
         LeftManualStep = 1;
         LeftStepTimer = 0.0;
         LeftSlideSnap = 0.0;
-        bLeftBodyRackLatched = False;
+        bLeftClearedPouch = False;
         bEjected = True;
         Rig.PulseLeft(0.34, 22);
     }
@@ -368,7 +382,7 @@ function CompleteManualRack(bool bRackR, bool bRackL)
         RightManualStep = 0;
         RightStepTimer = 0.0;
         RightSlideSnap = 1.0;
-        bRightBodyRackLatched = False;
+        bRightClearedPouch = False;
         Rig.PulseRight(0.46, 28);
     }
     if (bRackL)
@@ -377,7 +391,7 @@ function CompleteManualRack(bool bRackR, bool bRackL)
         LeftManualStep = 0;
         LeftStepTimer = 0.0;
         LeftSlideSnap = 1.0;
-        bLeftBodyRackLatched = False;
+        bLeftClearedPouch = False;
         Rig.PulseLeft(0.46, 28);
     }
     Gun.MagAmmoRemaining = Feed.Total();
@@ -616,7 +630,7 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     local rotator LR;
     local coords Mz;
     local float Units, Decay, DistR, DistL, ClackStep, AnimR, AnimL;
-    local bool bLeftTracked, bRightTracked, bRevGun, bManualMode;
+    local bool bLeftTracked, bRightTracked, bRevGun, bManualMode, bInPouchR, bInPouchL;
 
     if (R == None || W == None || R.bHolstered || !R.bTracking)
     {
@@ -713,33 +727,37 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
         else ManualStepIdleSec = 0.0;
 
         // Step 2: Bring ejected pistol(s) down to chest or hip pouch to seat fresh magazines!
-        if (RightManualStep == 1 && RightStepTimer >= 0.20 && bRightTracked)
+        bInPouchR = bRightTracked && IsInDualPouchZone(Rig.Tracking.RightPosition, ChestPos, HipR, HipL, Units);
+        bInPouchL = bLeftTracked && IsInDualPouchZone(Rig.Tracking.LeftPosition, ChestPos, HipR, HipL, Units);
+
+        if (RightManualStep == 1 && RightStepTimer >= 0.20 && bInPouchR)
         {
-            if (IsInDualPouchZone(Rig.Tracking.RightPosition, ChestPos, HipR, HipL, Units))
-            {
-                RightManualStep = 2;
-                RightStepTimer = 0.0;
-                ManualStepIdleSec = 0.0;
-                bRightBodyRackLatched = False;
-                PlayHandSound(SndPistolIn, 0.84);
-                Rig.PulseRight(0.38, 24);
-            }
+            RightManualStep = 2;
+            RightStepTimer = 0.0;
+            ManualStepIdleSec = 0.0;
+            bRightClearedPouch = False;
+            PlayHandSound(SndPistolIn, 0.84);
+            Rig.PulseRight(0.38, 24);
         }
-        if (LeftManualStep == 1 && LeftStepTimer >= 0.20 && bLeftTracked)
+        if (LeftManualStep == 1 && LeftStepTimer >= 0.20 && bInPouchL)
         {
-            if (IsInDualPouchZone(Rig.Tracking.LeftPosition, ChestPos, HipR, HipL, Units))
-            {
-                LeftManualStep = 2;
-                LeftStepTimer = 0.0;
-                ManualStepIdleSec = 0.0;
-                bLeftBodyRackLatched = False;
-                PlayHandSound(SndPistolIn, 0.84);
-                Rig.PulseLeft(0.38, 24);
-            }
+            LeftManualStep = 2;
+            LeftStepTimer = 0.0;
+            ManualStepIdleSec = 0.0;
+            bLeftClearedPouch = False;
+            PlayHandSound(SndPistolIn, 0.84);
+            Rig.PulseLeft(0.38, 24);
         }
 
-        // Step 3A: Action-hero dual slide-rack — bring both pistols together and slide them along each other!
-        if ((RightManualStep == 2 || LeftManualStep == 2) && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
+        // Wait until the freshly-inserted pistol has cleanly exited the pouch zone before arming Step 3!
+        if (RightManualStep == 2 && !bInPouchR && RightStepTimer >= 0.14) bRightClearedPouch = True;
+        if (LeftManualStep == 2 && !bInPouchL && LeftStepTimer >= 0.14) bLeftClearedPouch = True;
+
+        // Step 3: Action-hero dual slide-rack — raise pistols clear of pouch, bring them together,
+        // and slide them along each other (>= 6.5 cm) to slam the slides shut and finish the reload!
+        if (CanDualSlideRackNow(RightManualStep, LeftManualStep, bRightClearedPouch, bLeftClearedPouch,
+                RightStepTimer, LeftStepTimer, bInPouchR, bInPouchL)
+            && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
         {
             CurDelta = Rig.Tracking.LeftPosition - Rig.Tracking.RightPosition;
             if (bHasPrevDualDelta)
@@ -750,11 +768,12 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
                 if (ClackStep > 0.002) DualClackTravel += ClackStep;
                 else DualClackTravel = FMax(0.0, DualClackTravel - RealDelta * 0.22);
 
-                if (DualClackTravel >= 0.045)
+                if (DualClackTravel >= 0.065)
                 {
                     DualClackTravel = 0.0;
                     DualClackCooldown = 0.35;
-                    CompleteManualRack(RightManualStep == 2, LeftManualStep == 2);
+                    CompleteManualRack(RightManualStep == 2 && bRightClearedPouch,
+                        LeftManualStep == 2 && bLeftClearedPouch);
                 }
             }
             PrevDualDelta = CurDelta;
@@ -765,31 +784,6 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
             bHasPrevDualDelta = False;
             DualClackTravel = 0.0;
         }
-
-        // Step 3B: Single-pistol body slide-rack fallback (swipe an inserted pistol against chest/hip)
-        if (RightManualStep == 2 && RightStepTimer >= 0.16 && bRightTracked)
-        {
-            if (class'KFVRManualReload'.static.IsNearBodyRackZone(Rig.Tracking.RightPosition, Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Units))
-            {
-                if (!bRightBodyRackLatched) { bRightBodyRackLatched = True; RightBodyRackAnchor = Rig.Tracking.RightPosition; }
-                else if (Abs(((Rig.Tracking.RightPosition - RightBodyRackAnchor) dot vector(Rig.Tracking.RightRotation)) / Units) >= 0.060)
-                    CompleteManualRack(True, False);
-            }
-            else bRightBodyRackLatched = False;
-        }
-        else bRightBodyRackLatched = False;
-
-        if (LeftManualStep == 2 && LeftStepTimer >= 0.16 && bLeftTracked)
-        {
-            if (class'KFVRManualReload'.static.IsNearBodyRackZone(Rig.Tracking.LeftPosition, Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Units))
-            {
-                if (!bLeftBodyRackLatched) { bLeftBodyRackLatched = True; LeftBodyRackAnchor = Rig.Tracking.LeftPosition; }
-                else if (Abs(((Rig.Tracking.LeftPosition - LeftBodyRackAnchor) dot vector(Rig.Tracking.LeftRotation)) / Units) >= 0.060)
-                    CompleteManualRack(False, True);
-            }
-            else bLeftBodyRackLatched = False;
-        }
-        else bLeftBodyRackLatched = False;
 
         // Pose physical magazine & slide bones cleanly on both visuals!
         AnimR = 0.0;

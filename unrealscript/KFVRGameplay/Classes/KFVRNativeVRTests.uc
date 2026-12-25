@@ -328,6 +328,14 @@ function int Main(string Parms)
         "Opposite-angled or crossed dual pistol slide-rack registers crisp slide travel");
     Check(class'KFVRGenericDualControl'.static.MeasureDualClackTravel(vect(0, 20.0, 0), vect(3.0, 20.0, 0), vect(1, 0, 0), vect(1, 0, 0), 50.0) == 0.0,
         "Far-apart dual pistols do not register slide-rack travel");
+    Check(!class'KFVRGenericDualControl'.static.CanDualSlideRackNow(2, 2, False, False, 0.30, 0.30, True, True),
+        "Dual pistols still inside pouch never prematurely trigger slide rack");
+    Check(!class'KFVRGenericDualControl'.static.CanDualSlideRackNow(2, 2, False, False, 0.30, 0.30, False, False),
+        "Dual pistols must explicitly clear pouch before arming Step 3 slide rack");
+    Check(!class'KFVRGenericDualControl'.static.CanDualSlideRackNow(2, 2, True, True, 0.10, 0.10, False, False),
+        "Dual pistols obey brief 0.22s debounce after mag insertion before arming slide rack");
+    Check(class'KFVRGenericDualControl'.static.CanDualSlideRackNow(2, 0, True, False, 0.30, 0.0, False, False),
+        "Cleared Step 2 dual pistol outside pouch arms Step 3 dual slide rack cleanly");
     Check(!class'KFVRHintTooltip'.static.BuildDualHintState(False, 1, 1, 0, 0, 30, 0, 5.0, 3.0, HTitle, HLine1, HLine2, HStep),
         "KF1 Hint Tooltip stays hidden in classic auto dual reload mode");
     Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 0, 0, 0, 8, 30, 0, 0.0, 0.0, HTitle, HLine1, HLine2, HStep) && HStep == 1,

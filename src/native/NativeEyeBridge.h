@@ -13,7 +13,7 @@ bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true);
 bool EyeBridgeDesktopReady() noexcept;
 bool EyeBridgeStateUnsafe() noexcept;
 EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9*,EyeRenderer,bool replaceDesktop=false) noexcept;
-void EyeBridgePresent(bool worldValid) noexcept;
+void EyeBridgePresent(bool worldValid,bool beforePresent=true) noexcept;
 bool ReadEyeBridgeControls(xr::ControllerFrame&,std::uint64_t&) noexcept;
 bool SendEyeBridgeHaptics(std::uint64_t,const std::array<xr::HapticPulse,2>&) noexcept;
 void StopEyeBridge() noexcept;

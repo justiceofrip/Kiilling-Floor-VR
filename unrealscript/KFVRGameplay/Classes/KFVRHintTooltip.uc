@@ -44,8 +44,8 @@ static function bool BuildDualHintState(
     {
         if (CompletedCount >= 3 && StepIdleSec < 1.8) return False;
         OutTitle = "Dual Pistol Reload";
-        OutLine1 = "SLIDE BOTH PISTOLS AGAINST EACH OTHER to rack";
-        OutLine2 = "(or swipe pistol slide against your chest).";
+        OutLine1 = "SLIDE BOTH PISTOLS AGAINST EACH OTHER";
+        OutLine2 = "to rack the slides and finish the reload!";
         OutActiveStep = 3;
         return True;
     }

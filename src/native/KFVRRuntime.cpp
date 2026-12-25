@@ -414,10 +414,10 @@ void __fastcall LevelRenderHook(void* self,void*,void* ri){
 
 void __fastcall PresentHook(void* self,void*,void* viewport){
     const bool worldValid=gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld);
-    EyeBridgePresent(worldValid);
+    EyeBridgePresent(worldValid,true);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
     gPresentOrig(self,viewport);
-    EyeBridgePresent(worldValid);
+    EyeBridgePresent(worldValid,false);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
 }
 
