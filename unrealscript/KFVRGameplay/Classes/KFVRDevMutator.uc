@@ -153,12 +153,7 @@ function class<KFWeapon> Replacement(KFWeapon W)
 
 function int DefaultSlotFor(KFWeapon W)
 {
-    if (W.Class==class'Frag') return 6;
-    if (W.InventoryGroup==1) return 3; // melee -> left shoulder
-    if (W.InventoryGroup==2) return 1; // sidearms -> left hip
-    if (W.InventoryGroup==3 || W.InventoryGroup==4) return 2; // primary/heavy -> right shoulder
-    if (W.InventoryGroup==5) return 5; // tools -> right chest
-    return 2;
+    return class'KFVRWeaponRig'.static.DefaultSlotFor(W);
 }
 
 function bool AttachRig(KFWeapon W)

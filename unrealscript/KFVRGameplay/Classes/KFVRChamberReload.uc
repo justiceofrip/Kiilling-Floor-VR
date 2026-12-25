@@ -630,9 +630,11 @@ function ApplyVisualHinge(float Delta)
                     ChamberBarrelSep = VSize(SR.Origin - SL.Origin) / Rig.Visual.DrawScale;
                     ChamberRel[0] = ((SL.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
                     ChamberRel[1] = ((SR.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
-                    // Seat shells coaxially inside the twin hinged barrels (brass rim flush at breech face).
-                    ChamberRel[0].X += ChamberBarrelSep * 0.90;
-                    ChamberRel[1].X += ChamberBarrelSep * 0.90;
+                    // 12Guage_Shell brass rim is at +X (+1.056) and plastic crimp nose at -X (-1.453).
+                    // When flipped 180 deg around Z so crimp points down the barrel, shifting +0.96*sep
+                    // forward places the brass rim flush with the open breech face inside the twin barrels!
+                    ChamberRel[0].X += ChamberBarrelSep * 0.96;
+                    ChamberRel[1].X += ChamberBarrelSep * 0.96;
                     bChamberRelCaptured = True;
                 }
             }
@@ -746,7 +748,9 @@ function ApplyVisualHinge(float Delta)
             SX = (vect(1, 0, 0) >> LocalTurn) >> VisRot;
             SY = (vect(0, 1, 0) >> LocalTurn) >> VisRot;
             SZ = (vect(0, 0, 1) >> LocalTurn) >> VisRot;
-            ShellRot = OrthoRotation(SX, SY, SZ);
+            // 12Guage_Shell's front star-crimp nose points along -X and its brass rim flange sits at +X;
+            // rotate 180 deg around Z (-SX, -SY, SZ) so the crimp points down the barrel & brass sits flush at breech!
+            ShellRot = OrthoRotation(-SX, -SY, SZ);
             if (RevChamberSep > 0.1)
                 Scale = FClamp((RevChamberSep * Rig.Visual.DrawScale * 0.72) / 0.737, 0.12, 3.0);
             else
@@ -787,7 +791,9 @@ function ApplyVisualHinge(float Delta)
             SX = (vect(1, 0, 0) >> LocalTurn) >> VisRot;
             SY = (vect(0, 1, 0) >> LocalTurn) >> VisRot;
             SZ = (vect(0, 0, 1) >> LocalTurn) >> VisRot;
-            ShellRot = OrthoRotation(SX, SY, SZ);
+            // 12Guage_Shell's front star-crimp nose points along -X and its brass rim flange sits at +X;
+            // rotate 180 deg around Z (-SX, -SY, SZ) so the crimp points down the barrel & brass sits flush at breech!
+            ShellRot = OrthoRotation(-SX, -SY, SZ);
             // Match 12Guage_Shell diameter (1.005 UU) cleanly to 84% of the measured twin-barrel separation!
             if (ChamberBarrelSep > 0.1)
                 Scale = FClamp((ChamberBarrelSep * Rig.Visual.DrawScale * 0.84) / 1.005, 0.15, 4.0);
@@ -886,6 +892,11 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
             Scale = FClamp(Scale * 1.45, 0.25, 4.5);
             HeldShellProp.SetRotation(HandRot);
         }
+        else if (BoomStick(Gun) != None || Shotgun(Gun) != None || BenelliShotgun(Gun) != None || TrenchGun(Gun) != None)
+        {
+            // 12Guage_Shell's plastic crimp nose points along -X and brass rim at +X -> point nose forward!
+            HeldShellProp.SetRotation(OrthoRotation(-HX, -HY, HZ));
+        }
         else
         {
             HeldShellProp.SetRotation(HandRot);
@@ -898,10 +909,11 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
 
 function Update(float Delta)
 {
-    local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos;
-    local rotator CurAim;
-    local float Units, Dt, Now;
+    local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos, HeldShellPos, HX, HY, HZ;
+    local rotator CurAim, LocalTurn;
+    local float Units, Dt, Now, InsertRad, DistInsert, InwardY;
     local bool LeftGrip, bReloadBtn;
+    local coords BarrelC;
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered)
     {
@@ -1031,7 +1043,21 @@ function Update(float Delta)
     // 2. Grab round / speedloader from chest pouch & insert into REAL open breech / swung-out cylinder / side gate!
     ChestPos = Rig.ChestAmmoPosition();
     BreechPos = GunPos + AimDir * (0.14 * Units);
-    if (Magnum44Pistol(Gun) != None && bOpen && Rig.Visual != None)
+    if (BoomStick(Gun) != None && bOpen && Rig.Visual != None)
+    {
+        // Target the ACTUAL open twin-breech face on the hinged Barrel bone (never a stale fixed offset!).
+        BarrelC = Rig.Visual.GetBoneCoords('Barrel');
+        if (bChamberRelCaptured && VSize(BarrelC.Origin - GunPos) < 0.65 * Units)
+        {
+            LocalTurn = HingeLocalTurn(MECH_BreakAction, OpenAngleDeg);
+            BreechPos = BarrelC.Origin + ((((ChamberRel[0] + ChamberRel[1]) * 0.5) >> LocalTurn) * Rig.Visual.DrawScale >> Rig.Visual.Rotation);
+        }
+        else if (VSize(BarrelC.Origin - GunPos) < 0.65 * Units)
+        {
+            BreechPos = BarrelC.Origin;
+        }
+    }
+    else if (Magnum44Pistol(Gun) != None && bOpen && Rig.Visual != None)
     {
         // Load directly into the swung-out cylinder outside the left side of the frame (not center of frame)!
         BreechPos = Rig.Visual.GetBoneCoords('Chamber').Origin;
@@ -1061,13 +1087,22 @@ function Update(float Delta)
             {
                 bHoldingRound = False;
             }
-            else if (VSize(HandPos - BreechPos) < 0.090 * Units)
+            else
             {
-                if (UsesSpeedLoader(Gun))
+                GetAxes(Rig.OffhandRotation(), HX, HY, HZ);
+                InwardY = 1.0; if (Rig.bCfgLeftHanded) InwardY = -1.0;
+                HeldShellPos = HandPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
+                DistInsert = FMin(VSize(HandPos - BreechPos), VSize(HeldShellPos - BreechPos));
+                InsertRad = 0.095 * Units;
+                if (MechType == MECH_BreakAction) InsertRad = 0.165 * Units;
+                if (DistInsert < InsertRad)
                 {
-                    if (InsertSpeedLoader() > 0) bHoldingRound = False;
+                    if (UsesSpeedLoader(Gun))
+                    {
+                        if (InsertSpeedLoader() > 0) bHoldingRound = False;
+                    }
+                    else if (InsertOneRound()) bHoldingRound = False;
                 }
-                else if (InsertOneRound()) bHoldingRound = False;
             }
         }
 

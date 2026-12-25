@@ -1507,9 +1507,13 @@ function PublishMultiplayerBodyPose(float Delta)
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
         Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot);
 }
-function int DefaultSlotFor(KFWeapon W)
+static function int DefaultSlotFor(KFWeapon W)
 {
+    if (W==None) return 2;
     if (W.Class==class'Frag') return 6;
+    // Starter 9mm & Dual 9mm ALWAYS sit on the dominant/right hip holster (Slot 0) so
+    // bought secondary pistols (Deagle, MK23, .44 Magnum -> Slot 1 left hip) never overlap!
+    if (W.Class==class'Single' || KFVRTrackedSingle(W)!=None || W.Class==class'Dualies' || KFVRTrackedDualies(W)!=None) return 0;
     if (W.InventoryGroup==1) return 3;
     if (W.InventoryGroup==2) return 1;
     if (W.InventoryGroup==3 || W.InventoryGroup==4) return 2;

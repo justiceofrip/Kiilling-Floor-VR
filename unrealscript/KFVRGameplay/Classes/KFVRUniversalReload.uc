@@ -15,17 +15,19 @@ var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRep
 var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or Crossbow drawstring cocked
 var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid;
 var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
-var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift;
+var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift, MagFlickSeatCooldown;
 var vector MagPullOrigin, ActionPalmWorld;
 var rotator ActionPalmRotation;
 var float HeldPropRadius;
 
 // Compact visible 3D ammo prop in offhand whenever a weapon lacks a separable magazine bone
 // or is still finishing its initial 4-frame bone calibration, PLUS visible seated .50 BMG
-// cartridge inside the open M99 AMR breech until the bolt is pushed forward & locked!
-var KFVRTraderProp HeldProp, BreechRoundProp;
-var bool bHeldPropInit, bBreechRoundInit;
-var float BreechRoundRadius;
+// cartridge inside the open M99 AMR breech, PLUS tumbling flick-ejected magazine prop!
+var KFVRTraderProp HeldProp, BreechRoundProp, EjectedMagProp;
+var bool bHeldPropInit, bBreechRoundInit, bEjectedMagInit;
+var float BreechRoundRadius, EjectedMagTimer;
+var vector EjectedMagPos, EjectedMagVel;
+var rotator EjectedMagRot;
 
 // Weapon-matched authentic KF1 foley sounds
 var Sound SndMagOut, SndMagIn, SndBoltBack, SndBoltFwd, SndDryClick;
@@ -63,6 +65,18 @@ static function bool IsSingleNoEjectWeapon(KFWeapon W)
 {
     if (W == None) return False;
     return W.IsA('Crossbuzzsaw') || W.IsA('LAW') || W.IsA('SealSquealHarpoonBomber');
+}
+
+// Paddle-catch rock-and-lock rifles (AK-47 / Golden AK-47) have no push-button mag release:
+// physically grip & pull the banana magazine out OR flick it out with a fresh magazine!
+static function bool IsPaddleMagRelease(KFWeapon W)
+{
+    return W != None && W.IsA('AK47AssaultRifle');
+}
+
+static function bool CanMagFlickKnockout(bool bInserted, bool bFreshHeld, float DistMagBody, float KnockRad)
+{
+    return bInserted && bFreshHeld && DistMagBody < KnockRad;
 }
 
 static function bool NeedsActionRackOnEmpty(KFWeapon W, bool bVisualHasAction)
@@ -241,6 +255,8 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     bHoldingMag = False; bHeldMagFresh = False; bPullingSeatedMag = False; bActionHeld = False;
     bPullSoundPlayed = False; bActionPalmValid = False;
     HeldMagRounds = 0; ActionTravel = 0.0; MaxActionTravel = 0.0; BoltLift = 0.0;
+    MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
+    if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
     if (bCrossbowDraw && bStringCocked) ActionTravel = 1.0;
     LoadSoundsFor(W);
     return True;
@@ -332,6 +348,21 @@ function float DistanceToLoadWell(vector HeldPos, vector MagWell, float Units)
     return VSize(HeldPos - MagWell);
 }
 
+// Distance from a world point to the actual seated magazine body hanging below GenMagRest()
+// (curved banana mag segment on AK-47, straight box-mag drop on other rifles).
+function float DistanceToMagBody(vector P, float Units)
+{
+    local vector MagTop, MagBot, GX, GY, GZ;
+    if (Rig == None || Rig.Visual == None) return 999999.0;
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    MagTop = Rig.Visual.GenMagRest();
+    if (IsPaddleMagRelease(Gun))
+        MagBot = MagTop - GZ * (0.145 * Units) + GX * (0.045 * Units);
+    else
+        MagBot = MagTop - GZ * (0.110 * Units);
+    return DistPointToSegment(P, MagTop, MagBot);
+}
+
 // Compute a clean physical grasp pose on the right-side bolt handle / charging handle / drawstring!
 function UpdateActionHandPose(float Units)
 {
@@ -406,23 +437,122 @@ function bool ReservesOffhand()
             return True;
         }
     }
-    if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
-        && Rig.Visual != None && Gun.MagAmmoRemaining < Gun.MagCapacity)
+    if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw && Rig.Visual != None)
     {
-        MagPos = Rig.Visual.GenMagRest();
-        DistWell = VSize(OffPos - MagPos);
-        if (DistWell < 0.075 * Units)
+        DistWell = DistanceToMagBody(OffPos, Units);
+        if (DistWell < (0.095 + float(IsPaddleMagRelease(Gun)) * 0.015) * Units)
         {
             if (Rig.Visual.bGenericOffhandSupport)
             {
                 SupPos = Rig.DominantHandPosition() + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
                 DistSup = VSize(OffPos - SupPos);
-                if (DistSup < DistWell + 0.03 * Units) return False;
+                // On AK-47 the banana mag hangs well below the handguard; if hand is below the handguard
+                // or closer to the magazine body than the foregrip, let physical mag pull win cleanly!
+                if (((OffPos - SupPos) dot (vect(0, 0, 1) >> Rig.DominantHandRotation())) > -0.025 * Units
+                    && DistSup < DistWell + 0.015 * Units)
+                    return False;
             }
             return True;
         }
     }
     return False;
+}
+
+function bool EjectSeatedMagazine(optional bool bFlicked)
+{
+    local vector GX, GY, GZ;
+    local float Units;
+    if (Rig == None || Gun == None || !bMagInserted) return False;
+    bMagInserted = False;
+    if (!bFlicked)
+    {
+        bHoldingMag = False;
+        bPullingSeatedMag = False;
+    }
+    // Preserve +1 round in chamber on tactical reload!
+    if (Gun.MagAmmoRemaining > 0)
+    {
+        bChambered = True;
+        bNeedsRack = False;
+        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 1;
+    }
+    else
+    {
+        bChambered = False;
+        bNeedsRack = bHasActionRack;
+        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
+    }
+    LastKnownMag = Gun.MagAmmoRemaining;
+    // Sync rig's generic shot watcher immediately so dropping MagAmmoRemaining on eject NEVER fakes a gunshot!
+    Rig.LastMagAmmo = Gun.MagAmmoRemaining;
+    Rig.LastTotalAmmo = Gun.AmmoAmount(0);
+    EjectCount++;
+    PlayFoley(SndMagOut, 0.86);
+    if (bFlicked)
+    {
+        Rig.PulseLeft(0.46, 28);
+        Rig.PulseRight(0.36, 22);
+        // Launch a visible tumbling ejected magazine flying forward-downward out of the AK magwell!
+        if (Rig.Visual != None && Level.NetMode != NM_DedicatedServer)
+        {
+            Units = Rig.Tracking.UnitsPerMetre;
+            GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+            SpawnTumblingEjectedMag(Rig.Visual.GenMagRest() - GZ * (0.06 * Units),
+                GX * (1.35 * Units) - GZ * (0.55 * Units) + GY * (0.25 * Units),
+                Rig.Visual.Rotation, Units);
+        }
+    }
+    else
+    {
+        Rig.PulseRight(0.32, 22);
+    }
+    return True;
+}
+
+function SpawnTumblingEjectedMag(vector StartPos, vector StartVel, rotator StartRot, float Units)
+{
+    local StaticMesh SM;
+    if (EjectedMagProp == None && !bEjectedMagInit)
+    {
+        bEjectedMagInit = True;
+        SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+        if (SM != None)
+        {
+            EjectedMagProp = Spawn(class'KFVRTraderProp', self);
+            if (EjectedMagProp != None)
+            {
+                EjectedMagProp.SetupMesh(SM, 1.0, True);
+                EjectedMagProp.SetDrawScale(FClamp(Units * 0.0040, 0.14, 0.28));
+            }
+        }
+    }
+    if (EjectedMagProp != None)
+    {
+        EjectedMagPos = StartPos;
+        EjectedMagVel = StartVel;
+        EjectedMagRot = StartRot;
+        EjectedMagTimer = 0.65;
+        EjectedMagProp.SetLocation(EjectedMagPos);
+        EjectedMagProp.SetRotation(EjectedMagRot);
+        EjectedMagProp.bHidden = False;
+    }
+}
+
+function UpdateTumblingEjectedMag(float Delta, float Units)
+{
+    if (EjectedMagTimer <= 0.0 || EjectedMagProp == None)
+    {
+        if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
+        return;
+    }
+    EjectedMagTimer = FMax(0.0, EjectedMagTimer - Delta);
+    EjectedMagVel.Z -= 9.8 * Units * Delta;
+    EjectedMagPos += EjectedMagVel * Delta;
+    EjectedMagRot.Pitch = (EjectedMagRot.Pitch - int(Delta * 82000.0)) & 65535;
+    EjectedMagRot.Roll = (EjectedMagRot.Roll + int(Delta * 26000.0)) & 65535;
+    EjectedMagProp.SetLocation(EjectedMagPos);
+    EjectedMagProp.SetRotation(EjectedMagRot);
+    EjectedMagProp.bHidden = (EjectedMagTimer <= 0.0);
 }
 
 function bool EjectOrReleaseAction()
@@ -465,35 +595,11 @@ function bool EjectOrReleaseAction()
         return True;
     }
     if (bSingleNoEject) return False;
+    // AK-47 paddle-catch rifle has no push-button mag release: physically pull the mag out
+    // or flick it out with a fresh magazine!
+    if (IsPaddleMagRelease(Gun)) return False;
     // 2. Otherwise B drops the magazine out of the magwell!
-    if (bMagInserted)
-    {
-        bMagInserted = False;
-        bHoldingMag = False;
-        bPullingSeatedMag = False;
-        // Preserve +1 round in chamber on tactical reload!
-        if (Gun.MagAmmoRemaining > 0)
-        {
-            bChambered = True;
-            bNeedsRack = False;
-            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 1;
-        }
-        else
-        {
-            bChambered = False;
-            bNeedsRack = bHasActionRack;
-            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
-        }
-        LastKnownMag = Gun.MagAmmoRemaining;
-        // Sync rig's generic shot watcher immediately so dropping MagAmmoRemaining on eject NEVER fakes a gunshot!
-        Rig.LastMagAmmo = Gun.MagAmmoRemaining;
-        Rig.LastTotalAmmo = Gun.AmmoAmount(0);
-        EjectCount++;
-        PlayFoley(SndMagOut, 0.84);
-        Rig.PulseRight(0.32, 22);
-        return True;
-    }
-    return False;
+    return EjectSeatedMagazine(False);
 }
 
 function SeatMagazine(bool bFresh, int PartialRounds)
@@ -765,6 +871,8 @@ function Update(float RealDelta)
 
     ReconcileShots();
     Units = Rig.Tracking.UnitsPerMetre;
+    if (MagFlickSeatCooldown > 0.0) MagFlickSeatCooldown = FMax(0.0, MagFlickSeatCooldown - RealDelta);
+    UpdateTumblingEjectedMag(RealDelta, Units);
     GunPos = Rig.DominantHandPosition();
     GunRot = Rig.DominantHandRotation();
     OffPos = Rig.OffhandPosition();
@@ -787,7 +895,7 @@ function Update(float RealDelta)
         {
             DistChest = VSize(OffPos - ChestPos);
             DistAct = DistanceToActionHandle(OffPos, Units);
-            DistWell = VSize(OffPos - MagWell);
+            DistWell = DistanceToMagBody(OffPos, Units);
             bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered)
                 || (bBoltActionRepeater && !bChambered && bMagInserted)
                 || (bCrossbowDraw && !bStringCocked)
@@ -822,35 +930,34 @@ function Update(float RealDelta)
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
             else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
-                && Gun.MagAmmoRemaining < Gun.MagCapacity && DistWell < 0.075 * Units)
+                && DistWell < (0.095 + float(IsPaddleMagRelease(Gun)) * 0.015) * Units)
             {
-                // Physically grab seated magazine to pull it out (tight zone & never overrides 2-hand foregrip!)
+                // Physically grab seated magazine (works even on a full mag, anywhere along AK banana mag!)
                 bPullingSeatedMag = True;
                 MagPullOrigin = OffPos;
-                if (Rig.bCfgLeftHanded) Rig.PulseRight(0.16, 12); else Rig.PulseLeft(0.16, 12);
+                if (Rig.bCfgLeftHanded) Rig.PulseRight(0.18, 14); else Rig.PulseLeft(0.18, 14);
             }
         }
 
-        // 2. Pulling a seated magazine physically out of the magwell (require deliberate 9cm pull!)
+        // 2. Pulling a seated magazine physically out of the magwell (snappy 6.5cm on AK-47, 8.5cm on others!)
         if (bPullingSeatedMag)
         {
             if (!bGrip || Rig.bSupportHeld)
             {
                 bPullingSeatedMag = False;
             }
-            else if (VSize(OffPos - MagPullOrigin) > 0.09 * Units)
+            else if (VSize(OffPos - MagPullOrigin) > (0.085 - float(IsPaddleMagRelease(Gun)) * 0.020) * Units)
             {
                 bPullingSeatedMag = False;
+                HeldMagRounds = Max(0, Gun.MagAmmoRemaining - 1);
+                EjectSeatedMagazine(False);
                 bHoldingMag = True;
                 bHeldMagFresh = False;
-                HeldMagRounds = Max(0, Gun.MagAmmoRemaining - 1);
-                EjectOrReleaseAction();
             }
         }
 
-        // 3. Holding a detached or fresh magazine -> insert physically into magwell/breech/bolt-rail!
-        // Measure from HeldMagWorldPos (the ACTUAL visual magazine/round center, NOT the wrist!)
-        // so M14 magazines, M99 .50 BMG rounds, and Crossbow bolts insert right where they visually meet!
+        // 3. Holding a detached or fresh magazine -> knock out seated AK/rifle mag via mag-flick,
+        // or insert physically into the open magwell/breech/bolt-rail!
         if (bHoldingMag)
         {
             HeldPos = HeldMagWorldPos(OffPos, OffRot, Units);
@@ -864,7 +971,15 @@ function Update(float RealDelta)
                 bHoldingMag = False;
                 bHeldMagFresh = False;
             }
-            else if (DistWell < SeatRad)
+            else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
+                && CanMagFlickKnockout(bMagInserted, bHeldMagFresh, DistanceToMagBody(HeldPos, Units), 0.105 * Units))
+            {
+                // AK-style tactical mag-flick reload: bumping the seated magazine with a fresh magazine
+                // knocks the old magazine tumbling out, then opens the magwell cleanly after 0.22s!
+                EjectSeatedMagazine(True);
+                MagFlickSeatCooldown = 0.22;
+            }
+            else if (DistWell < SeatRad && MagFlickSeatCooldown <= 0.0)
             {
                 if (bBoltActionSingle)
                 {
@@ -879,12 +994,6 @@ function Update(float RealDelta)
                 else if (!bMagInserted)
                 {
                     SeatMagazine(bHeldMagFresh, HeldMagRounds);
-                }
-                else if (bHeldMagFresh && Gun.MagAmmoRemaining < Gun.MagCapacity)
-                {
-                    // Tactical AK/MP5/M14-style mag swap!
-                    EjectOrReleaseAction();
-                    SeatMagazine(True, HeldMagRounds);
                 }
             }
         }
@@ -1032,18 +1141,21 @@ function Update(float RealDelta)
 
     bUseBoneMag = (Rig.Visual.bGenMagFound && Rig.Visual.bGenMagCalibrated && !bBoltActionSingle);
     if (bUseBoneMag || (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated))
-        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded);
-    UpdateHeldFallbackProp(bHoldingMag && !bUseBoneMag, RenderMagPos, RenderMagRot, Units);
+        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag && !bMagInserted, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded);
+    // When holding a fresh mag while the old mag is STILL seated (e.g. AK tactical mag-flick!),
+    // keep the seated gun's bone magazine visually IN the rifle and show a 2nd held magazine prop in your offhand!
+    UpdateHeldFallbackProp(bHoldingMag && (!bUseBoneMag || bMagInserted), RenderMagPos, RenderMagRot, Units);
     UpdateBreechRoundVisual(Units);
 }
 
 function ClearPose()
 {
     bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False;
-    ActionTravel = 0.0;
+    ActionTravel = 0.0; MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
     if (Rig != None && Rig.Visual != None) Rig.Visual.ClearGenericPhysicalPose();
     UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
     if (BreechRoundProp != None) BreechRoundProp.bHidden = True;
+    if (EjectedMagProp != None) EjectedMagProp.bHidden = True;
 }
 
 function Destroyed()
@@ -1051,6 +1163,7 @@ function Destroyed()
     ClearPose();
     if (HeldProp != None) { HeldProp.Destroy(); HeldProp = None; }
     if (BreechRoundProp != None) { BreechRoundProp.Destroy(); BreechRoundProp = None; }
+    if (EjectedMagProp != None) { EjectedMagProp.Destroy(); EjectedMagProp = None; }
     Super.Destroyed();
 }
 

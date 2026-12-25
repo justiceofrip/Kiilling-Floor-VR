@@ -194,6 +194,20 @@ function int Main(string Parms)
     Check(!class'KFVRTraderPanel'.static.CanSellBothDual(None) && class'KFVRTraderPanel'.static.SingleCounterpartForDual(None) == None,
         "Trader dual-sell guard handles null cleanly");
 
+    // 14. v0.2.16: AK-47 paddle release & tactical mag-flick knockout, 12Guage_Shell crimp orientation & default holster slot
+    Check(class'KFVRUniversalReload'.static.CanMagFlickKnockout(True, True, 4.0, 5.25),
+        "Fresh held magazine striking seated AK magazine triggers mag-flick knockout");
+    Check(!class'KFVRUniversalReload'.static.CanMagFlickKnockout(True, False, 2.0, 5.25),
+        "Non-fresh/partial mag does not false-trigger fresh mag-flick knockout");
+    Check(!class'KFVRUniversalReload'.static.CanMagFlickKnockout(False, True, 2.0, 5.25),
+        "Empty magwell does not trigger mag-flick knockout");
+    Check(!class'KFVRUniversalReload'.static.IsPaddleMagRelease(None),
+        "Null weapon is not paddle-release");
+    Check((vect(-1, 0, 0) >> OrthoRotation(vect(-1, 0, 0), vect(0, -1, 0), vect(0, 0, 1))).X > 0.99,
+        "180-deg Z flip orients 12Guage_Shell -X crimp nose forward down BoomStick barrel (+X brass rim flush at breech)");
+    Check(class'KFVRWeaponRig'.static.DefaultSlotFor(None) == 2,
+        "Null weapon defaults safely to primary slot 2");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

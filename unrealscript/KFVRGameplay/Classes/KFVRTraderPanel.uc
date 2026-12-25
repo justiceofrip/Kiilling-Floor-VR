@@ -521,7 +521,13 @@ function SellTracked(KFWeapon W)
             if (Downgrade != None)
             {
                 Downgrade.GiveTo(Customer);
-                if (Rig != None) Rig.RegisterWeapon(Downgrade, Rig.DefaultSlotFor(Downgrade));
+                if (Rig != None)
+                {
+                    if (KFVRTrackedSingle(Downgrade) != None) KFVRTrackedSingle(Downgrade).VRRig = Rig;
+                    else if (KFVRTrackedDeagle(Downgrade) != None) KFVRTrackedDeagle(Downgrade).VRRig = Rig;
+                    else if (KFVRTrackedMK23(Downgrade) != None) KFVRTrackedMK23(Downgrade).VRRig = Rig;
+                    Rig.RegisterWeapon(Downgrade, class'KFVRWeaponRig'.static.DefaultSlotFor(Downgrade));
+                }
             }
         }
         if (Customer.PlayerReplicationInfo != None)
