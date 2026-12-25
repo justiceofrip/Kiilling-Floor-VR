@@ -214,6 +214,41 @@ function int Main(string Parms)
     Check(VSize(class'KFVRHandVisual'.default.PalmSlideOffset) < 0.001,
         "KFVRHandVisual PalmSlideOffset defaults cleanly to zero");
 
+    // 16. v0.2.18: Flashlight LE_None door fix, 3D Weapon Wheel radial math, Wrist PDA weight + laser gate,
+    // Main Menu walk-away auto-close + character formatting, Trader perk class icons, and Visor HUD defaults
+    Check(class'KFVRFlashlight'.default.LightEffect == LE_None,
+        "KFVRFlashlight defaults to LE_None so KFDoorMover surfaces never render pitch black");
+    Check(class'KFVRWeaponWheel'.static.PickWheelSlice(0.0, 0.0, 8) == -1,
+        "Weapon wheel center deadzone cancels cleanly");
+    Check(class'KFVRWeaponWheel'.static.PickWheelSlice(0.0, 0.35, 8) == 0,
+        "Weapon wheel 12 o'clock selects slice 0");
+    Check(class'KFVRWeaponWheel'.static.PickWheelSlice(0.35, 0.0, 8) == 2,
+        "Weapon wheel 3 o'clock selects slice 2");
+    Check(class'KFVRWeaponWheel'.static.PickWheelSlice(0.0, -0.35, 8) == 4,
+        "Weapon wheel 6 o'clock selects slice 4");
+    Check(class'KFVRWeaponWheel'.static.PickWheelSlice(-0.35, 0.0, 8) == 6,
+        "Weapon wheel 9 o'clock selects slice 6");
+    Check(class'KFVRStatusDisplay'.static.FormatWeightLine(7, 15) == "WT 7/15",
+        "Wrist PDA weight readout formats cleanly");
+    Check(class'KFVRStatusDisplay'.static.CanLaserWristPDA(0.75, 0.45, 0.32),
+        "Wrist PDA laser activates when gazing at wrist within arm reach");
+    Check(!class'KFVRStatusDisplay'.static.CanLaserWristPDA(0.10, 0.45, 0.32),
+        "Wrist PDA laser ignores accidental rays when wrist faces away");
+    Check(!class'KFVRMainMenu'.static.ShouldAutoCloseWalkAway(3.5, True),
+        "Safe Room menu does not auto-close on walk-away");
+    Check(class'KFVRMainMenu'.static.ShouldAutoCloseWalkAway(2.8, False),
+        "In-match menu auto-closes when player walks > 2.4m away");
+    Check(!class'KFVRMainMenu'.static.ShouldAutoCloseWalkAway(1.6, False),
+        "In-match menu stays open at normal viewing distance");
+    Check(class'KFVRMainMenu'.static.FormatCharacterName("DJ_Scully") == "DJ SCULLY",
+        "Character selector formats stock KF1 survivor names cleanly");
+    Check(class'KFVRTraderPanel'.static.PerkIconForTab(0) != None
+        && class'KFVRTraderPanel'.static.PerkIconForTab(4) != None
+        && class'KFVRTraderPanel'.static.PerkIconForTab(6) != None,
+        "Stock KF1 perk icons (including Berserker fist) resolve on Trader tabs");
+    Check(class'KFVRVisorHUD'.default.Style == STY_Translucent && class'KFVRVisorHUD'.default.bHidden,
+        "Floating classic KF1 Visor HUD defaults hidden and translucent");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

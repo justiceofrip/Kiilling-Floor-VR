@@ -346,6 +346,7 @@ function Show-KfvrSetupWizard {
             <CheckBox x:Name="HideBileBlood" Content="Hide Bloat bile &amp; blood overlays"/>
             <CheckBox x:Name="FullBodyIk" Content="Full-body IK"/>
             <CheckBox x:Name="HoloSights" Content="3D Holo sights"/>
+            <CheckBox x:Name="VisorHud" Content="Floating classic HUD"/>
           </WrapPanel>
         </StackPanel>
       </TabItem>
@@ -438,7 +439,7 @@ foreach ($n in @(
     'GameDirText','BrowseGame','Launch','ModeBox','MapBox','MapLabel','DiffBox',
     'HostRow','HostPasswordBox','HostPortBox','CopyJoinCodeBtn','JoinRow','JoinTargetBox','PasteJoinBtn',
     'DesktopModeChk','PhysReloads','HandBox','SnapBox','VignetteBox','SmoothTurn','SeatedMode',
-    'HeadMove','HideBileBlood','FullBodyIk','HoloSights','RuntimeBox','ScaleBox','CasBox',
+    'HeadMove','HideBileBlood','FullBodyIk','HoloSights','VisorHud','RuntimeBox','ScaleBox','CasBox',
     'CpuFallback','NoMirror','AutoUpdateChk','AutoInstallChk','Prerelease','BuildHandsBtn','HandsStatusText',
     'Validate','Stop','RepairBtn','Diagnostics','Logs','Status','Progress',
     'UpdateCheck','WizardBtn','ShortcutBtn','UninstallBtn','ProfileHint'
@@ -587,6 +588,7 @@ function Load-SettingsToUi {
         $c.HideBileBlood.IsChecked  = [bool]$settings.hide_bile_blood
         $c.FullBodyIk.IsChecked     = [bool]$settings.full_body_ik
         $c.HoloSights.IsChecked     = [bool]$settings.holo_sights
+        $c.VisorHud.IsChecked       = [bool]$settings.visor_hud
         $c.CpuFallback.IsChecked    = [bool]$settings.cpu_fallback
         $c.NoMirror.IsChecked       = [bool]$settings.no_mirror
         $c.AutoUpdateChk.IsChecked  = [bool]$settings.auto_update_check
@@ -623,6 +625,7 @@ function Sync-UiToSettings {
     $settings.hide_bile_blood   = [bool]$c.HideBileBlood.IsChecked
     $settings.full_body_ik      = [bool]$c.FullBodyIk.IsChecked
     $settings.holo_sights       = [bool]$c.HoloSights.IsChecked
+    $settings.visor_hud         = [bool]$c.VisorHud.IsChecked
     $settings.runtime           = $runtimes[[Math]::Max(0, $c.RuntimeBox.SelectedIndex)].Id
     $settings.scale             = $scales[[Math]::Max(0, $c.ScaleBox.SelectedIndex)].Val
     $settings.cas_sharpness     = $casOpts[[Math]::Max(0, $c.CasBox.SelectedIndex)].Val
@@ -640,7 +643,7 @@ Load-SettingsToUi
 foreach ($box in @($c.ModeBox, $c.MapBox, $c.DiffBox, $c.HandBox, $c.SnapBox, $c.VignetteBox, $c.RuntimeBox, $c.ScaleBox, $c.CasBox)) {
     $box.Add_SelectionChanged({ Sync-UiToSettings })
 }
-foreach ($chk in @($c.DesktopModeChk, $c.PhysReloads, $c.SmoothTurn, $c.SeatedMode, $c.HeadMove, $c.HideBileBlood, $c.FullBodyIk, $c.HoloSights, $c.CpuFallback, $c.NoMirror, $c.AutoUpdateChk, $c.AutoInstallChk, $c.Prerelease)) {
+foreach ($chk in @($c.DesktopModeChk, $c.PhysReloads, $c.SmoothTurn, $c.SeatedMode, $c.HeadMove, $c.HideBileBlood, $c.FullBodyIk, $c.HoloSights, $c.VisorHud, $c.CpuFallback, $c.NoMirror, $c.AutoUpdateChk, $c.AutoInstallChk, $c.Prerelease)) {
     $chk.Add_Click({ Sync-UiToSettings })
 }
 foreach ($tb in @($c.HostPasswordBox, $c.HostPortBox, $c.JoinTargetBox)) {
@@ -831,7 +834,7 @@ function Show-KfvrBuildHandsDialog {
     $refreshPrereqs = {
         $p = Get-KfvrHandsPrereqs -Layout $LayoutObj -Settings $SettingsObj
         if ($p.SdkOk) {
-            $sdkTxt.Text = '[OK] 1. Killing Floor SDK (ucc.exe) found'
+            $sdkTxt.Text = "[OK] 1. Killing Floor SDK found ($($p.SdkPath))"
             $sdkTxt.Foreground = [Windows.Media.Brushes]::LightGreen
         } else {
             $sdkTxt.Text = '[MISSING] 1. Killing Floor SDK (ucc.exe)'

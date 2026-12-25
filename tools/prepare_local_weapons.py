@@ -397,12 +397,13 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
     return repaired, stats
 
 
-def ensure_compiler_env(game):
+def ensure_compiler_env(game, ucc_path=None):
     source = game / 'System'
     work = ROOT / 'local/compiler'
     system = work / 'System'
     system.mkdir(parents=True, exist_ok=True)
-    if not (source / 'ucc.exe').exists():
+    ucc_src = pathlib.Path(ucc_path) if ucc_path else (source / 'ucc.exe')
+    if not ucc_src.exists():
         raise FileNotFoundError('Install official Killing Floor SDK (Steam app 1260) to obtain ucc.exe')
     for p in source.iterdir():
         if not p.is_file() or (p.suffix.lower() not in ('.dll', '.u', '.int') and p.name.lower() != 'ucc.exe'):
@@ -410,6 +411,9 @@ def ensure_compiler_env(game):
         dest = system / p.name
         if not dest.exists() or dest.stat().st_size != p.stat().st_size or dest.stat().st_mtime_ns != p.stat().st_mtime_ns:
             shutil.copy2(p, dest)
+    ucc_dst = system / 'ucc.exe'
+    if not ucc_dst.exists() or ucc_dst.stat().st_size != ucc_src.stat().st_size or ucc_dst.stat().st_mtime_ns != ucc_src.stat().st_mtime_ns:
+        shutil.copy2(ucc_src, ucc_dst)
     # Build an isolated ucc.exe ini pointing Paths= at the user's real Steam KF1 Animations/Textures/Sounds!
     configuration = (source / 'Default.ini').read_text(encoding='utf-8-sig')
     lines = []
@@ -433,11 +437,11 @@ def ensure_compiler_env(game):
     return work, system, ini_path
 
 
-def build(game, install=False):
+def build(game, install=False, ucc_path=None):
     anims_dir = game / 'Animations'
     work_out = ROOT / 'local/local-weapons'
     work_out.mkdir(parents=True, exist_ok=True)
-    compiler, system, ini_path = ensure_compiler_env(game)
+    compiler, system, ini_path = ensure_compiler_env(game, ucc_path=ucc_path)
 
     pkg_dir = compiler / 'KFVRLocalWeapons'
     models_dir = pkg_dir / 'Models'
@@ -529,6 +533,7 @@ def build(game, install=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Build local 360-degree repaired KF1 VR weapon meshes (KFVRLocalWeapons.u).')
     parser.add_argument('--game', type=pathlib.Path, required=True)
+    parser.add_argument('--ucc', type=pathlib.Path, default=None, help='Optional explicit path to Killing Floor SDK ucc.exe')
     parser.add_argument('--install', action='store_true', help='Also copy KFVRLocalWeapons.u into KillingFloor\\System')
     args = parser.parse_args()
-    build(args.game.resolve(), install=args.install)
+    build(args.game.resolve(), install=args.install, ucc_path=(args.ucc.resolve() if args.ucc else None))

@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.17-preview'
+$script:KfvrVersion = 'v0.2.18-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -91,31 +91,68 @@ function Ensure-KfvrDirs {
     }
 }
 
-function Find-KillingFloorInstall {
-    $candidates = New-Object System.Collections.Generic.List[string]
-    $steamReg = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue).SteamPath
-    if ($steamReg) {
-        $steamRoot = $steamReg -replace '/', '\'
-        $candidates.Add((Join-Path $steamRoot 'steamapps\common\KillingFloor'))
-        $vdf = Join-Path $steamRoot 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf) {
-            foreach ($line in (Get-Content -LiteralPath $vdf -ErrorAction SilentlyContinue)) {
-                if ($line -match '"path"\s+"([^"]+)"') {
-                    $lib = $Matches[1] -replace '\\\\', '\'
-                    $candidates.Add((Join-Path $lib 'steamapps\common\KillingFloor'))
+function Get-KfvrSteamLibraryRoots {
+    $roots = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($regInfo in @(
+        @{ Path = 'HKCU:\Software\Valve\Steam'; Name = 'SteamPath' },
+        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam'; Name = 'InstallPath' },
+        @{ Path = 'HKLM:\SOFTWARE\Valve\Steam'; Name = 'InstallPath' }
+    )) {
+        $steamReg = (Get-ItemProperty -Path $regInfo.Path -Name $regInfo.Name -ErrorAction SilentlyContinue).($regInfo.Name)
+        if ($steamReg) {
+            $steamRoot = ($steamReg -replace '/', '\').TrimEnd('\')
+            if ($steamRoot -and $seen.Add($steamRoot)) { $roots.Add($steamRoot) }
+            $vdf = Join-Path $steamRoot 'steamapps\libraryfolders.vdf'
+            if (Test-Path -LiteralPath $vdf) {
+                foreach ($line in (Get-Content -LiteralPath $vdf -ErrorAction SilentlyContinue)) {
+                    if ($line -match '"path"\s+"([^"]+)"') {
+                        $lib = ($Matches[1] -replace '\\\\', '\').TrimEnd('\')
+                        if ($lib -and $seen.Add($lib)) { $roots.Add($lib) }
+                    }
                 }
             }
         }
     }
-    foreach ($drive in @('C','D','E','F','G','H')) {
-        $candidates.Add("${drive}:\SteamLibrary\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Program Files (x86)\Steam\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Program Files\Steam\steamapps\common\KillingFloor")
-        $candidates.Add("${drive}:\Games\Steam\steamapps\common\KillingFloor")
+    $drives = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name.Length -eq 1 -and $_.Name -match '^[A-Za-z]$' } |
+        Select-Object -ExpandProperty Name)
+    if ($drives.Count -eq 0) { $drives = @('C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z') }
+    foreach ($drive in $drives) {
+        foreach ($rel in @('SteamLibrary', 'Steam', 'Program Files (x86)\Steam', 'Program Files\Steam', 'Games\Steam', 'Games\SteamLibrary')) {
+            $cand = "${drive}:\$rel"
+            if ($seen.Add($cand)) { $roots.Add($cand) }
+        }
     }
-    foreach ($dir in $candidates) {
-        if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'System\KillingFloor.exe'))) {
+    return @($roots)
+}
+
+function Find-KillingFloorInstall {
+    foreach ($lib in (Get-KfvrSteamLibraryRoots)) {
+        $dir = [IO.Path]::Combine($lib, 'steamapps\common\KillingFloor')
+        if ($dir -and (Test-Path -LiteralPath ([IO.Path]::Combine($dir, 'System\KillingFloor.exe')) -ErrorAction SilentlyContinue)) {
             return [IO.Path]::GetFullPath($dir).TrimEnd('\')
+        }
+    }
+    return $null
+}
+
+function Find-KfvrSdkUcc {
+    param([string]$GameDir = '')
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($GameDir) {
+        try {
+            $cleanGame = [IO.Path]::GetFullPath($GameDir).TrimEnd('\')
+            $candidates.Add([IO.Path]::Combine($cleanGame, 'System\ucc.exe'))
+        } catch {}
+    }
+    foreach ($lib in (Get-KfvrSteamLibraryRoots)) {
+        $candidates.Add([IO.Path]::Combine($lib, 'steamapps\common\KillingFloor\System\ucc.exe'))
+        $candidates.Add([IO.Path]::Combine($lib, 'steamapps\common\Killing Floor SDK\System\ucc.exe'))
+    }
+    foreach ($p in $candidates) {
+        if ($p -and (Test-Path -LiteralPath $p -ErrorAction SilentlyContinue)) {
+            return [IO.Path]::GetFullPath($p)
         }
     }
     return $null
@@ -187,6 +224,7 @@ function Read-KfvrSettings {
         head_move           = $true
         full_body_ik        = $false
         holo_sights         = $false
+        visor_hud           = $false
         hide_bile_blood     = $true
         vignette_level      = 0
         cpu_fallback        = $false
@@ -230,6 +268,7 @@ function Read-KfvrSettings {
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHeadMove';      if ($null -ne $v) { $defaults['head_move']       = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgFullBodyIK';    if ($null -ne $v) { $defaults['full_body_ik']    = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHoloSights';    if ($null -ne $v) { $defaults['holo_sights']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgVisorHUD';      if ($null -ne $v) { $defaults['visor_hud']       = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHideBileBlood'; if ($null -ne $v) { $defaults['hide_bile_blood'] = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'CfgVignetteLevel';  if ($v -match '^\d+$') { $defaults['vignette_level'] = [Math]::Max(0, [Math]::Min(2, [int]$v)) }
                 $v = Get-KfvrIniValue $txt $sec 'CfgSnapDegrees';    if ($v -match '^\d+(\.\d+)?$') { $defaults['snap_degrees'] = [Math]::Max(15, [Math]::Min(90, [int][double]$v)) }
@@ -476,6 +515,7 @@ function Prepare-KfvrProfile {
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHeadMove'      ([string][bool]$Settings.head_move)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgFullBodyIK'    ([string][bool]$Settings.full_body_ik)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHoloSights'    ([string][bool]$Settings.holo_sights)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgVisorHUD'      ([string][bool]$Settings.visor_hud)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHideBileBlood' ([string][bool]$Settings.hide_bile_blood)
         $usrText = Set-KfvrIniValue $usrText $sec 'CfgVignetteLevel'  ("$([int]$Settings.vignette_level)")
     }
@@ -592,7 +632,7 @@ function Test-KfvrLocalHandsStatus {
     $sdkPresent = $false
     if ($GameDir) {
         $installed = Test-Path -LiteralPath (Join-Path $GameDir 'System\KFVRLocalHands.u')
-        $sdkPresent = Test-Path -LiteralPath (Join-Path $GameDir 'System\ucc.exe')
+        $sdkPresent = [bool](Find-KfvrSdkUcc -GameDir $GameDir)
     }
     return [pscustomobject]@{
         Installed  = $installed
@@ -638,8 +678,8 @@ function Get-KfvrHandsPrereqs {
     param($Layout, $Settings)
     $kfGame = if ($Settings.game_dir) { [IO.Path]::GetFullPath([string]$Settings.game_dir).TrimEnd('\') } else { '' }
     $gameOk = ($kfGame -and (Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe')))
-    $uccPath = if ($kfGame) { Join-Path $kfGame 'System\ucc.exe' } else { '' }
-    $sdkOk = ($gameOk -and (Test-Path -LiteralPath $uccPath))
+    $uccPath = if ($gameOk) { Find-KfvrSdkUcc -GameDir $kfGame } else { '' }
+    $sdkOk = ($gameOk -and [bool]$uccPath)
     $pyExe = $null
     if (Get-Command py -ErrorAction SilentlyContinue) { $pyExe = (Get-Command py).Source }
     elseif (Get-Command python -ErrorAction SilentlyContinue) { $pyExe = (Get-Command python).Source }
@@ -667,9 +707,9 @@ function Build-KfvrLocalHands {
     if (!$kfGame -or !(Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe'))) {
         throw 'Select a valid Killing Floor 1 install folder first.'
     }
-    $ucc = Join-Path $kfGame 'System\ucc.exe'
-    if (!(Test-Path -LiteralPath $ucc)) {
-        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
+    $ucc = Find-KfvrSdkUcc -GameDir $kfGame
+    if (!$ucc) {
+        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System or any Steam library. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
     }
     $prepScript = Join-Path $Layout.Root 'tools\prepare_native_hands.py'
     if (!(Test-Path -LiteralPath $prepScript)) {
@@ -693,6 +733,7 @@ function Build-KfvrLocalHands {
             }
         }
     }
+    Copy-Item -LiteralPath $ucc -Destination (Join-Path $compSys 'ucc.exe') -Force
     Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $compSys 'KFVRGameplay.u') -Force
     $defIni = [IO.File]::ReadAllText((Join-Path $kfGame 'System\Default.ini'), [Text.Encoding]::Default)
     $iniLines = New-Object System.Collections.Generic.List[string]
@@ -742,9 +783,9 @@ function Build-KfvrLocalWeapons {
     if (!$kfGame -or !(Test-Path -LiteralPath (Join-Path $kfGame 'System\KillingFloor.exe'))) {
         throw 'Select a valid Killing Floor 1 install folder first.'
     }
-    $ucc = Join-Path $kfGame 'System\ucc.exe'
-    if (!(Test-Path -LiteralPath $ucc)) {
-        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
+    $ucc = Find-KfvrSdkUcc -GameDir $kfGame
+    if (!$ucc) {
+        throw "Killing Floor SDK (ucc.exe) not found in $kfGame\System or any Steam library. Install the free 'Killing Floor SDK' tool in Steam (App ID 1260), then retry."
     }
     $prepScript = Join-Path $Layout.Root 'tools\prepare_local_weapons.py'
     if (!(Test-Path -LiteralPath $prepScript)) {
@@ -757,7 +798,7 @@ function Build-KfvrLocalWeapons {
         throw 'Python 3 was not found in PATH. Install Python 3 from python.org (or Microsoft Store) to build local KF1 assets.'
     }
 
-    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame, '--install')
+    $args = @($pyCmd.Prefix) + @($prepScript, '--game', $kfGame, '--ucc', $ucc, '--install')
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -1119,7 +1160,7 @@ function Save-KfvrDiagnosticsZip {
         $rep.Add("Game Dir: $($Settings.game_dir)")
         $rep.Add("Profile Dir: $($Layout.ProfileDir)")
         $rep.Add("Mode=$($Settings.start_mode) Map=$($Settings.map) Diff=$($Settings.difficulty) Runtime=$($Settings.runtime) Scale=$($Settings.scale)% CAS=$($Settings.cas_sharpness)% Desktop=$($Settings.desktop_mode) CpuFallback=$($Settings.cpu_fallback) NoMirror=$($Settings.no_mirror)")
-        $rep.Add("VR Prefs: LeftHanded=$($Settings.left_handed) Seated=$($Settings.seated_mode) SmoothTurn=$($Settings.smooth_turn) PhysReloads=$($Settings.physical_reloads) FullBodyIK=$($Settings.full_body_ik) HoloSights=$($Settings.holo_sights) HideBileBlood=$($Settings.hide_bile_blood) Vignette=$($Settings.vignette_level)")
+        $rep.Add("VR Prefs: LeftHanded=$($Settings.left_handed) Seated=$($Settings.seated_mode) SmoothTurn=$($Settings.smooth_turn) PhysReloads=$($Settings.physical_reloads) FullBodyIK=$($Settings.full_body_ik) HoloSights=$($Settings.holo_sights) VisorHUD=$($Settings.visor_hud) HideBileBlood=$($Settings.hide_bile_blood) Vignette=$($Settings.vignette_level)")
         $rep.Add('')
         $rep.Add('=== Setup Check ===')
         $rep.Add($check.Summary)

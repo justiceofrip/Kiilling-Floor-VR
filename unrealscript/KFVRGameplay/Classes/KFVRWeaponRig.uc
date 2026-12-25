@@ -33,7 +33,7 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgHideBileBlood, bCfgCustomHolsters;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgHideBileBlood, bCfgCustomHolsters;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
@@ -46,10 +46,14 @@ var int InventorySlots[16];
 var int DoorUseCount;
 var byte InventoryVisualFailed[16];
 var int InventoryCount, ActiveIndex, SwitchCount, ReloadCount;
-var bool bReloadArmed, bReloadPrevious, bCycleArmed, bCyclePrevious;
+var bool bReloadArmed, bReloadPrevious, bCycleArmed, bCyclePrevious, bCycleWheelOpened;
+var float CycleHoldTime;
 var KFVRWeaponVisual Visual;
 var KFVRHandVisual LeftHand, RightHand;
 var KFVRStatusDisplay StatusDisplay;
+var KFVRWeaponWheel WeaponWheel;
+var KFVRVisorHUD VisorHUD;
+var bool bWeaponWheelFailed, bVisorHudFailed;
 var KFVRAmmoSupplyVisual AmmoSupply;
 var bool bAmmoSupplyFailed;
 var KFVRTraderPanel Trader;
@@ -627,9 +631,14 @@ function bool Active()
     return bTracking && PC!=None && PC.Pawn!=None && PC.Pawn.Health>0
         && PC.Pawn.Weapon==Gun && Level.TimeSeconds-LastInputTime<=0.1;
 }
+function bool IsUiPointerBlockingFire()
+{
+    return (StatusDisplay != None && StatusDisplay.bLaserHoverPad)
+        || (WeaponWheel != None && WeaponWheel.bOpen);
+}
 function bool WantsFire()
 {
-    return Active() && DominantTracked() && bTriggerArmed && !bHolstered && DominantTrigger()>0.75;
+    return Active() && DominantTracked() && bTriggerArmed && !bHolstered && !IsUiPointerBlockingFire() && DominantTrigger()>0.75;
 }
 function RestoreTraderWeapon(optional KFWeapon Preferred)
 {
@@ -662,6 +671,9 @@ function ParkForTrader()
         if (KFVRTrackedKnife(InventoryWeapons[I])!=None) KFVRTrackedKnife(InventoryWeapons[I]).ResetMotion();
     }
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+    if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+    if (VisorHUD!=None) VisorHUD.HideDisplay();
+    CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
     if (UniversalReload!=None) UniversalReload.ClearPose();
@@ -1414,6 +1426,9 @@ function ReleaseInput()
     if (LeftHand!=None) LeftHand.bHidden=True;
     if (RightHand!=None) RightHand.bHidden=True;
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+    if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+    if (VisorHUD!=None) VisorHUD.HideDisplay();
+    CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
     if (UniversalReload!=None) UniversalReload.ClearPose();
@@ -1823,7 +1838,7 @@ function UpdateRig(float Delta)
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
     bGenericAimActive=False; bGenericWantsFire=False;
-    RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.05),0.001,0.1);
+    RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.0005),0.001,0.1);
     // Deliver full-strength lethal impact haptics BEFORE ReleaseInput() exits on death!
     if (Level.NetMode!=NM_DedicatedServer && PC!=None && Level.Pauser==None
         && LastKnownHealth>0 && (PC.Pawn==None || PC.Pawn.Health<=0))
@@ -1893,6 +1908,8 @@ function UpdateRig(float Delta)
                 if (HoloSight!=None) HoloSight.HideAll();
     if (ScopeLens!=None) ScopeLens.UnbindCurrent();
                 if (HolsterProps!=None) HolsterProps.HideAll();
+                if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+                if (VisorHUD!=None) VisorHUD.HideDisplay();
                 if (StatusDisplay!=None) StatusDisplay.HideDisplay();
                 if (DamageIndicator!=None) DamageIndicator.HideDisplay();
                 if (GenericDual!=None) GenericDual.HideVisual();
@@ -1920,6 +1937,8 @@ function UpdateRig(float Delta)
         if (HoloSight!=None) HoloSight.HideAll();
     if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         if (HolsterProps!=None) HolsterProps.HideAll();
+        if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+        if (VisorHUD!=None) VisorHUD.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
         if (ChamberReload!=None) ChamberReload.ClearPose();
@@ -1941,13 +1960,23 @@ function UpdateRig(float Delta)
         if (HoloSight!=None) HoloSight.HideAll();
     if (ScopeLens!=None) ScopeLens.UnbindCurrent();
         if (HolsterProps!=None) HolsterProps.HideAll();
-        if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+        if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+        if (VisorHUD!=None) VisorHUD.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
         if (ChamberReload!=None) ChamberReload.ClearPose();
         if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
-        ResetSupport(); VRMenu.UpdateDisplay();
+        ResetSupport();
+        // Keep Wrist PDA visible & laser-clickable while the Main/Pause Menu is open!
+        if (StatusDisplay==None && !bStatusFailed)
+        {
+            StatusDisplay=Spawn(class'KFVRStatusDisplay',self);
+            if (StatusDisplay==None) bStatusFailed=True;
+            else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay=None; bStatusFailed=True; }
+        }
+        if (StatusDisplay!=None) StatusDisplay.UpdateDisplay();
+        VRMenu.UpdateDisplay();
         return;
     }
     UpdateJumpCrouchAndFlashlight();
@@ -2035,6 +2064,17 @@ function UpdateRig(float Delta)
         else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay=None; bStatusFailed=True; }
     }
     if (StatusDisplay!=None) StatusDisplay.UpdateDisplay();
+    if (bCfgVisorHUD)
+    {
+        if (VisorHUD==None && !bVisorHudFailed)
+        {
+            VisorHUD=Spawn(class'KFVRVisorHUD',self);
+            if (VisorHUD==None) bVisorHudFailed=True;
+            else if (!VisorHUD.Initialize(self)) { VisorHUD.Destroy(); VisorHUD=None; bVisorHudFailed=True; }
+        }
+        if (VisorHUD!=None) VisorHUD.UpdateVisor(RealDelta);
+    }
+    else if (VisorHUD!=None) VisorHUD.HideDisplay();
     if (DamageIndicator!=None) DamageIndicator.UpdateDisplay(RealDelta);
     if (!DominantTracked())
     {
@@ -2143,8 +2183,51 @@ function UpdateRig(float Delta)
         else if ((!bPhysicalReloadDefault || (!Visual.ManualActionReady() && !Visual.bFeedOnSeat)) && Gun.AllowReload())
         { Gun.ReloadMeNow(); ReloadCount++; }
     }
-    if (bCycleArmed && CycleDown && !bCyclePrevious && InventoryCount>1)
-        SelectInventoryWeapon((ActiveIndex+1)%InventoryCount);
+    // Left X: quick tap (< 0.16s) cycles next weapon; hold (>= 0.16s) opens 3D Radial Weapon Select Wheel!
+    if (CycleDown)
+    {
+        if (bCycleArmed && !bCyclePrevious)
+        {
+            CycleHoldTime = 0.0;
+            bCycleWheelOpened = False;
+        }
+        if (bCycleArmed && InventoryCount > 1 && !bRigEditMode)
+        {
+            CycleHoldTime += RealDelta;
+            if (!bCycleWheelOpened && CycleHoldTime >= 0.16)
+            {
+                if (WeaponWheel == None && !bWeaponWheelFailed)
+                {
+                    WeaponWheel = Spawn(class'KFVRWeaponWheel', self);
+                    if (WeaponWheel == None) bWeaponWheelFailed = True;
+                    else if (!WeaponWheel.Initialize(self)) { WeaponWheel.Destroy(); WeaponWheel = None; bWeaponWheelFailed = True; }
+                }
+                if (WeaponWheel != None)
+                {
+                    WeaponWheel.OpenWheel();
+                    bCycleWheelOpened = WeaponWheel.bOpen;
+                }
+            }
+            if (WeaponWheel != None && WeaponWheel.bOpen)
+                WeaponWheel.UpdateDisplay();
+        }
+    }
+    else
+    {
+        if (bCyclePrevious && bCycleArmed)
+        {
+            if (WeaponWheel != None && WeaponWheel.bOpen)
+                WeaponWheel.CloseWheel(True);
+            else if (!bCycleWheelOpened && InventoryCount > 1)
+                SelectInventoryWeapon((ActiveIndex + 1) % InventoryCount);
+        }
+        else if (WeaponWheel != None && WeaponWheel.bOpen)
+        {
+            WeaponWheel.CloseWheel(False);
+        }
+        CycleHoldTime = 0.0;
+        bCycleWheelOpened = False;
+    }
     bReloadPrevious=ReloadDown; bCyclePrevious=CycleDown;
     if (bHolstered)
     {
@@ -2277,7 +2360,7 @@ function UpdateRig(float Delta)
     if (!bHolstered && !IsSpecializedWeapon(Gun))
     {
         bGenericAimActive=True;
-        bGenericWantsFire=bTriggerArmed && DominantTrigger()>0.75
+        bGenericWantsFire=bTriggerArmed && !IsUiPointerBlockingFire() && DominantTrigger()>0.75
             && (ChamberReload==None || ChamberReload.Gun!=Gun || ChamberReload.CanFireNow())
             && (UniversalReload==None || UniversalReload.Gun!=Gun || UniversalReload.CanFireNow());
         // LAW requires stock bAimingRifle to unlock LAWFire.AllowFire().
@@ -2329,7 +2412,7 @@ function UpdateRig(float Delta)
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericReload(RealDelta);
     if (DominantTrigger()<0.15) { bTriggerArmed=True; bDryClickLatched=False; }
-    if (bTriggerArmed && !bHolstered && GenericReloadGun==None && DominantTrigger()>0.75)
+    if (bTriggerArmed && !bHolstered && !IsUiPointerBlockingFire() && GenericReloadGun==None && DominantTrigger()>0.75)
     {
         if ((ChamberReload!=None && ChamberReload.Gun==Gun && !ChamberReload.CanFireNow())
             || (UniversalReload!=None && UniversalReload.Gun==Gun && !UniversalReload.CanFireNow()))
@@ -2389,6 +2472,8 @@ function Destroyed()
     ReleaseInput();
     if (MeleeTarget!=None) MeleeTarget.Destroy();
     if (StatusDisplay!=None) StatusDisplay.Destroy();
+    if (WeaponWheel!=None) WeaponWheel.Destroy();
+    if (VisorHUD!=None) VisorHUD.Destroy();
     if (AmmoSupply!=None) AmmoSupply.Destroy();
     if (Trader!=None) Trader.Destroy();
     if (VRMenu!=None) VRMenu.Destroy();

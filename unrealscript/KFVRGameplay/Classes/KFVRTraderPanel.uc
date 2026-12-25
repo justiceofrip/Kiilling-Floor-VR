@@ -35,11 +35,26 @@ var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
 var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons
 var byte RowHasSellBoth[5];
 var int RowBothPrice[5];
+var Texture PerkIcons[7];
+
+static function Texture PerkIconForTab(int TabIdx)
+{
+    if (TabIdx == 0) return class'KFVetSharpshooter'.default.OnHUDIcon;
+    if (TabIdx == 1) return class'KFVetCommando'.default.OnHUDIcon;
+    if (TabIdx == 2) return class'KFVetSupportSpec'.default.OnHUDIcon;
+    if (TabIdx == 3) return class'KFVetFieldMedic'.default.OnHUDIcon;
+    if (TabIdx == 4) return class'KFVetBerserker'.default.OnHUDIcon;
+    if (TabIdx == 5) return class'KFVetFirebug'.default.OnHUDIcon;
+    if (TabIdx == 6) return class'KFVetDemolitions'.default.OnHUDIcon;
+    return None;
+}
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
+    local int I;
     if (!Super.Initialize(R)) return False;
     Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
+    for (I = 0; I < 7; I++) PerkIcons[I] = PerkIconForTab(I);
     AmmoBoxMesh = StaticMesh(DynamicLoadObject("kf_generic_sm.pickups.Metal_Ammo_Box", class'StaticMesh', True));
     VestMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.Vest", class'StaticMesh', True));
     MedkitMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.FirstAidKit", class'StaticMesh', True));
@@ -873,87 +888,98 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, TabX, SplitPos;
-    local color Ink, PriceInk, Fill, Accent, BorderRed, GoldCol;
+    local int I, YPos, TabX, SplitPos, TitleX;
+    local color Ink, PriceInk, Fill, Accent, RowBorder, GoldCol, IconTint;
+    local Texture TabIcon;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    BorderRed = MakeColor(188, 26, 30);
     GoldCol = MakeColor(255, 214, 110);
 
-    // Horzine Biotech Armory Console styling
-    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
-    Tex.DrawTile(0, 0, 1024, 144, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
-    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 142, 1024, 3, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
-    Tex.DrawTile(0, 1016, 1024, 8, 0, 0, 1, 1, White, BorderRed);
+    // Classic Killing Floor 1 red-bordered armory console styling
+    DrawClassicKFPanel(Tex, 1024, 1024, 144);
 
-    // Tactical corner L-brackets
-    Tex.DrawTile(16, 16, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 16, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(954, 16, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 16, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
+    TitleX = 44;
+    if (ActiveTab >= 0 && ActiveTab < 7 && PerkIcons[ActiveTab] != None)
+    {
+        Tex.DrawTile(42, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], MakeColor(255, 224, 224));
+        TitleX = 94;
+    }
+    DrawFittedText(Tex, TitleX, 16, 980 - TitleX, 44, "TRADER ARMORY  [" $ TabTitleAt(ActiveTab) $ "]", TitleFont, MakeColor(244, 54, 56));
+    DrawFittedText(Tex, 44, 64, 936, 36, HeaderLine, KFBodyFont, MakeColor(236, 232, 232));
+    DrawFittedText(Tex, 44, 104, 936, 32, HighlightLine, TextFont, MakeColor(255, 224, 118));
 
-    DrawFittedText(Tex, 44, 14, 936, 44, "TRADER ARMORY  [" $ TabTitleAt(ActiveTab) $ "]", TitleFont, MakeColor(238, 56, 58));
-    DrawFittedText(Tex, 44, 62, 936, 36, HeaderLine, KFBodyFont, MakeColor(232, 236, 240));
-    DrawFittedText(Tex, 44, 102, 936, 34, HighlightLine, TextFont, MakeColor(255, 224, 118));
-
-    // 9 Clickable Perk Class Tabs (SHARP | COMM | SUPP | MEDIC | ZERK | FIRE | DEMO | OFF | EQUIP)
+    // 9 Clickable Perk Class Tabs with real stock KF1 class icons (SHARP, COMM, SUPP, MEDIC, ZERK fist, FIRE, DEMO, OFF, EQUIP)
     for (I = 0; I < 9; I++)
     {
         TabX = 38 + I * 105;
-        Fill = MakeColor(22, 25, 31);
-        Accent = MakeColor(66, 70, 80);
-        Ink = MakeColor(185, 194, 206);
+        Fill = MakeColor(24, 16, 18);
+        RowBorder = MakeColor(108, 24, 28);
+        Accent = MakeColor(96, 26, 30);
+        Ink = MakeColor(208, 206, 210);
+        IconTint = MakeColor(218, 204, 204);
         if (I == 8)
         {
             Fill = MakeColor(18, 42, 34);
+            RowBorder = MakeColor(58, 174, 114);
             Accent = MakeColor(68, 210, 140);
             Ink = MakeColor(210, 248, 226);
         }
         if (ActiveTab == I)
         {
-            Fill = MakeColor(126, 24, 28);
+            Fill = MakeColor(132, 22, 26);
+            RowBorder = GoldCol;
             Accent = GoldCol;
             Ink = MakeColor(255, 255, 255);
+            IconTint = MakeColor(255, 255, 255);
         }
         if (HoverTab == I)
         {
-            Fill = MakeColor(172, 34, 38);
+            Fill = MakeColor(178, 32, 36);
+            RowBorder = MakeColor(255, 236, 140);
             Accent = MakeColor(255, 236, 140);
             Ink = MakeColor(255, 255, 255);
+            IconTint = MakeColor(255, 255, 255);
         }
-        Tex.DrawTile(TabX, 150, 102, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 66));
+        Tex.DrawTile(TabX, 150, 102, 58, 0, 0, 1, 1, White, RowBorder);
         Tex.DrawTile(TabX + 2, 152, 98, 54, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(TabX + 2, 200, 98, 6, 0, 0, 1, 1, White, Accent);
-        DrawFittedText(Tex, TabX + 4, 152, 94, 48, TabLabelAt(I), SmallFont, Ink, True);
+        Tex.DrawTile(TabX + 2, 201, 98, 5, 0, 0, 1, 1, White, Accent);
+        TabIcon = None;
+        if (I < 7) TabIcon = PerkIcons[I];
+        if (TabIcon != None)
+        {
+            Tex.DrawTile(TabX + 36, 153, 30, 30, 0, 0, TabIcon.USize, TabIcon.VSize, TabIcon, IconTint);
+            DrawFittedText(Tex, TabX + 4, 182, 94, 18, TabLabelAt(I), TinyFont, Ink, True);
+        }
+        else
+        {
+            DrawFittedText(Tex, TabX + 4, 152, 94, 48, TabLabelAt(I), SmallFont, Ink, True);
+        }
     }
 
     for (I = 0; I < 8; I++)
     {
         YPos = 222 + I * 86;
-        Fill = MakeColor(22, 24, 29);
-        Accent = MakeColor(118, 26, 30);
+        Fill = MakeColor(22, 16, 17);
+        RowBorder = MakeColor(108, 22, 26);
+        Accent = MakeColor(158, 26, 30);
         Ink = MakeColor(232, 236, 240);
         PriceInk = GoldCol;
         if (!StateRows[I].Enabled)
         {
-            Ink = MakeColor(106, 114, 124);
-            PriceInk = MakeColor(106, 114, 124);
-            Accent = MakeColor(58, 60, 68);
+            Ink = MakeColor(116, 110, 114);
+            PriceInk = MakeColor(116, 110, 114);
+            RowBorder = MakeColor(62, 34, 38);
+            Accent = MakeColor(66, 40, 44);
         }
         if (I < 5 && RowHasSellBoth[I] != 0)
         {
             // Dual weapon row: split cleanly into [SELL 1] (left 65%) and [SELL BOTH] (right 35%)!
             if (HoverRow == I && HoverSubAction == 0)
             {
-                Fill = MakeColor(146, 26, 30); Accent = GoldCol;
+                Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
                 Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
             }
-            Tex.DrawTile(38, YPos - 2, 646, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+            Tex.DrawTile(38, YPos - 2, 646, 78, 0, 0, 1, 1, White, RowBorder);
             Tex.DrawTile(40, YPos, 642, 74, 0, 0, 1, 1, White, Fill);
             Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
             SplitPos = InStr(Rows[I], "   ");
@@ -967,12 +993,12 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 DrawFittedText(Tex, 66, YPos, 604, 74, Rows[I], KFBodyFont, Ink);
             }
 
-            Fill = MakeColor(66, 20, 24); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
+            Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
             if (HoverRow == I && HoverSubAction == 1)
             {
-                Fill = MakeColor(178, 34, 36); Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
             }
-            Tex.DrawTile(694, YPos - 2, 292, 78, 0, 0, 1, 1, White, MakeColor(80, 56, 60));
+            Tex.DrawTile(694, YPos - 2, 292, 78, 0, 0, 1, 1, White, RowBorder);
             Tex.DrawTile(696, YPos, 288, 74, 0, 0, 1, 1, White, Fill);
             Tex.DrawTile(696, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
             DrawFittedText(Tex, 712, YPos, 264, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
@@ -980,12 +1006,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         if (HoverRow == I)
         {
-            Fill = MakeColor(146, 26, 30);
+            Fill = MakeColor(148, 24, 28);
+            RowBorder = GoldCol;
             Accent = GoldCol;
             Ink = MakeColor(255, 255, 255);
             PriceInk = MakeColor(255, 242, 168);
         }
-        Tex.DrawTile(38, YPos - 2, 948, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+        Tex.DrawTile(38, YPos - 2, 948, 78, 0, 0, 1, 1, White, RowBorder);
         Tex.DrawTile(40, YPos, 944, 74, 0, 0, 1, 1, White, Fill);
         Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
         SplitPos = InStr(Rows[I], "   ");
@@ -1002,23 +1029,23 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     // Bottom navigation bar: 3 clear clickable buttons (< PREV PAGE | NEXT PAGE > | CLOSE)
     YPos = 222 + 8 * 86;
-    Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(146, 26, 30); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(38, YPos - 2, 304, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Accent = MakeColor(158, 26, 30); Ink = MakeColor(232, 236, 240);
+    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(38, YPos - 2, 304, 78, 0, 0, 1, 1, White, RowBorder);
     Tex.DrawTile(40, YPos, 300, 74, 0, 0, 1, 1, White, Fill);
     Tex.DrawTile(40, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
     DrawFittedText(Tex, 56, YPos, 276, 74, "< PREV PAGE", KFBodyFont, Ink, True);
 
-    Fill = MakeColor(22, 24, 29); Accent = MakeColor(118, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(146, 26, 30); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(354, YPos - 2, 326, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Accent = MakeColor(158, 26, 30); Ink = MakeColor(232, 236, 240);
+    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(354, YPos - 2, 326, 78, 0, 0, 1, 1, White, RowBorder);
     Tex.DrawTile(356, YPos, 322, 74, 0, 0, 1, 1, White, Fill);
     Tex.DrawTile(356, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
     DrawFittedText(Tex, 372, YPos, 298, 74, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFBodyFont, Ink, True);
 
-    Fill = MakeColor(48, 20, 22); Accent = MakeColor(210, 48, 52); Ink = MakeColor(255, 225, 225);
-    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(692, YPos - 2, 294, 78, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
+    Fill = MakeColor(52, 18, 20); RowBorder = MakeColor(178, 36, 40); Accent = MakeColor(210, 48, 52); Ink = MakeColor(255, 225, 225);
+    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(692, YPos - 2, 294, 78, 0, 0, 1, 1, White, RowBorder);
     Tex.DrawTile(694, YPos, 290, 74, 0, 0, 1, 1, White, Fill);
     Tex.DrawTile(694, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
     DrawFittedText(Tex, 710, YPos, 266, 74, "CLOSE", KFBodyFont, Ink, True);
@@ -1040,6 +1067,7 @@ simulated function Destroyed()
     BeamColor = None;
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
+    for (I = 0; I < 7; I++) PerkIcons[I] = None;
     AmmoBoxMesh = None; VestMesh = None; MedkitMesh = None;
     Shop = None; Rules = None; Customer = None; PreviousGun = None;
     Super.Destroyed();

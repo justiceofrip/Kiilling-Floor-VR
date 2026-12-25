@@ -4,6 +4,10 @@
 class KFVRMainMenu extends KFVRStatusDisplay;
 
 var bool bOpen, bSafeRoomMode, bSettingsTab, bCheatsTab, bDeployTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
+var bool bSoloPaused;
+var float SavedTimeDilation;
+var array<xUtil.PlayerRecord> CharRecords;
+var int CharIndex;
 var int HoverRow, LastHoverRow, SettingsPage;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var string Rows[7], TitleLine, HintLine;
@@ -182,6 +186,74 @@ function RefreshMapPreview()
     }
 }
 
+static function bool ShouldAutoCloseWalkAway(float DistMetres, bool bSafeRoom)
+{
+    return !bSafeRoom && DistMetres > 2.4;
+}
+
+static function string FormatCharacterName(string RawName)
+{
+    local string OutStr;
+    if (RawName == "") return "DEFAULT";
+    OutStr = Repl(RawName, "_", " ");
+    return Caps(OutStr);
+}
+
+function LoadCharacterList()
+{
+    local array<xUtil.PlayerRecord> AllRecs;
+    local KFPlayerController KFPC;
+    local string CurChar;
+    local int I;
+
+    CharRecords.Length = 0;
+    CharIndex = 0;
+    class'xUtil'.static.GetPlayerList(AllRecs);
+    if (Rig != None && Rig.PC != None)
+    {
+        KFPC = KFPlayerController(Rig.PC);
+        CurChar = Rig.PC.GetDefaultURL("Character");
+    }
+
+    for (I = 0; I < AllRecs.Length; I++)
+    {
+        if (AllRecs[I].DefaultName == "") continue;
+        if (AllRecs[I].Menu != "" && InStr(";" $ AllRecs[I].Menu $ ";", ";DUP;") != -1) continue;
+        if (Class<SPECIES_KFMaleHuman>(AllRecs[I].Species) == None) continue;
+        if (KFPC != None && !KFPC.CharacterAvailable(AllRecs[I].DefaultName)) continue;
+        CharRecords[CharRecords.Length] = AllRecs[I];
+        if (CurChar != "" && AllRecs[I].DefaultName ~= CurChar)
+            CharIndex = CharRecords.Length - 1;
+    }
+}
+
+function string CurrentCharacterLabel()
+{
+    if (CharRecords.Length <= 0) return "DEFAULT";
+    CharIndex = Clamp(CharIndex, 0, CharRecords.Length - 1);
+    return FormatCharacterName(CharRecords[CharIndex].DefaultName);
+}
+
+function CycleCharacter()
+{
+    local KFHumanPawn KFP;
+    if (CharRecords.Length <= 0) LoadCharacterList();
+    if (CharRecords.Length <= 0 || Rig == None || Rig.PC == None) return;
+    CharIndex = (CharIndex + 1) % CharRecords.Length;
+    Rig.PC.ConsoleCommand("ChangeCharacter " $ CharRecords[CharIndex].DefaultName);
+    // In Solo/Standalone, also apply the chosen playermodel immediately on the live pawn
+    // and recalibrate Full-Body IK so DJ Scully / Mr. Foster swaps right in front of you!
+    if (Level.NetMode == NM_Standalone)
+    {
+        KFP = KFHumanPawn(Rig.PC.Pawn);
+        if (KFP != None)
+        {
+            KFP.Setup(CharRecords[CharIndex], True);
+            if (Rig.BodyReplica != None) Rig.BodyReplica.bCalibrated = False;
+        }
+    }
+}
+
 function OpenMenu(optional bool SafeRoom)
 {
     local vector X, Y, Z;
@@ -192,17 +264,25 @@ function OpenMenu(optional bool SafeRoom)
     bSettingsTab = False;
     bCheatsTab = False;
     bDeployTab = SafeRoom;
+    if (CharRecords.Length == 0) LoadCharacterList();
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
     GetAxes(Rig.GetViewForwardRotation(), X, Y, Z);
-    // Comfortable KF: Incursion Horzine holoconsole distance (1.38m forward, slight ergonomic tilt).
+    // Comfortable Horzine holoconsole distance (1.38m forward, slight ergonomic tilt).
     BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Rig.Tracking.UnitsPerMetre;
     Tilt = OrthoRotation(-X, -Y, Z);
     Tilt.Pitch += 1100;
     SetLocation(BoardAnchor);
     SetRotation(Tilt);
     SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.94 / 100.0);
+    // Single-Player / Standalone freeze-pause: slow game simulation 1000x while keeping 6DoF VR tracking & menu crisp!
+    if (!SafeRoom && Level.NetMode == NM_Standalone && !bSoloPaused)
+    {
+        SavedTimeDilation = FClamp(Level.TimeDilation, 0.1, 2.0);
+        bSoloPaused = True;
+        Level.TimeDilation = 0.001;
+    }
     bOpen = True; bHidden = False;
     bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
     HoverRow = -1; LastHoverRow = -1; PreviousText = "";
@@ -219,6 +299,11 @@ function SuspendVisuals()
 
 function CloseMenu()
 {
+    if (bSoloPaused)
+    {
+        Level.TimeDilation = FClamp(SavedTimeDilation, 0.1, 2.0);
+        bSoloPaused = False;
+    }
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
     if (PointerBeam != None) PointerBeam.bHidden = True;
@@ -311,41 +396,42 @@ function Snapshot()
             else Rows[3] = "MOVE DIRECTION:  HEAD (HMD)";
             if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
             else Rows[4] = "SWAP STICKS:  OFF";
-            Rows[5] = "OPTICS & BODY (2/3)  >";
+            Rows[5] = "OPTICS, HUD & CHARACTER (2/3)  >";
             Rows[6] = "<  BACK TO MENU";
         }
         else if (SettingsPage == 1)
         {
-            TitleLine = "OPTICS & BODY  (2/3)";
-            HintLine = "STAND OR SIT NORMALLY, THEN CALIBRATE";
+            TitleLine = "OPTICS, HUD & CHARACTER  (2/3)";
+            HintLine = "TOGGLE CLASSIC FLOATING HUD OR SWITCH SURVIVOR";
             if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
             else Rows[0] = "BODY MODE:  HANDS ONLY";
             if (Rig != None && !Rig.bCfgHoloSights) Rows[1] = "HOLO SIGHTS:  OFF (IRONS)";
             else Rows[1] = "HOLO SIGHTS:  ON (3D)";
-            if (Rig != None && Rig.bCfgSeatedMode) Rows[2] = "POSTURE:  SEATED (+35cm)";
-            else Rows[2] = "POSTURE:  STANDING";
-            if (Rig != None) Rows[3] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
-            else Rows[3] = "CALIBRATE HEIGHT";
-            if (Rig != None && Rig.bPhysicalReloadDefault) Rows[4] = "PHYSICAL RELOADS:  ON";
-            else Rows[4] = "PHYSICAL RELOADS:  OFF";
-            Rows[5] = "COMFORT & FX (3/3)  >";
+            if (Rig != None && Rig.bCfgVisorHUD) Rows[2] = "VISOR HUD:  CLASSIC FLOATING";
+            else Rows[2] = "VISOR HUD:  OFF (WRIST PDA)";
+            Rows[3] = "CHARACTER:  " $ CurrentCharacterLabel();
+            if (Rig != None && Rig.bCfgSeatedMode) Rows[4] = "POSTURE:  SEATED (+35cm)";
+            else Rows[4] = "POSTURE:  STANDING";
+            Rows[5] = "COMFORT & HOLSTERS (3/3)  >";
             Rows[6] = "<  CONTROLS (1/3)";
         }
         else
         {
             TitleLine = "COMFORT & HOLSTERS  (3/3)";
-            HintLine = "GRAB & DRAG CHEST RIG HOLSTERS LIVE IN VR";
-            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[0] = "COMFORT VIGNETTE:  LOW";
-            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[0] = "COMFORT VIGNETTE:  HIGH";
-            else Rows[0] = "COMFORT VIGNETTE:  OFF";
-            if (Rig != None && Rig.bCfgHideBileBlood) Rows[1] = "BILE & BLOOD FX:  HIDDEN";
-            else Rows[1] = "BILE & BLOOD FX:  STOCK";
-            if (Rig != None && Rig.bRigEditMode) Rows[2] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
-            else Rows[2] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
-            Rows[3] = "RESET HOLSTERS & HEIGHT TO DEFAULTS";
-            Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
-            Rows[5] = "<  OPTICS & BODY (2/3)";
-            Rows[6] = "<  BACK TO MENU";
+            HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  GRAB & DRAG HOLSTERS IN VR";
+            if (Rig != None && Rig.bPhysicalReloadDefault) Rows[0] = "PHYSICAL RELOADS:  ON";
+            else Rows[0] = "PHYSICAL RELOADS:  OFF";
+            if (Rig != None) Rows[1] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
+            else Rows[1] = "CALIBRATE HEIGHT";
+            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[2] = "COMFORT VIGNETTE:  LOW";
+            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[2] = "COMFORT VIGNETTE:  HIGH";
+            else Rows[2] = "COMFORT VIGNETTE:  OFF";
+            if (Rig != None && Rig.bCfgHideBileBlood) Rows[3] = "BILE & BLOOD FX:  HIDDEN";
+            else Rows[3] = "BILE & BLOOD FX:  STOCK";
+            if (Rig != None && Rig.bRigEditMode) Rows[4] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
+            else Rows[4] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
+            Rows[5] = "RESET HOLSTERS & HEIGHT";
+            Rows[6] = "<  OPTICS & CHARACTER (2/3)";
         }
     }
     else if (bSafeRoomMode || bDeployTab)
@@ -374,8 +460,9 @@ function Snapshot()
     }
     else
     {
-        TitleLine = "PAUSE MENU";
-        HintLine = "LEFT MENU / B TO CLOSE  |  POINT + TRIGGER";
+        if (bSoloPaused) TitleLine = "PAUSE MENU  [PAUSED]";
+        else TitleLine = "PAUSE MENU";
+        HintLine = "LEFT MENU / B TO CLOSE  |  WALK AWAY TO AUTO-CLOSE";
         Rows[0] = "RESUME MATCH";
         Rows[1] = "TESTING CHEATS & RANGE  >";
         if (Level.NetMode == NM_Standalone) Rows[2] = "OPEN TRADER HERE";
@@ -466,30 +553,31 @@ function ExecuteRow(int Row)
         {
             if (Row == 0) Rig.bCfgFullBodyIK = !Rig.bCfgFullBodyIK;
             else if (Row == 1) Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
-            else if (Row == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
-            else if (Row == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
-            else if (Row == 4) Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
+            else if (Row == 2) Rig.bCfgVisorHUD = !Rig.bCfgVisorHUD;
+            else if (Row == 3) CycleCharacter();
+            else if (Row == 4) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
             else if (Row == 5) SettingsPage = 2;
             else if (Row == 6) SettingsPage = 0;
         }
         else
         {
-            if (Row == 0) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
-            else if (Row == 1) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
-            else if (Row == 2)
+            if (Row == 0) Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
+            else if (Row == 1) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
+            else if (Row == 2) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
+            else if (Row == 3) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
+            else if (Row == 4)
             {
                 Rig.ToggleRigEditMode();
                 CloseMenu();
                 return;
             }
-            else if (Row == 3)
+            else if (Row == 5)
             {
                 Rig.CfgHeightOffsetM = 0.0;
                 Rig.ResetHolsterPositions();
                 Rig.PulseLeft(0.28, 20);
             }
-            else if (Row == 5) SettingsPage = 1;
-            else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }
+            else if (Row == 6) SettingsPage = 1;
         }
         Rig.PublishLiveSettings();
         Rig.SaveConfig();
@@ -602,10 +690,31 @@ simulated function UpdateDisplay()
 
     Units = Rig.Tracking.UnitsPerMetre;
     if (Units < 1.0) return;
+
+    // Auto-close the in-game menu if the player walks away (> 2.4 m) so it never gets stranded behind you!
+    if (ShouldAutoCloseWalkAway(VSize(Rig.Tracking.HeadPosition - Location) / Units, bSafeRoomMode))
+    {
+        CloseMenu();
+        return;
+    }
+
+    // Re-assert Solo freeze-pause so ZED-time end or wave ticks never unfreeze mid-pause.
+    if (bSoloPaused && Level.NetMode == NM_Standalone && !bSafeRoomMode)
+        Level.TimeDilation = 0.001;
+
     GetAxes(Rotation, Front, Right, Up);
     HoverRow = -1; CursorU = -1; CursorV = -1;
     PokeRow = -1; Poked = False;
     BestD = 0.095 * Units;
+
+    // If the dominant hand laser is currently clicking the Wrist PDA, yield laser input to the wrist!
+    if (Rig.StatusDisplay != None && Rig.StatusDisplay.bLaserHoverPad)
+    {
+        if (PointerBeam != None) PointerBeam.bHidden = True;
+        RefreshMapPreview();
+        Snapshot();
+        return;
+    }
 
     // 1. Direct tactile finger poke with either hand anywhere across a button bar
     if ((Rig.Tracking.Flags & 2) != 0)
@@ -697,73 +806,59 @@ simulated function UpdateDisplay()
 simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, SplitPos;
-    local color Ink, ValInk, Fill, Accent, BorderRed, PanelBg;
+    local color Ink, ValInk, Fill, Accent, RowBorder;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    // Killing Floor: Incursion Horzine dark-steel & blood-crimson tactical console styling
-    PanelBg = MakeColor(10, 11, 14);
-    BorderRed = MakeColor(188, 26, 30);
-    Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, PanelBg);
+    // Classic Killing Floor 1 flatscreen red-bordered menu aesthetic
+    DrawClassicKFPanel(Tex, 1024, 1024, 178);
 
-    // Subtle Horzine horizontal industrial grid header band
-    Tex.DrawTile(0, 0, 1024, 178, 0, 0, 1, 1, White, MakeColor(18, 12, 14));
-    Tex.DrawTile(0, 0, 1024, 8, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 174, 1024, 4, 0, 0, 1, 1, White, MakeColor(125, 22, 26));
-    Tex.DrawTile(0, 1016, 1024, 8, 0, 0, 1, 1, White, BorderRed);
-
-    // Tactical L-brackets in all 4 corners (Horzine Holoterminal framing)
-    Tex.DrawTile(16, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(954, 18, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 18, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(954, 1002, 54, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 964, 4, 42, 0, 0, 1, 1, White, BorderRed);
-
-    // Crisp auto-fitted Horzine header
-    DrawFittedText(Tex, 48, 22, 928, 28, "HORZINE BIOTECH // KILLING FLOOR VR", SmallFont, MakeColor(145, 152, 160));
-    DrawFittedText(Tex, 48, 54, 928, 60, TitleLine, TitleFont, MakeColor(238, 56, 58));
-    DrawFittedText(Tex, 48, 122, 928, 38, HintLine, TextFont, MakeColor(180, 188, 198));
+    // Crisp auto-fitted classic KF1 header
+    DrawFittedText(Tex, 48, 24, 928, 28, "KILLING FLOOR 1  //  NATIVE VR", SmallFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 48, 56, 928, 60, TitleLine, TitleFont, MakeColor(244, 52, 54));
+    DrawFittedText(Tex, 48, 124, 928, 38, HintLine, TextFont, MakeColor(208, 198, 198));
 
     for (I = 0; I < 7; I++)
     {
         YPos = 210 + I * 108;
-        Fill = MakeColor(22, 24, 29);
-        Accent = MakeColor(118, 26, 30);
-        Ink = MakeColor(196, 202, 212);
-        ValInk = MakeColor(248, 248, 252);
+        Fill = MakeColor(22, 16, 17);
+        RowBorder = MakeColor(118, 22, 26);
+        Accent = MakeColor(168, 26, 30);
+        Ink = MakeColor(218, 214, 216);
+        ValInk = MakeColor(255, 244, 232);
 
         if ((!bSettingsTab && !bCheatsTab && (bSafeRoomMode || bDeployTab) && I == 5)
             || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && I == 0))
         {
-            Fill = MakeColor(18, 62, 40);
-            Accent = MakeColor(54, 210, 128);
+            Fill = MakeColor(18, 58, 36);
+            RowBorder = MakeColor(62, 186, 114);
+            Accent = MakeColor(62, 218, 132);
             Ink = MakeColor(242, 255, 246);
         }
         else if ((!bSettingsTab && !bCheatsTab && bSafeRoomMode && I == 6)
             || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && (I == 1 || I == 5)))
         {
-            Fill = MakeColor(56, 42, 16);
+            Fill = MakeColor(54, 34, 14);
+            RowBorder = MakeColor(196, 146, 48);
             Accent = MakeColor(245, 192, 62);
             Ink = MakeColor(255, 244, 214);
         }
         if (HoverRow == I)
         {
-            Fill = MakeColor(146, 26, 30);
+            Fill = MakeColor(148, 24, 28);
+            RowBorder = MakeColor(255, 210, 110);
             Accent = MakeColor(255, 210, 110);
             Ink = MakeColor(255, 255, 255);
-            ValInk = MakeColor(255, 232, 150);
+            ValInk = MakeColor(255, 238, 164);
             if ((!bSettingsTab && !bCheatsTab && (bSafeRoomMode || bDeployTab) && I == 5)
                 || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && I == 0))
                 Fill = MakeColor(32, 138, 84);
         }
 
-        // Outer beveled metal border + row body + glowing left indicator tab
-        Tex.DrawTile(38, YPos - 2, 948, 92, 0, 0, 1, 1, White, MakeColor(52, 54, 62));
-        Tex.DrawTile(40, YPos, 944, 88, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(40, YPos, 14, 88, 0, 0, 1, 1, White, Accent);
+        // Classic KF1 crimson-framed button bar
+        Tex.DrawTile(38, YPos - 2, 948, 92, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(41, YPos + 1, 942, 86, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(41, YPos + 1, 14, 86, 0, 0, 1, 1, White, Accent);
 
         SplitPos = InStr(Rows[I], ":  ");
         if (SplitPos > 0)

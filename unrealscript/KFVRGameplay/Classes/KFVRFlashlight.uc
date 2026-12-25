@@ -31,7 +31,12 @@ simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional 
 
     if (Hit != None)
     {
-        LightPos = HitLoc - AimDir * (0.45 * Units);
+        // Offset along the surface normal so flat StaticMesh movers (KFDoorMover on KF-Farm etc.)
+        // always sit cleanly on the lit side of the dynamic point light even at steep angles.
+        if (VSize(HitNorm) > 0.1)
+            LightPos = HitLoc + Normal(HitNorm) * (0.28 * Units) - AimDir * (0.14 * Units);
+        else
+            LightPos = HitLoc - AimDir * (0.45 * Units);
         DistRatio = FClamp(VSize(HitLoc - MuzzlePos) / FMax(1.0, RangeUU), 0.0, 1.0);
     }
     else
@@ -42,7 +47,7 @@ simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional 
 
     SetLocation(LightPos);
     LightType = LT_Steady;
-    LightEffect = LE_NonIncidence;
+    LightEffect = LE_None;
     bDynamicLight = True;
     LightHue = 32;
     LightSaturation = 215;
@@ -55,6 +60,7 @@ defaultproperties
     MaxRangeMetres=16.0
     DrawType=DT_None
     LightType=LT_None
+    LightEffect=LE_None
     bDynamicLight=False
     bNoDelete=False
     RemoteRole=ROLE_None

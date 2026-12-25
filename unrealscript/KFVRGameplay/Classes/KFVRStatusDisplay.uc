@@ -11,7 +11,9 @@ var FinalBlend PanelMaterial;
 var Font TextFont, TitleFont, KFBodyFont, SmallFont, TinyFont;
 var KFWeapon DisplayedGun;
 var int DisplayedHealth, DisplayedArmor, DisplayedLoaded, DisplayedSpare, DisplayedLeft, DisplayedRight, DisplayedCashAmount;
+var int DisplayedWeight, DisplayedMaxWeight;
 var int TextureUpdates, RenderCalls;
+var Texture KFBorderTex, KFThinBorderTex;
 var bool bDual, bMelee, bBossActive, bTraderOpenNow, bHasTraderTarget;
 var float HealthFraction, ArmorFraction, BossFraction, AttachmentError;
 var vector ExpectedPosition;
@@ -27,9 +29,13 @@ var ConstantColor ChassisColor, StrapColor;
 // 3D floating Trader direction arrow between waves
 var KFVRTraderArrow TraderArrow;
 
-// 5 tactile finger-poke wrist PDA buttons: 0=MENU, 1=PERK, 2=DOSH, 3=LITE, 4=RIG
-var int HoverPad;
-var bool bPokeLatched;
+// 5 tactile finger-poke + dominant-laser wrist PDA buttons: 0=MENU, 1=PERK, 2=DOSH, 3=LITE, 4=RIG
+var int HoverPad, LastHoverPad;
+var bool bPokeLatched, bLaserHoverPad, bLaserTrigArmed, bLaserTrigPrev;
+var float WristCursorU, WristCursorV;
+var KFVRHoloFrame WristPointerBeam;
+var ConstantColor WristBeamColor;
+var FinalBlend WristBeamMat;
 var int PerkIndex;
 
 simulated function bool Initialize(KFVRWeaponRig R)
@@ -55,7 +61,9 @@ simulated function bool Initialize(KFVRWeaponRig R)
     PanelMaterial = new(None) class'FinalBlend'; PanelMaterial.Material = Surface;
     PanelMaterial.FrameBufferBlending = FB_Overwrite; PanelMaterial.ZTest = True;
     PanelMaterial.ZWrite = True; PanelMaterial.TwoSided = True; Skins[0] = PanelMaterial;
-    // Physical tactical PDA bezel & forearm strap (only on the wrist PDA instance, not full-size menus).
+    KFBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thick_border", class'Texture', True));
+    KFThinBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thin_border", class'Texture', True));
+    // Physical tactical PDA bezel, forearm strap & wrist laser beam (only on the wrist PDA instance).
     if (Class == class'KFVRStatusDisplay')
     {
         ChassisColor = new(None) class'ConstantColor';
@@ -66,9 +74,58 @@ simulated function bool Initialize(KFVRWeaponRig R)
         if (PdaChassis != None) { PdaChassis.Skins[0] = ChassisColor; PdaChassis.bUnlit = False; PdaChassis.AmbientGlow = 20; PdaChassis.bHidden = True; }
         PdaStrap = Spawn(class'KFVRHoloFrame', self);
         if (PdaStrap != None) { PdaStrap.Skins[0] = StrapColor; PdaStrap.bUnlit = False; PdaStrap.AmbientGlow = 14; PdaStrap.bHidden = True; }
+        WristBeamColor = new(None) class'ConstantColor';
+        WristBeamColor.Color = MakeColor(235, 48, 52);
+        WristBeamMat = new(None) class'FinalBlend';
+        WristBeamMat.Material = WristBeamColor;
+        WristBeamMat.FrameBufferBlending = FB_Translucent;
+        WristBeamMat.ZTest = True;
+        WristBeamMat.ZWrite = False;
+        WristBeamMat.TwoSided = True;
+        WristPointerBeam = Spawn(class'KFVRHoloFrame', self);
+        if (WristPointerBeam != None) { WristPointerBeam.bUnlit = True; WristPointerBeam.Skins[0] = WristBeamMat; WristPointerBeam.bHidden = True; }
     }
-    HoverPad = -1;
+    HoverPad = -1; LastHoverPad = -1; WristCursorU = -1.0; WristCursorV = -1.0;
     return True;
+}
+
+simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
+{
+    local color PanelBg, OuterRed, InnerRed, DarkSteel;
+    if (Tex == None || White == None) return;
+    PanelBg   = MakeColor(12, 10, 11);
+    OuterRed  = MakeColor(178, 22, 26);
+    InnerRed  = MakeColor(118, 18, 22);
+    DarkSteel = MakeColor(26, 14, 15);
+
+    Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
+    if (KFBorderTex != None)
+        Tex.DrawTile(0, 0, W, H, 0, 0, KFBorderTex.USize, KFBorderTex.VSize, KFBorderTex, MakeColor(145, 72, 72));
+    // Re-darken the inner reading area while keeping authentic weathered KF1 menu edges
+    Tex.DrawTile(16, 16, W - 32, H - 32, 0, 0, 1, 1, White, PanelBg);
+    Tex.DrawTile(16, 16, W - 32, HeaderH - 16, 0, 0, 1, 1, White, DarkSteel);
+
+    // Classic Killing Floor 1 double crimson flatscreen frame borders
+    Tex.DrawTile(0, 0, W, 8, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(0, H - 8, W, 8, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(0, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 8, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
+
+    Tex.DrawTile(14, 14, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(14, H - 17, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(14, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(W - 17, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
+
+    // Header divider bar & corner steel accents
+    Tex.DrawTile(14, HeaderH, W - 28, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 70, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 22, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 70, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 22, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
 }
 
 simulated function color MakeColor(byte R, byte G, byte B)
@@ -134,9 +191,11 @@ simulated function DrawFittedText(ScriptedTexture Tex, int X, int Y, int MaxW, i
 
 simulated function HideDisplay()
 {
-    bHidden = True; bWristRequested = False; WristRevealTime = -1.0; HoverPad = -1; bPokeLatched = False;
+    bHidden = True; bWristRequested = False; WristRevealTime = -1.0; HoverPad = -1; LastHoverPad = -1;
+    bPokeLatched = False; bLaserHoverPad = False; WristCursorU = -1.0; WristCursorV = -1.0;
     if (PdaChassis != None) PdaChassis.bHidden = True;
     if (PdaStrap != None) PdaStrap.bHidden = True;
+    if (WristPointerBeam != None) WristPointerBeam.bHidden = True;
     if (TraderArrow != None) TraderArrow.bHidden = True;
 }
 
@@ -230,9 +289,101 @@ simulated function ActivatePad(int Pad)
     Rig.PulseLeft(0.18, 14);
 }
 
+static function string FormatWeightLine(int CurWeight, int MaxWeight)
+{
+    return "WT " $ Max(0, CurWeight) $ "/" $ Max(1, MaxWeight);
+}
+
 static function bool CanPokeWristPDA(bool bDominantEmpty, float DominantIndexCurl, float FacingDot, float HeadDistM)
 {
     return bDominantEmpty && DominantIndexCurl < 0.25 && FacingDot > 0.45 && HeadDistM < 0.72;
+}
+
+static function bool CanLaserWristPDA(float FacingDot, float HeadDistM, float RayDistM)
+{
+    return FacingDot > 0.28 && HeadDistM < 0.88 && RayDistM > 0.03 && RayDistM < 0.92;
+}
+
+simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector UpAxis)
+{
+    local vector Origin, Ray, Hit, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
+    local float Units, Den, T, U, V;
+    local bool Down;
+
+    bLaserHoverPad = False;
+    WristCursorU = -1.0;
+    WristCursorV = -1.0;
+    if (WristPointerBeam != None) WristPointerBeam.bHidden = True;
+
+    if (bHidden || Rig == None || !Rig.DominantTracked() || HoverPad >= 0)
+    {
+        bLaserTrigPrev = False;
+        return;
+    }
+
+    Units = Rig.Tracking.UnitsPerMetre;
+    if (Units < 1.0 || PalmFacing <= 0.28 || HeadDistanceMetres >= 0.88)
+    {
+        bLaserTrigPrev = False;
+        return;
+    }
+
+    Origin = Rig.DominantHandPosition();
+    Ray = vector(Rig.DominantHandRotation());
+    Den = Ray dot FrontAxis;
+    if (Den >= -0.04) { bLaserTrigPrev = False; return; }
+    T = ((Location - Origin) dot FrontAxis) / Den;
+    if (!CanLaserWristPDA(PalmFacing, HeadDistanceMetres, T / Units)) { bLaserTrigPrev = False; return; }
+
+    Hit = Origin + Ray * T;
+    U = 0.5 - ((Hit - Location) dot RightAxis) / (DisplayWidthMetres * Units);
+    V = 0.5 - ((Hit - Location) dot UpAxis) / (DisplayWidthMetres * 0.5 * Units);
+    if (U < 0.0 || U > 1.0 || V < 0.0 || V > 1.0)
+    {
+        bLaserTrigPrev = False;
+        return;
+    }
+
+    bLaserHoverPad = True;
+    WristCursorU = U;
+    WristCursorV = V;
+
+    // Render crisp crimson 3D laser from dominant hand straight onto the Wrist PDA!
+    if (WristPointerBeam != None && !WristPointerBeam.bDeleteMe && T > 1.0)
+    {
+        BeamFwd = Normal(Hit - Origin);
+        ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+        BeamUp = Normal(ToEye cross BeamFwd);
+        if (VSize(BeamUp) < 0.1) BeamUp = UpAxis;
+        BeamNormal = Normal(BeamFwd cross BeamUp);
+        WristPointerBeam.SetLocation((Origin + Hit) * 0.5);
+        WristPointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+        WristPointerBeam.SetDrawScale(1.0);
+        BeamScale.X = 0.0018;
+        BeamScale.Y = T / 100.0;
+        BeamScale.Z = (0.003 * Units) / 50.0;
+        WristPointerBeam.SetDrawScale3D(BeamScale);
+        WristPointerBeam.bHidden = False;
+    }
+
+    if (V * 256.0 >= 162.0)
+        HoverPad = Clamp(int((U * 512.0 - 14.0) / 98.0), 0, 4);
+
+    if (HoverPad != LastHoverPad && HoverPad >= 0)
+    {
+        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.11, 9);
+        else Rig.PulseRight(0.11, 9);
+    }
+
+    Down = Rig.DominantTrigger() > 0.70;
+    if (Rig.DominantTrigger() < 0.25) bLaserTrigArmed = True;
+    if (bLaserTrigArmed && Down && !bLaserTrigPrev && HoverPad >= 0)
+    {
+        bLaserTrigArmed = False;
+        Rig.bTriggerArmed = False;
+        ActivatePad(HoverPad);
+    }
+    bLaserTrigPrev = Down;
 }
 
 simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector UpAxis)
@@ -377,10 +528,12 @@ simulated function UpdateDisplay()
     local float Units, Scale;
     local rotator PdaRot;
     local KFVRTrackedDualies D;
+    local KFHumanPawn KFP;
     local string Combined;
 
-    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
-        || !Rig.Active() || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0)
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Rig.PC.Pawn.Health <= 0 || Surface == None
+        || !Rig.bTracking || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0
+        || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { HideDisplay(); return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
@@ -436,17 +589,30 @@ simulated function UpdateDisplay()
 
     UpdateWaveAndTraderBeacon(vect(0, 0, 1));
 
-    // Only accept finger pokes when tilting the PDA toward your eyes with an empty dominant pointer finger!
+    // Support both physical empty-hand finger pokes AND dominant-hand 3D laser pointer clicking!
     UpdateWristPoke(Front, Right, Up);
+    UpdateWristLaser(Front, Right, Up);
+    LastHoverPad = HoverPad;
 
     DisplayedGun = Rig.Gun;
     DisplayedHealth = Max(0, Rig.PC.Pawn.Health);
     DisplayedArmor = Max(0, int(Rig.PC.Pawn.ShieldStrength));
     HealthFraction = FClamp(float(DisplayedHealth) / FMax(1.0, Rig.PC.Pawn.HealthMax), 0.0, 1.0);
     ArmorFraction = FClamp(float(DisplayedArmor) / 100.0, 0.0, 1.0);
+    KFP = KFHumanPawn(Rig.PC.Pawn);
+    if (KFP != None)
+    {
+        DisplayedWeight = int(KFP.CurrentWeight);
+        DisplayedMaxWeight = Max(1, int(KFP.MaxCarryWeight));
+    }
+    else
+    {
+        DisplayedWeight = 0;
+        DisplayedMaxWeight = 15;
+    }
     if (Rig.PC.PlayerReplicationInfo != None) DisplayedCashAmount = int(Rig.PC.PlayerReplicationInfo.Score);
     else DisplayedCashAmount = 0;
-    VitalLine = "HP " $ DisplayedHealth $ "  AR " $ DisplayedArmor $ "  DOSH " $ DisplayedCashAmount;
+    VitalLine = "HP " $ DisplayedHealth $ "  AR " $ DisplayedArmor $ "  " $ FormatWeightLine(DisplayedWeight, DisplayedMaxWeight) $ "  DOSH " $ DisplayedCashAmount;
 
     if (DisplayedGun != None)
     {
@@ -494,38 +660,43 @@ simulated function UpdateDisplay()
     else
         ActionLine = "READY";
 
-    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ Rig.bHolstered $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ bBossActive;
+    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ bLaserHoverPad $ "|" $ int(WristCursorU * 128) $ "|" $ int(WristCursorV * 128) $ "|" $ Rig.bHolstered $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ bBossActive;
     if (Combined != PreviousText)
     { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Ink, HpCol, ArmorCol, GoldCol, BorderRed, PadFill, PadEdge, ShopCol;
+    local color Ink, HpCol, ArmorCol, GoldCol, WeightCol, BorderRed, PadFill, PadEdge, ShopCol;
     local int I;
     local string Labels[5];
+    local bool bButtonsLive;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     Ink = MakeColor(238, 242, 246);
     BorderRed = MakeColor(190, 28, 32);
     GoldCol = MakeColor(255, 214, 98);
+    WeightCol = MakeColor(236, 186, 110);
     ArmorCol = MakeColor(78, 174, 245);
     HpCol = MakeColor(54, 224, 138);
     if (DisplayedHealth <= 55) HpCol = MakeColor(246, 186, 56);
     if (DisplayedHealth <= 30 || bBossActive) HpCol = MakeColor(242, 58, 54);
     ShopCol = MakeColor(90, 232, 170);
     if (Rig != None && Rig.bRigEditMode) ShopCol = GoldCol;
+    bButtonsLive = bLaserHoverPad || (Rig != None && Rig.bHolstered);
 
-    // Horzine Biotech physical wrist PDA screen
-    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(10, 12, 16));
-    Tex.DrawTile(0, 0, 512, 42, 0, 0, 1, 1, White, MakeColor(18, 12, 15));
+    // Classic KF1 crimson-framed wrist PDA screen
+    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(12, 10, 12));
+    Tex.DrawTile(0, 0, 512, 42, 0, 0, 1, 1, White, MakeColor(24, 12, 14));
     Tex.DrawTile(0, 0, 512, 4, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(0, 0, 6, 256, 0, 0, 1, 1, White, HpCol);
+    Tex.DrawTile(508, 0, 4, 256, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(0, 252, 512, 4, 0, 0, 1, 1, White, BorderRed);
 
-    // Header: Equipped weapon + ammo on left, DOSH in crisp gold on right
-    DrawFittedText(Tex, 16, 4, 332, 36, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
-    DrawFittedText(Tex, 352, 4, 148, 36, "DOSH " $ DisplayedCashAmount, SmallFont, GoldCol, False, True);
+    // Header: Equipped weapon + ammo (left), Weight (middle-right), DOSH (right)
+    DrawFittedText(Tex, 14, 4, 244, 36, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
+    DrawFittedText(Tex, 264, 4, 96, 36, FormatWeightLine(DisplayedWeight, DisplayedMaxWeight), SmallFont, WeightCol, True);
+    DrawFittedText(Tex, 364, 4, 136, 36, "DOSH " $ DisplayedCashAmount, SmallFont, GoldCol, False, True);
 
     // Dual Vitals Row: Health bar (left) + Armor bar (right)
     DrawFittedText(Tex, 16, 46, 224, 26, "HP  " $ DisplayedHealth, TextFont, HpCol);
@@ -540,9 +711,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (WaveLine != "")
         DrawFittedText(Tex, 16, 92, 482, 32, WaveLine, SmallFont, MakeColor(214, 220, 228));
     DrawFittedText(Tex, 16, 128, 482, 36, ActionLine, TextFont, ShopCol);
-    Tex.DrawTile(14, 172, 484, 2, 0, 0, 1, 1, White, MakeColor(62, 26, 30));
+    Tex.DrawTile(14, 172, 484, 2, 0, 0, 1, 1, White, MakeColor(110, 24, 28));
 
-    // 5 physical finger-poke buttons along bottom edge
+    // 5 tactile finger-poke + laser-clickable buttons along bottom edge
     Labels[0] = "MENU";
     Labels[1] = "PERK";
     Labels[2] = "DOSH";
@@ -553,11 +724,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     for (I = 0; I < 5; I++)
     {
-        PadFill = MakeColor(18, 21, 26);
-        PadEdge = MakeColor(78, 28, 32);
-        if (Rig != None && Rig.bHolstered)
+        PadFill = MakeColor(18, 16, 18);
+        PadEdge = MakeColor(98, 24, 28);
+        if (bButtonsLive)
         {
-            PadFill = MakeColor(24, 28, 35);
+            PadFill = MakeColor(28, 20, 22);
             PadEdge = BorderRed;
         }
         if (I == 4 && Rig != None && Rig.bRigEditMode)
@@ -567,16 +738,24 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         if (HoverPad == I)
         {
-            PadFill = MakeColor(146, 26, 30);
+            PadFill = MakeColor(152, 24, 28);
             PadEdge = MakeColor(255, 210, 110);
         }
-        Tex.DrawTile(14 + I * 98, 184, 92, 58, 0, 0, 1, 1, White, MakeColor(52, 56, 64));
+        Tex.DrawTile(14 + I * 98, 184, 92, 58, 0, 0, 1, 1, White, PadEdge);
         Tex.DrawTile(16 + I * 98, 186, 88, 54, 0, 0, 1, 1, White, PadFill);
         Tex.DrawTile(16 + I * 98, 186, 6, 54, 0, 0, 1, 1, White, PadEdge);
-        if (Rig != None && !Rig.bHolstered && !(I == 4 && Rig.bRigEditMode))
-            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, MakeColor(126, 134, 144), True);
+        if (!bButtonsLive && !(I == 4 && Rig != None && Rig.bRigEditMode))
+            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, MakeColor(156, 160, 168), True);
         else
             DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, Ink, True);
+    }
+
+    // Crisp laser cursor dot when aiming dominant hand at the Wrist PDA
+    if (bLaserHoverPad && WristCursorU >= 0.0)
+    {
+        Tex.DrawTile(WristCursorU * 512.0 - 8.0, WristCursorV * 256.0 - 2.0, 16.0, 4.0, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(WristCursorU * 512.0 - 2.0, WristCursorV * 256.0 - 8.0, 4.0, 16.0, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+        Tex.DrawTile(WristCursorU * 512.0 - 3.0, WristCursorV * 256.0 - 3.0, 6.0, 6.0, 0, 0, 1, 1, White, GoldCol);
     }
 }
 
@@ -584,7 +763,11 @@ simulated function Destroyed()
 {
     if (PdaChassis != None) { PdaChassis.Skins[0] = None; PdaChassis.Destroy(); PdaChassis = None; }
     if (PdaStrap != None) { PdaStrap.Skins[0] = None; PdaStrap.Destroy(); PdaStrap = None; }
+    if (WristPointerBeam != None) { WristPointerBeam.Skins[0] = None; WristPointerBeam.Destroy(); WristPointerBeam = None; }
+    if (WristBeamMat != None) { WristBeamMat.Material = None; WristBeamMat = None; }
+    WristBeamColor = None;
     ChassisColor = None; StrapColor = None;
+    KFBorderTex = None; KFThinBorderTex = None;
     if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
