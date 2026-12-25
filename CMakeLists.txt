@@ -81,7 +81,7 @@ if(WIN32)
       src/native/NativeEyeBridge.cpp
       src/native/NativeWeaponRig.cpp
       src/native/KFVRRuntime.def)
-    target_link_libraries(KFVRRuntime PRIVATE KFVRCore KFVRMinHook KFVRD3D9Cpu KFVRD3D9Gpu KFVRFrameChannel bcrypt)
+    target_link_libraries(KFVRRuntime PRIVATE KFVRCore KFVRMinHook KFVRD3D9Cpu KFVRD3D9Gpu KFVRFrameChannel bcrypt user32)
     target_compile_definitions(KFVRRuntime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
     add_executable(KFVRLaunch src/platform/windows/KFVRLaunch.cpp)

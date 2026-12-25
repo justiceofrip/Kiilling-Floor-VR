@@ -83,6 +83,7 @@ struct State {
     void* resetTarget=nullptr;
     Reset resetOriginal=nullptr;
     bool resetEnabled=false,resetAttempted=false,loggedFirstPublish=false,loggedFirstMirror=false;
+    bool loggedFirstPresent=false,loggedFrame60Diag=false;
     bool suppressDesktop=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false;
     D3DSURFACE_DESC mirrorDescription{},mirrorTextureDescription{};
     D3DTEXTUREFILTERTYPE mirrorFilter=D3DTEXF_NONE;
@@ -90,7 +91,8 @@ struct State {
     UINT mirrorRenderTargets=0;
     ComPtr<IDirect3DTexture9> mirrorTexture;
     unsigned mirrorStateFailures=0,unsafeRenderFailures=0;
-    std::uint64_t frame=0,epoch=0;
+    std::uint64_t frame=0,epoch=0,mirrorFrames=0;
+    const char* lastMirrorPath="none";
 } s;
 
 long long Now(){LARGE_INTEGER q;QueryPerformanceCounter(&q);return q.QuadPart;}
@@ -380,8 +382,9 @@ bool MirrorQuad(IDirect3DSurface9* back,const D3DSURFACE_DESC& target,const D3DS
     set(d->SetDepthStencilSurface(nullptr));for(UINT i=1;i<saved.count;++i)if(saved.colors[i])set(d->SetRenderTarget(i,nullptr));
     set(d->SetRenderTarget(0,back));const D3DVIEWPORT9 viewport{0,0,target.Width,target.Height,0,1};set(d->SetViewport(&viewport));
     set(d->SetVertexShader(nullptr));set(d->SetPixelShader(nullptr));set(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));
-    set(d->SetTexture(0,texture.Get()));
-    for(const auto& setting:mirrorRenderSettings)set(d->SetRenderState(setting.state,setting.value));
+    set(d->SetTexture(0,texture.Get()));set(d->SetTexture(1,nullptr));
+    for(const auto& setting:mirrorRenderSettings)set(d->SetRenderState(setting.state,
+        setting.state==D3DRS_MULTISAMPLEANTIALIAS?DWORD(target.MultiSampleType!=D3DMULTISAMPLE_NONE?TRUE:FALSE):setting.value));
     for(const auto& setting:mirrorStageSettings)set(d->SetTextureStageState(setting.stage,setting.state,setting.value));
     const DWORD linear=D3DPTFILTERCAPS_MINFLINEAR|D3DPTFILTERCAPS_MAGFLINEAR;
     const D3DTEXTUREFILTERTYPE quadFilter=(s.mirrorTextureFilterCaps&linear)==linear?D3DTEXF_LINEAR:D3DTEXF_POINT;
@@ -444,8 +447,16 @@ void MirrorDesktop(bool useCached=false){
     ComPtr<IDirect3DTexture9> tex;
     const bool hasTex=useCached?(s.mirrorTexture!=nullptr):MirrorTexture(source,tex);
 
-    // 2. Fast zero-state-touch StretchRect path when backbuffer is non-MSAA.
-    if(desc.MultiSampleType==D3DMULTISAMPLE_NONE){
+    // 2. Primary: Universal bilinear MirrorQuad (real BeginScene/DrawPrimitiveUP/EndScene pass onto backbuffer —
+    //    ensures D3D9On12/DWM/drivers always treat the backbuffer as freshly rendered, and handles MSAA/X8R8G8B8/HDR cleanly!).
+    if(hasTex){
+        if(MirrorQuad(back.Get(),desc,source,crop,true)){
+            ok=true;pathUsed="MirrorQuad";
+        }
+    }
+
+    // 3. Fallback: StretchRect if MirrorQuad failed for any reason on non-MSAA backbuffers.
+    if(!ok&&desc.MultiSampleType==D3DMULTISAMPLE_NONE){
         if(hasTex&&s.mirrorCanStretchTex&&s.mirrorTexture){
             ComPtr<IDirect3DSurface9> srcSurf;
             if(SUCCEEDED(s.mirrorTexture->GetSurfaceLevel(0,&srcSurf))&&TryStretchBlit(srcSurf.Get(),crop,back.Get(),lastStretchHr)){
@@ -457,16 +468,11 @@ void MirrorDesktop(bool useCached=false){
         }
     }
 
-    // 3. Universal bilinear MirrorQuad fallback (handles MSAA, HDR/10-bit, A8R8G8B8->X8R8G8B8 driver quirks, !CAN_STRETCHRECT_FROM_TEXTURES).
-    if(!ok&&hasTex){
-        if(MirrorQuad(back.Get(),desc,source,crop,true)){
-            ok=true;pathUsed="MirrorQuad";
-        }
-    }
-
     s.mirrorReady=ok;
     if(ok){
         s.mirrorDescription=desc;
+        s.lastMirrorPath=pathUsed;
+        ++s.mirrorFrames;
         if(!s.loggedFirstMirror){
             s.loggedFirstMirror=true;
             char buf[200]{};
@@ -482,6 +488,20 @@ void MirrorDesktop(bool useCached=false){
             static_cast<unsigned long>(lastStretchHr));
         WriteBridgeDiagThrottled(buf);
     }
+}
+
+std::uint32_t SampleSurfaceCenterPixel(IDirect3DSurface9* surf,const D3DSURFACE_DESC& desc) noexcept {
+    if(!s.device||!surf||desc.MultiSampleType!=D3DMULTISAMPLE_NONE||!desc.Width||!desc.Height)return 0xDEAD0001u;
+    if(desc.Format!=D3DFMT_A8R8G8B8&&desc.Format!=D3DFMT_X8R8G8B8)return 0xDEAD0002u;
+    ComPtr<IDirect3DSurface9> sys;
+    if(FAILED(s.device->CreateOffscreenPlainSurface(desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,&sys,nullptr)))return 0xDEAD0003u;
+    if(FAILED(s.device->GetRenderTargetData(surf,sys.Get())))return 0xDEAD0004u;
+    D3DLOCKED_RECT lr{};
+    if(FAILED(sys->LockRect(&lr,nullptr,D3DLOCK_READONLY)))return 0xDEAD0005u;
+    const auto* row=reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(lr.pBits)+(desc.Height/2)*lr.Pitch);
+    const std::uint32_t px=row[desc.Width/2];
+    sys->UnlockRect();
+    return px;
 }
 
 void Reap(){
@@ -516,6 +536,52 @@ bool StartEyeBridge(const wchar_t* token,bool suppressDesktop){
 void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
 bool EyeBridgeDesktopReady() noexcept {return s.suppressDesktop&&s.mirrorReady&&!s.closed.load(std::memory_order_acquire)&&!s.stop.load(std::memory_order_acquire);}
+
+bool EyeBridgeDirectPresent(void* viewportHwnd,int vpW,int vpH) noexcept {try{
+    if(!s.device||!s.suppressDesktop||!s.mirrorReady||s.closed.load(std::memory_order_acquire))return false;
+    const bool logNow=!s.loggedFirstPresent||(!s.loggedFrame60Diag&&s.mirrorFrames>=60);
+    std::uint32_t eyePx=0,backPx=0;
+    if(logNow&&s.mirrorFrames>=60){
+        ComPtr<IDirect3DSurface9> back,mirSurf;
+        D3DSURFACE_DESC bdesc{};
+        if(SUCCEEDED(s.device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&SUCCEEDED(back->GetDesc(&bdesc)))
+            backPx=SampleSurfaceCenterPixel(back.Get(),bdesc);
+        if(s.mirrorTexture&&SUCCEEDED(s.mirrorTexture->GetSurfaceLevel(0,&mirSurf)))
+            eyePx=SampleSurfaceCenterPixel(mirSurf.Get(),s.mirrorTextureDescription);
+    }
+    HWND hwnd=static_cast<HWND>(viewportHwnd);
+    const HRESULT hr=s.device->Present(nullptr,nullptr,nullptr,nullptr);
+    if(SUCCEEDED(hr)&&hwnd&&IsWindow(hwnd))ValidateRect(hwnd,nullptr);
+    if(logNow){
+        RECT cr{};if(hwnd&&IsWindow(hwnd))GetClientRect(hwnd,&cr);
+        const int vis=(hwnd&&IsWindow(hwnd))?int(IsWindowVisible(hwnd)):-1;
+        const int ico=(hwnd&&IsWindow(hwnd))?int(IsIconic(hwnd)):-1;
+        char buf[320]{};
+        if(s.mirrorFrames>=60){
+            s.loggedFrame60Diag=true;
+            std::snprintf(buf,sizeof(buf),
+                "Desktop DirectPresent diag (frame=%llu): hr=0x%08lX hwnd=0x%p vis=%d iconic=%d client=%ldx%ld vp=%dx%d back=%ux%u path=%s eyePx=0x%08X backPx=0x%08X",
+                static_cast<unsigned long long>(s.mirrorFrames),static_cast<unsigned long>(hr),viewportHwnd,
+                vis,ico,cr.right-cr.left,cr.bottom-cr.top,vpW,vpH,
+                unsigned(s.mirrorDescription.Width),unsigned(s.mirrorDescription.Height),
+                s.lastMirrorPath,eyePx,backPx);
+        }else{
+            s.loggedFirstPresent=true;
+            std::snprintf(buf,sizeof(buf),
+                "Desktop DirectPresent first: hr=0x%08lX hwnd=0x%p vis=%d iconic=%d client=%ldx%ld vp=%dx%d back=%ux%u path=%s",
+                static_cast<unsigned long>(hr),viewportHwnd,vis,ico,cr.right-cr.left,cr.bottom-cr.top,
+                vpW,vpH,unsigned(s.mirrorDescription.Width),unsigned(s.mirrorDescription.Height),s.lastMirrorPath);
+        }
+        WriteBridgeLog(buf);
+    }
+    if(FAILED(hr)){
+        char errBuf[160]{};
+        std::snprintf(errBuf,sizeof(errBuf),"Desktop DirectPresent FAIL: hr=0x%08lX (falling back to stock Present)",static_cast<unsigned long>(hr));
+        WriteBridgeDiagThrottled(errBuf);
+        return false;
+    }
+    return true;
+}catch(...){return false;}}
 
 bool ReadEyeBridgeControls(xr::ControllerFrame& controls,std::uint64_t& sequence) noexcept{
     controls={};sequence=0;

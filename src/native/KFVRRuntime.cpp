@@ -416,7 +416,19 @@ void __fastcall PresentHook(void* self,void*,void* viewport){
     const bool worldValid=gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld);
     EyeBridgePresent(worldValid,true);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
-    gPresentOrig(self,viewport);
+
+    bool presentedDirect=false;
+    if(worldValid&&viewport&&EyeBridgeDesktopReady()){
+        using GetWindowFn=void*(__thiscall*)(void*);
+        const auto vtable=SafeU32(reinterpret_cast<std::uint32_t>(viewport));
+        const auto getWinAddr=vtable?SafeU32(vtable+0xb8u):0u;
+        void* hwnd=getWinAddr?reinterpret_cast<GetWindowFn>(getWinAddr)(viewport):nullptr;
+        const int vpW=static_cast<int>(SafeU32(reinterpret_cast<std::uint32_t>(viewport)+0x94u));
+        const int vpH=static_cast<int>(SafeU32(reinterpret_cast<std::uint32_t>(viewport)+0x98u));
+        presentedDirect=EyeBridgeDirectPresent(hwnd,vpW,vpH);
+    }
+    if(!presentedDirect)gPresentOrig(self,viewport);
+
     EyeBridgePresent(worldValid,false);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
 }
