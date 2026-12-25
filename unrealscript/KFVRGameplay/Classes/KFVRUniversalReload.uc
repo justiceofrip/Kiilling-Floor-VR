@@ -81,6 +81,31 @@ static function bool CanMagFlickKnockout(bool bInserted, bool bFreshHeld, float 
     return bInserted && bFreshHeld && DistMagBody < KnockRad;
 }
 
+// Resolve offhand Grip priority between two-handed foregrip support and physical magazine pull.
+// Prevents front-mounted drum magazines (like the AA-12 Auto Shotgun, whose drum sits 8.7 cm behind
+// Hands_LArmPalm) from stealing two-handed foregrip grabs while keeping deliberate bottom-mag pulls
+// and AK-47 paddle-release banana-mag pulls effortless!
+static function bool ShouldForegripBeatMagPull(bool bHasForegrip, bool bPaddleRelease,
+    float DistSupM, float DistMagM, float HandForwardM, float MagForwardM, float HandAboveSupM)
+{
+    if (!bHasForegrip) return False;
+    // Gripping ahead of the magazine/drum center near the handguard ALWAYS grabs the foregrip!
+    if (HandForwardM > MagForwardM + 0.035 && DistSupM < 0.145)
+        return True;
+    if (bPaddleRelease)
+    {
+        // AK-47 curved banana mag hangs well below the handguard: yield to foregrip when hand is
+        // at handguard height and closer to the foregrip, otherwise let banana-mag pull win!
+        return HandAboveSupM > -0.025 && DistSupM < DistMagM + 0.015;
+    }
+    // Non-paddle rifles/shotguns with push-button B mag release (AA-12, M14, M4, FAL, etc.):
+    // Require reaching intentionally BELOW the handguard and clearly closer to the magazine body
+    // before physical mag-pull can steal a foregrip grab.
+    if (DistSupM < 0.135 && !(DistMagM < 0.068 && DistMagM + 0.025 < DistSupM && HandAboveSupM < -0.040))
+        return True;
+    return False;
+}
+
 static function bool NeedsActionRackOnEmpty(KFWeapon W, bool bVisualHasAction)
 {
     if (W == None || !bVisualHasAction) return False;
@@ -405,9 +430,25 @@ function UpdateActionHandPose(float Units)
     bActionPalmValid = True;
 }
 
+function bool ForegripClaimsGrab(vector OffPos, float DistWell, float Units)
+{
+    local vector GunPos, SupPos, MagTop, GX, GY, GZ;
+    local float DistSupM, HandFwdM, MagFwdM, HandAboveSupM;
+    if (Rig == None || Rig.Visual == None || !Rig.Visual.bGenericOffhandSupport) return False;
+    GunPos = Rig.DominantHandPosition();
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    SupPos = GunPos + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
+    MagTop = Rig.Visual.GenMagRest();
+    DistSupM = VSize(OffPos - SupPos) / Units;
+    HandFwdM = ((OffPos - GunPos) dot GX) / Units;
+    MagFwdM = ((MagTop - GunPos) dot GX) / Units;
+    HandAboveSupM = ((OffPos - SupPos) dot GZ) / Units;
+    return ShouldForegripBeatMagPull(True, IsPaddleMagRelease(Gun), DistSupM, DistWell / Units, HandFwdM, MagFwdM, HandAboveSupM);
+}
+
 function bool ReservesOffhand()
 {
-    local vector OffPos, MagPos, ChestPos, SupPos;
+    local vector OffPos, ChestPos, SupPos;
     local float Units, DistWell, DistAct, DistSup, ActRad;
     local bool bPriorityRack;
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered || Rig.bRigEditMode) return False;
@@ -447,16 +488,8 @@ function bool ReservesOffhand()
         DistWell = DistanceToMagBody(OffPos, Units);
         if (DistWell < (0.095 + float(IsPaddleMagRelease(Gun)) * 0.015) * Units)
         {
-            if (Rig.Visual.bGenericOffhandSupport)
-            {
-                SupPos = Rig.DominantHandPosition() + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
-                DistSup = VSize(OffPos - SupPos);
-                // On AK-47 the banana mag hangs well below the handguard; if hand is below the handguard
-                // or closer to the magazine body than the foregrip, let physical mag pull win cleanly!
-                if (((OffPos - SupPos) dot (vect(0, 0, 1) >> Rig.DominantHandRotation())) > -0.025 * Units
-                    && DistSup < DistWell + 0.015 * Units)
-                    return False;
-            }
+            if (ForegripClaimsGrab(OffPos, DistWell, Units))
+                return False;
             return True;
         }
     }
@@ -989,7 +1022,8 @@ function Update(float RealDelta)
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
             else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
-                && DistWell < (0.095 + float(IsPaddleMagRelease(Gun)) * 0.015) * Units)
+                && DistWell < (0.095 + float(IsPaddleMagRelease(Gun)) * 0.015) * Units
+                && !ForegripClaimsGrab(OffPos, DistWell, Units))
             {
                 // Physically grab seated magazine (works even on a full mag, anywhere along AK banana mag!)
                 bPullingSeatedMag = True;

@@ -25,9 +25,9 @@ var KFWeapon Gun;
 var int MechType;
 var int ChamberCount;
 var byte Chambers[12]; // Up to 12 shells (KSG)
-var bool bOpen, bHoldingRound, bNeedsPump, bPumpPulled, bButtonReloading, bPumpAnchorValid;
+var bool bOpen, bHoldingRound, bChainReloading, bNeedsPump, bPumpPulled, bButtonReloading, bPumpAnchorValid;
 var bool bGripPrevious, bPumpPrevious, bReloadBtnPrev, bFlickedWhileHoldingB;
-var float OpenAngleDeg, PumpStartX, PumpRearX, PumpSlide01, LastSampleTime, ButtonReloadTimer;
+var float OpenAngleDeg, PumpStartX, PumpRearX, PumpSlide01, LastSampleTime, ButtonReloadTimer, ChainCooldown;
 var float LeverCycleTimer, ExtractorAnim, ReloadHoldTime, FlickCooldownUntil;
 var rotator PrevAimRot;
 var bool bHasPrevAim;
@@ -67,6 +67,26 @@ static function int MechanismFor(KFWeapon W)
 static function bool UsesSpeedLoader(KFWeapon W)
 {
     return Magnum44Pistol(W) != None;
+}
+
+function bool UseSingleRoundMode()
+{
+    return Rig != None && Rig.bCfgSingleRoundReload;
+}
+
+function bool EffectiveSpeedLoader()
+{
+    return UsesSpeedLoader(Gun) && !UseSingleRoundMode();
+}
+
+// Pure testable gate for continuous hold-grip chain-loading:
+// While the player keeps Offhand Grip held after inserting a shell/bullet, dipping their hand
+// back near the chest ammo pouch automatically picks up the next single round with zero re-grab!
+static function bool CanAutoPickupChainRound(bool bChainActive, bool bHolding, bool bGripHeld,
+    bool bCanLoadNow, int EmptySlots, int Reserve, float PouchDistM, float CooldownS)
+{
+    return bChainActive && !bHolding && bGripHeld && bCanLoadNow
+        && EmptySlots > 0 && Reserve > 0 && PouchDistM < 0.24 && CooldownS <= 0.0;
 }
 
 static function bool IsPumpAction(KFWeapon W)
@@ -180,6 +200,22 @@ function CompleteLeverCycle()
 function StartButtonReload()
 {
     if ((MechType != MECH_TubeShotgun && MechType != MECH_LeverAction) || Gun == None) return;
+    if (UseSingleRoundMode())
+    {
+        // In Single-Round Realism Mode, pressing B only cycles/chambers an already-loaded round
+        // instead of magically auto-feeding shells into the tube!
+        if (bNeedsPump && CountState(CH_Live) > 0)
+        {
+            if (MechType == MECH_LeverAction) CompleteLeverCycle();
+            else
+            {
+                bNeedsPump = False; PumpCount++;
+                EnsureSounds(); PlayChamberSound(SndPump, 0.85);
+                if (Rig != None) { Rig.PulseLeft(0.36, 24); Rig.PulseRight(0.32, 22); }
+            }
+        }
+        return;
+    }
     if (CountState(CH_Empty) <= 0 || ReserveRounds() <= 0)
     {
         if (bNeedsPump && CountState(CH_Live) > 0)
@@ -203,9 +239,10 @@ function StartButtonReload()
 
 function bool ReservesOffhand()
 {
-    // Pump shotguns pump directly while holding the two-handed foregrip (do NOT drop 2H support!).
-    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun)) return bHoldingRound;
-    return bHoldingRound || bPumpPulled;
+    // Keep offhand locked out of foregrip & holsters for the entire continuous hold-grip chain
+    // until the player releases Grip!
+    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun)) return bHoldingRound || bChainReloading;
+    return bHoldingRound || bChainReloading || bPumpPulled;
 }
 
 function SyncToGun()
@@ -238,9 +275,9 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         if (I < Loaded) Chambers[I] = CH_Live;
         else Chambers[I] = CH_Empty;
     }
-    bOpen = False; bHoldingRound = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False; bPumpAnchorValid = False;
+    bOpen = False; bHoldingRound = False; bChainReloading = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False; bPumpAnchorValid = False;
     bHasPrevAim = False; bHingeRestCaptured = False; bChamberRelCaptured = False; bRevRelCaptured = False;
-    bReloadBtnPrev = False; bFlickedWhileHoldingB = False; ReloadHoldTime = 0.0; FlickCooldownUntil = 0.0;
+    bReloadBtnPrev = False; bFlickedWhileHoldingB = False; ReloadHoldTime = 0.0; FlickCooldownUntil = 0.0; ChainCooldown = 0.0;
     OpenAngleDeg = 0.0; PumpSlide01 = 0.0; ButtonReloadTimer = 0.0; LeverCycleTimer = 0.0; ExtractorAnim = 0.0;
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
     bHeldShellInit = False;
@@ -463,6 +500,7 @@ function CloseMechanism()
     if (!bOpen) return;
     bOpen = False;
     bHoldingRound = False;
+    bChainReloading = False;
     bHasPrevAim = False;
     FlickCooldownUntil = Level.TimeSeconds + 0.38;
     ClosedCount++;
@@ -886,11 +924,16 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
             // winchester_shell bullet nose points along -X; flip & angle 35 deg inward into side loading gate!
             HeldShellProp.SetRotation(OrthoRotation(Normal(-HX * 0.80 + HY * (InwardY * 0.60)), Normal(HZ cross Normal(-HX * 0.80 + HY * (InwardY * 0.60))), HZ));
         }
-        else if (UsesSpeedLoader(Gun))
+        else if (EffectiveSpeedLoader())
         {
-            // Scale speedloader round bundle cleanly upright/forward in hand for .44 Magnum!
+            // Scale speedloader round bundle cleanly upright/forward in hand for .44 Magnum standard mode!
             Scale = FClamp(Scale * 1.45, 0.25, 4.5);
             HeldShellProp.SetRotation(HandRot);
+        }
+        else if (Magnum44Pistol(Gun) != None || FlareRevolver(Gun) != None)
+        {
+            // Single realistic brass .44 / flare cartridge pointed nose-forward in fingertips!
+            HeldShellProp.SetRotation(OrthoRotation(-HX, -HY, HZ));
         }
         else if (BoomStick(Gun) != None || Shotgun(Gun) != None || BenelliShotgun(Gun) != None || TrenchGun(Gun) != None)
         {
@@ -917,12 +960,13 @@ function Update(float Delta)
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered)
     {
-        bHoldingRound = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
+        bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
         UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
         HideChamberShellProps();
         return;
     }
 
+    if (ChainCooldown > 0.0) ChainCooldown = FMax(0.0, ChainCooldown - Delta);
     ReconcileFiredShots();
     // Advance sequential B-button tube-shotgun / lever-action reload (interruptible anytime by Trigger!)
     if ((MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && bButtonReloading)
@@ -1069,23 +1113,46 @@ function Update(float Delta)
         // Winchester side loading gate sits cleanly on the right receiver face ahead of the grip.
         BreechPos = GunPos + AimDir * (0.14 * Units) + (vect(0, 1, 0) >> CurAim) * (0.025 * Units) + (vect(0, 0, 1) >> CurAim) * (0.02 * Units);
     }
+    else if (MechType == MECH_TubeShotgun)
+    {
+        // Pump/tube shotgun bottom loading gate sits under the receiver ahead of the trigger guard.
+        BreechPos = GunPos + AimDir * (0.14 * Units) - (vect(0, 0, 1) >> CurAim) * (0.025 * Units);
+    }
     if (Rig.OffhandTracked())
     {
-        if (!bHoldingRound && LeftGrip && !bGripPrevious)
+        if (!LeftGrip)
+        {
+            bHoldingRound = False;
+            bChainReloading = False;
+        }
+        else if (!bHoldingRound && !bGripPrevious)
         {
             if ((bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && ReserveRounds() > 0 && CountState(CH_Empty) > 0
                 && VSize(HandPos - ChestPos) < 0.24 * Units)
             {
                 bHoldingRound = True;
+                bChainReloading = !EffectiveSpeedLoader();
                 bButtonReloading = False;
-                Rig.PulseLeft(0.18, 14);
+                if (Rig.bCfgLeftHanded) Rig.PulseRight(0.20, 14); else Rig.PulseLeft(0.20, 14);
             }
         }
+        else if (CanAutoPickupChainRound(bChainReloading, bHoldingRound, LeftGrip,
+            (bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction),
+            CountState(CH_Empty), ReserveRounds(), VSize(HandPos - ChestPos) / Units, ChainCooldown))
+        {
+            // Continuous hold-grip chain-loading: dipping still-gripping offhand back to chest pouch
+            // automatically grabs the next single shell/bullet without needing to release & re-press Grip!
+            bHoldingRound = True;
+            bButtonReloading = False;
+            if (Rig.bCfgLeftHanded) Rig.PulseRight(0.22, 14); else Rig.PulseLeft(0.22, 14);
+        }
+
         if (bHoldingRound)
         {
             if (!LeftGrip)
             {
                 bHoldingRound = False;
+                bChainReloading = False;
             }
             else
             {
@@ -1093,15 +1160,27 @@ function Update(float Delta)
                 InwardY = 1.0; if (Rig.bCfgLeftHanded) InwardY = -1.0;
                 HeldShellPos = HandPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
                 DistInsert = FMin(VSize(HandPos - BreechPos), VSize(HeldShellPos - BreechPos));
-                InsertRad = 0.095 * Units;
+                InsertRad = 0.115 * Units;
                 if (MechType == MECH_BreakAction) InsertRad = 0.165 * Units;
                 if (DistInsert < InsertRad)
                 {
-                    if (UsesSpeedLoader(Gun))
+                    if (EffectiveSpeedLoader())
                     {
-                        if (InsertSpeedLoader() > 0) bHoldingRound = False;
+                        if (InsertSpeedLoader() > 0)
+                        {
+                            bHoldingRound = False;
+                            bChainReloading = False;
+                        }
                     }
-                    else if (InsertOneRound()) bHoldingRound = False;
+                    else if (InsertOneRound())
+                    {
+                        bHoldingRound = False;
+                        ChainCooldown = 0.14;
+                        // Keep bChainReloading True while Grip remains held so dipping back to the
+                        // chest ammo pouch immediately picks up the next single round!
+                        bChainReloading = (CountState(CH_Empty) > 0 && ReserveRounds() > 0);
+                        if (Rig != None) Rig.ReloadCount++;
+                    }
                 }
             }
         }
@@ -1208,7 +1287,7 @@ function Update(float Delta)
     }
     else
     {
-        bHoldingRound = False; bPumpPulled = False; bPumpAnchorValid = False;
+        bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpAnchorValid = False;
         PumpSlide01 = FMax(0.0, PumpSlide01 - Delta * 12.0);
     }
     bGripPrevious = LeftGrip;
@@ -1228,7 +1307,7 @@ function Update(float Delta)
 
 function ClearPose()
 {
-    bHoldingRound = False; bPumpPulled = False; bPumpAnchorValid = False; bHasPrevAim = False; bButtonReloading = False;
+    bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpAnchorValid = False; bHasPrevAim = False; bButtonReloading = False;
     PumpSlide01 = 0.0;
     UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
     HideChamberShellProps();

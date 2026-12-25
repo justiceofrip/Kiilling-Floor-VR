@@ -3,13 +3,15 @@
 // Poke buttons physically with either hand's index finger (or point + trigger).
 class KFVRMainMenu extends KFVRStatusDisplay;
 
-var bool bOpen, bSafeRoomMode, bSettingsTab, bCheatsTab, bDeployTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
+var bool bOpen, bSafeRoomMode, bSettingsTab, bCheatsTab, bDeployTab, bMapGalleryTab, bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
 var bool bSoloPaused;
 var float SavedTimeDilation;
 var array<xUtil.PlayerRecord> CharRecords;
 var int CharIndex;
 var int HoverRow, LastHoverRow, SettingsPage;
-var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
+var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex, MapGalleryPage, HoverGalleryTile, HoverGalleryNav;
+var Material MapThumbnails[27];
+var byte MapThumbLoaded[27];
 var string Rows[7], TitleLine, HintLine;
 var float CursorU, CursorV;
 var KFVRHoloFrame PointerBeam, MapPreviewScreen, MapPreviewFrame, MapPreviewHeader;
@@ -18,9 +20,14 @@ var FinalBlend BeamMaterial, MapPreviewMat;
 var int LoadedPreviewMapIndex;
 var vector BoardAnchor;
 
+static function int TotalMapCount()
+{
+    return 27;
+}
+
 static function string MapAt(int Idx)
 {
-    Idx = Idx % 10; if (Idx < 0) Idx += 10;
+    Idx = Idx % 27; if (Idx < 0) Idx += 27;
     if (Idx == 0) return "KF-Offices";
     if (Idx == 1) return "KF-BioticsLab";
     if (Idx == 2) return "KF-WestLondon";
@@ -30,7 +37,69 @@ static function string MapAt(int Idx)
     if (Idx == 6) return "KF-Bedlam";
     if (Idx == 7) return "KF-Wyre";
     if (Idx == 8) return "KF-Hospitalhorrors";
-    return "KF-MountainPass";
+    if (Idx == 9) return "KF-MountainPass";
+    if (Idx == 10) return "KF-Suburbia";
+    if (Idx == 11) return "KF-Waterworks";
+    if (Idx == 12) return "KF-Crash";
+    if (Idx == 13) return "KF-FilthsCross";
+    if (Idx == 14) return "KF-Departed";
+    if (Idx == 15) return "KF-Icebreaker";
+    if (Idx == 16) return "KF-Biohazard";
+    if (Idx == 17) return "KF-AbusementPark";
+    if (Idx == 18) return "KF-Aperture";
+    if (Idx == 19) return "KF-Hellride";
+    if (Idx == 20) return "KF-HillbillyHorror";
+    if (Idx == 21) return "KF-MoonBase";
+    if (Idx == 22) return "KF-Stronghold";
+    if (Idx == 23) return "KF-Transit";
+    if (Idx == 24) return "KF-FrightYard";
+    if (Idx == 25) return "KF-Steamland";
+    return "KF-ThrillsChills";
+}
+
+// Pure 3x3 map thumbnail gallery hit-tester on the 1024x1024 menu board.
+// Returns 0..8 for a map thumbnail tile, or -1 if outside the 3x3 grid.
+static function int GalleryTileAtUV(float U, float V)
+{
+    local float Px, Py;
+    local int Col, Row;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Px < 36.0 || Px >= 988.0 || Py < 162.0 || Py >= 874.0) return -1;
+    Col = int((Px - 36.0) / 326.0);
+    Row = int((Py - 162.0) / 242.0);
+    if (Col < 0 || Col > 2 || Row < 0 || Row > 2) return -1;
+    if ((Px - (36.0 + float(Col) * 326.0)) > 300.0) return -1;
+    if ((Py - (162.0 + float(Row) * 242.0)) > 228.0) return -1;
+    return Row * 3 + Col;
+}
+
+static function int GalleryNavAtUV(float U, float V)
+{
+    local float Px, Py;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Py < 894.0 || Py > 982.0 || Px < 36.0 || Px > 988.0) return -1;
+    if (Px <= 336.0) return 0; // PREV PAGE
+    if (Px >= 362.0 && Px <= 662.0) return 1; // NEXT PAGE
+    if (Px >= 688.0) return 2; // BACK
+    return -1;
+}
+
+function EnsureGalleryThumbsForPage(int Page)
+{
+    local int I, Idx;
+    local LevelSummary LS;
+    Page = Clamp(Page, 0, (TotalMapCount() - 1) / 9);
+    for (I = 0; I < 9; I++)
+    {
+        Idx = Page * 9 + I;
+        if (Idx >= TotalMapCount() || MapThumbLoaded[Idx] != 0) continue;
+        MapThumbLoaded[Idx] = 1;
+        LS = LevelSummary(DynamicLoadObject(MapAt(Idx) $ ".LevelSummary", class'LevelSummary', True));
+        if (LS != None && LS.Screenshot != None)
+            MapThumbnails[Idx] = LS.Screenshot;
+    }
 }
 
 static function int DifficultyValueAt(int Idx)
@@ -137,20 +206,37 @@ function RefreshMapPreview()
     local vector Front, Right, Up, PreviewPos, PFront, PRight, PUp;
     local rotator PreviewRot;
     local float Units;
+    local int PreviewIdx;
     if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
-    if (!bOpen || bHidden || bSettingsTab || bCheatsTab || (!bSafeRoomMode && !bDeployTab))
+    if (!bOpen || bHidden || bSettingsTab || bCheatsTab || (!bSafeRoomMode && !bDeployTab && !bMapGalleryTab))
     {
         HideMapPreview();
         return;
     }
-    if (LoadedPreviewMapIndex != MapIndex)
+    PreviewIdx = MapIndex;
+    if (bMapGalleryTab && HoverGalleryTile >= 0)
     {
-        LoadedPreviewMapIndex = MapIndex;
-        LS = LevelSummary(DynamicLoadObject(MapAt(MapIndex) $ ".LevelSummary", class'LevelSummary', True));
-        if (LS != None && LS.Screenshot != None)
-            MapPreviewMat.Material = LS.Screenshot;
+        PreviewIdx = MapGalleryPage * 9 + HoverGalleryTile;
+        if (PreviewIdx >= TotalMapCount()) PreviewIdx = MapIndex;
+    }
+    if (LoadedPreviewMapIndex != PreviewIdx)
+    {
+        LoadedPreviewMapIndex = PreviewIdx;
+        if (PreviewIdx >= 0 && PreviewIdx < 27 && MapThumbnails[PreviewIdx] != None)
+        {
+            MapPreviewMat.Material = MapThumbnails[PreviewIdx];
+        }
         else
-            MapPreviewMat.Material = PreviewFallbackColor;
+        {
+            LS = LevelSummary(DynamicLoadObject(MapAt(PreviewIdx) $ ".LevelSummary", class'LevelSummary', True));
+            if (LS != None && LS.Screenshot != None)
+            {
+                MapPreviewMat.Material = LS.Screenshot;
+                if (PreviewIdx >= 0 && PreviewIdx < 27) { MapThumbnails[PreviewIdx] = LS.Screenshot; MapThumbLoaded[PreviewIdx] = 1; }
+            }
+            else
+                MapPreviewMat.Material = PreviewFallbackColor;
+        }
         MapPreviewScreen.Skins[0] = MapPreviewMat;
     }
     Units = Rig.Tracking.UnitsPerMetre;
@@ -264,6 +350,9 @@ function OpenMenu(optional bool SafeRoom)
     bSettingsTab = False;
     bCheatsTab = False;
     bDeployTab = SafeRoom;
+    bMapGalleryTab = False;
+    HoverGalleryTile = -1;
+    HoverGalleryNav = -1;
     if (CharRecords.Length == 0) LoadCharacterList();
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
@@ -419,8 +508,12 @@ function Snapshot()
         {
             TitleLine = "COMFORT & HOLSTERS  (3/3)";
             HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  GRAB & DRAG HOLSTERS IN VR";
-            if (Rig != None && Rig.bPhysicalReloadDefault) Rows[0] = "PHYSICAL RELOADS:  ON";
-            else Rows[0] = "PHYSICAL RELOADS:  OFF";
+            if (Rig != None && Rig.bPhysicalReloadDefault && Rig.bCfgSingleRoundReload)
+                Rows[0] = "RELOAD MODE:  REALISTIC (1-BY-1 CHAIN)";
+            else if (Rig != None && Rig.bPhysicalReloadDefault)
+                Rows[0] = "RELOAD MODE:  PHYSICAL (STANDARD)";
+            else
+                Rows[0] = "RELOAD MODE:  BUTTON ONLY";
             if (Rig != None) Rows[1] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
             else Rows[1] = "CALIBRATE HEIGHT";
             if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[2] = "COMFORT VIGNETTE:  LOW";
@@ -434,13 +527,22 @@ function Snapshot()
             Rows[6] = "<  OPTICS & CHARACTER (2/3)";
         }
     }
+    else if (bMapGalleryTab)
+    {
+        EnsureGalleryThumbsForPage(MapGalleryPage);
+        TitleLine = "MAP GALLERY  (PAGE " $ (MapGalleryPage + 1) $ "/" $ ((TotalMapCount() + 8) / 9) $ ")";
+        if (HoverGalleryTile >= 0 && (MapGalleryPage * 9 + HoverGalleryTile) < TotalMapCount())
+            HintLine = "CLICK TO SELECT:  " $ MapAt(MapGalleryPage * 9 + HoverGalleryTile);
+        else
+            HintLine = "CURRENT: " $ MapAt(MapIndex) $ "  |  POINT & TRIGGER ON ANY MAP";
+    }
     else if (bSafeRoomMode || bDeployTab)
     {
         if (bSafeRoomMode) TitleLine = "SAFE ROOM";
         else TitleLine = "DEPLOY NEW MATCH";
-        HintLine = "POKE BUTTONS OR POINT + TRIGGER";
+        HintLine = "CLICK MAP FOR THUMBNAIL GALLERY  |  POINT + TRIGGER";
 
-        Rows[0] = "MAP:  " $ MapAt(MapIndex);
+        Rows[0] = "MAP:  " $ MapAt(MapIndex) $ "  [GALLERY >]";
         Rows[1] = "DIFFICULTY:  " $ DifficultyNameAt(DiffIndex);
         Rows[2] = "MODE:  " $ ModeNameAt(ModeIndex);
         Rows[3] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
@@ -475,7 +577,7 @@ function Snapshot()
         Rows[6] = "CHANGE MAP / NEW MATCH  >";
     }
 
-    Combined = TitleLine $ "|" $ bSettingsTab $ "|" $ bCheatsTab $ "|" $ bDeployTab $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = TitleLine $ "|" $ HintLine $ "|" $ bSettingsTab $ "|" $ bCheatsTab $ "|" $ bDeployTab $ "|" $ bMapGalleryTab $ "|" $ MapGalleryPage $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav $ "|" $ MapIndex $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 7; I++) Combined = Combined $ "|" $ Rows[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -561,7 +663,24 @@ function ExecuteRow(int Row)
         }
         else
         {
-            if (Row == 0) Rig.bPhysicalReloadDefault = !Rig.bPhysicalReloadDefault;
+            if (Row == 0)
+            {
+                // Cycle: Standard Physical -> Realistic 1-by-1 Chain -> Button Only
+                if (Rig.bPhysicalReloadDefault && !Rig.bCfgSingleRoundReload)
+                {
+                    Rig.bCfgSingleRoundReload = True;
+                }
+                else if (Rig.bPhysicalReloadDefault && Rig.bCfgSingleRoundReload)
+                {
+                    Rig.bPhysicalReloadDefault = False;
+                    Rig.bCfgSingleRoundReload = False;
+                }
+                else
+                {
+                    Rig.bPhysicalReloadDefault = True;
+                    Rig.bCfgSingleRoundReload = False;
+                }
+            }
             else if (Row == 1) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
             else if (Row == 2) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
             else if (Row == 3) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
@@ -588,7 +707,14 @@ function ExecuteRow(int Row)
 
     if (bSafeRoomMode || bDeployTab)
     {
-        if (Row == 0) MapIndex = (MapIndex + 1) % 10;
+        if (Row == 0)
+        {
+            bMapGalleryTab = True;
+            MapGalleryPage = Clamp(MapIndex / 9, 0, (TotalMapCount() - 1) / 9);
+            HoverGalleryTile = -1;
+            HoverGalleryNav = -1;
+            EnsureGalleryThumbsForPage(MapGalleryPage);
+        }
         else if (Row == 1) DiffIndex = (DiffIndex + 1) % 5;
         else if (Row == 2) ModeIndex = (ModeIndex + 1) % 3;
         else if (Row == 3)
@@ -703,7 +829,7 @@ simulated function UpdateDisplay()
         Level.TimeDilation = 0.001;
 
     GetAxes(Rotation, Front, Right, Up);
-    HoverRow = -1; CursorU = -1; CursorV = -1;
+    HoverRow = -1; HoverGalleryTile = -1; HoverGalleryNav = -1; CursorU = -1; CursorV = -1;
     PokeRow = -1; Poked = False;
     BestD = 0.095 * Units;
 
@@ -716,23 +842,30 @@ simulated function UpdateDisplay()
         return;
     }
 
-    // 1. Direct tactile finger poke with either hand anywhere across a button bar
-    if ((Rig.Tracking.Flags & 2) != 0)
+    // 1. Direct tactile finger poke with either hand anywhere across a button bar (non-gallery views)
+    if (!bMapGalleryTab)
     {
-        FingerR = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * Units);
-        RowCand = HitTestFingerRow(FingerR, Front, Right, Up, Units, D);
-        if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
-    }
-    if ((Rig.Tracking.Flags & 1) != 0)
-    {
-        FingerL = Rig.Tracking.LeftPosition + vector(Rig.Tracking.LeftRotation) * (0.06 * Units);
-        RowCand = HitTestFingerRow(FingerL, Front, Right, Up, Units, D);
-        if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
-    }
-    if (PokeRow >= 0)
-    {
-        HoverRow = PokeRow;
-        if (BestD < 0.055 * Units) Poked = True;
+        if ((Rig.Tracking.Flags & 2) != 0)
+        {
+            FingerR = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * Units);
+            RowCand = HitTestFingerRow(FingerR, Front, Right, Up, Units, D);
+            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
+        }
+        if ((Rig.Tracking.Flags & 1) != 0)
+        {
+            FingerL = Rig.Tracking.LeftPosition + vector(Rig.Tracking.LeftRotation) * (0.06 * Units);
+            RowCand = HitTestFingerRow(FingerL, Front, Right, Up, Units, D);
+            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
+        }
+        if (PokeRow >= 0)
+        {
+            HoverRow = PokeRow;
+            if (BestD < 0.055 * Units) Poked = True;
+        }
+        else
+        {
+            bPokeLatchedMenu = False;
+        }
     }
     else
     {
@@ -757,7 +890,14 @@ simulated function UpdateDisplay()
                 if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
                 {
                     CursorU = U; CursorV = V;
-                    if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
+                    if (bMapGalleryTab)
+                    {
+                        HoverGalleryTile = GalleryTileAtUV(U, V);
+                        HoverGalleryNav = GalleryNavAtUV(U, V);
+                        if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
+                        else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
+                    }
+                    else if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
                         HoverRow = int((V * 1024 - 210) / 108);
 
                     // Render crisp 3D Horzine crimson pointer ray billboarded around Ray toward HMD
@@ -786,7 +926,7 @@ simulated function UpdateDisplay()
     RefreshMapPreview();
     Snapshot();
 
-    if (Poked && !bPokeLatchedMenu)
+    if (!bMapGalleryTab && Poked && !bPokeLatchedMenu)
     {
         bPokeLatchedMenu = True;
         ExecuteRow(PokeRow);
@@ -798,17 +938,145 @@ simulated function UpdateDisplay()
     if (!Down) bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
 
-    if (bCloseArmed && CloseDown && !bClosePrevious) CloseMenu();
-    else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
+    if (bCloseArmed && CloseDown && !bClosePrevious)
+    {
+        if (bMapGalleryTab) { bMapGalleryTab = False; bCloseArmed = False; PulseDominant(0.20, 14); Snapshot(); }
+        else CloseMenu();
+    }
+    else if (bSelectArmed && Down && !bSelectPrevious)
+    {
+        if (bMapGalleryTab)
+        {
+            if (HoverGalleryTile >= 0 && (MapGalleryPage * 9 + HoverGalleryTile) < TotalMapCount())
+            {
+                MapIndex = MapGalleryPage * 9 + HoverGalleryTile;
+                bMapGalleryTab = False;
+                bSelectArmed = False;
+                PulseDominant(0.28, 22);
+                RefreshMapPreview();
+                Snapshot();
+            }
+            else if (HoverGalleryNav == 0)
+            {
+                MapGalleryPage = (MapGalleryPage + ((TotalMapCount() + 8) / 9) - 1) % ((TotalMapCount() + 8) / 9);
+                EnsureGalleryThumbsForPage(MapGalleryPage);
+                bSelectArmed = False;
+                PulseDominant(0.20, 14);
+                Snapshot();
+            }
+            else if (HoverGalleryNav == 1)
+            {
+                MapGalleryPage = (MapGalleryPage + 1) % ((TotalMapCount() + 8) / 9);
+                EnsureGalleryThumbsForPage(MapGalleryPage);
+                bSelectArmed = False;
+                PulseDominant(0.20, 14);
+                Snapshot();
+            }
+            else if (HoverGalleryNav == 2)
+            {
+                bMapGalleryTab = False;
+                bSelectArmed = False;
+                PulseDominant(0.20, 14);
+                Snapshot();
+            }
+        }
+        else if (HoverRow >= 0)
+        {
+            ExecuteRow(HoverRow);
+            bSelectArmed = False;
+        }
+    }
     bSelectPrevious = Down; bClosePrevious = CloseDown;
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, SplitPos;
-    local color Ink, ValInk, Fill, Accent, RowBorder;
+    local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, Pages;
+    local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol;
+    local Material Thumb;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
+    GoldCol = MakeColor(255, 214, 110);
+
+    if (bMapGalleryTab)
+    {
+        DrawClassicKFPanel(Tex, 1024, 1024, 146);
+        DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  VISUAL MAP SELECT", SmallFont, MakeColor(196, 152, 152));
+        DrawFittedText(Tex, 44, 50, 936, 48, TitleLine, TitleFont, MakeColor(244, 52, 54));
+        DrawFittedText(Tex, 44, 102, 936, 34, HintLine, TextFont, GoldCol);
+
+        for (I = 0; I < 9; I++)
+        {
+            Idx = MapGalleryPage * 9 + I;
+            if (Idx >= TotalMapCount()) continue;
+            Col = I % 3;
+            Row = I / 3;
+            TileX = 36 + Col * 326;
+            TileY = 162 + Row * 242;
+
+            RowBorder = MakeColor(118, 22, 26);
+            Fill = MakeColor(24, 16, 18);
+            Ink = MakeColor(232, 232, 236);
+            if (Idx == MapIndex)
+            {
+                RowBorder = MakeColor(62, 218, 132);
+                Fill = MakeColor(18, 56, 34);
+                Ink = MakeColor(242, 255, 246);
+            }
+            if (HoverGalleryTile == I)
+            {
+                RowBorder = GoldCol;
+                Fill = MakeColor(148, 24, 28);
+                Ink = MakeColor(255, 255, 255);
+            }
+
+            Tex.DrawTile(TileX, TileY, 300, 228, 0, 0, 1, 1, White, RowBorder);
+            Tex.DrawTile(TileX + 4, TileY + 4, 292, 220, 0, 0, 1, 1, White, Fill);
+
+            Thumb = MapThumbnails[Idx];
+            if (Thumb != None && Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
+                Tex.DrawTile(TileX + 6, TileY + 6, 288, 170, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
+            else
+            {
+                Tex.DrawTile(TileX + 6, TileY + 6, 288, 170, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
+                DrawFittedText(Tex, TileX + 16, TileY + 62, 268, 56, MapAt(Idx), KFBodyFont, MakeColor(170, 130, 130), True);
+            }
+            if (Idx == MapIndex)
+            {
+                Tex.DrawTile(TileX + 6, TileY + 6, 126, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
+                DrawFittedText(Tex, TileX + 10, TileY + 6, 118, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+            }
+            DrawFittedText(Tex, TileX + 10, TileY + 180, 280, 42, MapAt(Idx), SmallFont, Ink, True);
+        }
+
+        // Bottom 3 navigation buttons: < PREV PAGE | PAGE X/3 > | < BACK
+        Pages = (TotalMapCount() + 8) / 9;
+        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
+        if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 48, 897, 276, 82, "< PREV PAGE", KFBodyFont, Ink, True);
+
+        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
+        if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(362, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(365, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 374, 897, 276, 82, "PAGE " $ (MapGalleryPage + 1) $ "/" $ Pages $ " >", KFBodyFont, Ink, True);
+
+        Fill = MakeColor(52, 18, 20); RowBorder = MakeColor(178, 36, 40); Ink = MakeColor(255, 228, 228);
+        if (HoverGalleryNav == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(688, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(691, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 700, 897, 276, 82, "< BACK", KFBodyFont, Ink, True);
+
+        if (CursorU >= 0)
+        {
+            Tex.DrawTile(CursorU * 1024 - 14, CursorV * 1024 - 2, 28, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+            Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 14, 4, 28, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
+            Tex.DrawTile(CursorU * 1024 - 4, CursorV * 1024 - 4, 8, 8, 0, 0, 1, 1, White, MakeColor(255, 240, 160));
+        }
+        return;
+    }
 
     // Classic Killing Floor 1 flatscreen red-bordered menu aesthetic
     DrawClassicKFPanel(Tex, 1024, 1024, 178);
@@ -883,7 +1151,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
 simulated function Destroyed()
 {
+    local int I;
     CloseMenu();
+    for (I = 0; I < 27; I++) MapThumbnails[I] = None;
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (MapPreviewScreen != None) { MapPreviewScreen.Skins[0] = None; MapPreviewScreen.Destroy(); MapPreviewScreen = None; }
     if (MapPreviewFrame != None) { MapPreviewFrame.Skins[0] = None; MapPreviewFrame.Destroy(); MapPreviewFrame = None; }

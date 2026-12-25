@@ -249,6 +249,33 @@ function int Main(string Parms)
     Check(class'KFVRVisorHUD'.default.Style == STY_Translucent && class'KFVRVisorHUD'.default.bHidden,
         "Floating classic KF1 Visor HUD defaults hidden and translucent");
 
+    // 17. v0.2.19: AA-12 foregrip vs drum mag priority, continuous hold-grip single-round chain-loading,
+    // and 3x3 Visual Map Select Thumbnail Gallery hit-testing & 27-map roster
+    Check(class'KFVRUniversalReload'.static.ShouldForegripBeatMagPull(True, False, 0.04, 0.08, 0.25, 0.176, -0.035),
+        "Gripping AA-12 handguard ahead of drum mag grabs 2H foregrip instead of pulling drum");
+    Check(class'KFVRUniversalReload'.static.ShouldForegripBeatMagPull(True, False, 0.07, 0.075, 0.20, 0.176, -0.03),
+        "Gripping slightly below AA-12 handguard still grabs 2H foregrip instead of ripping out drum");
+    Check(!class'KFVRUniversalReload'.static.ShouldForegripBeatMagPull(True, False, 0.12, 0.04, 0.17, 0.176, -0.09),
+        "Intentionally reaching down under AA-12 drum mag still permits physical drum pull");
+    Check(!class'KFVRUniversalReload'.static.ShouldForegripBeatMagPull(True, True, 0.09, 0.05, 0.18, 0.17, -0.05),
+        "AK-47 paddle-release banana mag pull still wins when gripping mag body below handguard");
+    Check(class'KFVRChamberReload'.static.CanAutoPickupChainRound(True, False, True, True, 5, 24, 0.18, 0.0),
+        "Continuous hold-grip chain-load auto-picks next round when dipping back to chest pouch");
+    Check(!class'KFVRChamberReload'.static.CanAutoPickupChainRound(True, False, False, True, 5, 24, 0.18, 0.0),
+        "Releasing grip ends continuous chain-loading cleanly");
+    Check(!class'KFVRChamberReload'.static.CanAutoPickupChainRound(True, False, True, True, 0, 24, 0.18, 0.0),
+        "Full magazine stops continuous chain-loading auto-pickup");
+    Check(class'KFVRMainMenu'.static.TotalMapCount() == 27 && class'KFVRMainMenu'.static.MapAt(26) == "KF-ThrillsChills",
+        "Map gallery exposes full 27-map KF1 roster");
+    Check(class'KFVRMainMenu'.static.GalleryTileAtUV(0.18, 0.26) == 0,
+        "Map gallery top-left UV maps to tile 0");
+    Check(class'KFVRMainMenu'.static.GalleryTileAtUV(0.82, 0.74) == 8,
+        "Map gallery bottom-right UV maps to tile 8");
+    Check(class'KFVRMainMenu'.static.GalleryNavAtUV(0.18, 0.91) == 0
+        && class'KFVRMainMenu'.static.GalleryNavAtUV(0.50, 0.91) == 1
+        && class'KFVRMainMenu'.static.GalleryNavAtUV(0.82, 0.91) == 2,
+        "Map gallery bottom nav bar resolves PREV / NEXT / BACK cleanly");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

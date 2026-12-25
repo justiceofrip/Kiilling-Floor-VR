@@ -33,7 +33,7 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgHideBileBlood, bCfgCustomHolsters;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgHideBileBlood, bCfgCustomHolsters;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
