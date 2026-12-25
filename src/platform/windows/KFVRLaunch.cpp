@@ -165,7 +165,7 @@ struct Gate {
     }
 };
 
-std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,unsigned casSharpness,const fs::path& logDir,HostProcess& outHost){
+std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,unsigned casSharpness,bool mirrorWindow,const fs::path& logDir,HostProcess& outHost){
     SECURITY_ATTRIBUTES sa{};sa.nLength=sizeof(sa);sa.bInheritHandle=TRUE;
     HANDLE rPipe=nullptr,wPipe=nullptr;
     Require(CreatePipe(&rPipe,&wPipe,&sa,0)!=0,"Create XR host pipe");
@@ -173,6 +173,7 @@ std::wstring StartXrHost(const fs::path& hostExe,unsigned scale,unsigned casShar
     Require(SetHandleInformation(rPipe,HANDLE_FLAG_INHERIT,0)!=0,"Configure XR host pipe");
 
     std::wstring cmd=Quote(hostExe.wstring())+L" --ipc --persistent --frame-budget 50 --render-scale "+std::to_wstring(scale)+L" --cas-sharpness "+std::to_wstring(casSharpness);
+    if(mirrorWindow)cmd+=L" --mirror";
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
     si.hStdError=wPipe;si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
     PROCESS_INFORMATION pi{};
@@ -303,7 +304,7 @@ int wmain(int argc,wchar_t** argv){
         if(!noHost){
             Require(opts.count(L"--host")==1,"Missing --host path to KFVRXrHost.exe");
             const auto hostExe=Canonical(opts[L"--host"]);
-            const auto token=StartXrHost(hostExe,scale,casSharpness,logDir,host);
+            const auto token=StartXrHost(hostExe,scale,casSharpness,!noMirror,logDir,host);
             wcscpy_s(snapshot.channelToken,token.c_str());
         }
 

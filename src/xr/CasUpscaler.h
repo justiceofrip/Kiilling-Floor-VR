@@ -23,14 +23,15 @@ public:
         HMODULE compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!compiler) compiler = LoadLibraryW(L"d3dcompiler_47.dll");
         if (!compiler) return false;
+        struct ModuleGuard {
+            HMODULE h = nullptr;
+            ~ModuleGuard() { if (h) FreeLibrary(h); }
+        } compilerGuard{compiler};
         using CompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*,
                                            ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT,
                                            ID3DBlob**, ID3DBlob**);
         auto compile = reinterpret_cast<CompileFn>(GetProcAddress(compiler, "D3DCompile"));
-        if (!compile) {
-            FreeLibrary(compiler);
-            return false;
-        }
+        if (!compile) return false;
 
         static constexpr char kVsSrc[] = R"HLSL(
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -90,10 +91,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
         Microsoft::WRL::ComPtr<ID3DBlob> vsBlob, psBlob, errBlob;
         HRESULT hr = compile(kVsSrc, sizeof(kVsSrc) - 1, "CasVS", nullptr, nullptr,
                              "main", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vsBlob, &errBlob);
-        if (FAILED(hr)) { FreeLibrary(compiler); return false; }
+        if (FAILED(hr)) return false;
         hr = compile(kPsSrc, sizeof(kPsSrc) - 1, "CasPS", nullptr, nullptr,
                      "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &psBlob, &errBlob);
-        FreeLibrary(compiler);
         if (FAILED(hr)) return false;
 
         if (FAILED(device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_))) return false;

@@ -27,9 +27,10 @@ int wmain(int argc,wchar_t** argv){
             else if(arg==L"--render-scale"&&i+1<argc){options.renderScalePercent=std::stoul(argv[++i]);if(options.renderScalePercent<25||options.renderScalePercent>100)throw std::runtime_error("Render scale must be 25..100 percent");}
             else if(arg==L"--cas-sharpness"&&i+1<argc){options.casSharpnessPercent=std::stoul(argv[++i]);if(options.casSharpnessPercent>100)throw std::runtime_error("CAS sharpness must be 0..100 percent");}
             else if(arg==L"--no-loading-plate"){options.enableLoadingPlate=false;}
+            else if(arg==L"--mirror"){options.enableDesktopMirror=true;}
             else if(arg==L"--seconds"&&i+1<argc){options.seconds=std::stoul(argv[++i]);if(options.seconds==0)options.persistent=true;}
             else if(arg==L"--loader"&&i+1<argc)options.loaderPath=std::filesystem::absolute(argv[++i]);
-            else throw std::runtime_error("Usage: KFVRXrHost [--probe | --session | --test-scene | --input-test | --ipc] [--persistent | --seconds N] [--watch-pid PID] [--loader path] [--frame-budget 50] [--render-scale 100] [--cas-sharpness 50] [--no-loading-plate]");}
+            else throw std::runtime_error("Usage: KFVRXrHost [--probe | --session | --test-scene | --input-test | --ipc] [--persistent | --seconds N] [--watch-pid PID] [--loader path] [--frame-budget 50] [--render-scale 100] [--cas-sharpness 50] [--no-loading-plate] [--mirror]");}
         if(testScene&&options.probeOnly)throw std::runtime_error("A visible test cannot be combined with probe mode");
         if(ipcMode){if(testScene||options.probeOnly)throw std::runtime_error("IPC mode cannot be combined with probe/test-scene");
             if(!remote.Create())throw std::runtime_error("Cannot create frame channel");std::wcerr<<L"frame_channel="<<remote.Token()<<std::endl;}

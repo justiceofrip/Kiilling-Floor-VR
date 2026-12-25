@@ -11,6 +11,7 @@
 #include "Actions.h"
 #include "LoadingPlate.h"
 #include "CasUpscaler.h"
+#include "DesktopMirrorWindow.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -67,6 +68,8 @@ struct Host {
     bool loadingQuadAnchored=false;
     unsigned swapWidth=0,swapHeight=0,casSharpness=50;
     CasUpscaler casUpscaler;
+    DesktopMirrorWindow desktopMirror;
+    bool desktopMirrorPresented=false;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     graphics::D3D11PairConsumer consumer;
@@ -83,7 +86,7 @@ struct Host {
     unsigned poseLogSamples=0;
     explicit Host(HostReport& r):report(r){}
     ~Host(){
-        AbortFrame();casUpscaler.Reset();consumer.Reset();
+        AbortFrame();desktopMirror.Reset();casUpscaler.Reset();consumer.Reset();
         if(inputConsumer)inputConsumer->Input({});actions.Reset();
         if(loadingSwapchain&&api.DestroySwapchain)api.DestroySwapchain(loadingSwapchain);
         for(auto chain:swapchains)if(chain&&api.DestroySwapchain)api.DestroySwapchain(chain);
@@ -232,6 +235,13 @@ struct Host {
         if(options.enableLoadingPlate){
             InitLoadingPlate(req.format);
         }
+        if(options.enableDesktopMirror){
+            if(desktopMirror.Initialize(device.Get())){
+                std::cerr<<"desktop_mirror=ready ("<<desktopMirror.ClientWidth()<<"x"<<desktopMirror.ClientHeight()<<")"<<std::endl;
+            }else{
+                std::cerr<<"desktop_mirror=failed"<<std::endl;
+            }
+        }
     }
     void InitLoadingPlate(std::uint32_t format) noexcept {
         try {
@@ -268,6 +278,7 @@ struct Host {
         }catch(...){}
     }
     void Events(){
+        desktopMirror.PumpMessages();
         while(true){XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};const auto result=api.PollEvent(instance,&event);
             if(result==XR_EVENT_UNAVAILABLE)break;Check(result,"Poll OpenXR event");
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){exit=true;return;}
@@ -364,6 +375,13 @@ struct Host {
                                     casOk&=casUpscaler.Apply(device.Get(),context.Get(),eye,swapTextures[eye],DXGI_FORMAT(report.requirements.format),swapWidth,swapHeight,casSharpness);
                                 if(casOk)context->Flush();
                                 else submit=false;
+                            }
+                            if(submit&&desktopMirror.Active()){
+                                const bool wasPresented=desktopMirrorPresented;
+                                if(desktopMirror.PresentTexture(device.Get(),context.Get(),swapTextures[0])&&!wasPresented){
+                                    desktopMirrorPresented=true;
+                                    std::cerr<<"desktop_mirror=first_frame_presented"<<std::endl;
+                                }
                             }
                             feedback.consumed=submit;
                             for(unsigned eye=0;eye<2;++eye){XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};Check(api.ReleaseSwapchainImage(swapchains[eye],&release),"Release eye image");waited[eye]=acquired[eye]=false;}
