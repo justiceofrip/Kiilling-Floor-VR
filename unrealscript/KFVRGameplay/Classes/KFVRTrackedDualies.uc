@@ -8,7 +8,9 @@ var int LeftLoaded,RightLoaded,LeftShots,RightShots,VRTotalAmmo,ReloadCompletion
 var float LeftRecoil,RightRecoil,LeftPitchDeg,LeftKickM,LeftYawDeg;
 var bool bLeftHandReloading,bRightHandReloading,bLeftReloadEmpty,bRightReloadEmpty,bLeftHipDip,bRightHipDip;
 var float LeftReloadElapsed,RightReloadElapsed,LeftReloadDur,RightReloadDur,LeftHipDwell,RightHipDwell,LastDwellTime;
-var bool bLeftDwellTicked,bRightDwellTicked;
+var bool bLeftDwellTicked,bRightDwellTicked,bHasPrevDualDelta;
+var vector PrevDualDelta;
+var float DualClackTravel,DualClackCooldown;
 var int LeftReloadStage,RightReloadStage;
 var Sound SndMagOut,SndMagIn,SndSlide;
 var vector LeftMuzzle,LeftTraceStart,RightTraceStart,LeftTraceDirection,RightTraceDirection;
@@ -80,7 +82,7 @@ function ToggleBelt()
 }
 function bool WantsFire(int Mode)
 {
-    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered) return False;
+    if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || VRRig.IsUiPointerBlockingFire()) return False;
     if (Mode==1) return !bLeftHandReloading && bLeftArmed && (VRRig.Tracking.Flags & 1)!=0 && VRRig.Tracking.LeftTrigger>0.75;
     return !bRightHandReloading && bRightArmed && (VRRig.Tracking.Flags & 2)!=0 && VRRig.Tracking.RightTrigger>0.75;
 }
@@ -234,6 +236,7 @@ function ResetInput(optional bool KeepVisual)
     bLeftArmed=False; bRightArmed=False; bLeftFiring=False; bRightFiring=False;
     bLeftHandReloading=False; bRightHandReloading=False; bLeftHipDip=False; bRightHipDip=False;
     LeftHipDwell=0.0; RightHipDwell=0.0; bLeftDwellTicked=False; bRightDwellTicked=False;
+    bHasPrevDualDelta=False; DualClackTravel=0.0; DualClackCooldown=0.0;
     if (LeftVisual!=None) LeftVisual.ClearDualReloadAnim();
     if (VRRig!=None && VRRig.Visual!=None) VRRig.Visual.ClearDualReloadAnim();
     StopFire(0); StopFire(1); LeftRecoil=0; RightRecoil=0;
@@ -293,18 +296,18 @@ function PoseLeft(bool Equipped,float Delta)
 }
 function UpdateControls()
 {
-    local vector HipR, HipL, ChestPos, DirR, DirL;
-    local float Units, DistR, DistL, Dt;
+    local vector HipR, HipL, ChestPos, DirR, DirL, CurDelta, SlideAxis;
+    local float Units, DistR, DistL, Dt, ClackStep;
     if (VRRig==None || !VRRig.ActiveFor(self) || VRRig.bHolstered || LeftVisual==None) { ResetInput(VRRig!=None && VRRig.bTracking && VRRig.bHolstered); return; }
     EnsureFeed();
+    if (LastDwellTime>0.0 && Level.TimeSeconds>=LastDwellTime)
+        Dt=FClamp((Level.TimeSeconds-LastDwellTime)/FMax(Level.TimeDilation,0.1),0.001,0.08);
+    else Dt=0.016;
+    LastDwellTime=Level.TimeSeconds;
+    Units=VRRig.Tracking.UnitsPerMetre;
     // Deliberate per-hand hip-dip or chest-pouch hold reload (tight 18cm/15cm zone + 0.45s dwell!)
     if (Belt==None && Max(0,AmmoAmount(0)-Feed.Total())>0)
     {
-        if (LastDwellTime>0.0 && Level.TimeSeconds>=LastDwellTime)
-            Dt=FClamp((Level.TimeSeconds-LastDwellTime)/FMax(Level.TimeDilation,0.1),0.001,0.08);
-        else Dt=0.016;
-        LastDwellTime=Level.TimeSeconds;
-        Units=VRRig.Tracking.UnitsPerMetre;
         HipR=VRRig.DockPosition(0); HipL=VRRig.DockPosition(1); ChestPos=VRRig.ChestAmmoPosition();
         if ((VRRig.Tracking.Flags & 2)!=0 && !bRightHandReloading && Feed.RightLoaded<Feed.RightCapacity)
         {
@@ -347,6 +350,40 @@ function UpdateControls()
         }
         else if (!bLeftHandReloading) { LeftHipDwell=0.0; bLeftDwellTicked=False; bLeftHipDip=False; }
     }
+    // Action-hero Dual 9mm Slide-Clack Rack: slide the two 9mms along each other to rack slides!
+    if (DualClackCooldown>0.0) DualClackCooldown=FMax(0.0,DualClackCooldown-Dt);
+    if (Belt==None && (VRRig.Tracking.Flags & 3)==3 && DualClackCooldown<=0.0)
+    {
+        CurDelta=VRRig.Tracking.LeftPosition-VRRig.Tracking.RightPosition;
+        if (bHasPrevDualDelta)
+        {
+            SlideAxis=Normal(vector(VRRig.Tracking.RightRotation)+vector(VRRig.Tracking.LeftRotation));
+            if (VSize(SlideAxis)<0.1) SlideAxis=vector(VRRig.Tracking.RightRotation);
+            ClackStep=class'KFVRManualReload'.static.MeasureDualSlideClackStep(PrevDualDelta,CurDelta,SlideAxis,Units);
+            if (ClackStep>0.002) DualClackTravel+=ClackStep;
+            else DualClackTravel=FMax(0.0,DualClackTravel-Dt*0.25);
+            if (DualClackTravel>=0.055)
+            {
+                DualClackTravel=0.0; DualClackCooldown=0.45;
+                if (bRightHandReloading || bLeftHandReloading)
+                {
+                    if (bRightHandReloading) { RightReloadElapsed=RightReloadDur; UpdateOneHandReload(0,0.01); }
+                    if (bLeftHandReloading)  { LeftReloadElapsed=LeftReloadDur; UpdateOneHandReload(1,0.01); }
+                    EnsureDualSounds(); PlayDualSound(SndSlide,0.90);
+                    VRRig.PulseLeft(0.44,28); VRRig.PulseRight(0.44,28);
+                }
+                else if (Max(0,AmmoAmount(0)-Feed.Total())>0 && (Feed.RightLoaded<Feed.RightCapacity || Feed.LeftLoaded<Feed.LeftCapacity))
+                {
+                    StartBothNeededReloads();
+                    EnsureDualSounds(); PlayDualSound(SndSlide,0.85);
+                    VRRig.PulseLeft(0.40,26); VRRig.PulseRight(0.40,26);
+                }
+            }
+        }
+        PrevDualDelta=CurDelta; bHasPrevDualDelta=True;
+    }
+    else { bHasPrevDualDelta=False; DualClackTravel=0.0; }
+
     if ((VRRig.Tracking.Flags & 1)==0) { bLeftArmed=False; StopFire(1); bLeftFiring=False; }
     else if (VRRig.Tracking.LeftTrigger<0.15) bLeftArmed=True;
     if ((VRRig.Tracking.Flags & 2)==0) { bRightArmed=False; StopFire(0); bRightFiring=False; }

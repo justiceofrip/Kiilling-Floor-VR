@@ -33,7 +33,7 @@ var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgHideBileBlood, bCfgCustomHolsters;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
@@ -2327,19 +2327,23 @@ function UpdateRig(float Delta)
     }
     if (HoloSight!=None) HoloSight.UpdateSight(bCfgHoloSights);
     if (ScopeLens==None) ScopeLens=Spawn(class'KFVRScopeLens',self);
-    if (ScopeLens!=None) ScopeLens.UpdateScope(self);
+    if (ScopeLens!=None) ScopeLens.UpdateScope(self, RealDelta);
     if (Flashlight!=None)
     {
         if (bFlashlightOn && (bHolstered || KFMeleeGun(Gun)!=None || Gun.Class==class'Frag' || Syringe(Gun)!=None || Welder(Gun)!=None))
         {
             if ((Tracking.Flags & 64)!=0)
-                Flashlight.SetLightActive(True, Tracking.HeadPosition, Tracking.HeadRotation, Tracking.UnitsPerMetre, PC.Pawn);
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, Tracking.HeadRotation, Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 16.0);
             else
-                Flashlight.SetLightActive(True, Tracking.HeadPosition, GetTorsoRotation(), Tracking.UnitsPerMetre, PC.Pawn);
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, GetTorsoRotation(), Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 16.0);
+        }
+        else if (ScopeLens!=None && ScopeLens.bPortalActive)
+        {
+            Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 55.0);
         }
         else
         {
-            Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn);
+            Flashlight.SetLightActive(bFlashlightOn && !bHolstered, MuzzleLocation, AimRotation, Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 16.0);
         }
     }
     if (WeaponEffects!=None)
@@ -2501,6 +2505,8 @@ defaultproperties
 {
     bCfgHeadMove=True
     bCfgHoloSights=False
+    bCfgScopeSmoothing=True
+    bCfgWheelSlowMo=False
     bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0

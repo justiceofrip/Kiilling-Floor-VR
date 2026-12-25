@@ -9,14 +9,15 @@ var KFVRWeaponRig Rig;
 var KFVRWeaponVisual BoundVisual;
 var KFWeapon BoundGun;
 var ScriptedTexture ScopeTex;
-var FinalBlend ScopeMat;
+var FinalBlend ScopeMat, ScopeBrightMat;
+var Combiner ScopeBrightCombiner;
 var ConstantColor InkWhite;
 var Material SavedLensMat;
 var int BoundSlot;
 var int PortalFOV;
-var bool bPortalActive, bIsCrossbow;
+var bool bPortalActive, bIsCrossbow, bSmoothRotInit, bUsingBrightMat;
 var vector PortalLoc;
-var rotator PortalRot;
+var rotator PortalRot, SmoothedScopeRot;
 
 static function int ScopeLensSlotFor(KFWeapon W)
 {
@@ -46,6 +47,22 @@ static function bool IsEyeNearScope(vector HeadPos, vector ScopePos, vector Bore
     if (AheadM < 0.02 || AheadM > 0.62) return False;
     LatM = VSize(ToScope - BoreDir * (ToScope dot BoreDir)) / Units;
     return LatM < 0.24;
+}
+
+// Adaptive angular low-pass filter for scoped VR aiming: strongly damps fine hand tremor (< 2 deg)
+// while tracking deliberate large target sweeps (> 6 deg) with minimal lag.
+static function rotator SmoothScopeAim(rotator PrevRot, rotator TargetRot, float Delta)
+{
+    local int dP, dY, dR;
+    local float DegDiff, Alpha, T;
+    if (Delta <= 0.0) Delta = 0.011;
+    dP = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetRot.Pitch - PrevRot.Pitch);
+    dY = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetRot.Yaw - PrevRot.Yaw);
+    dR = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetRot.Roll - PrevRot.Roll);
+    DegDiff = Sqrt(float(dP) * float(dP) + float(dY) * float(dY)) * (360.0 / 65536.0);
+    T = FClamp((DegDiff - 1.2) / 5.5, 0.0, 1.0);
+    Alpha = FClamp(Delta * (4.2 + T * 13.8), 0.04, 0.72);
+    return class'KFVRBodyIKMath'.static.LerpRotator(PrevRot, TargetRot, Alpha);
 }
 
 function color MakeColor(byte R, byte G, byte B, optional byte A)
@@ -80,6 +97,25 @@ function bool EnsureResources()
         ScopeMat.ZWrite = True;
         ScopeMat.TwoSided = False;
     }
+    if (ScopeBrightCombiner == None)
+    {
+        // Hardware 2x brightness Combiner (ScopeTex + ScopeTex) for clear dark-map visibility
+        // when flashlight is active through PiP scopes!
+        ScopeBrightCombiner = new(None) class'Combiner';
+        ScopeBrightCombiner.CombineOperation = CO_Add;
+        ScopeBrightCombiner.AlphaOperation = AO_Use_Alpha_From_Material1;
+        ScopeBrightCombiner.Material1 = ScopeTex;
+        ScopeBrightCombiner.Material2 = ScopeTex;
+    }
+    if (ScopeBrightMat == None)
+    {
+        ScopeBrightMat = new(None) class'FinalBlend';
+        ScopeBrightMat.Material = ScopeBrightCombiner;
+        ScopeBrightMat.FrameBufferBlending = FB_Overwrite;
+        ScopeBrightMat.ZTest = True;
+        ScopeBrightMat.ZWrite = True;
+        ScopeBrightMat.TwoSided = False;
+    }
     return True;
 }
 
@@ -92,14 +128,16 @@ function UnbindCurrent()
     SavedLensMat = None;
     BoundSlot = -1;
     bPortalActive = False;
+    bSmoothRotInit = False;
+    bUsingBrightMat = False;
 }
 
-function UpdateScope(KFVRWeaponRig R)
+function UpdateScope(KFVRWeaponRig R, optional float RealDelta)
 {
     local int Slot;
     local float Units;
     local vector BoreDir, ScopeRight, ScopeUp, ScopePos;
-    local bool bNear;
+    local bool bNear, bWantBright;
 
     Rig = R;
     if (R == None || R.PC == None || R.PC.Pawn == None || R.Gun == None || R.Visual == None
@@ -107,6 +145,7 @@ function UpdateScope(KFVRWeaponRig R)
         || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
     {
         bPortalActive = False;
+        bSmoothRotInit = False;
         return;
     }
 
@@ -130,6 +169,7 @@ function UpdateScope(KFVRWeaponRig R)
         if (BoundVisual.Skins.Length <= Slot) BoundVisual.Skins.Length = Slot + 1;
         SavedLensMat = BoundVisual.Skins[Slot];
         BoundVisual.Skins[Slot] = ScopeMat;
+        bUsingBrightMat = False;
         ScopeTex.Revision++;
     }
 
@@ -140,16 +180,49 @@ function UpdateScope(KFVRWeaponRig R)
 
     if (bNear)
     {
+        // Optional adaptive scope view smoothing: removes fine VR hand tremor while keeping big swings crisp!
+        if (R.bCfgScopeSmoothing)
+        {
+            if (!bSmoothRotInit) { SmoothedScopeRot = R.AimRotation; bSmoothRotInit = True; }
+            else SmoothedScopeRot = SmoothScopeAim(SmoothedScopeRot, R.AimRotation, RealDelta);
+            PortalRot = SmoothedScopeRot;
+            // Sync AimRotation with the smoothed crosshair so bullets land exactly where the reticle points!
+            R.AimRotation = SmoothedScopeRot;
+            GetAxes(SmoothedScopeRot, BoreDir, ScopeRight, ScopeUp);
+        }
+        else
+        {
+            PortalRot = R.AimRotation;
+            bSmoothRotInit = False;
+        }
         // Place portal camera cleanly past the muzzle tip along exact VR AimRotation so the rifle never occludes its own lens!
         PortalLoc = R.MuzzleLocation + BoreDir * (0.08 * Units);
-        PortalRot = R.AimRotation;
         bPortalActive = True;
+
+        // When flashlight is active while scoping, switch to the 2x brightened low-light scope combiner
+        // (alongside extending KFVRFlashlight range to 55m) so dark maps stay clearly legible through PiP scopes!
+        bWantBright = R.bFlashlightOn && ScopeBrightMat != None;
+        if (bWantBright != bUsingBrightMat)
+        {
+            bUsingBrightMat = bWantBright;
+            if (bUsingBrightMat) BoundVisual.Skins[BoundSlot] = ScopeBrightMat;
+            else BoundVisual.Skins[BoundSlot] = ScopeMat;
+        }
         ScopeTex.Revision++;
     }
-    else if (bPortalActive)
+    else
     {
-        bPortalActive = False;
-        ScopeTex.Revision++;
+        bSmoothRotInit = False;
+        if (bUsingBrightMat)
+        {
+            bUsingBrightMat = False;
+            BoundVisual.Skins[BoundSlot] = ScopeMat;
+        }
+        if (bPortalActive)
+        {
+            bPortalActive = False;
+            ScopeTex.Revision++;
+        }
     }
 }
 
@@ -225,6 +298,8 @@ simulated function Destroyed()
     UnbindCurrent();
     if (ScopeTex != None) { ScopeTex.Client = None; Level.ObjectPool.FreeObject(ScopeTex); ScopeTex = None; }
     if (ScopeMat != None) { ScopeMat.Material = None; ScopeMat = None; }
+    if (ScopeBrightMat != None) { ScopeBrightMat.Material = None; ScopeBrightMat = None; }
+    if (ScopeBrightCombiner != None) { ScopeBrightCombiner.Material1 = None; ScopeBrightCombiner.Material2 = None; ScopeBrightCombiner = None; }
     InkWhite = None;
     Super.Destroyed();
 }

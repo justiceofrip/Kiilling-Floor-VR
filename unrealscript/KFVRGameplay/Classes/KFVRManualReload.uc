@@ -23,8 +23,9 @@ var vector InsertionPosition;
 var float InsertionProgress,InsertionLastDelta,InsertionLastDistance;
 var int InsertionSpeedRejects,InsertionGapRejects;
 var bool bInsertionApproached;
-var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending,bFeedArmedNotified;
+var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending,bFeedArmedNotified,bBodyRackLatched;
 var float PeakSlideProgress;
+var vector BodyRackAnchor;
 var Sound SlideRackSound;
 var int HeldInterruptions,RecoveryStowCount;
 var vector MagWell,SlideLocation,BeltLocation,SupplyLocation,MagazineWorld,MagazineTarget;
@@ -219,6 +220,25 @@ function bool ReservesOffhand()
 static function bool ShouldCompleteSlideRack(bool bArmed, float PeakProgress)
 {
     return bArmed || PeakProgress >= 0.65;
+}
+// Action-hero 1-handed pistol slide rack against body/chest/hip/shoulder zone!
+static function bool IsNearBodyRackZone(vector GunPos, vector HeadPos, rotator TorsoRot, float Units)
+{
+    local vector RelM;
+    if (Units < 1.0) return False;
+    RelM = ((GunPos - HeadPos) << TorsoRot) / Units;
+    return RelM.X >= -0.08 && RelM.X <= 0.28 && Abs(RelM.Y) <= 0.28 && RelM.Z >= -0.74 && RelM.Z <= -0.12;
+}
+// Action-hero dual-pistol slide-against-each-other racking gesture:
+// Returns incremental slide travel (metres) when two pistols are touching (< 15cm) and sliding along SlideAxis!
+static function float MeasureDualSlideClackStep(vector PrevDelta, vector CurDelta, vector SlideAxis, float Units)
+{
+    local float DistNow, DistPrev;
+    if (Units < 1.0 || VSize(SlideAxis) < 0.1) return 0.0;
+    DistNow = VSize(CurDelta) / Units;
+    DistPrev = VSize(PrevDelta) / Units;
+    if (DistNow > 0.155 || DistPrev > 0.175) return 0.0;
+    return Abs(((CurDelta - PrevDelta) dot Normal(SlideAxis)) / Units);
 }
 function PlaySlideRackAudio()
 {
@@ -443,6 +463,26 @@ function Update(float Delta)
         else if (Ammo.Drop()) { DropCount++; BeginEjectedVisual(MagazineTarget,Rig.Tracking.LeftRotation); }
     }
     bLeftPrevious=Down;
+    // Action-hero 1-handed pistol slide rack against body/chest/hip: swipe a locked/unchambered pistol
+    // along its slide axis while pressed close to your torso to rack the slide single-handed!
+    if (!bSlideHeld && Ammo.Inserted>0 && !Ammo.bChamber && Ammo.GetMagazineRounds(Ammo.Inserted)>0
+        && Rig.Visual.ManualActionReady() && Rig.IsOneHandPistol(Gun))
+    {
+        if (IsNearBodyRackZone(Rig.DominantHandPosition(), Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Rig.Tracking.UnitsPerMetre))
+        {
+            if (!bBodyRackLatched) { bBodyRackLatched=True; BodyRackAnchor=Rig.DominantHandPosition(); }
+            else if (Abs(((Rig.DominantHandPosition()-BodyRackAnchor) dot vector(Rig.DominantHandRotation())) / Rig.Tracking.UnitsPerMetre) >= 0.065)
+            {
+                bBodyRackLatched=False;
+                MoveAction(1.0);
+                MoveAction(0.0);
+                Rig.PulseRight(0.45,28);
+            }
+        }
+        else bBodyRackLatched=False;
+    }
+    else bBodyRackLatched=False;
+
     UpdateEjectedVisual(Delta); UpdateActionPalm();
     Rig.Visual.PoseMagazine(Ammo.Inserted>0,Ammo.Held>0 || bMagazineGuided,MagazinePalmWorld,Ammo.Travel,MagazinePalmRotation,
         bEjectedVisible,EjectedPosition,EjectedRotation);

@@ -4,10 +4,12 @@
 // onto any wedge and release Left X to equip immediately.
 class KFVRWeaponWheel extends KFVRStatusDisplay;
 
-var bool bOpen;
+var bool bOpen, bWheelSlowMoActive;
+var float SavedTimeDilation;
 var int SliceCount, HoverSlice, LastHoverSlice, ActiveSlice;
 var int SliceInvIndices[8];
 var string SliceNames[8], SliceAmmo[8];
+var Material SliceIcons[8];
 var float CursorU, CursorV;
 var vector OffhandOpenAnchor;
 var KFVRHoloFrame PointerBeam;
@@ -92,12 +94,37 @@ simulated function bool Initialize(KFVRWeaponRig R)
     return True;
 }
 
+static function Material ResolveWeaponIcon(KFWeapon W)
+{
+    local Material M;
+    if (W == None) return None;
+    if (W.SelectedHudImage != None) return W.SelectedHudImage;
+    if (W.SelectedHudImageRef != "")
+    {
+        M = Material(DynamicLoadObject(W.SelectedHudImageRef, class'Material', True));
+        if (M != None) return M;
+    }
+    if (W.HudImage != None) return W.HudImage;
+    if (W.HudImageRef != "")
+    {
+        M = Material(DynamicLoadObject(W.HudImageRef, class'Material', True));
+        if (M != None) return M;
+    }
+    return W.TraderInfoTexture;
+}
+
+static function bool ShouldUseWheelSlowMo(bool bCfgEnabled, byte NetModeByte, float CurrentDilation)
+{
+    return bCfgEnabled && NetModeByte == 0 && CurrentDilation > 0.26;
+}
+
 function PopulateSlices()
 {
     local int I;
     local KFWeapon W;
     SliceCount = 0;
     ActiveSlice = -1;
+    for (I = 0; I < 8; I++) SliceIcons[I] = None;
     if (Rig == None) return;
     for (I = 0; I < Rig.InventoryCount && SliceCount < 8; I++)
     {
@@ -106,6 +133,7 @@ function PopulateSlices()
         SliceInvIndices[SliceCount] = I;
         SliceNames[SliceCount] = W.ItemName;
         SliceAmmo[SliceCount] = FormatSliceAmmo(W, Rig);
+        SliceIcons[SliceCount] = ResolveWeaponIcon(W);
         if (I == Rig.ActiveIndex && !Rig.bHolstered) ActiveSlice = SliceCount;
         SliceCount++;
     }
@@ -126,8 +154,16 @@ function OpenWheel()
     FaceRot = OrthoRotation(-X, -Y, Z);
     FaceRot.Pitch += 700;
     SetRotation(FaceRot);
-    SetDrawScale(Units * 0.84 / 100.0);
+    SetDrawScale(Units * 0.88 / 100.0);
     SetDrawScale3D(vect(1.0, 1.0, 2.0));
+
+    // Optional Solo-only ZED Time tactical slow-mo while choosing weapons on the radial wheel!
+    if (ShouldUseWheelSlowMo(Rig.bCfgWheelSlowMo, Level.NetMode, Level.TimeDilation))
+    {
+        SavedTimeDilation = FClamp(Level.TimeDilation, 0.25, 2.0);
+        bWheelSlowMoActive = True;
+        Level.TimeDilation = 0.25;
+    }
 
     OffhandOpenAnchor = Rig.OffhandPosition();
     bOpen = True;
@@ -145,6 +181,11 @@ function OpenWheel()
 function CloseWheel(optional bool bCommitSelection)
 {
     local int TargetInv;
+    if (bWheelSlowMoActive)
+    {
+        Level.TimeDilation = FClamp(SavedTimeDilation, 0.25, 2.0);
+        bWheelSlowMoActive = False;
+    }
     if (!bOpen) return;
     TargetInv = -1;
     if (bCommitSelection && HoverSlice >= 0 && HoverSlice < SliceCount)
@@ -204,6 +245,8 @@ simulated function UpdateDisplay()
     }
 
     Units = Rig.Tracking.UnitsPerMetre;
+    if (bWheelSlowMoActive && Level.NetMode == NM_Standalone)
+        Level.TimeDilation = FMin(Level.TimeDilation, 0.25);
     GetAxes(Rotation, Front, Right, Up);
     HoverSlice = -1;
     CursorU = -1.0;
@@ -223,8 +266,8 @@ simulated function UpdateDisplay()
             if (T > 0.0 && T < 3.0 * Units)
             {
                 Hit = Origin + Ray * T;
-                U = 0.5 - ((Hit - Location) dot Right) / (0.84 * Units);
-                V = 0.5 - ((Hit - Location) dot Up) / (0.84 * Units);
+                U = 0.5 - ((Hit - Location) dot Right) / (0.88 * Units);
+                V = 0.5 - ((Hit - Location) dot Up) / (0.88 * Units);
                 if (U >= -0.08 && U <= 1.08 && V >= -0.08 && V <= 1.08)
                 {
                     bLaserHit = True;
@@ -289,9 +332,10 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, Step;
-    local float AngleRad, RingR, CardR, Cx, Cy, CardW, CardH, Px, Py;
-    local color BorderRed, BrightRed, GoldCol, ActiveGrn, CardFill, CardEdge, NameInk, AmmoInk;
+    local int I, Step, IconW, IconH, DrawW, DrawH;
+    local float AngleRad, RingR, CardR, Cx, Cy, CardW, CardH, Px, Py, Aspect;
+    local color BorderRed, BrightRed, GoldCol, ActiveGrn, CardFill, CardEdge, NameInk, AmmoInk, IconTint;
+    local Material IconMat;
 
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
@@ -304,8 +348,8 @@ simulated event RenderTexture(ScriptedTexture Tex)
     GoldCol = MakeColor(255, 214, 102);
     ActiveGrn = MakeColor(62, 224, 140);
 
-    // Subtle classic KF1 crimson outer wheel ring + inner hub ring
-    RingR = 345.0;
+    // Subtle classic KF1 crimson outer wheel ring
+    RingR = 354.0;
     for (Step = 0; Step < 48; Step++)
     {
         AngleRad = float(Step) * (6.2831853 / 48.0);
@@ -314,11 +358,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(Px - 4.0, Py - 4.0, 8.0, 8.0, 0, 0, 1, 1, White, MakeColor(96, 18, 22));
     }
 
-    // Draw each equipped weapon as a radial KF1 crimson-framed card
+    // Draw each equipped weapon as a radial KF1 crimson-framed card with name, stock weapon silhouette icon, and ammo!
     CardW = 248.0;
-    CardH = 112.0;
-    CardR = 344.0;
-    if (SliceCount <= 4) { CardW = 280.0; CardH = 122.0; CardR = 326.0; }
+    CardH = 148.0;
+    CardR = 354.0;
+    if (SliceCount <= 4) { CardW = 282.0; CardH = 158.0; CardR = 334.0; }
 
     for (I = 0; I < SliceCount; I++)
     {
@@ -330,11 +374,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
         CardEdge = BorderRed;
         NameInk = MakeColor(238, 240, 244);
         AmmoInk = GoldCol;
+        IconTint = MakeColor(216, 222, 228);
 
         if (ActiveSlice == I)
         {
             CardFill = MakeColor(14, 48, 28);
             CardEdge = ActiveGrn;
+            IconTint = MakeColor(232, 255, 240);
         }
         if (HoverSlice == I)
         {
@@ -342,6 +388,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
             CardEdge = GoldCol;
             NameInk = MakeColor(255, 255, 255);
             AmmoInk = MakeColor(255, 238, 168);
+            IconTint = MakeColor(255, 255, 255);
         }
 
         // Classic KF1 double-border card frame
@@ -349,10 +396,30 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(Cx - CardW * 0.5, Cy - CardH * 0.5, CardW, CardH, 0, 0, 1, 1, White, CardFill);
         Tex.DrawTile(Cx - CardW * 0.5, Cy - CardH * 0.5, CardW, 6.0, 0, 0, 1, 1, White, CardEdge);
 
-        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 10.0), int(Cy - CardH * 0.5 + 14.0), int(CardW - 20.0), 46,
-            SliceNames[I], KFBodyFont, NameInk, True);
-        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 10.0), int(Cy + 4.0), int(CardW - 20.0), 42,
-            SliceAmmo[I], TextFont, AmmoInk, True);
+        // Top: Weapon Name
+        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 8.0), int(Cy - CardH * 0.5 + 8.0), int(CardW - 16.0), 34,
+            SliceNames[I], TextFont, NameInk, True);
+
+        // Middle: Stock KF1 weapon icon below the name for instant mid-combat recognition!
+        IconMat = SliceIcons[I];
+        if (IconMat != None && IconMat.MaterialUSize() > 0 && IconMat.MaterialVSize() > 0)
+        {
+            IconW = IconMat.MaterialUSize();
+            IconH = IconMat.MaterialVSize();
+            Aspect = FClamp(float(IconW) / FMax(1.0, float(IconH)), 0.5, 3.0);
+            DrawH = 64;
+            DrawW = int(float(DrawH) * Aspect);
+            if (DrawW > int(CardW - 24.0))
+            {
+                DrawW = int(CardW - 24.0);
+                DrawH = Max(24, int(float(DrawW) / Aspect));
+            }
+            Tex.DrawTile(Cx - float(DrawW) * 0.5, Cy - 28.0 + (64.0 - float(DrawH)) * 0.5, DrawW, DrawH, 0, 0, IconW, IconH, IconMat, IconTint);
+        }
+
+        // Bottom: Live Ammo Count
+        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 8.0), int(Cy + CardH * 0.5 - 38.0), int(CardW - 16.0), 32,
+            SliceAmmo[I], SmallFont, AmmoInk, True);
     }
 
     // Center hub: hovered weapon summary or CANCEL
@@ -384,7 +451,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
 simulated function Destroyed()
 {
+    local int I;
     CloseWheel(False);
+    for (I = 0; I < 8; I++) SliceIcons[I] = None;
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
     BeamColor = None;

@@ -3,14 +3,32 @@
 // whatever hallway, door, or Zed your controller is pointed at.
 class KFVRFlashlight extends Actor;
 
-var bool bEnabled;
-var float MaxRangeMetres;
+var bool bEnabled, bSmoothInit;
+var float MaxRangeMetres, SmoothedBrightness, SmoothedRadius;
+var vector SmoothedAimDir, SmoothedLightPos;
 
-simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional rotator AimRot, optional float Units, optional Pawn IgnorePawn)
+// Pure testable exponential aim-direction filter to remove disorienting VR hand micro-jitter.
+static function vector SmoothAimDirection(vector PrevDir, vector TargetDir, float Delta)
 {
-    local vector AimDir, EndPos, HitLoc, HitNorm, LightPos;
+    local float Alpha;
+    local vector Blended;
+    if (VSize(TargetDir) < 0.001) return PrevDir;
+    TargetDir = Normal(TargetDir);
+    if (VSize(PrevDir) < 0.001) return TargetDir;
+    PrevDir = Normal(PrevDir);
+    if (Delta <= 0.0) Delta = 0.011;
+    // Fast enough to follow deliberate sweeps crisply while damping micro-tremor & edge snaps.
+    Alpha = FClamp(Delta * 12.0, 0.06, 0.42);
+    Blended = PrevDir + (TargetDir - PrevDir) * Alpha;
+    if (VSize(Blended) < 0.001) return TargetDir;
+    return Normal(Blended);
+}
+
+simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional rotator AimRot, optional float Units, optional Pawn IgnorePawn, optional float RealDelta, optional float RangeOverrideM)
+{
+    local vector RawAimDir, AimDir, EndPos, HitLoc, HitNorm, TargetLightPos;
     local Actor Hit;
-    local float RangeUU, DistRatio;
+    local float RangeM, RangeUU, DistRatio, TargetBright, TargetRad, PosAlpha, Dt;
 
     bEnabled = bOn;
     if (!bOn || Units < 1.0)
@@ -18,11 +36,26 @@ simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional 
         LightType = LT_None;
         LightBrightness = 0;
         bDynamicLight = False;
+        bSmoothInit = False;
         return;
     }
 
-    AimDir = vector(AimRot);
-    RangeUU = MaxRangeMetres * Units;
+    Dt = RealDelta;
+    if (Dt <= 0.0) Dt = 0.011;
+    RawAimDir = Normal(vector(AimRot));
+    if (!bSmoothInit)
+    {
+        SmoothedAimDir = RawAimDir;
+    }
+    else
+    {
+        SmoothedAimDir = SmoothAimDirection(SmoothedAimDir, RawAimDir, Dt);
+    }
+    AimDir = SmoothedAimDir;
+
+    RangeM = MaxRangeMetres;
+    if (RangeOverrideM > RangeM) RangeM = RangeOverrideM;
+    RangeUU = RangeM * Units;
     EndPos = MuzzlePos + AimDir * RangeUU;
     if (IgnorePawn != None)
         Hit = IgnorePawn.Trace(HitLoc, HitNorm, EndPos, MuzzlePos, True);
@@ -34,25 +67,49 @@ simulated function SetLightActive(bool bOn, optional vector MuzzlePos, optional 
         // Offset along the surface normal so flat StaticMesh movers (KFDoorMover on KF-Farm etc.)
         // always sit cleanly on the lit side of the dynamic point light even at steep angles.
         if (VSize(HitNorm) > 0.1)
-            LightPos = HitLoc + Normal(HitNorm) * (0.28 * Units) - AimDir * (0.14 * Units);
+            TargetLightPos = HitLoc + Normal(HitNorm) * (0.28 * Units) - AimDir * (0.14 * Units);
         else
-            LightPos = HitLoc - AimDir * (0.45 * Units);
+            TargetLightPos = HitLoc - AimDir * (0.45 * Units);
         DistRatio = FClamp(VSize(HitLoc - MuzzlePos) / FMax(1.0, RangeUU), 0.0, 1.0);
     }
     else
     {
-        LightPos = MuzzlePos + AimDir * (RangeUU * 0.65);
+        TargetLightPos = MuzzlePos + AimDir * (RangeUU * 0.65);
         DistRatio = 0.85;
     }
 
-    SetLocation(LightPos);
+    TargetBright = FClamp(235.0 - DistRatio * 75.0, 110.0, 242.0);
+    TargetRad = FClamp(14.0 + DistRatio * 14.0, 12.0, 28.0);
+    if (RangeOverrideM > MaxRangeMetres)
+    {
+        // Boost distant scoped flashlight beam so targets downrange stay cleanly illuminated!
+        TargetBright = FClamp(TargetBright + 25.0, 150.0, 252.0);
+        TargetRad = FClamp(TargetRad + 8.0, 18.0, 38.0);
+    }
+
+    if (!bSmoothInit || VSize(TargetLightPos - SmoothedLightPos) > 18.0 * Units)
+    {
+        SmoothedLightPos = TargetLightPos;
+        SmoothedBrightness = TargetBright;
+        SmoothedRadius = TargetRad;
+        bSmoothInit = True;
+    }
+    else
+    {
+        PosAlpha = FClamp(Dt * 16.0, 0.10, 0.50);
+        SmoothedLightPos += (TargetLightPos - SmoothedLightPos) * PosAlpha;
+        SmoothedBrightness += (TargetBright - SmoothedBrightness) * PosAlpha;
+        SmoothedRadius += (TargetRad - SmoothedRadius) * PosAlpha;
+    }
+
+    SetLocation(SmoothedLightPos);
     LightType = LT_Steady;
     LightEffect = LE_None;
     bDynamicLight = True;
     LightHue = 32;
     LightSaturation = 215;
-    LightBrightness = byte(Clamp(int(235.0 - DistRatio * 75.0), 110, 240));
-    LightRadius = byte(Clamp(int(14.0 + DistRatio * 14.0), 12, 28));
+    LightBrightness = byte(Clamp(int(SmoothedBrightness), 110, 252));
+    LightRadius = byte(Clamp(int(SmoothedRadius), 12, 38));
 }
 
 defaultproperties

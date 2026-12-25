@@ -276,6 +276,33 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.GalleryNavAtUV(0.82, 0.91) == 2,
         "Map gallery bottom nav bar resolves PREV / NEXT / BACK cleanly");
 
+    // 18. v0.2.21: Dual purchase single-base lookup, GoldenDeagle 2H pistol support yield,
+    // flashlight aim smoothing, scope adaptive smoothing, body/dual slide racking, and Solo wheel slow-mo
+    Check(class'KFVRTraderPanel'.static.SingleBaseClassForDualClass(class'DualDeagle') == class'Deagle'
+        && class'KFVRTraderPanel'.static.SingleBaseClassForDualClass(class'Dual44Magnum') == class'Magnum44Pistol',
+        "Trader dual-purchase helper maps DualDeagle and Dual44Magnum to single base classes");
+    Check(class'KFVRUniversalReload'.static.ShouldPistolSupportBeatMagPull(True, -0.02),
+        "Cupping GoldenDeagle grip yields to two-handed pistol support instead of pulling magazine");
+    Check(!class'KFVRUniversalReload'.static.ShouldPistolSupportBeatMagPull(True, -0.09),
+        "Reaching deliberately below GoldenDeagle baseplate still permits magazine pull");
+    Check(class'KFVRFlashlight'.static.SmoothAimDirection(vect(1, 0, 0), vect(0, 1, 0), 0.011).X > 0.90,
+        "Flashlight aim filter smoothly damps sudden single-frame hand micro-jitter");
+    Check(class'KFVRScopeLens'.static.SmoothScopeAim(rot(0, 0, 0), rot(0, 180, 0), 0.011).Yaw > 0
+        && class'KFVRScopeLens'.static.SmoothScopeAim(rot(0, 0, 0), rot(0, 180, 0), 0.011).Yaw < 45,
+        "Scope smoothing strongly damps fine 1-deg hand tremor");
+    Check(class'KFVRManualReload'.static.IsNearBodyRackZone(vect(6.0, 4.0, -18.0), vect(0, 0, 0), rot(0, 0, 0), 50.0),
+        "Pistol pressed near chest/torso activates body slide-rack zone");
+    Check(!class'KFVRManualReload'.static.IsNearBodyRackZone(vect(32.0, 0.0, -15.0), vect(0, 0, 0), rot(0, 0, 0), 50.0),
+        "Extended aiming pistol does not false-trigger body slide-rack zone");
+    Check(class'KFVRManualReload'.static.MeasureDualSlideClackStep(vect(0, 4.0, 0), vect(3.0, 4.0, 0), vect(1, 0, 0), 50.0) > 0.055,
+        "Sliding close dual pistols along barrel axis registers dual slide-clack travel");
+    Check(class'KFVRManualReload'.static.MeasureDualSlideClackStep(vect(0, 20.0, 0), vect(3.0, 20.0, 0), vect(1, 0, 0), 50.0) == 0.0,
+        "Far-apart dual pistols never trigger dual slide-clack");
+    Check(class'KFVRWeaponWheel'.static.ShouldUseWheelSlowMo(True, 0, 1.0)
+        && !class'KFVRWeaponWheel'.static.ShouldUseWheelSlowMo(True, 2, 1.0)
+        && !class'KFVRWeaponWheel'.static.ShouldUseWheelSlowMo(False, 0, 1.0),
+        "Radial weapon wheel ZED-time slow-mo activates ONLY when enabled in Solo/Standalone");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

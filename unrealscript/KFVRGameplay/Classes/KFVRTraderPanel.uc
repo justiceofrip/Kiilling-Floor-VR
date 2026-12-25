@@ -130,6 +130,49 @@ static function class<KFWeapon> SingleCounterpartForDual(KFWeapon W)
     return None;
 }
 
+static function class<KFWeapon> SingleBaseClassForDualClass(class<KFWeapon> DualCls)
+{
+    if (DualCls == None || !ClassIsChildOf(DualCls, class'Dualies')) return None;
+    if (ClassIsChildOf(DualCls, class'DualDeagle')) return class'Deagle';
+    if (ClassIsChildOf(DualCls, class'DualMK23Pistol')) return class'MK23Pistol';
+    if (ClassIsChildOf(DualCls, class'Dual44Magnum')) return class'Magnum44Pistol';
+    if (ClassIsChildOf(DualCls, class'DualFlareRevolver')) return class'FlareRevolver';
+    return class'Single';
+}
+
+function bool OwnsAnySubclassOf(class<KFWeapon> BaseCls)
+{
+    local Inventory Inv;
+    if (Customer == None || BaseCls == None) return False;
+    for (Inv = Customer.Inventory; Inv != None; Inv = Inv.Inventory)
+        if (KFWeapon(Inv) != None && ClassIsChildOf(Inv.Class, BaseCls))
+            return True;
+    return False;
+}
+
+// Stock KF1 Dualies.GiveTo() assumes you upgraded from a single pistol and only adds
+// ONE pistol's MagCapacity (half the dual mag!) when you buy a fresh dual pair directly.
+// Ensure fresh dual purchases start with BOTH magazines full!
+function TopUpFreshDualMag(class<KFWeapon> DualCls, bool bHadSingleBefore)
+{
+    local KFWeapon BoughtW;
+    local int FullCap;
+    if (bHadSingleBefore || DualCls == None || !ClassIsChildOf(DualCls, class'Dualies')) return;
+    BoughtW = Owned(DualCls);
+    if (BoughtW == None || Dualies(BoughtW) == None) return;
+    FullCap = Max(2, BoughtW.MagCapacity);
+    if (BoughtW.AmmoAmount(0) < FullCap)
+        BoughtW.AddAmmo(FullCap - BoughtW.AmmoAmount(0), 0);
+    if (BoughtW.MagAmmoRemaining < FullCap)
+        BoughtW.MagAmmoRemaining = Min(FullCap, BoughtW.AmmoAmount(0));
+    if (KFVRTrackedDualies(BoughtW) != None && KFVRTrackedDualies(BoughtW).Feed != None)
+    {
+        KFVRTrackedDualies(BoughtW).Feed.Initialize(FullCap, BoughtW.MagAmmoRemaining);
+        KFVRTrackedDualies(BoughtW).LeftLoaded = KFVRTrackedDualies(BoughtW).Feed.LeftLoaded;
+        KFVRTrackedDualies(BoughtW).RightLoaded = KFVRTrackedDualies(BoughtW).Feed.RightLoaded;
+    }
+}
+
 static function int TabIndexForVeteran(class<KFVeterancyTypes> Vet)
 {
     if (Vet == class'KFVetSharpshooter') return 0;
@@ -637,9 +680,10 @@ function SellBothDual(KFWeapon W)
 function ExecuteRow(int Row)
 {
     local KFWeapon W, NewW;
-    local class<KFWeapon> Kind;
+    local class<KFWeapon> Kind, SingleBase;
     local class<KFWeaponPickup> P;
     local int Idx, Pages;
+    local bool bHadSingle;
     if (!Eligible() || Customer.PlayerReplicationInfo == None || Row < 0 || Row > 8) { RejectedCount++; return; }
     Snapshot();
     if (!StateRows[Row].Enabled)
@@ -677,6 +721,8 @@ function ExecuteRow(int Row)
         {
             P = class<KFWeaponPickup>(Kind.default.PickupClass);
             if (P == None) return;
+            SingleBase = SingleBaseClassForDualClass(Kind);
+            bHadSingle = OwnsAnySubclassOf(SingleBase);
             LastPrice = WeaponPrice(Kind);
             if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
             {
@@ -694,6 +740,7 @@ function ExecuteRow(int Row)
                 Customer.ServerBuyWeapon(Kind, P.default.Weight);
                 BuyCount++;
             }
+            TopUpFreshDualMag(Kind, bHadSingle);
         }
         if (CashSound != None) Customer.PlaySound(CashSound, SLOT_Interact, 0.9, , 90.0);
     }

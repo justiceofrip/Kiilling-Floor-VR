@@ -25,6 +25,9 @@ var rotator LeftAim, RightAim;
 var bool bLeftReloading, bRightReloading, bLeftFromEmpty, bRightFromEmpty;
 var float LeftReloadElapsed, RightReloadElapsed, LeftReloadDur, RightReloadDur;
 var int LeftReloadStage, RightReloadStage;
+var bool bHasPrevDualDelta;
+var vector PrevDualDelta;
+var float DualClackTravel, DualClackCooldown;
 
 // Cached authentic KF1 reload foley sounds
 var Sound SndPistolOut, SndPistolIn, SndPistolSlide;
@@ -119,6 +122,7 @@ function BindTo(KFVRWeaponRig R, Dualies W)
     LeftHipDwell = 0.0; RightHipDwell = 0.0;
     bLeftDwellTicked = False; bRightDwellTicked = False;
     bLeftReloading = False; bRightReloading = False;
+    bHasPrevDualDelta = False; DualClackTravel = 0.0; DualClackCooldown = 0.0;
     LeftPitchDeg = 0.0; LeftKickM = 0.0; LeftYawDeg = 0.0;
     NextLeftFireTime = 0.0; NextRightFireTime = 0.0;
     EnsureSounds();
@@ -419,11 +423,11 @@ function bool FireSide(int Side)
 
 function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
 {
-    local vector LPos, HipR, HipL, ChestPos, DirR, DirL;
+    local vector LPos, HipR, HipL, ChestPos, DirR, DirL, CurDelta, SlideAxis;
     local rotator LR;
     local coords Mz;
-    local float Units, Decay, DistR, DistL;
-    local bool bLeftTracked, bRightTracked;
+    local float Units, Decay, DistR, DistL, ClackStep;
+    local bool bLeftTracked, bRightTracked, bRevGun;
 
     if (R == None || W == None || R.bHolstered || !R.bTracking)
     {
@@ -553,6 +557,51 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
     // Advance per-hand reload animations & sounds
     UpdateHandReload(0, RealDelta);
     UpdateHandReload(1, RealDelta);
+
+    // Action-hero Dual Pistol Slide-Clack Rack: bring two non-revolver dual pistols together
+    // and slide them along each other to rack slides immediately (snaps reload shut or kicks off
+    // a fast action-hero reload if either pistol is empty/low)!
+    bRevGun = class'KFVRWeaponVisual'.static.IsDualRevolver(Gun);
+    if (DualClackCooldown > 0.0) DualClackCooldown = FMax(0.0, DualClackCooldown - RealDelta);
+    if (!bRevGun && bLeftTracked && bRightTracked && DualClackCooldown <= 0.0)
+    {
+        CurDelta = Rig.Tracking.LeftPosition - Rig.Tracking.RightPosition;
+        if (bHasPrevDualDelta)
+        {
+            SlideAxis = Normal(vector(Rig.Tracking.RightRotation) + vector(Rig.Tracking.LeftRotation));
+            if (VSize(SlideAxis) < 0.1) SlideAxis = vector(Rig.Tracking.RightRotation);
+            ClackStep = class'KFVRManualReload'.static.MeasureDualSlideClackStep(PrevDualDelta, CurDelta, SlideAxis, Units);
+            if (ClackStep > 0.002) DualClackTravel += ClackStep;
+            else DualClackTravel = FMax(0.0, DualClackTravel - RealDelta * 0.25);
+
+            if (DualClackTravel >= 0.055)
+            {
+                DualClackTravel = 0.0;
+                DualClackCooldown = 0.45;
+                if (bRightReloading || bLeftReloading)
+                {
+                    // Instant crisp slide-rack completion if already inserting/finishing reload!
+                    if (bRightReloading) { RightReloadElapsed = RightReloadDur; UpdateHandReload(0, 0.01); }
+                    if (bLeftReloading)  { LeftReloadElapsed = LeftReloadDur; UpdateHandReload(1, 0.01); }
+                    PlayHandSound(SndPistolSlide, 0.90);
+                    Rig.PulseLeft(0.45, 28); Rig.PulseRight(0.45, 28);
+                }
+                else if (ReserveAmmo() > 0 && (Feed.RightLoaded < Feed.RightCapacity || Feed.LeftLoaded < Feed.LeftCapacity))
+                {
+                    StartBothNeededReloads();
+                    PlayHandSound(SndPistolSlide, 0.85);
+                    Rig.PulseLeft(0.42, 26); Rig.PulseRight(0.42, 26);
+                }
+            }
+        }
+        PrevDualDelta = CurDelta;
+        bHasPrevDualDelta = True;
+    }
+    else
+    {
+        bHasPrevDualDelta = False;
+        DualClackTravel = 0.0;
+    }
 
     // Independent Left & Right Trigger semi-auto firing!
     if (!bRightTracked) bRightArmed = False;

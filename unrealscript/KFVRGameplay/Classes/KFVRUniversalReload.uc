@@ -16,6 +16,8 @@ var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or
 var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid;
 var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
 var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift, MagFlickSeatCooldown;
+var bool bBodyRackLatched;
+var vector BodyRackAnchor;
 var vector MagPullOrigin, ActionPalmWorld;
 var rotator ActionPalmRotation;
 var float HeldPropRadius;
@@ -104,6 +106,14 @@ static function bool ShouldForegripBeatMagPull(bool bHasForegrip, bool bPaddleRe
     if (DistSupM < 0.135 && !(DistMagM < 0.068 && DistMagM + 0.025 < DistSupM && HandAboveSupM < -0.040))
         return True;
     return False;
+}
+
+// On 1-handed pistols handled by UniversalReload (e.g. GoldenDeagle), the magazine sits directly
+// inside the grip! Yield to two-handed pistol support unless the offhand reaches deliberately
+// below the magazine baseplate (-6.5 cm below GenMagRest).
+static function bool ShouldPistolSupportBeatMagPull(bool bIsOneHandPistol, float HandAboveMagTopM)
+{
+    return bIsOneHandPistol && HandAboveMagTopM > -0.065;
 }
 
 static function bool NeedsActionRackOnEmpty(KFWeapon W, bool bVisualHasAction)
@@ -433,12 +443,18 @@ function UpdateActionHandPose(float Units)
 function bool ForegripClaimsGrab(vector OffPos, float DistWell, float Units)
 {
     local vector GunPos, SupPos, MagTop, GX, GY, GZ;
-    local float DistSupM, HandFwdM, MagFwdM, HandAboveSupM;
-    if (Rig == None || Rig.Visual == None || !Rig.Visual.bGenericOffhandSupport) return False;
+    local float DistSupM, HandFwdM, MagFwdM, HandAboveSupM, HandAboveMagM;
+    if (Rig == None || Rig.Visual == None) return False;
     GunPos = Rig.DominantHandPosition();
     GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
-    SupPos = GunPos + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
     MagTop = Rig.Visual.GenMagRest();
+    if (Rig.IsOneHandPistol(Gun))
+    {
+        HandAboveMagM = ((OffPos - MagTop) dot GZ) / Units;
+        return ShouldPistolSupportBeatMagPull(True, HandAboveMagM);
+    }
+    if (!Rig.Visual.bGenericOffhandSupport) return False;
+    SupPos = GunPos + (((Rig.Visual.SupportLocal - Rig.Visual.PalmLocal) * (Units / Rig.Visual.ModelUnitsPerMetre)) >> Rig.DominantHandRotation());
     DistSupM = VSize(OffPos - SupPos) / Units;
     HandFwdM = ((OffPos - GunPos) dot GX) / Units;
     MagFwdM = ((MagTop - GunPos) dot GX) / Units;
@@ -881,11 +897,12 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
         if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
         if (bBoltActionSingle)
         {
-            // Real 13.8 cm .50 BMG brass cartridge held nose-forward in fingertips!
-            Scale = FClamp((0.069 * Units) / FMax(0.1, HeldPropRadius), 0.35, 5.0);
+            // Realistic slim .50 BMG cartridge (~9.4 cm long x ~1.5 cm diameter) held nose-forward in fingertips!
+            Scale = FClamp((0.047 * Units) / FMax(0.1, HeldPropRadius), 0.22, 2.35);
             HeldProp.SetLocation(HandPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units));
             HeldProp.SetRotation(OrthoRotation(-HX, -HY, HZ));
             HeldProp.SetDrawScale(Scale);
+            HeldProp.SetDrawScale3D(vect(1.0, 0.56, 0.56));
             HeldProp.AmbientGlow = 80;
         }
         else
@@ -893,6 +910,7 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
             HeldProp.SetLocation(HandPos + HX * (0.075 * Units) + HY * (InwardY * 0.022 * Units));
             HeldProp.SetRotation(HandRot);
             HeldProp.SetDrawScale(FClamp(Units * 0.0042, 0.14, 0.32));
+            HeldProp.SetDrawScale3D(vect(1.0, 1.0, 1.0));
         }
         HeldProp.bHidden = False;
     }
@@ -931,13 +949,15 @@ function UpdateBreechRoundVisual(float Units)
         ActPos = Rig.Visual.GenActionRest();
         // Visibly seat the loaded .50 BMG cartridge inside the open M99 breech; slides forward into
         // the chamber as the player pushes the bolt forward!
-        ChamberSlide = (1.0 - FClamp(ActionTravel, 0.0, 1.0)) * 0.075;
-        RoundPos = ActPos + GX * ((0.008 + ChamberSlide) * Units) + GY * (0.006 * Units);
-        Scale = FClamp((0.069 * Units) / FMax(0.1, BreechRoundRadius), 0.35, 5.0);
+        ChamberSlide = (1.0 - FClamp(ActionTravel, 0.0, 1.0)) * 0.060;
+        // Tuck slim .50 BMG cartridge dead-center inside the open M99 breech so nothing protrudes from the receiver!
+        RoundPos = ActPos + GX * ((0.004 + ChamberSlide) * Units) - GZ * (0.005 * Units);
+        Scale = FClamp((0.044 * Units) / FMax(0.1, BreechRoundRadius), 0.20, 2.15);
         BreechRoundProp.SetLocation(RoundPos);
         BreechRoundProp.SetRotation(OrthoRotation(-GX, -GY, GZ));
         BreechRoundProp.SetDrawScale(Scale);
-        BreechRoundProp.AmbientGlow = 85;
+        BreechRoundProp.SetDrawScale3D(vect(1.0, 0.54, 0.54));
+        BreechRoundProp.AmbientGlow = 75;
         BreechRoundProp.bHidden = False;
     }
 }
@@ -1234,6 +1254,22 @@ function Update(float RealDelta)
         }
     }
     bGripPrev = bGrip;
+    // Action-hero 1-handed pistol slide rack against body/chest/hip (for GoldenDeagle & other universal pistols)!
+    if (bMagInserted && bNeedsRack && !bActionHeld && Rig.IsOneHandPistol(Gun) && Gun.MagAmmoRemaining > 0)
+    {
+        if (class'KFVRManualReload'.static.IsNearBodyRackZone(GunPos, Rig.Tracking.HeadPosition, Rig.GetTorsoRotation(), Units))
+        {
+            if (!bBodyRackLatched) { bBodyRackLatched = True; BodyRackAnchor = GunPos; }
+            else if (Abs(((GunPos - BodyRackAnchor) dot vector(GunRot)) / Units) >= 0.065)
+            {
+                bBodyRackLatched = False;
+                CompleteRack();
+            }
+        }
+        else bBodyRackLatched = False;
+    }
+    else bBodyRackLatched = False;
+
     UpdateActionHandPose(Units);
 
     // 5. Render the weapon's REAL 3D magazine/action bones (subtle close-range guide near magwell!)

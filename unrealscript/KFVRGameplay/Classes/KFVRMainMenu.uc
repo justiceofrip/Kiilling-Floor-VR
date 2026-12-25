@@ -472,7 +472,7 @@ function Snapshot()
     {
         if (SettingsPage == 0)
         {
-            TitleLine = "VR SETTINGS  (1/3 CONTROLS)";
+            TitleLine = "VR SETTINGS  (1/4 CONTROLS)";
             HintLine = "CHANGES SAVE LIVE TO KFVRUser.ini";
             if (Rig != None && Rig.bCfgLeftHanded) Rows[0] = "DOMINANT HAND:  LEFT";
             else Rows[0] = "DOMINANT HAND:  RIGHT";
@@ -485,28 +485,46 @@ function Snapshot()
             else Rows[3] = "MOVE DIRECTION:  HEAD (HMD)";
             if (Rig != None && Rig.bCfgSwapSticks) Rows[4] = "SWAP STICKS:  ON";
             else Rows[4] = "SWAP STICKS:  OFF";
-            Rows[5] = "OPTICS, HUD & CHARACTER (2/3)  >";
+            Rows[5] = "OPTICS & HUD (2/4)  >";
             Rows[6] = "<  BACK TO MENU";
         }
         else if (SettingsPage == 1)
         {
-            TitleLine = "OPTICS, HUD & CHARACTER  (2/3)";
-            HintLine = "TOGGLE CLASSIC FLOATING HUD OR SWITCH SURVIVOR";
-            if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
-            else Rows[0] = "BODY MODE:  HANDS ONLY";
-            if (Rig != None && !Rig.bCfgHoloSights) Rows[1] = "HOLO SIGHTS:  OFF (IRONS)";
-            else Rows[1] = "HOLO SIGHTS:  ON (3D)";
+            TitleLine = "OPTICS & HUD  (2/4)";
+            HintLine = "SCOPE SMOOTHING, FLOATING HUD & WHEEL SLOW-MO";
+            if (Rig != None && !Rig.bCfgHoloSights) Rows[0] = "HOLO SIGHTS:  OFF (IRONS)";
+            else Rows[0] = "HOLO SIGHTS:  ON (3D)";
+            if (Rig != None && Rig.bCfgScopeSmoothing) Rows[1] = "SCOPE VIEW SMOOTHING:  ON";
+            else Rows[1] = "SCOPE VIEW SMOOTHING:  OFF";
             if (Rig != None && Rig.bCfgVisorHUD) Rows[2] = "VISOR HUD:  CLASSIC FLOATING";
             else Rows[2] = "VISOR HUD:  OFF (WRIST PDA)";
-            Rows[3] = "CHARACTER:  " $ CurrentCharacterLabel();
-            if (Rig != None && Rig.bCfgSeatedMode) Rows[4] = "POSTURE:  SEATED (+35cm)";
-            else Rows[4] = "POSTURE:  STANDING";
-            Rows[5] = "COMFORT & HOLSTERS (3/3)  >";
-            Rows[6] = "<  CONTROLS (1/3)";
+            if (Rig != None && Rig.bCfgWheelSlowMo) Rows[3] = "WHEEL ZED-TIME (SOLO):  ON";
+            else Rows[3] = "WHEEL ZED-TIME (SOLO):  OFF";
+            if (Rig != None && Rig.bCfgHideBileBlood) Rows[4] = "BILE & BLOOD FX:  HIDDEN";
+            else Rows[4] = "BILE & BLOOD FX:  STOCK";
+            Rows[5] = "BODY & CHARACTER (3/4)  >";
+            Rows[6] = "<  CONTROLS (1/4)";
+        }
+        else if (SettingsPage == 2)
+        {
+            TitleLine = "BODY & CHARACTER  (3/4)";
+            HintLine = "SWITCH SURVIVOR, FULL-BODY IK & HEIGHT";
+            if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
+            else Rows[0] = "BODY MODE:  HANDS ONLY";
+            Rows[1] = "CHARACTER:  " $ CurrentCharacterLabel();
+            if (Rig != None && Rig.bCfgSeatedMode) Rows[2] = "POSTURE:  SEATED (+35cm)";
+            else Rows[2] = "POSTURE:  STANDING";
+            if (Rig != None) Rows[3] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
+            else Rows[3] = "CALIBRATE HEIGHT";
+            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[4] = "COMFORT VIGNETTE:  LOW";
+            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[4] = "COMFORT VIGNETTE:  HIGH";
+            else Rows[4] = "COMFORT VIGNETTE:  OFF";
+            Rows[5] = "RELOADS & HOLSTERS (4/4)  >";
+            Rows[6] = "<  OPTICS & HUD (2/4)";
         }
         else
         {
-            TitleLine = "COMFORT & HOLSTERS  (3/3)";
+            TitleLine = "RELOADS & HOLSTERS  (4/4)";
             HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  GRAB & DRAG HOLSTERS IN VR";
             if (Rig != None && Rig.bPhysicalReloadDefault && Rig.bCfgSingleRoundReload)
                 Rows[0] = "RELOAD MODE:  REALISTIC (1-BY-1 CHAIN)";
@@ -514,17 +532,13 @@ function Snapshot()
                 Rows[0] = "RELOAD MODE:  PHYSICAL (STANDARD)";
             else
                 Rows[0] = "RELOAD MODE:  BUTTON ONLY";
-            if (Rig != None) Rows[1] = "CALIBRATE HEIGHT:  " $ int(Rig.CfgHeightOffsetM * 100.0) $ " cm";
-            else Rows[1] = "CALIBRATE HEIGHT";
-            if (Rig != None && Rig.CfgVignetteLevel == 1) Rows[2] = "COMFORT VIGNETTE:  LOW";
-            else if (Rig != None && Rig.CfgVignetteLevel >= 2) Rows[2] = "COMFORT VIGNETTE:  HIGH";
-            else Rows[2] = "COMFORT VIGNETTE:  OFF";
-            if (Rig != None && Rig.bCfgHideBileBlood) Rows[3] = "BILE & BLOOD FX:  HIDDEN";
-            else Rows[3] = "BILE & BLOOD FX:  STOCK";
-            if (Rig != None && Rig.bRigEditMode) Rows[4] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
-            else Rows[4] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
-            Rows[5] = "RESET HOLSTERS & HEIGHT";
-            Rows[6] = "<  OPTICS & CHARACTER (2/3)";
+            if (Rig != None && Rig.bRigEditMode) Rows[1] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
+            else Rows[1] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
+            Rows[2] = "RESET HOLSTERS & HEIGHT";
+            Rows[3] = "PISTOL BODY & DUAL SLIDE RACK:  ON";
+            Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
+            Rows[5] = "<  BODY & CHARACTER (3/4)";
+            Rows[6] = "<  BACK TO MENU";
         }
     }
     else if (bMapGalleryTab)
@@ -653,13 +667,23 @@ function ExecuteRow(int Row)
         }
         else if (SettingsPage == 1)
         {
-            if (Row == 0) Rig.bCfgFullBodyIK = !Rig.bCfgFullBodyIK;
-            else if (Row == 1) Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
+            if (Row == 0) Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
+            else if (Row == 1) Rig.bCfgScopeSmoothing = !Rig.bCfgScopeSmoothing;
             else if (Row == 2) Rig.bCfgVisorHUD = !Rig.bCfgVisorHUD;
-            else if (Row == 3) CycleCharacter();
-            else if (Row == 4) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
+            else if (Row == 3) Rig.bCfgWheelSlowMo = !Rig.bCfgWheelSlowMo;
+            else if (Row == 4) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
             else if (Row == 5) SettingsPage = 2;
             else if (Row == 6) SettingsPage = 0;
+        }
+        else if (SettingsPage == 2)
+        {
+            if (Row == 0) Rig.bCfgFullBodyIK = !Rig.bCfgFullBodyIK;
+            else if (Row == 1) CycleCharacter();
+            else if (Row == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
+            else if (Row == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
+            else if (Row == 4) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
+            else if (Row == 5) SettingsPage = 3;
+            else if (Row == 6) SettingsPage = 1;
         }
         else
         {
@@ -681,22 +705,20 @@ function ExecuteRow(int Row)
                     Rig.bCfgSingleRoundReload = False;
                 }
             }
-            else if (Row == 1) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
-            else if (Row == 2) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
-            else if (Row == 3) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
-            else if (Row == 4)
+            else if (Row == 1)
             {
                 Rig.ToggleRigEditMode();
                 CloseMenu();
                 return;
             }
-            else if (Row == 5)
+            else if (Row == 2)
             {
                 Rig.CfgHeightOffsetM = 0.0;
                 Rig.ResetHolsterPositions();
                 Rig.PulseLeft(0.28, 20);
             }
-            else if (Row == 6) SettingsPage = 1;
+            else if (Row == 5) SettingsPage = 2;
+            else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }
         }
         Rig.PublishLiveSettings();
         Rig.SaveConfig();
