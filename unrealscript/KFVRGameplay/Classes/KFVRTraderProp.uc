@@ -15,12 +15,18 @@ simulated function SetupMesh(StaticMesh SM, float DesiredScale, optional bool bK
     }
     SetDrawType(DT_StaticMesh);
     SetStaticMesh(SM);
+    Skins.Length = 0;
     BaseScale = FClamp(DesiredScale, 0.05, 2.5);
     bStandUpright = !bKeepFlat;
     SetDrawScale(BaseScale);
     bUnlit = False;
     AmbientGlow = 40;
     bHidden = False;
+}
+
+simulated function ApplySkins(array<Material> InSkins)
+{
+    Skins = InSkins;
 }
 
 simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, bool bHover, bool bAvailable)

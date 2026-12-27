@@ -9,6 +9,7 @@ namespace kfvr::native {
 struct GenericAimState {
     bool active=false;
     bool wantsFire=false;
+    bool wantsAltFire=false;
     std::uint32_t weapon=0;
     std::uint32_t fireModes[2]{};
     std::uint32_t pawn=0;

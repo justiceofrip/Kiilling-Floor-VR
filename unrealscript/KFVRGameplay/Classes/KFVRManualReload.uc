@@ -125,6 +125,16 @@ function EjectMagazine()
 // this transient presentation. Floor contact prevents it falling through BSP.
 function BeginEjectedVisual(vector Position,rotator Orientation)
 {
+    local vector DropVel;
+    DropVel = (-(Rig.Visual.InsertionAxis >> Orientation) * 0.65 - vect(0, 0, 0.25)) * Rig.Tracking.UnitsPerMetre;
+    if (class'KFVRDroppedMag'.static.SpawnForVisual(self, Rig.Visual, Position, Orientation, DropVel, Rig.Tracking.UnitsPerMetre, True, False) != None)
+    {
+        // Independent physical dropped mag stays on the ground for 15s even while loading a fresh mag!
+        bEjectedVisible = False;
+        bEjectedGrounded = False;
+        EjectedVisualCount++;
+        return;
+    }
     EjectedPosition=Position; EjectedRotation=Orientation;
     EjectedVelocity=(-(Rig.Visual.InsertionAxis>>Orientation)*0.6)*Rig.Tracking.UnitsPerMetre;
     EjectedAge=0; bEjectedVisible=True; bEjectedGrounded=False; EjectedVisualCount++;
@@ -244,7 +254,14 @@ function PlaySlideRackAudio()
 {
     if (Gun==None) return;
     if (SlideRackSound==None)
-        SlideRackSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049",class'Sound',True));
+    {
+        if (KFVRTrackedSCAR(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_074",class'Sound',True));
+        if (SlideRackSound==None && KFVRTrackedSCAR(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Forward",class'Sound',True));
+        if (SlideRackSound==None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049",class'Sound',True));
+    }
     if (SlideRackSound!=None)
         Gun.PlayOwnedSound(SlideRackSound,SLOT_Interact,0.85,,90.0,,False);
     else if (Gun.SelectSound!=None)

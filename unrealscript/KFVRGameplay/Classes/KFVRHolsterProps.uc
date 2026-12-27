@@ -6,6 +6,7 @@ class KFVRHolsterProps extends Info;
 var KFVRWeaponRig Rig;
 var KFVRTraderProp Props[16];
 var StaticMesh BoundMeshes[16];
+var class<KFWeapon> BoundClasses[16];
 var float BoundScales[16];
 var int LastHoverIndex, LastOffhandHoverIndex;
 
@@ -358,10 +359,13 @@ function UpdateHolsters(KFVRWeaponRig R)
             Props[I] = Spawn(class'KFVRTraderProp', self);
         if (Props[I] == None) continue;
 
-        if (BoundMeshes[I] != SM)
+        if (BoundMeshes[I] != SM || BoundClasses[I] != W.Class)
         {
             Props[I].SetupMesh(SM, Sc);
+            if (W.PickupClass != None && W.PickupClass.default.Skins.Length > 0)
+                Props[I].ApplySkins(W.PickupClass.default.Skins);
             BoundMeshes[I] = SM;
+            BoundClasses[I] = W.Class;
             BoundScales[I] = Sc;
         }
 

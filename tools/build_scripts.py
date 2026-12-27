@@ -1,5 +1,5 @@
 """Build KFVRGameplay.u in an isolated copy of the installed KF SDK runtime and run live tests."""
-import argparse, hashlib, json, pathlib, re, shutil, subprocess
+import argparse, hashlib, json, pathlib, re, shutil, subprocess, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -36,6 +36,8 @@ def build(game, skip_tests=False):
 
     for p in source.iterdir():
         if not p.is_file() or (p.suffix.lower() not in ['.dll', '.u', '.int'] and p.name.lower() != 'ucc.exe'):
+            continue
+        if p.name.lower() == 'kfvrgameplay.u':
             continue
         dest = system / p.name
         if not dest.exists() or dest.stat().st_size != p.stat().st_size or dest.stat().st_mtime_ns != p.stat().st_mtime_ns:
@@ -83,6 +85,7 @@ def build(game, skip_tests=False):
     reports = ROOT / 'reports'
     reports.mkdir(exist_ok=True)
 
+    build_start = time.time()
     result = subprocess.run([str(system / 'ucc.exe'), 'make', 'ini=KFVRMake.ini', '-unattended'],
                             cwd=system, capture_output=True, timeout=90)
     output = (result.stdout + result.stderr).decode('utf-8', errors='replace')
@@ -90,6 +93,8 @@ def build(game, skip_tests=False):
     print('\n'.join(line for line in output[-4000:].splitlines() if 'SteamID' not in line and line.strip()))
     if result.returncode or not package.exists():
         raise RuntimeError('ucc make failed; see reports/unrealscript-make.log')
+    if package.stat().st_mtime < build_start - 2.0:
+        raise RuntimeError('KFVRGameplay.u was not freshly compiled by ucc make (stale file detected)')
 
     checks = {}
     if not skip_tests:

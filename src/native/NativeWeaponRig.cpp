@@ -150,8 +150,11 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                     if(headRel->position.y<-0.28f)packet.flags|=1024;
                 }
             }
-            // Bit 7 (128): left menu button -> 6DoF weapon flashlight toggle.
+            // Bit 7 (128): left menu button -> 3D VR Pause Menu toggle.
             if(controls.hands[0].gripValid&&controls.hands[0].menu)packet.flags|=128;
+            // Bit 11 (2048): left stick click; Bit 12 (4096): right stick click -> weapon fire-mode toggle!
+            if(controls.hands[0].gripValid&&controls.hands[0].stickClick)packet.flags|=2048;
+            if(controls.hands[1].gripValid&&controls.hands[1].stickClick)packet.flags|=4096;
             // Bit 8 (256): turn-stick up -> jump; Bit 9 (512): turn-stick down -> seated crouch toggle.
             const auto& turnStickHand=controls.hands[gLiveSettings.swapSticks?0:1];
             if(turnStickHand.gripValid){
@@ -257,6 +260,9 @@ void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexc
     gGenericAim.aimRotation=aim;
     if(o.rigGenericWantsFire){
         gGenericAim.wantsFire=(U32(world.rig+o.rigGenericWantsFire.offset)&o.rigGenericWantsFire.mask)!=0;
+    }
+    if(o.rigGenericWantsAltFire){
+        gGenericAim.wantsAltFire=(U32(world.rig+o.rigGenericWantsAltFire.offset)&o.rigGenericWantsAltFire.mask)!=0;
     }
 }
 

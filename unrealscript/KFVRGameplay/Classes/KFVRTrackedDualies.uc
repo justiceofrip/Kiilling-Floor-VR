@@ -113,11 +113,15 @@ function PressMagEject()
     {
         RightManualStep=1; RightStepTimer=0.0; RightSlideSnap=0.0; bRightClearedPouch=False;
         StopFire(0); bRightFiring=False; bEjected=True; VRRig.PulseRight(0.34,22);
+        if (VRRig.Visual!=None)
+            class'KFVRDroppedMag'.static.SpawnForVisual(self,VRRig.Visual,VRRig.Visual.MagazineRest(),VRRig.Visual.Rotation,-vect(0,0,0.9)*VRRig.Tracking.UnitsPerMetre,VRRig.Tracking.UnitsPerMetre,True,False);
     }
     if (LeftManualStep==0 && Feed.LeftLoaded<Feed.LeftCapacity && Reserve>0)
     {
         LeftManualStep=1; LeftStepTimer=0.0; LeftSlideSnap=0.0; bLeftClearedPouch=False;
         StopFire(1); bLeftFiring=False; bEjected=True; VRRig.PulseLeft(0.34,22);
+        if (LeftVisual!=None)
+            class'KFVRDroppedMag'.static.SpawnForVisual(self,LeftVisual,LeftVisual.MagazineRest(),LeftVisual.Rotation,-vect(0,0,0.9)*VRRig.Tracking.UnitsPerMetre,VRRig.Tracking.UnitsPerMetre,True,False);
     }
     if (bEjected) { ManualStepIdleSec=0.0; PlayDualSound(SndMagOut,0.80); }
     else if (RightManualStep>0 || LeftManualStep>0) ManualStepIdleSec=FMax(ManualStepIdleSec,2.0);

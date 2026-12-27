@@ -10,11 +10,13 @@ static function name ActionBone(KFWeapon W)
 {
     if (KFVRTrackedSingle(W)!=None || KFVRTrackedDualies(W)!=None) return '9mm_slide';
     if (KFVRTrackedDeagle(W)!=None || KFVRTrackedMK23(W)!=None) return 'Slide';
-    // No separate action exists in the installed Bullpup reload animation.
+    if (KFVRTrackedSCAR(W)!=None) return 'Charging_Bolt';
+    // No separate action bone exists in the installed Bullpup mesh.
     return '';
 }
-// Explicit policy for a magazine-only reload. Unknown weapons do not inherit it.
-static function bool FeedOnSeat(KFWeapon W) { return KFVRTrackedBullpup(W)!=None || KFVRTrackedSCAR(W)!=None; }
+// Explicit policy for a magazine-only reload (only Bullpup lacks an action bone).
+// SCAR uses 2-state tactical/empty reload requiring Charging_Bolt pull on empty!
+static function bool FeedOnSeat(KFWeapon W) { return KFVRTrackedBullpup(W)!=None; }
 // Grip-and-pull removal is explicitly enabled only for the audited rifles.
 static function bool SupportsMagazinePull(KFWeapon W)
 {
@@ -78,20 +80,31 @@ static function bool SupportsOffhand(KFWeapon W)
 // Put fingers across gun +Y, palm down -Z and thumb toward the rear -X.
 static function rotator ActionPalmFrame(KFWeapon W)
 {
+    local vector PX, PY, PZ;
+    if (KFVRTrackedSCAR(W)!=None)
+    {
+        // Left-side charging handle pinch/hook pose (fingers reach forward-inward onto Charging_Bolt, thumb up).
+        PX = Normal(vect(0.55, 0.80, -0.22));
+        PZ = Normal(vect(-0.30, 0.0, 0.90));
+        PY = Normal(PZ cross PX);
+        PZ = Normal(PX cross PY);
+        return OrthoRotation(PX, PY, PZ);
+    }
     if (ActionBone(W)!='')
         return OrthoRotation(vect(0,1,0),vect(0,0,-1),vect(-1,0,0));
     return rot(0,0,0);
 }
-// Provisional overhand palm contact, in metres relative to the slide origin.
-// This is authored hand placement, not a claimed stock chambering animation.
+// Provisional palm contact, in metres relative to the action bone origin.
 static function vector ActionPalmOffset(KFWeapon W)
 {
+    if (KFVRTrackedSCAR(W)!=None) return vect(-0.045,-0.055,0.008);
     if (ActionBone(W)!='') return vect(-0.02,-0.035,0.025);
     return vect(0,0,0);
 }
 static function float ActionTravel(KFWeapon W)
 {
     if (ActionBone(W)=='') return 0;
+    if (KFVRTrackedSCAR(W)!=None) return 0.075;
     if (KFVRTrackedMK23(W)!=None) return 0.046;
     return 0.05;
 }

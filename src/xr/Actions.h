@@ -13,7 +13,7 @@ namespace kfvr::xr {
 class Actions {
  XrInstance instance_=XR_NULL_HANDLE;XrSession session_=XR_NULL_HANDLE;XrActionSet set_=XR_NULL_HANDLE;
  XrAction triggerTouch_=XR_NULL_HANDLE,thumbTouch_=XR_NULL_HANDLE,primary_=XR_NULL_HANDLE,secondary_=XR_NULL_HANDLE;
- XrAction grip_=XR_NULL_HANDLE,aim_=XR_NULL_HANDLE,trigger_=XR_NULL_HANDLE,select_=XR_NULL_HANDLE,squeeze_=XR_NULL_HANDLE,grab_=XR_NULL_HANDLE,stick_=XR_NULL_HANDLE,menu_=XR_NULL_HANDLE,haptic_=XR_NULL_HANDLE;
+ XrAction grip_=XR_NULL_HANDLE,aim_=XR_NULL_HANDLE,trigger_=XR_NULL_HANDLE,select_=XR_NULL_HANDLE,squeeze_=XR_NULL_HANDLE,grab_=XR_NULL_HANDLE,stick_=XR_NULL_HANDLE,stickClick_=XR_NULL_HANDLE,menu_=XR_NULL_HANDLE,haptic_=XR_NULL_HANDLE;
  std::array<XrPath,2> paths_{};std::array<XrSpace,2> gripSpaces_{},aimSpaces_{};
 #define KFVR_ACTION_APIS(F) F(StringToPath) F(CreateActionSet) F(DestroyActionSet) F(CreateAction) F(SuggestInteractionProfileBindings) F(CreateActionSpace) F(DestroySpace) F(AttachSessionActionSets) F(SyncActions) F(GetActionStatePose) F(GetActionStateFloat) F(GetActionStateBoolean) F(GetActionStateVector2f) F(LocateSpace) F(ApplyHapticFeedback) F(StopHapticFeedback)
 #define FIELD(n) PFN_xr##n n=nullptr;
@@ -26,6 +26,7 @@ class Actions {
   std::vector<XrActionSuggestedBinding> b;
   for(unsigned hand=0;hand<2;++hand){std::string base=hand?"/user/hand/right":"/user/hand/left";auto add=[&](XrAction a,const char* suffix){if(suffix)b.push_back({a,Path(base+suffix)});};
    add(grip_,"/input/grip/pose");add(aim_,"/input/aim/pose");add(haptic_,"/output/haptic");add(simple?select_:trigger_,trigger);add(digitalGrab?grab_:squeeze_,squeeze);add(stick_,stick);if(hand==0&&menu)add(menu_,menu);
+   if(stick&&std::strcmp(stick,"/input/thumbstick")==0&&!(hand==0&&menu&&std::strcmp(menu,"/input/thumbstick/click")==0))add(stickClick_,"/input/thumbstick/click");
    if(xyabButtons||touch){
     const char* pBtn=(hand||abBothHands)?"/input/a/click":"/input/x/click";
     const char* sBtn=(hand||abBothHands)?"/input/b/click":"/input/y/click";
@@ -64,7 +65,7 @@ public:
   KFVR_ACTION_APIS(LOAD)
 #undef LOAD
   paths_={Path("/user/hand/left"),Path("/user/hand/right")};XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};strcpy_s(set.actionSetName,"kfvr_gameplay");strcpy_s(set.localizedActionSetName,"Killing Floor VR");Check(CreateActionSet(instance_,&set,&set_),"Create action set");
-  Create(grip_,"grip_pose","Hand pose",XR_ACTION_TYPE_POSE_INPUT);Create(aim_,"aim_pose","Pointer pose",XR_ACTION_TYPE_POSE_INPUT);Create(trigger_,"trigger","Trigger",XR_ACTION_TYPE_FLOAT_INPUT);Create(select_,"select","Select",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(squeeze_,"squeeze","Grip",XR_ACTION_TYPE_FLOAT_INPUT);Create(grab_,"grab","Grip button",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(stick_,"stick","Move and turn",XR_ACTION_TYPE_VECTOR2F_INPUT);Create(menu_,"menu","Menu",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(haptic_,"feedback","Weapon feedback",XR_ACTION_TYPE_VIBRATION_OUTPUT);
+  Create(grip_,"grip_pose","Hand pose",XR_ACTION_TYPE_POSE_INPUT);Create(aim_,"aim_pose","Pointer pose",XR_ACTION_TYPE_POSE_INPUT);Create(trigger_,"trigger","Trigger",XR_ACTION_TYPE_FLOAT_INPUT);Create(select_,"select","Select",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(squeeze_,"squeeze","Grip",XR_ACTION_TYPE_FLOAT_INPUT);Create(grab_,"grab","Grip button",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(stick_,"stick","Move and turn",XR_ACTION_TYPE_VECTOR2F_INPUT);Create(stickClick_,"stick_click","Thumbstick click",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(menu_,"menu","Menu",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(haptic_,"feedback","Weapon feedback",XR_ACTION_TYPE_VIBRATION_OUTPUT);
   Create(triggerTouch_,"trigger_touch","Index touch",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(thumbTouch_,"thumb_touch","Thumb touch",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(primary_,"primary_button","Magazine release",XR_ACTION_TYPE_BOOLEAN_INPUT);Create(secondary_,"secondary_button","Weapon alternate",XR_ACTION_TYPE_BOOLEAN_INPUT);
   // Full PCVR headset & controller coverage (Quest/Touch, Valve Index, Pico 4/Neo 3,
   // HP Reverb G2, HTC Vive Focus 3/XR Elite/Cosmos/Wands, WMR, Khronos Simple).
@@ -85,7 +86,7 @@ public:
   ControllerFrame result;result.predictedNs=time;result.spaceGeneration=generation;
   XrActiveActionSet active{set_,XR_NULL_PATH};XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;auto status=SyncActions(session_,&sync);if(status==XR_SESSION_NOT_FOCUSED)return result;Check(status,"Sync controller actions");if(!focused)return result;result.focused=true;
   for(unsigned h=0;h<2;++h){auto& hand=result.hands[h];hand.gripValid=Locate(grip_,gripSpaces_[h],local,time,h,hand.gripPose);hand.aimValid=Locate(aim_,aimSpaces_[h],local,time,h,hand.aimPose);
-   if(!hand.gripValid)continue;hand.trigger=std::max(Float(trigger_,h),Bool(select_,h)?1.f:0.f);hand.squeeze=std::max(Float(squeeze_,h),Bool(grab_,h)?1.f:0.f);hand.menu=Bool(menu_,h);hand.primary=Bool(primary_,h);hand.secondary=Bool(secondary_,h);Touch(triggerTouch_,h,hand.triggerTouchActive,hand.triggerTouched);Touch(thumbTouch_,h,hand.thumbTouchActive,hand.thumbTouched);
+   if(!hand.gripValid)continue;hand.trigger=std::max(Float(trigger_,h),Bool(select_,h)?1.f:0.f);hand.squeeze=std::max(Float(squeeze_,h),Bool(grab_,h)?1.f:0.f);hand.menu=Bool(menu_,h);hand.primary=Bool(primary_,h);hand.secondary=Bool(secondary_,h);hand.stickClick=Bool(stickClick_,h);Touch(triggerTouch_,h,hand.triggerTouchActive,hand.triggerTouched);Touch(thumbTouch_,h,hand.thumbTouchActive,hand.thumbTouched);
    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};info.action=stick_;info.subactionPath=paths_[h];XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};Check(GetActionStateVector2f(session_,&info,&state),"Read movement action");if(state.isActive&&std::isfinite(state.currentState.x)&&std::isfinite(state.currentState.y)){float length=std::hypot(state.currentState.x,state.currentState.y);float divisor=std::max(1.f,length);hand.stickX=state.currentState.x/divisor;hand.stickY=state.currentState.y/divisor;}
   }return result;
  }

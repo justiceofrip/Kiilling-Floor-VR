@@ -103,13 +103,14 @@ var KFVRManualReload InventoryManuals[16];
 var bool bManualArmed,bManualPrevious,bUseArmed,bUsePrevious;
 var int UseCount;
 var bool bMeleeTest,bArmTest,bNativeHandTest,bPhysicalReloadDefault;
-var bool bGenericAimActive,bGenericWantsFire,bAltFiring,bAltTriggerArmed;
+var bool bGenericAimActive,bGenericWantsFire,bGenericWantsAltFire,bAltFiring,bAltTriggerArmed;
+var bool bFireModeArmed,bFireModePrevious;
 var KFVRMeleeTarget MeleeTarget;
 var KFVRSupportGripState SupportGrip;
 var bool bSupportHeld,bSupportArmed,bSupportPrevious,bUseGrabbedSupport;
 var int SupportGrabs,SupportReleases,SupportFrames;
 var vector SupportPosition,GrabbedSupportLocal;
-var float SupportDirectionDot;
+var float SupportDirectionDot,GrabbedBarrelSlideM;
 var vector MuzzleLocation, LastTraceStart, LastTraceDirection, HolsterLocation;
 var rotator AimRotation, TorsoRotation;
 var int LastBodyYaw;
@@ -550,14 +551,14 @@ function PublishSupport()
 function ResetSupport()
 {
     if (SupportGrip!=None) SupportGrip.Reset();
-    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False; bUseGrabbedSupport=False;
+    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False; bUseGrabbedSupport=False; GrabbedBarrelSlideM=0.0;
     PublishSupport();
 }
 function rotator SupportedRotation()
 {
     local bool Down,ValidSupport,Reserved,WithinReach,NearSupport;
     local vector Hands,LocalSupport,BoreDir;
-    local float Units,AlongM,PerpM;
+    local float Units,AlongM,PerpM,MaxBarrelM,ClampedX;
     local rotator Result;
     local int PreviousGrabs;
     Result=DominantHandRotation();
@@ -592,18 +593,25 @@ function rotator SupportedRotation()
     PreviousGrabs=SupportGrip.Grabs;
     SupportGrip.Update(ValidSupport,Reserved,Down,NearSupport,WithinReach);
     PublishSupport();
-    if (!bSupportHeld) bUseGrabbedSupport=False;
+    if (!bSupportHeld) { bUseGrabbedSupport=False; GrabbedBarrelSlideM=0.0; }
     if (SupportGrabs!=PreviousGrabs)
     {
         PulseLeft(0.2,15);
         if (VSize(OffhandPosition()-SupportPosition)<0.12*Units)
         {
             bUseGrabbedSupport=False;
+            GrabbedBarrelSlideM=0.0;
         }
         else
         {
-            GrabbedSupportLocal=(Hands<<Result)*(Visual.ModelUnitsPerMetre/Units);
-            bUseGrabbedSupport=(VSize(GrabbedSupportLocal)>15.0);
+            // Project barrel/handguard grabs cleanly onto the rifle's forward centerline
+            // so gripping the M4 barrel/forend snaps the hand directly onto the gun (never floating!).
+            MaxBarrelM=FMax(0.26,(VSize(Visual.TipLocal-Visual.PalmLocal)/FMax(1.0,Visual.ModelUnitsPerMetre))-0.08);
+            ClampedX=FClamp(AlongM,0.16,MaxBarrelM);
+            GrabbedSupportLocal=LocalSupport;
+            GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
+            GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
+            bUseGrabbedSupport=(Abs(GrabbedBarrelSlideM)>0.015);
         }
     }
     if (bSupportHeld)
@@ -1420,13 +1428,14 @@ function ReleaseInput()
     for (I=0;I<InventoryCount;I++) if (KFVRTrackedDualies(InventoryWeapons[I])!=None) KFVRTrackedDualies(InventoryWeapons[I]).ResetInput();
     if (KFVRTrackedKnife(Gun)!=None) KFVRTrackedKnife(Gun).ResetMotion();
     bReloadArmed=False; bReloadPrevious=False; bCycleArmed=False; bCyclePrevious=False;
+    bFireModeArmed=False; bFireModePrevious=False;
     for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None)
     {
         InventoryVisuals[I].bHidden=True;
         if (InventoryVisuals[I].MagazineGrip!=None) InventoryVisuals[I].MagazineGrip.bHidden=True;
     }
     bTracking=False; bTriggerArmed=False; bAltTriggerArmed=False; bGripArmed=False; bGripPrevious=False;
-    bGenericAimActive=False; bGenericWantsFire=False;
+    bGenericAimActive=False; bGenericWantsFire=False; bGenericWantsAltFire=False;
     if (bFiring && Gun!=None) Gun.StopFire(0);
     if (bAltFiring && Gun!=None) Gun.StopFire(1);
     bFiring=False; bAltFiring=False;
@@ -1640,11 +1649,39 @@ function UpdateHands()
             if (GuidedMagazine)
             { LeftPosition=ManualReload.MagazinePalmWorld; LeftRotation=ManualReload.MagazinePalmRotation; }
         }
-        else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && !bUseGrabbedSupport && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        else if (!bOffhandHoldingTool && !bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun
+            && UniversalReload.bHoldingMag && !UniversalReload.bBoltActionSingle
+            && Visual!=None && !Visual.bHidden && Visual.MagazineGrip!=None
+            && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bPalmSpaceGeneric && (Tracking.Flags & 3)==3)
+        {
+            // Tripwire's sculpted 16-bone magazine grasp in Palm space (zero wrist twist,
+            // exact drum/banana/stick/SCAR/FAL finger wrap!).
+            LeftGrasp=Visual.MagazineGrip;
+        }
+        else if (!bOffhandHoldingTool && !bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun
+            && UniversalReload.bPullingSeatedMag && UniversalReload.bMagPullPalmValid
+            && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            // Immediately latch the offhand onto the seated magazine (MKb42, AK47, etc.) BEFORE pulling out!
+            if (Visual.MagazineGrip!=None && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bPalmSpaceGeneric)
+            {
+                Visual.MagazineGrip.PoseAt(UniversalReload.MagPullPalmWorld,UniversalReload.MagPullPalmRotation,Tracking.UnitsPerMetre);
+                LeftGrasp=Visual.MagazineGrip;
+            }
+            else if (LeftHand!=None)
+            {
+                LeftHand.bActionAttached=True;
+                LeftHand.ActionPalmTarget=UniversalReload.MagPullPalmWorld;
+                LeftHand.ActionPalmRotation=UniversalReload.MagPullPalmRotation;
+            }
+        }
+        else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             LeftGrasp=Visual;
             if (ChamberReload!=None && ChamberReload.Gun==Gun && class'KFVRChamberReload'.static.IsPumpAction(Gun) && ChamberReload.PumpSlide01>0.005 && LeftHand!=None)
                 LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(ChamberReload.PumpSlide01*0.095*Tracking.UnitsPerMetre);
+            else if (bUseGrabbedSupport && Abs(GrabbedBarrelSlideM)>0.005 && LeftHand!=None)
+                LeftHand.PalmSlideOffset=(vect(1,0,0)>>Visual.Rotation)*(GrabbedBarrelSlideM*Tracking.UnitsPerMetre);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
@@ -1730,6 +1767,12 @@ function UpdateHands()
         {
             RightHand.bActionAttached=True; RightHand.ActionPalmTarget=UniversalReload.ActionPalmWorld;
             RightHand.ActionPalmRotation=UniversalReload.ActionPalmRotation;
+        }
+        else if (bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.bPullingSeatedMag && UniversalReload.bMagPullPalmValid
+            && !bHolstered && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            RightHand.bActionAttached=True; RightHand.ActionPalmTarget=UniversalReload.MagPullPalmWorld;
+            RightHand.ActionPalmRotation=UniversalReload.MagPullPalmRotation;
         }
         RightHand.bHidden=(Tracking.Flags & 2)==0;
         if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(RightPosition,RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
@@ -1836,17 +1879,86 @@ function UpdateGenericShotWatcher()
     LastTotalAmmo=CurTotal;
     LastAltTotalAmmo=CurAlt;
 }
+// Weapons that support fire-rate / choke / laser toggle on Dominant Stick Click (Right Stick Click).
+static function bool CanToggleFireMode(KFWeapon W)
+{
+    if (W == None) return False;
+    if (W.IsA('M4203AssaultRifle') || W.IsA('SPAutoShotgun')) return False;
+    return W.IsA('SCARMK17AssaultRifle') || W.IsA('Bullpup') || W.IsA('AK47AssaultRifle')
+        || W.IsA('M4AssaultRifle') || W.IsA('MKb42AssaultRifle') || W.IsA('FNFAL_ACOG_AssaultRifle')
+        || W.IsA('ThompsonSMG') || W.IsA('MAC10MP') || W.IsA('AA12AutoShotgun')
+        || W.IsA('KSGShotgun') || W.IsA('M14EBRBattleRifle');
+}
+
+// Left/Offhand trigger only drives weapon alt-fire (Medic healing darts, M203 grenade,
+// BoomStick both barrels, SeekerSix salvo, etc.) while properly 2-handing the weapon so
+// offhand trigger stays 100% free for offhand grenades and med syringes!
+static function bool CanTriggerWeaponAltFire(bool bTwoHanded, bool bOffhandBusy, bool bHasRealAltFire)
+{
+    return bTwoHanded && !bOffhandBusy && bHasRealAltFire;
+}
+
+function PollFireModeToggle()
+{
+    local bool StickClick;
+    local Sound ClickSnd;
+    local string ModeLabel;
+    if (bCfgLeftHanded) StickClick = (Tracking.Flags & 2048) != 0;
+    else StickClick = (Tracking.Flags & 4096) != 0;
+
+    if (!StickClick) bFireModeArmed = True;
+    if (bFireModeArmed && StickClick && !bFireModePrevious && !bHolstered && !bRigEditMode && Gun != None && CanToggleFireMode(Gun))
+    {
+        bFireModeArmed = False;
+        if (M14EBRBattleRifle(Gun) != None)
+        {
+            M14EBRBattleRifle(Gun).ToggleLaser();
+            if (M14EBRBattleRifle(Gun).bLaserActive) ModeLabel = "LASER SIGHT: ON";
+            else ModeLabel = "LASER SIGHT: OFF";
+            if (HintTooltip != None) HintTooltip.ShowToast("M14 EBR", ModeLabel, "Right Stick Click toggles laser", 1.6);
+        }
+        else if (!Gun.IsFiring())
+        {
+            Gun.DoToggle();
+            if (KSGShotgun(Gun) != None)
+            {
+                if (KSGShotgun(Gun).bWideSpread) ModeLabel = "CHOKE: WIDE SPREAD";
+                else ModeLabel = "CHOKE: TIGHT SPREAD";
+                if (HintTooltip != None) HintTooltip.ShowToast("HSG-1 CHOKE", ModeLabel, "Right Stick Click switches spread", 1.6);
+            }
+            else if (Gun.GetFireMode(0) != None)
+            {
+                if (Gun.GetFireMode(0).bWaitForRelease) ModeLabel = "FIRE MODE: SEMI-AUTO";
+                else ModeLabel = "FIRE MODE: FULL-AUTO";
+                if (HintTooltip != None) HintTooltip.ShowToast("FIRE SELECTOR", ModeLabel, "Right Stick Click switches fire rate", 1.6);
+            }
+        }
+        ClickSnd = Gun.ToggleSound;
+        if (ClickSnd == None)
+        {
+            if (FlashlightClickSound == None)
+                FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+            ClickSnd = FlashlightClickSound;
+        }
+        if (ClickSnd != None && PC != None && PC.Pawn != None)
+            PC.Pawn.PlaySound(ClickSnd, SLOT_Interact, 0.85, , 90.0);
+        if (bCfgLeftHanded) PulseLeft(0.28, 18);
+        else PulseRight(0.28, 18);
+    }
+    bFireModePrevious = StickClick;
+}
+
 function UpdateRig(float Delta)
 {
     local vector X,Y,Z,Position;
     local rotator GunRotation;
-    local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown;
+    local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown,bHasAltMode,bTwoHandedNow;
     local int I, BestHolsterIdx;
     local float RealDelta, BestHolsterDist, HolsterDist, RecoilDecay;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
-    bGenericAimActive=False; bGenericWantsFire=False;
+    bGenericAimActive=False; bGenericWantsFire=False; bGenericWantsAltFire=False;
     RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.0005),0.001,0.1);
     // Deliver full-strength lethal impact haptics BEFORE ReleaseInput() exits on death!
     if (Level.NetMode!=NM_DedicatedServer && PC!=None && Level.Pauser==None
@@ -2149,6 +2261,7 @@ function UpdateRig(float Delta)
     if (bUseArmed && UseDown && !bUsePrevious) { UseTracked(); UseCount++; }
     bUsePrevious=UseDown;
     if (Trader!=None && Trader.bOpen) return;
+    PollFireModeToggle();
     ReloadDown=(Tracking.Flags & 32)!=0; CycleDown=(Tracking.Flags & 4)!=0;
     if (bPhysicalReloadDefault && !bHolstered) EnableManualReload();
     ManualDown=(Tracking.Flags & 16)!=0;
@@ -2464,12 +2577,17 @@ function UpdateRig(float Delta)
         else Gun.StopFire(0);
         bFiring=False;
     }
-    // Offhand trigger drives stock alt-fire (medic darts, underbarrel M203, BoomStick both barrels, SeekerSix salvo)
-    // except Shotgun/Benelli whose FireMode[1] is the flat-camera ShotGunLightFire (rerouted to 6DoF Flashlight!).
+    // Offhand trigger drives stock alt-fire (Medic healing darts, M4203 underbarrel grenade,
+    // BoomStick both barrels, SeekerSix salvo, NailGun/ZEDGun alt) ONLY when properly 2-handing
+    // the weapon so offhand trigger stays 100% free for offhand grenades and med syringes!
+    bTwoHandedNow = bSupportHeld || bPistolSupportHeld;
+    bHasAltMode = (Gun != None && Gun.GetFireMode(1) != None && NoFire(Gun.GetFireMode(1)) == None);
     if (bGenericAimActive && OffhandTracked() && ManualReload==None
-        && (ChamberReload==None || !ChamberReload.bOpen)
-        && (UniversalReload==None || !UniversalReload.ReservesOffhand())
-        && (OffhandTools==None || !OffhandTools.IsHolding()))
+        && CanTriggerWeaponAltFire(bTwoHandedNow,
+            (ChamberReload!=None && ChamberReload.bOpen)
+            || (UniversalReload!=None && UniversalReload.ReservesOffhand())
+            || (OffhandTools!=None && OffhandTools.IsHolding()),
+            bHasAltMode))
     {
         if (OffhandTrigger()<0.15) bAltTriggerArmed=True;
         if (bAltTriggerArmed && OffhandTrigger()>0.75)
@@ -2478,7 +2596,11 @@ function UpdateRig(float Delta)
             {
                 if (!bAltFiring) { bAltFiring=True; ToggleFlashlight(); }
             }
-            else if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) PulseRight(0.4,30); }
+            else
+            {
+                bGenericWantsAltFire=True;
+                if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) { PulseRight(0.4,30); PulseLeft(0.3,22); } }
+            }
         }
         else if (bAltFiring)
         {

@@ -259,6 +259,7 @@ bool Ue2Reflection::ResolveRigOffsets() noexcept {
             const std::uint32_t mask=*reinterpret_cast<const std::uint32_t*>(obj+112u);
             if(_wcsicmp(nameBuf,L"bGenericAimActive")==0)offsets_.rigGenericAim={off,mask};
             else if(_wcsicmp(nameBuf,L"bGenericWantsFire")==0)offsets_.rigGenericWantsFire={off,mask};
+            else if(_wcsicmp(nameBuf,L"bGenericWantsAltFire")==0)offsets_.rigGenericWantsAltFire={off,mask};
         }
     }
     offsets_.rigReady=offsets_.rigTracking&&offsets_.rigFeedback&&offsets_.fnRigTick;

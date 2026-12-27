@@ -282,6 +282,8 @@ function RefreshRackMeshes()
                 if (P != None) SM = P.default.StaticMesh;
             }
             RackProps[I].SetupMesh(SM, 0.44, False);
+            if (P != None && P.default.Skins.Length > 0)
+                RackProps[I].ApplySkins(P.default.Skins);
         }
         else if (I == 5) RackProps[I].SetupMesh(AmmoBoxMesh, 0.36, True);
         else if (I == 6) RackProps[I].SetupMesh(VestMesh, 0.32, True);

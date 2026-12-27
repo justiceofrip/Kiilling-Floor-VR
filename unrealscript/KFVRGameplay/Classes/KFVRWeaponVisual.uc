@@ -31,11 +31,12 @@ var float ActionTravelMetres, FireBlowback;
 var bool bBlowbackActive, bDualAnimActive, bGenericMagAnimActive;
 var vector ActionPalmOffset,ActionPullAxis;
 // Runtime auto-discovered reload bones & 3-axis local calibration for ALL non-profiled KF1 weapons!
-var name GenMagBone, GenActionBone;
-var vector GenMagLocal, GenMagX, GenMagY, GenMagZ, GenActionLocal;
+var name GenMagBone, GenActionBone, GenSecActionBone;
+var vector GenMagLocal, GenMagX, GenMagY, GenMagZ, GenActionLocal, GenSecActionLocal;
 var vector GenMagBasisX, GenMagBasisY, GenMagBasisZ;
 var vector GenActBasisX, GenActBasisY, GenActBasisZ;
-var bool bGenMagFound, bGenActionFound, bGenMagCalibrated, bGenActionCalibrated, bGenReloadOwned;
+var vector GenSecActBasisX, GenSecActBasisY, GenSecActBasisZ;
+var bool bGenMagFound, bGenActionFound, bGenSecActionFound, bGenMagCalibrated, bGenActionCalibrated, bGenSecActionCalibrated, bGenReloadOwned;
 var int GenCalStep;
 var bool bBoltRestCaptured, bBowRestCaptured;
 var vector BoltRestX, BoltRestY, BoltRestZ;
@@ -82,7 +83,25 @@ static function bool NeedsTwoSidedBodyFallback(Weapon Source)
     if (Source==None) return False;
     return Source.IsA('M14EBRBattleRifle') || Source.IsA('AK47AssaultRifle')
         || Source.IsA('Bullpup') || Source.IsA('SCARMK17AssaultRifle')
+        || Source.IsA('FNFAL_ACOG_AssaultRifle')
         || Source.IsA('FlameThrower') || Source.IsA('M32GrenadeLauncher');
+}
+// Measured centroid offsets (metres) from stock UKX magazine bone origin to the ergonomic
+// grip center of each magazine body (used when palm-space Reload grasp is unavailable or
+// when left-handed mode mirrors offhand hold). Positive Z lifts the magazine up in hand.
+static function vector HeldMagBodyOffsetM(Weapon Source)
+{
+    if (Source == None) return vect(0.0, 0.0, 0.0);
+    if (Source.IsA('AK47AssaultRifle')) return vect(-0.028, 0.0, 0.074);
+    if (Source.IsA('ThompsonDrumSMG') || Source.IsA('SPThompsonSMG')) return vect(0.022, 0.0, 0.044);
+    if (Source.IsA('ThompsonSMG')) return vect(0.0, 0.0, 0.080);
+    if (Source.IsA('MKb42AssaultRifle')) return vect(-0.018, 0.0, 0.056);
+    if (Source.IsA('M14EBRBattleRifle')) return vect(0.0, 0.0, 0.045);
+    if (Source.IsA('SCARMK17AssaultRifle')) return vect(0.0, 0.0, 0.048);
+    if (Source.IsA('FNFAL_ACOG_AssaultRifle')) return vect(0.0, 0.0, 0.018);
+    if (Source.IsA('KrissMMedicGun')) return vect(0.014, 0.0, 0.046);
+    if (Source.IsA('MAC10MP')) return vect(0.0, 0.0, -0.016);
+    return vect(0.0, 0.0, 0.0);
 }
 static function bool IsDualRevolver(Weapon Source)
 {
@@ -438,6 +457,21 @@ simulated function bool Initialize(Weapon Source)
     {
         SetBoneScale(4,0.0,'Shell');
     }
+    // Hide parked off-camera spare reload magazines & shells so they NEVER float behind the stock in 6DoF VR!
+    if (Source.IsA('M4AssaultRifle'))
+    {
+        SetBoneScale(4,0.0,'Magazine_2');
+        SetBoneScale(5,0.0,'Bullets_2');
+        if (Source.IsA('M4203AssaultRifle')) SetBoneScale(6,0.0,'M203_Round');
+    }
+    if (Source.IsA('MP5MMedicGun'))
+    {
+        SetBoneScale(4,0.0,'Full_Magazine');
+    }
+    if (Source.IsA('AA12AutoShotgun'))
+    {
+        SetBoneScale(4,0.0,'Shell');
+    }
     // Fallback M14 rear buttstock cap only when KFVRLocalWeapons.u (M14_EBR_VR) is not installed.
     if (Source.IsA('M14EBRBattleRifle') && !bUsingLocalRepairedMesh && Level.NetMode!=NM_DedicatedServer)
     {
@@ -463,6 +497,13 @@ simulated function bool Initialize(Weapon Source)
         MagazineGrip=Spawn(class'KFVRMagazineGrip',self);
         if (MagazineGrip!=None && !MagazineGrip.InitializeMagazine(self))
         { Log("KFVR_MAGAZINE_GRIP_ERROR weapon=" $ Source.Class); MagazineGrip.Destroy(); MagazineGrip=None; }
+        if (MagazineGrip!=None) MagazineGrip.bHidden=True;
+    }
+    else if (bGenMagFound && Dualies(Source)==None)
+    {
+        MagazineGrip=Spawn(class'KFVRMagazineGrip',self);
+        if (MagazineGrip!=None && !MagazineGrip.InitializeGenericMagazine(self))
+        { MagazineGrip.Destroy(); MagazineGrip=None; }
         if (MagazineGrip!=None) MagazineGrip.bHidden=True;
     }
     if (bMagazineProfile && class'KFVRWeaponProfile'.static.InsertionChassis(KFWeapon(Source))!='')
@@ -507,7 +548,7 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
     // would cache last Tick's detached magazine through a sharp hand movement.
     // Keep the initial translation calibration on its established two-Tick path.
     if (bTranslationCalibrated && class'KFVRWeaponProfile'.static.Manual(KFWeapon(SourceWeapon))!=None) return;
-    if (bGenReloadOwned && (!bGenMagFound || bGenMagCalibrated) && (!bGenActionFound || bGenActionCalibrated)) return;
+    if (bGenReloadOwned && (!bGenMagFound || bGenMagCalibrated) && (!bGenActionFound || bGenActionCalibrated) && (!bGenSecActionFound || bGenSecActionCalibrated)) return;
     BoneRefresh();
     if (bToolAligned)
     {
@@ -516,7 +557,7 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
         { Base=GetBoneCoords('flame_base'); MeasuredToolAxis=Normal(Part.Origin-Base.Origin); }
         else MeasuredToolAxis=Normal(Part.XAxis);
     }
-    if ((!bPhysicalProfile || bTranslationCalibrated) && ((bGenMagFound && !bGenMagCalibrated) || (bGenActionFound && !bGenActionCalibrated)))
+    if ((!bPhysicalProfile || bTranslationCalibrated) && ((bGenMagFound && !bGenMagCalibrated) || (bGenActionFound && !bGenActionCalibrated) || (bGenSecActionFound && !bGenSecActionCalibrated)))
         StepGenericBoneCalibration();
     // BoneRefresh does not invalidate the same-frame animation cache. Measure
     // a unit translation on the following ordinary Tick, after it has rendered.
@@ -1026,7 +1067,7 @@ simulated function bool TryPickGenericBone(name Cand, out coords OutC)
 }
 simulated function DiscoverGenericReloadBones(Weapon Source)
 {
-    local name MagCands[15], ActCands[12];
+    local name MagCands[16], ActCands[14];
     local int I;
     local coords C;
     if (Dualies(Source)!=None && !IsDualRevolver(Source))
@@ -1047,29 +1088,42 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
         GenCalStep=0;
         return;
     }
+    // MP5_Trip parks 'Full_Magazine' behind the stock at Mag in Tact Vest Position;
+    // its seated in-gun magazine bone is 'Empty_Magazine'!
+    if (Source!=None && Source.IsA('MP5MMedicGun') && TryPickGenericBone('Empty_Magazine',C))
+    {
+        GenMagBone='Empty_Magazine';
+        GenMagLocal=C.Origin;
+        GenMagX=Normal(C.XAxis); GenMagY=Normal(C.YAxis); GenMagZ=Normal(C.ZAxis);
+        bGenMagFound=True;
+    }
     MagCands[0]='Magazine'; MagCands[1]='MagazineAK'; MagCands[2]='Mac11_Mag';
     MagCands[3]='Magazine_Drum'; MagCands[4]='ThompsonDrum'; MagCands[5]='Thompson_Drum';
-    MagCands[6]='Mag'; MagCands[7]='Full_Magazine'; MagCands[8]='Canister';
-    MagCands[9]='Rocket'; MagCands[10]='Arrow'; MagCands[11]='MagazineBone';
-    MagCands[12]='TankBone'; MagCands[13]='RocketBone'; MagCands[14]='ArrowBone';
+    MagCands[6]='Mag'; MagCands[7]='Empty_Magazine'; MagCands[8]='Full_Magazine';
+    MagCands[9]='Canister'; MagCands[10]='Rocket'; MagCands[11]='Arrow';
+    MagCands[12]='MagazineBone'; MagCands[13]='TankBone'; MagCands[14]='RocketBone'; MagCands[15]='ArrowBone';
 
-    ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging_Bolt';
-    ActCands[3]='Mac11_Bolt'; ActCands[4]='Launcher'; ActCands[5]='Bolt';
-    ActCands[6]='Pump Handle'; ActCands[7]='Pump'; ActCands[8]='Slide';
-    ActCands[9]='PumpBone'; ActCands[10]='SlideBone'; ActCands[11]='LeverBone';
+    ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging Handle';
+    ActCands[3]='Charging_Bolt'; ActCands[4]='Mac11_Bolt'; ActCands[5]='Launcher';
+    ActCands[6]='Bolt'; ActCands[7]='Pump Handle'; ActCands[8]='Pump';
+    ActCands[9]='Slide'; ActCands[10]='PumpBone'; ActCands[11]='SlideBone';
+    ActCands[12]='LeverBone'; ActCands[13]='BoltBone';
 
-    for (I=0;I<15;I++)
+    if (!bGenMagFound)
     {
-        if (TryPickGenericBone(MagCands[I],C))
+        for (I=0;I<16;I++)
         {
-            GenMagBone=MagCands[I];
-            GenMagLocal=C.Origin;
-            GenMagX=Normal(C.XAxis); GenMagY=Normal(C.YAxis); GenMagZ=Normal(C.ZAxis);
-            bGenMagFound=True;
-            break;
+            if (TryPickGenericBone(MagCands[I],C))
+            {
+                GenMagBone=MagCands[I];
+                GenMagLocal=C.Origin;
+                GenMagX=Normal(C.XAxis); GenMagY=Normal(C.YAxis); GenMagZ=Normal(C.ZAxis);
+                bGenMagFound=True;
+                break;
+            }
         }
     }
-    for (I=0;I<12;I++)
+    for (I=0;I<14;I++)
     {
         if (ActCands[I]==GenMagBone) continue;
         if (TryPickGenericBone(ActCands[I],C))
@@ -1080,9 +1134,17 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
             break;
         }
     }
+    // On rifles with a separate Charging_Handle AND visible ejection-port Bolt carrier
+    // (M4, Camo M4, M4203, M7A3, Kriss), animate BOTH together when racking!
+    if (bGenActionFound && GenActionBone!='Bolt' && TryPickGenericBone('Bolt',C))
+    {
+        GenSecActionBone='Bolt';
+        GenSecActionLocal=C.Origin;
+        bGenSecActionFound=True;
+    }
     GenCalStep=0;
     if (bGenMagFound || bGenActionFound)
-        Log("KFVR_UNIVERSAL_CAL weapon=" $ Source.Class $ " mag=" $ GenMagBone $ ":" $ GenMagLocal $ " action=" $ GenActionBone $ ":" $ GenActionLocal);
+        Log("KFVR_UNIVERSAL_CAL weapon=" $ Source.Class $ " mag=" $ GenMagBone $ ":" $ GenMagLocal $ " action=" $ GenActionBone $ ":" $ GenActionLocal $ " sec=" $ GenSecActionBone);
 }
 simulated function vector GenMagRest()
 {
@@ -1093,6 +1155,11 @@ simulated function vector GenActionRest()
 {
     if (bGenActionFound) return Location+((GenActionLocal*DrawScale)>>Rotation);
     return Location+(((PalmLocal+vect(32.0,0.0,14.0))*DrawScale)>>Rotation);
+}
+simulated function vector GenSecActionRest()
+{
+    if (bGenSecActionFound) return Location+((GenSecActionLocal*DrawScale)>>Rotation);
+    return GenActionRest();
 }
 simulated function StepGenericBoneCalibration()
 {
@@ -1156,6 +1223,35 @@ simulated function StepGenericBoneCalibration()
             GenCalStep=8; return;
         }
     }
+    else if (GenCalStep<8) GenCalStep=8;
+
+    if (bGenSecActionFound && !bGenSecActionCalibrated)
+    {
+        if (GenCalStep==8) { SetBoneLocation(GenSecActionBone,vect(1,0,0),1.0); GenCalStep=9; return; }
+        if (GenCalStep==9)
+        {
+            Part=GetBoneCoords(GenSecActionBone);
+            GenSecActBasisX=((Part.Origin-GenSecActionRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenSecActionBone,vect(0,1,0),1.0); GenCalStep=10; return;
+        }
+        if (GenCalStep==10)
+        {
+            Part=GetBoneCoords(GenSecActionBone);
+            GenSecActBasisY=((Part.Origin-GenSecActionRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenSecActionBone,vect(0,0,1),1.0); GenCalStep=11; return;
+        }
+        if (GenCalStep==11)
+        {
+            Part=GetBoneCoords(GenSecActionBone);
+            GenSecActBasisZ=((Part.Origin-GenSecActionRest())<<Rotation)/DrawScale;
+            SetBoneLocation(GenSecActionBone,vect(0,0,0),1.0);
+            if ((GenSecActBasisX dot GenSecActBasisX)>0.0001 && (GenSecActBasisY dot GenSecActBasisY)>0.0001 && (GenSecActBasisZ dot GenSecActBasisZ)>0.0001)
+                bGenSecActionCalibrated=True;
+            else
+                bGenSecActionFound=False;
+            GenCalStep=12; return;
+        }
+    }
 }
 static function vector ProjectModelToBoneBasis(vector ModelOff, vector BX, vector BY, vector BZ)
 {
@@ -1176,6 +1272,7 @@ simulated function vector GenModelToBoneOffset(vector ModelOff, bool bAction)
 simulated function ClearGenericPhysicalPose()
 {
     bGenReloadOwned=False;
+    if (MagazineGrip!=None && MagazineGrip.bPalmSpaceGeneric) MagazineGrip.bHidden=True;
     if (bGenMagFound)
     {
         SetBoneScale(2,1.0,GenMagBone);
@@ -1187,35 +1284,57 @@ simulated function ClearGenericPhysicalPose()
         SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
         SetBoneDirection(GenActionBone,rot(0,0,0),,0.0,1);
     }
+    if (bGenSecActionFound)
+    {
+        SetBoneLocation(GenSecActionBone,vect(0,0,0),1.0);
+        SetBoneDirection(GenSecActionBone,rot(0,0,0),,0.0,1);
+    }
     if (SourceWeapon!=None && SourceWeapon.IsA('Crossbow'))
     {
         SetBoneDirection('Bow_1_L',rot(0,0,0),,0.0,1);
         SetBoneDirection('Bow_1_R',rot(0,0,0),,0.0,1);
     }
 }
-simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01, optional float BoltLift01, optional bool bLeftHanded)
+simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01, optional float BoltLift01, optional bool bLeftHanded, optional float MagGuideAlpha)
 {
-    local vector ModelOff, HX, HY, HZ, PalmCenter, BX, BY, BZ;
-    local rotator Desired, LiftTurn, FlexTurn;
+    local vector ModelOff, HX, HY, HZ, PalmCenter, BodyOffM, BX, BY, BZ;
+    local rotator Desired, LiftTurn, FlexTurn, MagBoneRot, RestMagRot;
     local float T, InwardY, Units, TravelM;
     local coords C;
     bGenReloadOwned=True;
     Units=DrawScale*ModelUnitsPerMetre;
+    if (MagazineGrip!=None && MagazineGrip.bPalmSpaceGeneric)
+    {
+        if (bMagHeld && !bLeftHanded) MagazineGrip.PoseAt(HandPos,HandRot,Units);
+        else MagazineGrip.bHidden=True;
+    }
     if (bGenMagFound && bGenMagCalibrated)
     {
         if (bMagHeld)
         {
             SetBoneScale(2,1.0,GenMagBone);
-            GetAxes(HandRot,HX,HY,HZ);
-            InwardY=1.0; if (bLeftHanded) InwardY=-1.0;
-            // Seat held rifle/SMG magazine squarely inside the curled palm (+7.6cm ahead of wrist cut,
-            // +2.4cm inward into palm); M14_EBR_Trip's Magazine bone sits at the top feed-lips so lift
-            // +4.8cm along +Z so the player grips the magazine body with feed lips pointing cleanly up!
-            PalmCenter=HandPos+HX*(0.076*Units)+HY*(InwardY*0.024*Units)+HZ*(0.012*Units);
-            if (SourceWeapon!=None && SourceWeapon.IsA('M14EBRBattleRifle'))
-                PalmCenter+=HZ*(0.048*Units);
+            if (MagazineGrip!=None && MagazineGrip.bCalibrated && MagazineGrip.bPalmSpaceGeneric && !bLeftHanded)
+            {
+                MagazineGrip.ComputeHeldGenMagWorld(HandPos,HandRot,Units,PalmCenter,MagBoneRot);
+                if (MagGuideAlpha>0.01)
+                {
+                    RestMagRot=OrthoRotation(GenMagX>>Rotation,GenMagY>>Rotation,GenMagZ>>Rotation);
+                    Desired=class'KFVRBodyIKMath'.static.LerpRotator(MagBoneRot,RestMagRot,FClamp(MagGuideAlpha,0.0,0.85));
+                }
+                else
+                {
+                    Desired=MagBoneRot;
+                }
+            }
+            else
+            {
+                GetAxes(HandRot,HX,HY,HZ);
+                InwardY=1.0; if (bLeftHanded) InwardY=-1.0;
+                BodyOffM=HeldMagBodyOffsetM(SourceWeapon);
+                PalmCenter=HandPos+HX*((0.076+BodyOffM.X)*Units)+HY*(InwardY*(0.024+BodyOffM.Y)*Units)+HZ*((0.012+BodyOffM.Z)*Units);
+                Desired=OrthoRotation(GenMagX>>HandRot,GenMagY>>HandRot,GenMagZ>>HandRot);
+            }
             ModelOff=((PalmCenter-Location)<<Rotation)/DrawScale-GenMagLocal;
-            Desired=OrthoRotation(GenMagX>>HandRot,GenMagY>>HandRot,GenMagZ>>HandRot);
             SetBoneDirection(GenMagBone,Desired,vect(0,0,0),1.0,1);
             SetBoneLocation(GenMagBone,GenModelToBoneOffset(ModelOff,False),1.0);
         }
@@ -1247,9 +1366,11 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
         }
         else
         {
-            TravelM=0.078;
+            TravelM=0.082;
             if (SourceWeapon!=None && SourceWeapon.IsA('M99SniperRifle')) TravelM=0.115;
             SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),True),1.0);
+            if (bGenSecActionFound && bGenSecActionCalibrated)
+                SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
         }
 
         // Rotate bolt-action handle upward (55 deg) when unlocked / pulled back on M99 & Single Piston Longmusket!
@@ -1349,8 +1470,15 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
             if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
             Travel=FClamp(FireBlowback*1.15,0.0,1.0);
             SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),True),1.0);
+            if (bGenSecActionFound && bGenSecActionCalibrated)
+                SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
             FireBlowback=FMax(0.0,FireBlowback-RealDelta*13.0);
-            if (FireBlowback<=0.0) { SetBoneLocation(GenActionBone,vect(0,0,0),1.0); bBlowbackActive=False; }
+            if (FireBlowback<=0.0)
+            {
+                SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
+                if (bGenSecActionFound && bGenSecActionCalibrated) SetBoneLocation(GenSecActionBone,vect(0,0,0),1.0);
+                bBlowbackActive=False;
+            }
         }
         return;
     }

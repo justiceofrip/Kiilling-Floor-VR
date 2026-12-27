@@ -3,9 +3,9 @@ from the owner's locally installed Killing Floor 1 .ukx packages.
 
 Fixes the 9 first-person Tripwire viewmodels that originally omitted right-side
 or rear buttstock polygons (invisible on 2009 flat-screen, visible in 6DoF VR):
-  - Right-side + rear cap: M14_EBR_Trip, SCAR_Trip, Flamethrower_Trip
+  - Right-side + rear cap: M14_EBR_Trip, SCAR_Trip, Flamethrower_Trip, FAL_ACOG
   - Right-side mirror:     AK47_Trip, Bullpup_Trip, M32_MGL_Trip
-  - Rear buttstock cap:    Winchester_Trip, M79_Trip, FAL_ACOG
+  - Rear buttstock cap:    Winchester_Trip, M79_Trip
 
 Preserves 100% of original RefSkeleton bones, bone weights, high-res 1st-person
 material slots/UVs, and links directly to the stock Tripwire MeshAnimation.
@@ -38,7 +38,7 @@ WEAPON_SPECS = [
     ('KF_Weapons2_Trip.ukx', 'M32_MGL_Trip',      'M32_MGL_anim',      'M32_MGL_VR',      True,  2.4,  False),
     ('KF_Weapons_Trip.ukx',  'Winchester_Trip',   'Winchester_anim',   'Winchester_VR',   False, None, True),
     ('KF_Weapons2_Trip.ukx', 'M79_Trip',          'M79_anim',          'M79_VR',          False, None, True),
-    ('KF_Wep_Fal_Acog.ukx',  'FAL_ACOG',          'FAL_ACOG_anim',     'FAL_ACOG_VR',     False, None, True),
+    ('KF_Wep_Fal_Acog.ukx',  'FAL_ACOG',          'FAL_ACOG_anim',     'FAL_ACOG_VR',     True,  None, True),
 ]
 
 SKIP_MIRROR_BONE_KEYWORDS = (
@@ -407,6 +407,8 @@ def ensure_compiler_env(game, ucc_path=None):
         raise FileNotFoundError('Install official Killing Floor SDK (Steam app 1260) to obtain ucc.exe')
     for p in source.iterdir():
         if not p.is_file() or (p.suffix.lower() not in ('.dll', '.u', '.int') and p.name.lower() != 'ucc.exe'):
+            continue
+        if p.name.lower() in ('kfvrgameplay.u', 'kfvrlocalweapons.u'):
             continue
         dest = system / p.name
         if not dest.exists() or dest.stat().st_size != p.stat().st_size or dest.stat().st_mtime_ns != p.stat().st_mtime_ns:

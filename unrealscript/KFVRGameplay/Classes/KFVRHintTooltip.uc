@@ -14,6 +14,17 @@ var bool bHintYawInit, bDualEquipHintShown;
 var float EquipHintTimer;
 var string HintHeadLine, HintLine1, HintLine2;
 var int HintActiveStep;
+var string ToastTitle, ToastLine1, ToastLine2;
+var float ToastTimer;
+
+function ShowToast(string InTitle, string InLine1, optional string InLine2, optional float Duration)
+{
+    if (Duration <= 0.0) Duration = 1.65;
+    ToastTitle = InTitle;
+    ToastLine1 = InLine1;
+    ToastLine2 = InLine2;
+    ToastTimer = Duration;
+}
 
 // Pure testable contextual hint state selector for 3-step manual dual pistol reloads.
 // Returns True when the 1:1 KF1 tooltip should be displayed.
@@ -152,9 +163,21 @@ simulated function UpdateHint(float RealDelta)
         if (EquipHintTimer > 0.0) EquipHintTimer = FMax(0.0, EquipHintTimer - RealDelta);
     }
 
-    bShow = BuildDualHintState(bManualDual, RStep, LStep, RLoaded, LLoaded, Res,
-        Rig.DualManualCompletions, EquipHintTimer, IdleSec,
-        NewTitle, NewLine1, NewLine2, NewStep);
+    if (ToastTimer > 0.0)
+    {
+        ToastTimer = FMax(0.0, ToastTimer - RealDelta);
+        bShow = True;
+        NewTitle = ToastTitle;
+        NewLine1 = ToastLine1;
+        NewLine2 = ToastLine2;
+        NewStep = -1;
+    }
+    else
+    {
+        bShow = BuildDualHintState(bManualDual, RStep, LStep, RLoaded, LLoaded, Res,
+            Rig.DualManualCompletions, EquipHintTimer, IdleSec,
+            NewTitle, NewLine1, NewLine2, NewStep);
+    }
 
     if (!bShow)
     {
@@ -255,19 +278,22 @@ simulated event RenderTexture(ScriptedTexture Tex)
     DrawFittedText(Tex, 36, 82, 952, 44, HintLine1, TextFont, GoldCol, True);
     DrawFittedText(Tex, 36, 128, 952, 40, HintLine2, TextFont, BodyInk, True);
 
-    // Subtle divider + live 3-step tracker bar along bottom
-    Tex.DrawTile(40, 178, 944, 2, 0, 0, 1, 1, White, MakeColor(92, 24, 26));
+    // Subtle divider + live 3-step tracker bar along bottom (only for dual reload hints)
+    if (HintActiveStep >= 0)
+    {
+        Tex.DrawTile(40, 178, 944, 2, 0, 0, 1, 1, White, MakeColor(92, 24, 26));
 
-    Step1Col = DimInk; Step2Col = DimInk; Step3Col = DimInk;
-    if (HintActiveStep == 1) { Step1Col = GoldCol; }
-    else if (HintActiveStep == 2) { Step1Col = DoneGrn; Step2Col = GoldCol; }
-    else if (HintActiveStep >= 3) { Step1Col = DoneGrn; Step2Col = DoneGrn; Step3Col = GoldCol; }
+        Step1Col = DimInk; Step2Col = DimInk; Step3Col = DimInk;
+        if (HintActiveStep == 1) { Step1Col = GoldCol; }
+        else if (HintActiveStep == 2) { Step1Col = DoneGrn; Step2Col = GoldCol; }
+        else if (HintActiveStep >= 3) { Step1Col = DoneGrn; Step2Col = DoneGrn; Step3Col = GoldCol; }
 
-    DrawFittedText(Tex, 36, 186, 300, 44, "1. EJECT MAG (B)", SmallFont, Step1Col, True);
-    DrawFittedText(Tex, 340, 186, 32, 44, ">", SmallFont, BorderRed, True);
-    DrawFittedText(Tex, 376, 186, 272, 44, "2. DIP TO POUCH", SmallFont, Step2Col, True);
-    DrawFittedText(Tex, 652, 186, 32, 44, ">", SmallFont, BorderRed, True);
-    DrawFittedText(Tex, 688, 186, 300, 44, "3. SLIDE RACK", SmallFont, Step3Col, True);
+        DrawFittedText(Tex, 36, 186, 300, 44, "1. EJECT MAG (B)", SmallFont, Step1Col, True);
+        DrawFittedText(Tex, 340, 186, 32, 44, ">", SmallFont, BorderRed, True);
+        DrawFittedText(Tex, 376, 186, 272, 44, "2. DIP TO POUCH", SmallFont, Step2Col, True);
+        DrawFittedText(Tex, 652, 186, 32, 44, ">", SmallFont, BorderRed, True);
+        DrawFittedText(Tex, 688, 186, 300, 44, "3. SLIDE RACK", SmallFont, Step3Col, True);
+    }
 }
 
 simulated function Destroyed()

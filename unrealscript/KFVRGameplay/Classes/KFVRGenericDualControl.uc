@@ -346,6 +346,8 @@ function PressMagEject()
         bRightClearedPouch = False;
         bEjected = True;
         Rig.PulseRight(0.34, 22);
+        if (Rig.Visual != None)
+            class'KFVRDroppedMag'.static.SpawnForVisual(self, Rig.Visual, Rig.Visual.GenMagRest(), Rig.Visual.Rotation, -vect(0, 0, 0.9) * Rig.Tracking.UnitsPerMetre, Rig.Tracking.UnitsPerMetre, False, False);
     }
     if (LeftManualStep == 0 && Feed.LeftLoaded < Feed.LeftCapacity && Reserve > 0)
     {
@@ -355,6 +357,8 @@ function PressMagEject()
         bLeftClearedPouch = False;
         bEjected = True;
         Rig.PulseLeft(0.34, 22);
+        if (LeftVisual != None)
+            class'KFVRDroppedMag'.static.SpawnForVisual(self, LeftVisual, LeftVisual.GenMagRest(), LeftVisual.Rotation, -vect(0, 0, 0.9) * Rig.Tracking.UnitsPerMetre, Rig.Tracking.UnitsPerMetre, False, False);
     }
     if (bEjected)
     {

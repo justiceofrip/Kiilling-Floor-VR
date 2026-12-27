@@ -349,6 +349,29 @@ function int Main(string Parms)
     Check(class'KFVRHintTooltip'.static.BuildDualHintState(True, 2, 0, 0, 8, 30, 4, 0.0, 2.0, HTitle, HLine1, HLine2, HStep) && HStep == 3,
         "KF1 Hint Tooltip re-appears gently if mastered player pauses mid-reload or dry-clicks");
 
+    // 20. v0.2.27: 2H-only left-trigger alt-fire gate, physical dropped mag caps/lifespan,
+    // Trader variant pickup skins (Gold/Neon AK47, Neon SCAR), and charging-handle/mag helpers
+    Check(class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(True, False, True),
+        "Offhand trigger fires alt-fire (Medic darts, M203) when properly 2-handing weapon");
+    Check(!class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(False, False, True),
+        "Offhand trigger NEVER triggers weapon alt-fire while 1-handing (preserves offhand Frag/Syringe)");
+    Check(!class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(True, True, True),
+        "Offhand trigger yields to offhand tools/reload when offhand is busy");
+    Check(!class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(True, False, False),
+        "Weapons with NoFire alt-mode never activate alt-fire trigger");
+    Check(!class'KFVRWeaponRig'.static.CanToggleFireMode(None),
+        "Null weapon safely rejects fire-mode toggle");
+    Check(class'KFVRDroppedMag'.static.ActiveCap() == 12 && class'KFVRDroppedMag'.default.LifeSpan >= 10.0,
+        "Physical dropped magazines enforce bounded active cap (12) and timed auto-despawn");
+    Check(class'KFVRUniversalReload'.static.ActionHandleSide(None) == 1,
+        "Null weapon safely defaults action handle side");
+    Check(VSize(class'KFVRWeaponVisual'.static.HeldMagBodyOffsetM(None)) < 0.001,
+        "Null weapon reports zero held-mag body offset");
+    Check(class'GoldenAK47Pickup'.default.Skins.Length > 0
+        && class'NeonAK47Pickup'.default.Skins.Length > 0
+        && class'NeonSCARMK17Pickup'.default.Skins.Length > 0,
+        "Gold AK47, Neon AK47, and Neon SCAR pickups expose variant skins for Trader/Holster preview");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

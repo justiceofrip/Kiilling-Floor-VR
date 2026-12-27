@@ -13,13 +13,13 @@ var KFVRWeaponRig Rig;
 var KFWeapon Gun;
 var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRepeater, bCrossbowDraw, bSingleNoEject, bHasActionRack;
 var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or Crossbow drawstring cocked
-var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid;
+var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid, bMagPullPalmValid;
 var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
 var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift, MagFlickSeatCooldown;
 var bool bBodyRackLatched;
 var vector BodyRackAnchor;
-var vector MagPullOrigin, ActionPalmWorld;
-var rotator ActionPalmRotation;
+var vector MagPullOrigin, ActionPalmWorld, MagPullPalmWorld;
+var rotator ActionPalmRotation, MagPullPalmRotation;
 var float HeldPropRadius;
 
 // Compact visible 3D ammo prop in offhand whenever a weapon lacks a separable magazine bone
@@ -245,11 +245,32 @@ function LoadSoundsFor(KFWeapon W)
         SndMagIn = Sound(DynamicLoadObject("KF_LAWSnd.LAW_Reload_076", class'Sound', True));
         SndBoltFwd = Sound(DynamicLoadObject("KF_LAWSnd.LAW_Reload_101", class'Sound', True));
     }
-    else if (W.IsA('SPThompsonSMG') || W.IsA('ThompsonDrumSMG'))
+    else if (W.IsA('SPThompsonSMG'))
     {
         SndMagOut = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_DrumMag_A", class'Sound', True));
         SndMagIn = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_DrumMag_B", class'Sound', True));
         SndBoltFwd = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_Bolt_B", class'Sound', True));
+    }
+    else if (W.IsA('ThompsonDrumSMG'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_IJC_Summer_Weps1.SMG_M1928_Handling_MagDrum_Eject", class'Sound', True));
+        if (SndMagOut == None) SndMagOut = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_DrumMag_A", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_IJC_Summer_Weps1.SMG_M1928_Handling_MagDrum_Insert", class'Sound', True));
+        if (SndMagIn == None) SndMagIn = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_DrumMag_B", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_IJC_Summer_Weps1.SMG_M1928_Handling_Bolt_Back", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_SP_ThompsonSnd.KFO_SP_Thompson_Bolt_B", class'Sound', True));
+    }
+    else if (W.IsA('ThompsonSMG'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_IJC_Halloween_Weps3.Thompson_Handling_Mag_Eject", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_IJC_Halloween_Weps3.Thompson_Handling_Mag_Insert_02", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_IJC_Halloween_Weps3.Thompson_Handling_Bolt_Back", class'Sound', True));
+    }
+    else if (W.IsA('MKb42AssaultRifle'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Mag_Eject", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Mag_Insert", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Bolt_Back", class'Sound', True));
     }
 
     // Crisp authentic fallbacks so no weapon is ever silent!
@@ -325,25 +346,53 @@ function vector BreechLoadTarget(float Units)
     return Rig.Visual.GenMagRest();
 }
 
+// Charging handle side classification for anatomically accurate VR hand poses:
+//   0 = Left side of receiver (SCAR, Neon SCAR, MKb42, FN FAL ACOG, MP5, Kriss, M7A3)
+//   1 = Right side of receiver (AK47, Gold/Neon AK47, Rising Storm Thompson, M14, M99, Longmusket, NailGun)
+//   2 = Top / Rear T-handle (M4, Camo M4, M4203, Thompson Drum, Dr. T, AA12, MP7, MAC10)
+static function int ActionHandleSide(KFWeapon W)
+{
+    if (W == None) return 1;
+    if (W.IsA('SCARMK17AssaultRifle') || W.IsA('MKb42AssaultRifle') || W.IsA('FNFAL_ACOG_AssaultRifle')
+        || W.IsA('MP5MMedicGun') || W.IsA('KrissMMedicGun') || W.IsA('M7A3MMedicGun'))
+        return 0;
+    if (W.IsA('M4AssaultRifle') || W.IsA('ThompsonDrumSMG') || W.IsA('SPThompsonSMG')
+        || W.IsA('AA12AutoShotgun') || W.IsA('MP7MMedicGun') || W.IsA('MAC10MP'))
+        return 2;
+    return 1;
+}
+
 // Compute the actual rendered center of the held magazine / cartridge / crossbow bolt
 // matching KFVRWeaponVisual.PoseGenericReload so insertion aligns 1:1 with the visual model!
 function vector HeldMagWorldPos(vector OffPos, rotator OffRot, float Units)
 {
-    local vector HX, HY, HZ, P;
+    local vector HX, HY, HZ, P, BodyOffM;
+    local rotator TmpRot;
     local float InwardY;
+    if (bBoltActionSingle)
+    {
+        GetAxes(OffRot, HX, HY, HZ);
+        InwardY = 1.0;
+        if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
+        return OffPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
+    }
+    if (Rig != None && Rig.Visual != None && Rig.Visual.MagazineGrip != None
+        && Rig.Visual.MagazineGrip.bCalibrated && Rig.Visual.MagazineGrip.bPalmSpaceGeneric
+        && !Rig.bCfgLeftHanded)
+    {
+        Rig.Visual.MagazineGrip.ComputeHeldGenMagWorld(OffPos, OffRot, Units, P, TmpRot);
+        return P;
+    }
     GetAxes(OffRot, HX, HY, HZ);
     InwardY = 1.0;
     if (Rig != None && Rig.bCfgLeftHanded) InwardY = -1.0;
-    if (bBoltActionSingle)
-        return OffPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
-    P = OffPos + HX * (0.076 * Units) + HY * (InwardY * 0.024 * Units) + HZ * (0.012 * Units);
-    if (Gun != None && Gun.IsA('M14EBRBattleRifle'))
-        P += HZ * (0.048 * Units);
+    BodyOffM = class'KFVRWeaponVisual'.static.HeldMagBodyOffsetM(Gun);
+    P = OffPos + HX * ((0.076 + BodyOffM.X) * Units) + HY * (InwardY * (0.024 + BodyOffM.Y) * Units) + HZ * ((0.012 + BodyOffM.Z) * Units);
     return P;
 }
 
 // Exact live world position of the physical bolt knob / charging handle / drawstring center
-// (shifted from bone root onto the right-side knob and tracking rearward with ActionTravel!).
+// (using measured stock UKX vertex centroids so grab zones match the visible handle 1:1!).
 function vector ActionHandleWorld(float Units)
 {
     local vector GX, GY, GZ, ActPos;
@@ -355,10 +404,35 @@ function vector ActionHandleWorld(float Units)
     if (bBoltActionSingle)
         return ActPos + GY * (0.052 * Units) - GX * ((0.018 + ActionTravel * 0.115) * Units) + GZ * ((BoltLift * 0.032 - 0.006) * Units);
     if (bBoltActionRepeater)
-        return ActPos + GY * (0.048 * Units) - GX * ((0.014 + ActionTravel * 0.078) * Units) + GZ * (BoltLift * 0.028 * Units);
-    if (Gun != None && Gun.IsA('M14EBRBattleRifle'))
-        return ActPos + GY * (0.032 * Units) - GX * (ActionTravel * 0.078 * Units);
-    return ActPos - GX * (ActionTravel * 0.078 * Units);
+        return ActPos + GY * (0.048 * Units) - GX * ((0.014 + ActionTravel * 0.082) * Units) + GZ * (BoltLift * 0.028 * Units);
+    if (Gun != None)
+    {
+        if (Gun.IsA('M14EBRBattleRifle'))
+            return ActPos + GY * (0.032 * Units) - GX * (ActionTravel * 0.082 * Units);
+        if (Gun.IsA('AK47AssaultRifle'))
+            return ActPos + GY * (0.022 * Units) - GX * (ActionTravel * 0.082 * Units);
+        if (Gun.IsA('MKb42AssaultRifle'))
+            return ActPos + GX * ((0.046 - ActionTravel * 0.082) * Units) - GY * (0.014 * Units) - GZ * (0.010 * Units);
+        if (Gun.IsA('FNFAL_ACOG_AssaultRifle'))
+            return ActPos - GX * ((0.056 + ActionTravel * 0.082) * Units) - GY * (0.014 * Units);
+        if (Gun.IsA('SCARMK17AssaultRifle'))
+            return ActPos - GX * ((0.010 + ActionTravel * 0.082) * Units) - GY * (0.014 * Units);
+        if (Gun.IsA('M4AssaultRifle'))
+            return ActPos - GX * ((0.012 + ActionTravel * 0.082) * Units) + GZ * (0.010 * Units);
+        if (Gun.IsA('ThompsonDrumSMG'))
+            return ActPos + GX * ((0.037 - ActionTravel * 0.082) * Units) + GZ * (0.008 * Units);
+        if (Gun.IsA('SPThompsonSMG'))
+            return ActPos - GX * (ActionTravel * 0.082 * Units) + GZ * (0.008 * Units);
+        if (Gun.IsA('ThompsonSMG'))
+            return ActPos + GY * (0.014 * Units) - GX * (ActionTravel * 0.082 * Units);
+        if (Gun.IsA('MP7MMedicGun'))
+            return ActPos + GX * ((0.047 - ActionTravel * 0.082) * Units);
+        if (Gun.IsA('M7A3MMedicGun'))
+            return ActPos - GX * ((0.031 + ActionTravel * 0.082) * Units) - GY * (0.018 * Units);
+        if (Gun.IsA('KrissMMedicGun'))
+            return ActPos + GX * ((0.026 - ActionTravel * 0.082) * Units) - GY * (0.012 * Units);
+    }
+    return ActPos - GX * (ActionTravel * 0.082 * Units);
 }
 
 // Distance from OffPos to the active charging handle / bolt knob / full horizontal Crossbow drawstring.
@@ -403,11 +477,49 @@ function float DistanceToMagBody(vector P, float Units)
     return DistPointToSegment(P, MagTop, MagBot);
 }
 
-// Compute a clean physical grasp pose on the right-side bolt handle / charging handle / drawstring!
+// Compute anatomically accurate grasp pose for Left-side, Right-side, and Top/Rear T-handle
+// charging handles + Crossbow drawstring, PLUS immediate seated-mag latch pose on pull!
 function UpdateActionHandPose(float Units)
 {
-    local vector HandlePos, GX, GY, GZ, PX, PY, PZ;
-    local float HandSign;
+    local vector HandlePos, GX, GY, GZ, PX, PY, PZ, MagPos, BodyOffM;
+    local int Side;
+    local bool bLH;
+
+    bMagPullPalmValid = False;
+    if (bPullingSeatedMag && Rig != None && Rig.Visual != None)
+    {
+        if (Rig.Visual.MagazineGrip != None && Rig.Visual.MagazineGrip.bCalibrated
+            && Rig.Visual.MagazineGrip.bPalmSpaceGeneric && !Rig.bCfgLeftHanded)
+        {
+            Rig.Visual.MagazineGrip.ComputeSeatedMagPalmWorld(Rig.Visual.GenMagRest(), Rig.Visual.Rotation, Units, MagPullPalmWorld, MagPullPalmRotation);
+            bMagPullPalmValid = True;
+        }
+        else
+        {
+            GetAxes(Rig.Visual.Rotation, GX, GY, GZ);
+            BodyOffM = class'KFVRWeaponVisual'.static.HeldMagBodyOffsetM(Gun);
+            MagPos = Rig.Visual.GenMagRest() - GX * (BodyOffM.X * Units) - GZ * (BodyOffM.Z * Units);
+            if (Rig.bCfgLeftHanded)
+            {
+                PX = Normal(GX * 0.72 - GY * 0.68);
+                PZ = GZ;
+                PY = Normal(PZ cross PX);
+                PZ = Normal(PX cross PY);
+                MagPullPalmWorld = MagPos - PX * (0.074 * Units) + GY * (0.020 * Units);
+            }
+            else
+            {
+                PX = Normal(GX * 0.72 + GY * 0.68);
+                PZ = GZ;
+                PY = Normal(PZ cross PX);
+                PZ = Normal(PX cross PY);
+                MagPullPalmWorld = MagPos - PX * (0.074 * Units) - GY * (0.020 * Units);
+            }
+            MagPullPalmRotation = OrthoRotation(PX, PY, PZ);
+            bMagPullPalmValid = True;
+        }
+    }
+
     if (!bActionHeld || Rig == None || Rig.Visual == None)
     {
         bActionPalmValid = False;
@@ -417,7 +529,6 @@ function UpdateActionHandPose(float Units)
     HandlePos = ActionHandleWorld(Units);
     if (bCrossbowDraw)
     {
-        // Hook fingers over drawstring: hand stays laterally where the player grabbed along the string!
         ActionPalmWorld = HandlePos + GY * FClamp(((Rig.OffhandPosition() - HandlePos) dot GY), -0.22 * Units, 0.22 * Units)
             - GX * (0.045 * Units) + GZ * (0.022 * Units);
         PX = Normal(GX * 0.85 - GZ * 0.52);
@@ -427,15 +538,64 @@ function UpdateActionHandPose(float Units)
         bActionPalmValid = True;
         return;
     }
-    // Bolt-action knob (Longmusket / M99) & M14 right-side charging handle:
-    // Reach cleanly from the right/top so curled fingers pinch the bolt knob directly!
-    HandSign = 1.0;
-    if (Rig.bCfgLeftHanded) HandSign = -1.0;
-    PX = Normal(GX * 0.48 - GY * (HandSign * 0.78) - GZ * 0.38);
-    PZ = Normal(GZ * 0.88 + GX * 0.35);
-    PY = Normal(PZ cross PX);
-    PZ = Normal(PX cross PY);
-    ActionPalmWorld = HandlePos - PX * (0.072 * Units) + GY * (0.014 * Units) + GZ * (0.012 * Units);
+
+    Side = ActionHandleSide(Gun);
+    bLH = Rig.bCfgLeftHanded;
+    if (!bLH)
+    {
+        // Right-handed player: offhand is LeftHand (+X fingers, +Y palm curl, +Z thumb).
+        if (Side == 0)
+        {
+            // Left-side charging handle (SCAR, Neon SCAR, MKb42, FN FAL ACOG, MP5, Kriss, M7A3):
+            // Reach naturally from the left side with fingers forward-inward and thumb upright!
+            PX = Normal(GX * 0.55 + GY * 0.80 - GZ * 0.22);
+            PZ = Normal(-GX * 0.30 + GZ * 0.90);
+            PY = Normal(PZ cross PX);
+            PZ = Normal(PX cross PY);
+            ActionPalmWorld = HandlePos - PX * (0.068 * Units) - GY * (0.012 * Units) - GZ * (0.008 * Units);
+        }
+        else if (Side == 2)
+        {
+            // Top / Rear T-handle (M4, Camo M4, M4203, Thompson Drum, Dr. T, AA12, MP7, MAC10):
+            // Clean overhand hook/pinch across the top-rear handle, thumb pointing back toward chest!
+            PX = Normal(GX * 0.32 + GY * 0.90 - GZ * 0.26);
+            PZ = Normal(-GX * 0.85 + GZ * 0.50);
+            PY = Normal(PZ cross PX);
+            PZ = Normal(PX cross PY);
+            ActionPalmWorld = HandlePos - PX * (0.066 * Units) + GZ * (0.014 * Units);
+        }
+        else
+        {
+            // Right-side charging handle / bolt (AK47, Gold/Neon AK47, Rising Storm Thompson, M14, M99, Longmusket):
+            // Overhand reach from left across top onto right-side handle: fingers point RIGHT (+GY) & slightly down,
+            // palm faces down-back to hook the bolt handle, thumb points rearward (-GX)!
+            PX = Normal(GX * 0.25 + GY * 0.88 - GZ * 0.40);
+            PZ = Normal(-GX * 0.88 + GZ * 0.45);
+            PY = Normal(PZ cross PX);
+            PZ = Normal(PX cross PY);
+            ActionPalmWorld = HandlePos - PX * (0.068 * Units) + GZ * (0.012 * Units);
+        }
+    }
+    else
+    {
+        // Left-handed player: offhand is RightHand (+X fingers, -Y palm curl, +Z thumb).
+        if (Side == 1)
+        {
+            PX = Normal(GX * 0.55 - GY * 0.80 - GZ * 0.22);
+            PZ = Normal(-GX * 0.30 + GZ * 0.90);
+            PY = Normal(PZ cross PX);
+            PZ = Normal(PX cross PY);
+            ActionPalmWorld = HandlePos - PX * (0.068 * Units) + GY * (0.012 * Units) - GZ * (0.008 * Units);
+        }
+        else
+        {
+            PX = Normal(GX * 0.28 - GY * 0.88 - GZ * 0.36);
+            PZ = Normal(-GX * 0.86 + GZ * 0.48);
+            PY = Normal(PZ cross PX);
+            PZ = Normal(PX cross PY);
+            ActionPalmWorld = HandlePos - PX * (0.068 * Units) + GZ * (0.014 * Units);
+        }
+    }
     ActionPalmRotation = OrthoRotation(PX, PY, PZ);
     bActionPalmValid = True;
 }
@@ -481,11 +641,10 @@ function bool ReservesOffhand()
     bPriorityRack = bNeedsRack || (bBoltActionSingle && !bChambered)
         || (bBoltActionRepeater && !bChambered && bMagInserted)
         || (bCrossbowDraw && !bStringCocked);
-    if ((bPriorityRack || (Gun.IsA('M14EBRBattleRifle') && bMagInserted)) && Rig.Visual != None)
+    if ((bPriorityRack || (bHasActionRack && bMagInserted)) && Rig.Visual != None)
     {
-        ActRad = 0.110 * Units;
-        if (bCrossbowDraw && !bStringCocked) ActRad = 0.125 * Units;
-        else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.085 * Units;
+        ActRad = 0.125 * Units;
+        if (!bPriorityRack) ActRad = 0.090 * Units;
         DistAct = DistanceToActionHandle(OffPos, Units);
         if (DistAct < ActRad)
         {
@@ -546,19 +705,30 @@ function bool EjectSeatedMagazine(optional bool bFlicked)
     {
         Rig.PulseLeft(0.46, 28);
         Rig.PulseRight(0.36, 22);
-        // Launch a visible tumbling ejected magazine flying forward-downward out of the AK magwell!
+        // Launch a physical dropped magazine tumbling out of the magwell onto the ground!
         if (Rig.Visual != None && Level.NetMode != NM_DedicatedServer)
         {
             Units = Rig.Tracking.UnitsPerMetre;
             GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
-            SpawnTumblingEjectedMag(Rig.Visual.GenMagRest() - GZ * (0.06 * Units),
+            class'KFVRDroppedMag'.static.SpawnForVisual(self, Rig.Visual,
+                Rig.Visual.GenMagRest() - GZ * (0.04 * Units), Rig.Visual.Rotation,
                 GX * (1.35 * Units) - GZ * (0.55 * Units) + GY * (0.25 * Units),
-                Rig.Visual.Rotation, Units);
+                Units, False, True);
         }
     }
     else
     {
         Rig.PulseRight(0.32, 22);
+        // Physically drop the ejected magazine onto the ground unless player pulled it into hand!
+        if (!bPullingSeatedMag && !bHoldingMag && Rig.Visual != None && Level.NetMode != NM_DedicatedServer)
+        {
+            Units = Rig.Tracking.UnitsPerMetre;
+            GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+            class'KFVRDroppedMag'.static.SpawnForVisual(self, Rig.Visual,
+                Rig.Visual.GenMagRest() - GZ * (0.04 * Units), Rig.Visual.Rotation,
+                -GZ * (0.85 * Units) + GY * (0.14 * Units) - GX * (0.10 * Units),
+                Units, False, False);
+        }
     }
     return True;
 }
@@ -770,9 +940,18 @@ function CompleteRack()
     if (Gun == None || Rig == None) return;
     bActionHeld = False;
     bBoltOpenForLoad = False;
-    ActionTravel = 0.0;
+    // Keep ActionTravel pulled back on release so the bolt visibly slams forward instead of snapping invisibly!
+    if (bBoltActionSingle || bBoltActionRepeater)
+    {
+        ActionTravel = 0.0;
+        BoltLift = 0.0;
+    }
+    else
+    {
+        ActionTravel = FMax(ActionTravel, 0.85);
+        BoltLift = 0.0;
+    }
     MaxActionTravel = 0.0;
-    BoltLift = 0.0;
     RackCount++;
     if (bMagInserted && Gun.MagAmmoRemaining > 0)
     {
@@ -841,6 +1020,7 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
     local StaticMesh SM;
     local plane Bounds;
     local vector HX, HY, HZ, MagPos;
+    local rotator MagBoneRot, MagActorRot;
     local float InwardY, Scale;
     if (!bShow)
     {
@@ -864,8 +1044,20 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
         }
         if (HeldRealMag != None && HeldRealMag.bMagIsolated)
         {
-            MagPos = HeldMagWorldPos(HandPos, HandRot, Units);
-            HeldRealMag.PoseAtWorld(MagPos, HandRot, Units);
+            if (Rig.Visual.MagazineGrip != None && Rig.Visual.MagazineGrip.bCalibrated
+                && Rig.Visual.MagazineGrip.bPalmSpaceGeneric && !Rig.bCfgLeftHanded)
+            {
+                Rig.Visual.MagazineGrip.PoseAt(HandPos, HandRot, Units);
+                Rig.Visual.MagazineGrip.ComputeHeldGenMagWorld(HandPos, HandRot, Units, MagPos, MagBoneRot);
+                MagActorRot = class'KFVRMagazineGrip'.static.ComputeActorRotForMagBone(
+                    MagBoneRot, Rig.Visual.GenMagX, Rig.Visual.GenMagY, Rig.Visual.GenMagZ);
+                HeldRealMag.PoseAtWorld(MagPos, MagActorRot, Units);
+            }
+            else
+            {
+                MagPos = HeldMagWorldPos(HandPos, HandRot, Units);
+                HeldRealMag.PoseAtWorld(MagPos, HandRot, Units);
+            }
             if (HeldProp != None) HeldProp.bHidden = True;
             return;
         }
@@ -990,9 +1182,8 @@ function Update(float RealDelta)
     OffPos = Rig.OffhandPosition();
     OffRot = Rig.OffhandRotation();
     MagWell = BreechLoadTarget(Units);
-    ActRad = 0.110 * Units;
-    if (bCrossbowDraw && !bStringCocked) ActRad = 0.125 * Units;
-    else if (Gun.IsA('M14EBRBattleRifle') && !bNeedsRack) ActRad = 0.085 * Units;
+    ActRad = 0.125 * Units;
+    if (!bNeedsRack && !bBoltActionSingle && !bBoltActionRepeater && !bCrossbowDraw) ActRad = 0.090 * Units;
     ChestPos = Rig.ChestAmmoPosition();
     bGrip = Rig.OffhandTracked() && (Rig.OffhandGrip() > 0.65);
 
@@ -1011,7 +1202,7 @@ function Update(float RealDelta)
             bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered)
                 || (bBoltActionRepeater && !bChambered && bMagInserted)
                 || (bCrossbowDraw && !bStringCocked)
-                || (Gun.IsA('M14EBRBattleRifle') && bMagInserted);
+                || (bHasActionRack && bMagInserted);
 
             if (bNeedsBoltPull && DistAct < ActRad && (bMagInserted || bBoltActionSingle || bCrossbowDraw))
             {
@@ -1061,8 +1252,11 @@ function Update(float RealDelta)
             }
             else if (VSize(OffPos - MagPullOrigin) > (0.085 - float(IsPaddleMagRelease(Gun)) * 0.020) * Units)
             {
-                bPullingSeatedMag = False;
                 HeldMagRounds = Max(0, Gun.MagAmmoRemaining - 1);
+                // Keep bHoldingMag=True BEFORE EjectSeatedMagazine so pulling a mag into hand does NOT spawn a floor drop!
+                bHoldingMag = True;
+                bHeldMagFresh = False;
+                bPullingSeatedMag = False;
                 EjectSeatedMagazine(False);
                 bHoldingMag = True;
                 bHeldMagFresh = False;
@@ -1080,7 +1274,12 @@ function Update(float RealDelta)
             else if (bCrossbowDraw) SeatRad = 0.110 * Units;
             if (!bGrip)
             {
-                // Released magazine outside magwell -> drops/returns safely to ammo ledger
+                // Released magazine outside magwell: stow silently if near chest pouch, otherwise drop physically to ground!
+                if (VSize(OffPos - ChestPos) >= 0.24 * Units && !bBoltActionSingle && !bCrossbowDraw && Rig.Visual != None)
+                {
+                    class'KFVRDroppedMag'.static.SpawnForVisual(self, Rig.Visual,
+                        HeldPos, OffRot, -vect(0, 0, 0.55) * Units, Units, False, False);
+                }
                 bHoldingMag = False;
                 bHeldMagFresh = False;
             }
@@ -1275,6 +1474,7 @@ function Update(float RealDelta)
     // 5. Render the weapon's REAL 3D magazine/action bones (subtle close-range guide near magwell!)
     RenderMagPos = OffPos;
     RenderMagRot = OffRot;
+    GuideAlpha = 0.0;
     if (bHoldingMag)
     {
         HeldPos = HeldMagWorldPos(OffPos, OffRot, Units);
@@ -1289,7 +1489,7 @@ function Update(float RealDelta)
 
     bUseBoneMag = (Rig.Visual.bGenMagFound && Rig.Visual.bGenMagCalibrated && !bBoltActionSingle);
     if (bUseBoneMag || (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated))
-        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag && !bMagInserted, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded);
+        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag && !bMagInserted, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded, GuideAlpha);
     // When holding a fresh mag while the old mag is STILL seated (e.g. AK tactical mag-flick!),
     // keep the seated gun's bone magazine visually IN the rifle and show a 2nd held magazine prop in your offhand!
     UpdateHeldFallbackProp(bHoldingMag && (!bUseBoneMag || bMagInserted), RenderMagPos, RenderMagRot, Units);
@@ -1298,7 +1498,7 @@ function Update(float RealDelta)
 
 function ClearPose()
 {
-    bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False;
+    bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False; bMagPullPalmValid = False;
     ActionTravel = 0.0; MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
     if (Rig != None && Rig.Visual != None) Rig.Visual.ClearGenericPhysicalPose();
     UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);

@@ -483,7 +483,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     const auto& aim=CurrentGenericAim();
     if(aim.active&&selfAddr==aim.weapon){
         if(fnName==o.fnRenderOverlays)return;
-        if(fnName==o.fnClientStopFire&&aim.wantsFire&&params&&*reinterpret_cast<const int*>(params)==0)return;
+        if(fnName==o.fnClientStopFire&&params){
+            const int mode=*reinterpret_cast<const int*>(params);
+            if((mode==0&&aim.wantsFire)||(mode==1&&aim.wantsAltFire))return;
+        }
     }
 
     // 3b. Suppress stock controller recoil/shake view knock on ALL weapons in VR.

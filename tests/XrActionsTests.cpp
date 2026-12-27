@@ -21,7 +21,7 @@ struct Mock {
  bool valid=true,active=true,gripActive=true,rejectTouch=false;unsigned touchRejections=0;
  XrResult sync=XR_SUCCESS;
  std::string unsupported,missing;
- float trigger=.4f,squeeze=.7f;bool select=false,grab=false,menu=true,triggerTouched=false,thumbTouched=true,touchActive=true;
+ float trigger=.4f,squeeze=.7f;bool select=false,grab=false,menu=true,stickClick=true,triggerTouched=false,thumbTouched=true,touchActive=true;
  XrVector2f stick{3,4};
  XrPosef grip{{0,0,0,1},{.25f,1.2f,-.3f}},aim{{0,0,0,1},{.3f,1.25f,-.4f}};
  XrSpaceLocationFlags gripFlags=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT,aimFlags=gripFlags;
@@ -41,7 +41,7 @@ XrResult XRAPI_CALL AttachSessionActionSets(XrSession,const XrSessionActionSetsA
 XrResult XRAPI_CALL SyncActions(XrSession,const XrActionsSyncInfo* i){VALID(i->type==XR_TYPE_ACTIONS_SYNC_INFO&&i->countActiveActionSets==1);return m.sync;}
 XrResult XRAPI_CALL GetActionStatePose(XrSession,const XrActionStateGetInfo* i,XrActionStatePose* s){VALID(s->type==XR_TYPE_ACTION_STATE_POSE);++m.poseReads;s->isActive=m.active&&(m.actions.at(i->action).name!="grip_pose"||m.gripActive);return XR_SUCCESS;}
 XrResult XRAPI_CALL GetActionStateFloat(XrSession,const XrActionStateGetInfo* i,XrActionStateFloat* s){VALID(s->type==XR_TYPE_ACTION_STATE_FLOAT);s->isActive=m.active;s->currentState=m.actions.at(i->action).name=="trigger"?m.trigger:m.squeeze;return XR_SUCCESS;}
-XrResult XRAPI_CALL GetActionStateBoolean(XrSession,const XrActionStateGetInfo* i,XrActionStateBoolean* s){VALID(s->type==XR_TYPE_ACTION_STATE_BOOLEAN);s->isActive=m.active;const auto& name=m.actions.at(i->action).name;s->currentState=name=="select"?m.select:name=="grab"?m.grab:name=="trigger_touch"?m.triggerTouched:name=="thumb_touch"?m.thumbTouched:name=="menu"?m.menu:false;if(name=="trigger_touch"||name=="thumb_touch")s->isActive=m.active&&m.touchActive;return XR_SUCCESS;}
+XrResult XRAPI_CALL GetActionStateBoolean(XrSession,const XrActionStateGetInfo* i,XrActionStateBoolean* s){VALID(s->type==XR_TYPE_ACTION_STATE_BOOLEAN);s->isActive=m.active;const auto& name=m.actions.at(i->action).name;s->currentState=name=="select"?m.select:name=="grab"?m.grab:name=="stick_click"?m.stickClick:name=="trigger_touch"?m.triggerTouched:name=="thumb_touch"?m.thumbTouched:name=="menu"?m.menu:false;if(name=="trigger_touch"||name=="thumb_touch")s->isActive=m.active&&m.touchActive;return XR_SUCCESS;}
 XrResult XRAPI_CALL GetActionStateVector2f(XrSession,const XrActionStateGetInfo*,XrActionStateVector2f* s){VALID(s->type==XR_TYPE_ACTION_STATE_VECTOR2F);s->isActive=m.active;s->currentState=m.stick;return XR_SUCCESS;}
 XrResult XRAPI_CALL LocateSpace(XrSpace p,XrSpace base,XrTime time,XrSpaceLocation* s){VALID(s->type==XR_TYPE_SPACE_LOCATION);++m.locates;m.time=time;m.base=base;const bool grip=m.actions.at(m.spaces.at(p).action).name=="grip_pose";s->pose=grip?m.grip:m.aim;s->locationFlags=grip?m.gripFlags:m.aimFlags;return XR_SUCCESS;}
 XrResult XRAPI_CALL ApplyHapticFeedback(XrSession,const XrHapticActionInfo* i,const XrHapticBaseHeader* header){VALID(i->type==XR_TYPE_HAPTIC_ACTION_INFO&&header->type==XR_TYPE_HAPTIC_VIBRATION);++m.applied;m.vibrations.push_back(*reinterpret_cast<const XrHapticVibration*>(header));return XR_SUCCESS;}
@@ -54,17 +54,19 @@ XrResult XRAPI_CALL Resolve(XrInstance,const char* name,PFN_xrVoidFunction* fn){
 }
 void Start(Actions& actions){actions.Start(Resolve,Handle<XrInstance>(1000),Handle<XrSession>(1001));}
 bool Has(const std::vector<Binding>& bindings,const char* action,const char* path){for(const auto& b:bindings)if(b.action==action&&b.path==path)return true;return false;}
-bool Neutral(const ControllerFrame& f){for(const auto& h:f.hands)if(h.gripValid||h.aimValid||h.trigger||h.squeeze||h.stickX||h.stickY||h.menu||h.primary||h.secondary||h.triggerTouchActive||h.triggerTouched||h.thumbTouchActive||h.thumbTouched)return false;return !f.focused;}
+bool Neutral(const ControllerFrame& f){for(const auto& h:f.hands)if(h.gripValid||h.aimValid||h.trigger||h.squeeze||h.stickX||h.stickY||h.menu||h.primary||h.secondary||h.stickClick||h.triggerTouchActive||h.triggerTouched||h.thumbTouchActive||h.thumbTouched)return false;return !f.focused;}
 }
 int main(){
  m={};
  {
-  Actions actions;Start(actions);CHECK(m.valid&&m.attached==1&&m.actions.size()==13&&actions.suggestedProfiles==10);
+  Actions actions;Start(actions);CHECK(m.valid&&m.attached==1&&m.actions.size()==14&&actions.suggestedProfiles==10);
   CHECK(m.profiles.size()==10);
   for(const auto& [profile,bindings]:m.profiles){(void)profile;CHECK(Has(bindings,"grip_pose","/user/hand/left/input/grip/pose"));CHECK(Has(bindings,"aim_pose","/user/hand/right/input/aim/pose"));CHECK(Has(bindings,"feedback","/user/hand/right/output/haptic"));for(const auto& b:bindings)if(b.action=="menu")CHECK(b.path.starts_with("/user/hand/left/"));}
   CHECK(Has(m.profiles.at("/interaction_profiles/khr/simple_controller"),"select","/user/hand/left/input/select/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"squeeze","/user/hand/left/input/squeeze/value"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"stick_click","/user/hand/right/input/thumbstick/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"menu","/user/hand/left/input/thumbstick/click"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"stick_click","/user/hand/right/input/thumbstick/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/valve/index_controller"),"primary_button","/user/hand/left/input/a/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/bytedance/pico4_controller"),"primary_button","/user/hand/left/input/x/click"));
   CHECK(Has(m.profiles.at("/interaction_profiles/hp/mixed_reality_controller"),"secondary_button","/user/hand/left/input/y/click"));
@@ -73,7 +75,7 @@ int main(){
   CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_controller"),"stick","/user/hand/right/input/trackpad"));
   constexpr XrTime predicted=9223372000000000LL;const auto base=Handle<XrSpace>(1002);
   auto frame=actions.Sample(base,predicted,22,true);CHECK(frame.focused&&frame.predictedNs==predicted&&frame.spaceGeneration==22);CHECK(m.time==predicted&&m.base==base&&m.locates==4);
-  for(const auto& hand:frame.hands){CHECK(hand.gripValid&&hand.aimValid&&hand.menu);CHECK(Near(hand.gripPose.position.x,.25f)&&Near(hand.aimPose.position.x,.3f));CHECK(Near(hand.trigger,.4f)&&Near(hand.squeeze,.7f));CHECK(Near(hand.stickX,.6f)&&Near(hand.stickY,.8f));}
+  for(const auto& hand:frame.hands){CHECK(hand.gripValid&&hand.aimValid&&hand.menu&&hand.stickClick);CHECK(Near(hand.gripPose.position.x,.25f)&&Near(hand.aimPose.position.x,.3f));CHECK(Near(hand.trigger,.4f)&&Near(hand.squeeze,.7f));CHECK(Near(hand.stickX,.6f)&&Near(hand.stickY,.8f));}
   actions.Feedback(frame,{HapticPulse{2,500},HapticPulse{.3f,12}});CHECK(m.applied==2&&m.vibrations[0].amplitude==1&&m.vibrations[0].duration==250000000);CHECK(m.vibrations[1].duration==12000000&&Near(m.vibrations[1].amplitude,.3f));
   CHECK(frame.hands[0].triggerTouchActive&&!frame.hands[0].triggerTouched&&frame.hands[0].thumbTouched);
   CHECK(Has(m.profiles.at("/interaction_profiles/oculus/touch_controller"),"thumb_touch","/user/hand/right/input/thumbstick/touch"));
