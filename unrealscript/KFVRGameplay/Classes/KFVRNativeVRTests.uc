@@ -12,9 +12,10 @@ function Check(bool Cond, string Msg)
 
 function int Main(string Parms)
 {
-    local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin;
+    local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin, PScale;
     local rotator RRight, RLeft, SyrRot, FragRot;
     local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc, WF, WR, WU, WFI, WRI, WUI;
+    local vector MHead, MFrontPos, MBackPos, MInvOff, MBackOff;
     local coords CurlC;
     local bool Vis;
     local int AddR, AddL, HStep;
@@ -434,6 +435,29 @@ function int Main(string Parms)
         "True stereoscopic collimated holographic sights are enabled by default");
     Check(class'KFVRWeaponVisual'.static.HoloGlassSkinIndex(None) == -1,
         "Null weapon safely reports no optical glass skin override");
+
+    // 25. v0.2.32: Rotatable 3D Survivor Mannequin Rig Editor math, back-slot accessibility & preview meshes
+    MHead = vect(100, 0, 80);
+    MBackOff = class'KFVRWeaponRig'.static.DefaultSlotOffset(2); // Back Primary (-0.07, +0.21, -0.02)
+    // When mannequin faces player (Yaw=32768), Back Primary is behind mannequin (+X away from player).
+    // When spun 180 deg (Yaw=0), Back Primary swings directly toward player (-X closer to player)!
+    MFrontPos = class'KFVRHolsterProps'.static.MannequinSlotWorldPos(MHead, 32768, MBackOff, 50.0);
+    MBackPos  = class'KFVRHolsterProps'.static.MannequinSlotWorldPos(MHead, 0, MBackOff, 50.0);
+    Check(MFrontPos.X > MHead.X + 2.0 && MBackPos.X < MHead.X - 2.0,
+        "Spinning 3D Mannequin 180 deg brings Back Primary holster forward into comfortable arm reach");
+    MInvOff = class'KFVRHolsterProps'.static.WorldToMannequinOffsetM(MFrontPos, MHead, 32768, 50.0);
+    Check(VSize(MInvOff - MBackOff) < 0.002,
+        "Mannequin front-facing world-to-torso inverse round-trips Back Primary offset accurately");
+    MInvOff = class'KFVRHolsterProps'.static.WorldToMannequinOffsetM(MBackPos, MHead, 0, 50.0);
+    Check(VSize(MInvOff - MBackOff) < 0.002,
+        "Mannequin 180-deg back-facing world-to-torso inverse round-trips Back Primary offset accurately");
+    MFrontPos = class'KFVRHolsterProps'.static.MannequinSlotWorldPos(MHead, 16384, vect(0.16, -0.15, -0.50), 50.0);
+    MInvOff = class'KFVRHolsterProps'.static.WorldToMannequinOffsetM(MFrontPos, MHead, 16384, 50.0);
+    Check(VSize(MInvOff - vect(0.16, -0.15, -0.50)) < 0.002,
+        "Mannequin 90-deg side rotation round-trips Ammo Pouch offset accurately");
+    Check(class'KFVRHolsterProps'.static.PreviewMeshForSlot(2, PScale) != None
+        && class'KFVRHolsterProps'.static.PreviewMeshForSlot(1, PScale) != None,
+        "3D Mannequin preview meshes resolve for empty Back Primary (SCAR) and Left Hip (Deagle) slots");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

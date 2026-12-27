@@ -9,6 +9,8 @@ var int VisorYaw;
 var bool bYawInit;
 var int VisorWeight, VisorMaxWeight;
 var string VisorWaveLine;
+var float NextVisorBossScanTime;
+var KFMonster CachedVisorBoss;
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
@@ -141,17 +143,27 @@ simulated function UpdateVisor(float RealDelta)
 
     bBossActive = False;
     VisorWaveLine = "";
+    if (CachedVisorBoss != None && (CachedVisorBoss.bDeleteMe || CachedVisorBoss.Health <= 0))
+        CachedVisorBoss = None;
     KFGRI = KFGameReplicationInfo(Level.GRI);
     if (KFGRI != None)
     {
-        foreach DynamicActors(class'KFMonster', M)
+        if (CachedVisorBoss == None && (NextVisorBossScanTime <= 0.0 || Level.TimeSeconds >= NextVisorBossScanTime))
         {
-            if (M.Health > 0 && M.IsA('ZombieBoss'))
+            NextVisorBossScanTime = Level.TimeSeconds + 0.25;
+            foreach DynamicActors(class'KFMonster', M)
             {
-                bBossActive = True;
-                BossPct = int(FClamp(float(M.Health) / FMax(1.0, M.HealthMax), 0.0, 1.0) * 100.0);
-                break;
+                if (M.Health > 0 && M.IsA('ZombieBoss'))
+                {
+                    CachedVisorBoss = M;
+                    break;
+                }
             }
+        }
+        if (CachedVisorBoss != None && !CachedVisorBoss.bDeleteMe && CachedVisorBoss.Health > 0)
+        {
+            bBossActive = True;
+            BossPct = int(FClamp(float(CachedVisorBoss.Health) / FMax(1.0, CachedVisorBoss.HealthMax), 0.0, 1.0) * 100.0);
         }
         VisorWaveLine = FormatWaveStatus(KFGRI.bWaveInProgress, KFGRI.WaveNumber, KFGRI.FinalWave,
             KFGRI.MaxMonsters, KFGRI.TimeToNextWave, bBossActive, BossPct);
@@ -255,6 +267,7 @@ simulated function Destroyed()
     IconWeight = None;
     IconDosh = None;
     IconBullets = None;
+    CachedVisorBoss = None;
     Super.Destroyed();
 }
 

@@ -9,6 +9,7 @@ var float SavedTimeDilation;
 var array<xUtil.PlayerRecord> CharRecords;
 var int CharIndex;
 var int HoverRow, LastHoverRow, SettingsPage;
+var bool bHoverRigBtn, bLastHoverRigBtn;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex, MapGalleryPage, HoverGalleryTile, HoverGalleryNav;
 var Material MapThumbnails[27];
 var byte MapThumbLoaded[27];
@@ -386,6 +387,19 @@ function SuspendVisuals()
     HideMapPreview();
 }
 
+function ReleaseGalleryThumbnails()
+{
+    local int I;
+    for (I = 0; I < 27; I++)
+    {
+        MapThumbnails[I] = None;
+        MapThumbLoaded[I] = 0;
+    }
+    LoadedPreviewMapIndex = -1;
+    if (MapPreviewMat != None && PreviewFallbackColor != None)
+        MapPreviewMat.Material = PreviewFallbackColor;
+}
+
 function CloseMenu()
 {
     if (bSoloPaused)
@@ -395,8 +409,10 @@ function CloseMenu()
     }
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
+    bHoverRigBtn = False; bLastHoverRigBtn = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     HideMapPreview();
+    ReleaseGalleryThumbnails();
     if (Rig != None)
     {
         Rig.bTriggerArmed = False;
@@ -420,14 +436,16 @@ function vector RowWorldCenter(int Row)
     return Location + Up * ((0.5 - VNorm) * HeightM * U);
 }
 
-function int HitTestFingerRow(vector FingerPos, vector Front, vector Right, vector Up, float Units, out float OutAbsDist)
+function int HitTestFingerRow(vector FingerPos, vector Front, vector Right, vector Up, float Units, out float OutAbsDist, out float OutU)
 {
     local float PlaneDist, U, V;
+    OutU = 0.5;
     PlaneDist = (FingerPos - Location) dot Front;
     OutAbsDist = Abs(PlaneDist);
     if (OutAbsDist >= 0.095 * Units) return -1;
     U = 0.5 - ((FingerPos - Location) dot Right) / (1.109 * Units);
     V = 0.5 - ((FingerPos - Location) dot Up) / (0.94 * Units);
+    OutU = U;
     if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
         return int((V * 1024 - 210) / 108);
     return -1;
@@ -532,8 +550,8 @@ function Snapshot()
                 Rows[0] = "RELOAD MODE:  PHYSICAL (STANDARD)";
             else
                 Rows[0] = "RELOAD MODE:  BUTTON ONLY";
-            if (Rig != None && Rig.bRigEditMode) Rows[1] = "HOLSTER EDITOR:  ACTIVE (DRAG / RESIZE)";
-            else Rows[1] = "CUSTOMIZE RIG (MOVE & RESIZE ZONES)";
+            if (Rig != None && Rig.bRigEditMode) Rows[1] = "3D RIG MANNEQUIN:  ACTIVE";
+            else Rows[1] = "CUSTOMIZE RIG (3D MANNEQUIN)";
             Rows[2] = "RESET HOLSTERS & HEIGHT";
             if (Rig != None && Rig.bCfgDualAutoReload) Rows[3] = "DUAL PISTOL RELOAD:  CLASSIC (AUTO)";
             else Rows[3] = "DUAL PISTOL RELOAD:  MANUAL (POUCH+RACK)";
@@ -592,7 +610,7 @@ function Snapshot()
         Rows[6] = "CHANGE MAP / NEW MATCH  >";
     }
 
-    Combined = TitleLine $ "|" $ HintLine $ "|" $ bSettingsTab $ "|" $ bCheatsTab $ "|" $ bDeployTab $ "|" $ bMapGalleryTab $ "|" $ MapGalleryPage $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav $ "|" $ MapIndex $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    Combined = TitleLine $ "|" $ HintLine $ "|" $ bSettingsTab $ "|" $ bCheatsTab $ "|" $ bDeployTab $ "|" $ bMapGalleryTab $ "|" $ MapGalleryPage $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav $ "|" $ MapIndex $ "|" $ SettingsPage $ "|" $ HoverRow $ "|" $ bHoverRigBtn $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 7; I++) Combined = Combined $ "|" $ Rows[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
@@ -708,8 +726,9 @@ function ExecuteRow(int Row)
             }
             else if (Row == 1)
             {
-                Rig.ToggleRigEditMode();
+                if (bSafeRoomMode) Rig.bReturnToMenuAfterRigEdit = True;
                 CloseMenu();
+                Rig.ToggleRigEditMode();
                 return;
             }
             else if (Row == 2)
@@ -752,7 +771,17 @@ function ExecuteRow(int Row)
         }
         else if (Row == 4)
         {
-            if (bSafeRoomMode) bSettingsTab = True;
+            if (bSafeRoomMode)
+            {
+                if (bHoverRigBtn)
+                {
+                    Rig.bReturnToMenuAfterRigEdit = True;
+                    CloseMenu();
+                    if (!Rig.bRigEditMode) Rig.ToggleRigEditMode();
+                    return;
+                }
+                bSettingsTab = True;
+            }
             else { bDeployTab = False; bCheatsTab = True; }
         }
         else if (Row == 5)
@@ -827,7 +856,7 @@ function ExecuteRow(int Row)
 simulated function UpdateDisplay()
 {
     local vector Front, Right, Up, Ray, Hit, Origin, FingerR, FingerL, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
-    local float Den, T, U, V, BestD, D, Units;
+    local float Den, T, U, V, BestD, D, Units, CandU, BestPokeU;
     local bool Down, CloseDown, Poked;
     local int PokeRow, RowCand;
 
@@ -856,8 +885,8 @@ simulated function UpdateDisplay()
         Level.TimeDilation = 0.001;
 
     GetAxes(Rotation, Front, Right, Up);
-    HoverRow = -1; HoverGalleryTile = -1; HoverGalleryNav = -1; CursorU = -1; CursorV = -1;
-    PokeRow = -1; Poked = False;
+    HoverRow = -1; bHoverRigBtn = False; HoverGalleryTile = -1; HoverGalleryNav = -1; CursorU = -1; CursorV = -1;
+    PokeRow = -1; Poked = False; BestPokeU = 0.25;
     BestD = 0.095 * Units;
 
     // If the dominant hand laser is currently clicking the Wrist PDA, yield laser input to the wrist!
@@ -875,18 +904,20 @@ simulated function UpdateDisplay()
         if ((Rig.Tracking.Flags & 2) != 0)
         {
             FingerR = Rig.Tracking.RightPosition + vector(Rig.Tracking.RightRotation) * (0.06 * Units);
-            RowCand = HitTestFingerRow(FingerR, Front, Right, Up, Units, D);
-            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
+            RowCand = HitTestFingerRow(FingerR, Front, Right, Up, Units, D, CandU);
+            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; BestPokeU = CandU; }
         }
         if ((Rig.Tracking.Flags & 1) != 0)
         {
             FingerL = Rig.Tracking.LeftPosition + vector(Rig.Tracking.LeftRotation) * (0.06 * Units);
-            RowCand = HitTestFingerRow(FingerL, Front, Right, Up, Units, D);
-            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; }
+            RowCand = HitTestFingerRow(FingerL, Front, Right, Up, Units, D, CandU);
+            if (RowCand >= 0 && D < BestD) { BestD = D; PokeRow = RowCand; BestPokeU = CandU; }
         }
         if (PokeRow >= 0)
         {
             HoverRow = PokeRow;
+            if (bSafeRoomMode && !bSettingsTab && !bCheatsTab && PokeRow == 4 && BestPokeU >= 0.50)
+                bHoverRigBtn = True;
             if (BestD < 0.055 * Units) Poked = True;
         }
         else
@@ -925,7 +956,11 @@ simulated function UpdateDisplay()
                         else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
                     }
                     else if (U >= 0.04 && U <= 0.96 && V * 1024 >= 210 && V * 1024 < 966 && int(V * 1024 - 210) % 108 < 88)
+                    {
                         HoverRow = int((V * 1024 - 210) / 108);
+                        if (bSafeRoomMode && !bSettingsTab && !bCheatsTab && HoverRow == 4 && U >= 0.50)
+                            bHoverRigBtn = True;
+                    }
 
                     // Render crisp 3D Horzine crimson pointer ray billboarded around Ray toward HMD
                     if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
@@ -947,8 +982,9 @@ simulated function UpdateDisplay()
         }
     }
 
-    if (HoverRow != LastHoverRow && HoverRow >= 0) PulseDominant(0.12, 10);
+    if ((HoverRow != LastHoverRow || bHoverRigBtn != bLastHoverRigBtn) && HoverRow >= 0) PulseDominant(0.12, 10);
     LastHoverRow = HoverRow;
+    bLastHoverRigBtn = bHoverRigBtn;
 
     RefreshMapPreview();
     Snapshot();
@@ -1148,6 +1184,33 @@ simulated event RenderTexture(ScriptedTexture Tex)
             if ((!bSettingsTab && !bCheatsTab && (bSafeRoomMode || bDeployTab) && I == 5)
                 || (!bSettingsTab && !bCheatsTab && !bSafeRoomMode && !bDeployTab && I == 0))
                 Fill = MakeColor(32, 138, 84);
+        }
+
+        // Safe Room Row 4 split: [ VR SETTINGS > ]  |  [ 3D RIG EDITOR ] (1-click 3D Character Mannequin!)
+        if (!bSettingsTab && !bCheatsTab && bSafeRoomMode && I == 4)
+        {
+            // Left half: VR SETTINGS >
+            Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Accent = MakeColor(168, 26, 30); Ink = MakeColor(228, 224, 226);
+            if (HoverRow == 4 && !bHoverRigBtn)
+            {
+                Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+            }
+            Tex.DrawTile(38, YPos - 2, 460, 92, 0, 0, 1, 1, White, RowBorder);
+            Tex.DrawTile(41, YPos + 1, 454, 86, 0, 0, 1, 1, White, Fill);
+            Tex.DrawTile(41, YPos + 1, 12, 86, 0, 0, 1, 1, White, Accent);
+            DrawFittedText(Tex, 62, YPos, 424, 88, "VR SETTINGS  >", KFBodyFont, Ink, True);
+
+            // Right half: 3D RIG EDITOR (spawns rotatable life-size 3D character mannequin!)
+            Fill = MakeColor(14, 34, 44); RowBorder = MakeColor(48, 178, 224); Accent = MakeColor(68, 214, 255); Ink = MakeColor(226, 248, 255);
+            if (HoverRow == 4 && bHoverRigBtn)
+            {
+                Fill = MakeColor(18, 72, 98); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+            }
+            Tex.DrawTile(526, YPos - 2, 460, 92, 0, 0, 1, 1, White, RowBorder);
+            Tex.DrawTile(529, YPos + 1, 454, 86, 0, 0, 1, 1, White, Fill);
+            Tex.DrawTile(529, YPos + 1, 12, 86, 0, 0, 1, 1, White, Accent);
+            DrawFittedText(Tex, 550, YPos, 424, 88, "3D RIG EDITOR", KFBodyFont, Ink, True);
+            continue;
         }
 
         // Classic KF1 crimson-framed button bar

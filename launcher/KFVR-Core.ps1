@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.31-preview'
+$script:KfvrVersion = 'v0.2.32-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -494,6 +494,7 @@ function Prepare-KfvrProfile {
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'MultiSamples' '0'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'Use16bit' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'Use16bitTextures' 'False'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'ReduceMouseLag' 'False'
     $engText = Set-KfvrIniValue $engText 'Engine.LevelInfo' 'MaxClientFrameRate' "$MaxFps.000000"
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'StartupFullscreen' 'False'
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Bloom' 'False'

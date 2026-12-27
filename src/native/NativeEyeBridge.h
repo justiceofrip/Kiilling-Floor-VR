@@ -8,8 +8,10 @@ using NativeSurfaces=std::array<Microsoft::WRL::ComPtr<IDirect3DSurface9>,2>;
 enum class EyeRenderResult {Complete,FailedRestored,FailedUnsafe};
 enum class EyeBridgeResult {NoPair,PairReady,DesktopReplaced,FailedRestored,FailedUnsafe};
 using EyeRenderer=EyeRenderResult(*)(void*,void*,const runtime::PresentationRequirements&,const runtime::TrackingFrame&,NativeSurfaces&);
+using DeviceReleaseHook=void(*)() noexcept;
 
 bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true,bool blitDesktopMirror=false);
+void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept;
 bool EyeBridgeSkipDesktopRender() noexcept;
 bool EyeBridgeDesktopReady() noexcept;
 bool EyeBridgeStateUnsafe() noexcept;

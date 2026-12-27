@@ -155,11 +155,14 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             // Bit 11 (2048): left stick click; Bit 12 (4096): right stick click -> weapon fire-mode toggle!
             if(controls.hands[0].gripValid&&controls.hands[0].stickClick)packet.flags|=2048;
             if(controls.hands[1].gripValid&&controls.hands[1].stickClick)packet.flags|=4096;
-            // Bit 8 (256): turn-stick up -> jump; Bit 9 (512): turn-stick down -> seated crouch toggle.
+            // Bit 8 (256): turn-stick up -> jump / grow rig zone; Bit 9 (512): turn-stick down -> crouch / shrink rig zone;
+            // Bit 13 (8192): turn-stick left -> rotate rig mannequin left; Bit 14 (16384): turn-stick right -> rotate right.
             const auto& turnStickHand=controls.hands[gLiveSettings.swapSticks?0:1];
             if(turnStickHand.gripValid){
                 if(turnStickHand.stickY>0.72f)packet.flags|=256;
                 if(turnStickHand.stickY<-0.72f)packet.flags|=512;
+                if(turnStickHand.stickX<-0.55f)packet.flags|=8192;
+                if(turnStickHand.stickX>0.55f)packet.flags|=16384;
             }
             for(unsigned i=0;i<2;++i){
                 const auto& hand=controls.hands[i];
@@ -224,6 +227,7 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             gLiveSettings.swapSticks=(sw.flags&4)!=0;
             gLiveSettings.seatedMode=(sw.flags&8)!=0;
             gLiveSettings.vignetteLevel=(sw.flags>>4)&3;
+            gLiveSettings.suppressTurn=(sw.flags&64)!=0;
             if(std::isfinite(sw.snapDegrees)&&sw.snapDegrees>=15.f&&sw.snapDegrees<=90.f)gLiveSettings.snapDegrees=sw.snapDegrees;
             if(std::isfinite(sw.smoothSpeedDeg)&&sw.smoothSpeedDeg>=45.f&&sw.smoothSpeedDeg<=360.f)gLiveSettings.smoothSpeedDeg=sw.smoothSpeedDeg;
             if(std::isfinite(sw.heightOffsetMetres)&&std::abs(sw.heightOffsetMetres)<=0.8f)gLiveSettings.heightOffsetMetres=sw.heightOffsetMetres;

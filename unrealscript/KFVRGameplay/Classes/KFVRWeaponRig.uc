@@ -105,7 +105,7 @@ var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
 var float NextCheatSweepTime;
 var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
-var bool bRigEditMode, bTraderTrigArmed, bTraderTrigPrev;
+var bool bRigEditMode, bReturnToMenuAfterRigEdit, bWasHolsteredBeforeRigEdit, bTraderTrigArmed, bTraderTrigPrev;
 var Sound FlashlightClickSound;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
 var bool bPistolSupportHeld;
@@ -520,21 +520,52 @@ function ResetHolsterPositions()
     SaveConfig();
 }
 
+function EnsureHintTooltip()
+{
+    if (HintTooltip == None && !bHintTooltipFailed)
+    {
+        HintTooltip = Spawn(class'KFVRHintTooltip', self);
+        if (HintTooltip == None) bHintTooltipFailed = True;
+        else if (!HintTooltip.Initialize(self)) { HintTooltip.Destroy(); HintTooltip = None; bHintTooltipFailed = True; }
+    }
+}
+
+function ShowRigToast(string InTitle, string InLine1, optional string InLine2, optional float Duration)
+{
+    EnsureHintTooltip();
+    if (HintTooltip != None)
+        HintTooltip.ShowToast(InTitle, InLine1, InLine2, Duration);
+}
+
 function ToggleRigEditMode()
 {
+    local bool bReopenMenu;
     bRigEditMode = !bRigEditMode;
     if (bRigEditMode)
     {
+        bWasHolsteredBeforeRigEdit = bHolstered;
+        bHolstered = True;
         ResetSupport();
         if (OffhandTools != None) OffhandTools.ResetTool();
         if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
         bFiring = False; bAltFiring = False; bTriggerArmed = False;
+        bReloadArmed = False; bReloadPrevious = True;
     }
+    else
+    {
+        bHolstered = bWasHolsteredBeforeRigEdit;
+        if (HolsterProps != None) HolsterProps.HideMannequin();
+        bReopenMenu = bReturnToMenuAfterRigEdit;
+        bReturnToMenuAfterRigEdit = False;
+    }
+    PublishLiveSettings();
     if (FlashlightClickSound == None)
         FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
     if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
         PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.8, , 80.0);
     PulseLeft(0.24, 18); PulseRight(0.24, 18);
+    if (bReopenMenu && (VRMenu == None || !VRMenu.bOpen))
+        ToggleVRMenu();
 }
 
 function vector DockPosition(int Slot)
@@ -778,6 +809,7 @@ function PublishLiveSettings()
     if (bCfgSwapSticks) F = F | 4;
     if (bCfgSeatedMode) F = F | 8;
     F = F | ((Clamp(CfgVignetteLevel, 0, 2) & 3) << 4);
+    if (bRigEditMode) F = F | 64;
     LiveSettings.Version = 1;
     LiveSettings.Flags = F;
     LiveSettings.SnapDegrees = FClamp(CfgSnapDegrees, 15.0, 90.0);
@@ -1299,7 +1331,19 @@ function ToggleVRMenu()
     }
     if (VRMenu == None) return;
     if (VRMenu.bOpen) VRMenu.CloseMenu();
-    else { if (Trader != None && Trader.bOpen) Trader.CloseShop(); VRMenu.OpenMenu(bSafeRoomAutoMenu); }
+    else
+    {
+        if (bRigEditMode)
+        {
+            bRigEditMode = False;
+            bReturnToMenuAfterRigEdit = False;
+            bHolstered = bWasHolsteredBeforeRigEdit;
+            if (HolsterProps != None) HolsterProps.HideMannequin();
+            PublishLiveSettings();
+        }
+        if (Trader != None && Trader.bOpen) Trader.CloseShop();
+        VRMenu.OpenMenu(bSafeRoomAutoMenu);
+    }
 }
 function EnsureGenericReloadSounds()
 {
@@ -1484,7 +1528,9 @@ function ReleaseInput()
     if (Flashlight!=None) Flashlight.SetLightActive(False);
     if (WeaponEffects!=None) WeaponEffects.ClearLight();
     RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
-    bPistolSupportHeld=False; bSeatedCrouch=False; bRigEditMode=False; bTempleHover=False;
+    bPistolSupportHeld=False; bSeatedCrouch=False;
+    if (bRigEditMode) { bRigEditMode=False; bReturnToMenuAfterRigEdit=False; PublishLiveSettings(); }
+    bTempleHover=False;
     if (PC!=None) PC.bDuck=0;
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
@@ -1647,7 +1693,8 @@ function UpdateAmmoSupply()
 
     if (bRigEditMode)
     {
-        bShowPouch=True;
+        // During 3D Mannequin Rig Edit Mode, KFVRHolsterProps renders the ammo pouch directly on the mannequin!
+        bShowPouch=False;
     }
     else if (!bHolstered && Gun!=None && Visual!=None && !Visual.bHidden)
     {
@@ -1983,7 +2030,7 @@ function PollFireModeToggle()
             M14EBRBattleRifle(Gun).ToggleLaser();
             if (M14EBRBattleRifle(Gun).bLaserActive) ModeLabel = "LASER SIGHT: ON";
             else ModeLabel = "LASER SIGHT: OFF";
-            if (HintTooltip != None) HintTooltip.ShowToast("M14 EBR", ModeLabel, "Right Stick Click toggles laser", 1.6);
+            ShowRigToast("M14 EBR", ModeLabel, "Right Stick Click toggles laser", 1.6);
         }
         else if (!Gun.IsFiring())
         {
@@ -1992,13 +2039,13 @@ function PollFireModeToggle()
             {
                 if (KSGShotgun(Gun).bWideSpread) ModeLabel = "CHOKE: WIDE SPREAD";
                 else ModeLabel = "CHOKE: TIGHT SPREAD";
-                if (HintTooltip != None) HintTooltip.ShowToast("HSG-1 CHOKE", ModeLabel, "Right Stick Click switches spread", 1.6);
+                ShowRigToast("HSG-1 CHOKE", ModeLabel, "Right Stick Click switches spread", 1.6);
             }
             else if (Gun.GetFireMode(0) != None)
             {
                 if (Gun.GetFireMode(0).bWaitForRelease) ModeLabel = "FIRE MODE: SEMI-AUTO";
                 else ModeLabel = "FIRE MODE: FULL-AUTO";
-                if (HintTooltip != None) HintTooltip.ShowToast("FIRE SELECTOR", ModeLabel, "Right Stick Click switches fire rate", 1.6);
+                ShowRigToast("FIRE SELECTOR", ModeLabel, "Right Stick Click switches fire rate", 1.6);
             }
         }
         ClickSnd = Gun.ToggleSound;
@@ -2267,12 +2314,8 @@ function UpdateRig(float Delta)
         if (VisorHUD!=None) VisorHUD.UpdateVisor(RealDelta);
     }
     else if (VisorHUD!=None) VisorHUD.HideDisplay();
-    if (HintTooltip==None && !bHintTooltipFailed)
-    {
-        HintTooltip=Spawn(class'KFVRHintTooltip',self);
-        if (HintTooltip==None) bHintTooltipFailed=True;
-        else if (!HintTooltip.Initialize(self)) { HintTooltip.Destroy(); HintTooltip=None; bHintTooltipFailed=True; }
-    }
+    if ((Dualies(Gun)!=None || bRigEditMode) && HintTooltip==None && !bHintTooltipFailed)
+        EnsureHintTooltip();
     if (HintTooltip!=None) HintTooltip.UpdateHint(RealDelta);
     if (DamageIndicator!=None) DamageIndicator.UpdateDisplay(RealDelta);
     if (!DominantTracked())

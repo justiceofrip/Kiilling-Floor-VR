@@ -116,7 +116,8 @@ simulated function UpdateHint(float RealDelta)
     local int TargetYaw, DeltaYaw;
 
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
-        || !Rig.Active() || Rig.bHolstered || Rig.Gun == None
+        || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1
+        || (!Rig.bRigEditMode && (!Rig.Active() || Rig.bHolstered || Rig.Gun == None))
         || Rig.Tracking.UnitsPerMetre < 1.0
         || (Rig.VRMenu != None && Rig.VRMenu.bOpen)
         || (Rig.Trader != None && Rig.Trader.bOpen)

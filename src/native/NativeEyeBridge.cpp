@@ -93,6 +93,7 @@ struct State {
     unsigned mirrorStateFailures=0,unsafeRenderFailures=0;
     std::uint64_t frame=0,epoch=0,mirrorFrames=0;
     const char* lastMirrorPath="none";
+    DeviceReleaseHook deviceReleaseHook=nullptr;
 } s;
 
 long long Now(){LARGE_INTEGER q;QueryPerformanceCounter(&q);return q.QuadPart;}
@@ -104,6 +105,7 @@ void ReleaseDeviceResources() noexcept {
     for(auto& eye:s.eyes)eye.Reset();
     s.mirrorTexture.Reset();
     s.transfer.Reset();
+    if(s.deviceReleaseHook)s.deviceReleaseHook();
     s.allocated={};
     s.mirrorReady=false;
     s.desktopReplacedPending=false;
@@ -533,6 +535,7 @@ bool StartEyeBridge(const wchar_t* token,bool suppressDesktop,bool blitDesktopMi
     WriteBridgeLog(connBuf);
     return true;
 }
+void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept { s.deviceReleaseHook=fn; }
 void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
 bool EyeBridgeSkipDesktopRender() noexcept {

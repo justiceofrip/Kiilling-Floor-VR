@@ -92,8 +92,13 @@ TransferResult D3D9GpuPair::Create(IDirect3DDevice9* d9,ID3D11Device* d11,UINT w
   for(unsigned eye=0;eye<2;++eye){Handle handle;
    Check(s.d12->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_SHARED,&resource,D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&s.shared[eye])));
    Check(s.d12->CreateSharedHandle(s.shared[eye].Get(),nullptr,GENERIC_ALL,nullptr,&handle.value));Check(device5->OpenSharedResource1(handle.value,IID_PPV_ARGS(&s.opened[eye])));
-   Check(d11->CreateTexture2D(&texture,nullptr,&s.output[eye]));
-   if(rgba){Check(d11->CreateShaderResourceView(s.opened[eye].Get(),nullptr,&s.srv[eye]));Check(d11->CreateRenderTargetView(s.output[eye].Get(),nullptr,&s.rtv[eye]));}
+   // Only allocate intermediate D3D11 swizzle textures when RGBA channel conversion is required;
+   // BGRA swapchains publish directly from s.opened[] (saves 80 MB + 20M pixel copy/frame at 3072x3264!).
+   if(rgba){
+    Check(d11->CreateTexture2D(&texture,nullptr,&s.output[eye]));
+    Check(d11->CreateShaderResourceView(s.opened[eye].Get(),nullptr,&s.srv[eye]));
+    Check(d11->CreateRenderTargetView(s.output[eye].Get(),nullptr,&s.rtv[eye]));
+   }
   }
   if(rgba){ComPtr<ID3DBlob> vertex,pixel,errors;
    Check(D3DCompile(Shader,sizeof(Shader)-1,nullptr,nullptr,nullptr,"VS","vs_5_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&vertex,&errors));
@@ -143,9 +148,12 @@ TransferResult D3D9GpuPair::Publish(const std::array<IDirect3DSurface9*,2>& surf
    const D3D11_VIEWPORT viewport{0,0,float(s.width),float(s.height),0,1};s.context->RSSetViewports(1,&viewport);
    for(unsigned eye=0;eye<2;++eye){auto* srv=s.srv[eye].Get();auto* rtv=s.rtv[eye].Get();s.context->PSSetShaderResources(0,1,&srv);s.context->OMSetRenderTargets(1,&rtv,nullptr);s.context->Draw(3,0);}
    s.context->ClearState();
-  }else for(unsigned eye=0;eye<2;++eye)s.context->CopyResource(s.output[eye].Get(),s.opened[eye].Get());
+  }
   timing_.convertMs=Milliseconds(stage);QueryPerformanceCounter(&stage);
-  const auto result=s.producer.Publish({TextureSlice{s.output[0].Get(),0},TextureSlice{s.output[1].Get(),0}},frame,ticket);error_=s.producer.LastError();timing_.publishMs=Milliseconds(stage);
+  const std::array<TextureSlice,2> publishSrc=s.vs
+   ?std::array<TextureSlice,2>{TextureSlice{s.output[0].Get(),0},TextureSlice{s.output[1].Get(),0}}
+   :std::array<TextureSlice,2>{TextureSlice{s.opened[0].Get(),0},TextureSlice{s.opened[1].Get(),0}};
+  const auto result=s.producer.Publish(publishSrc,frame,ticket);error_=s.producer.LastError();timing_.publishMs=Milliseconds(stage);
   // Fence the entire local D3D11 path, including publication copies. This
   // protects inputs, outputs and resources released by Reset on every result.
   Check(s.context->Signal(s.done11.Get(),serial));s.doneValue=serial;s.context->Flush();s.unsafeSubmission=false;lastMs_=Milliseconds(start);

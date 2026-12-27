@@ -218,6 +218,54 @@ bool SameViewport(const D3DVIEWPORT9& a,const D3DVIEWPORT9& b) noexcept {
            std::fabs(a.MinZ-b.MinZ)<=1e-5f&&std::fabs(a.MaxZ-b.MaxZ)<=1e-5f;
 }
 
+// Persistent stereo FAuxRenderTarget cache: constructing/destroying FAuxRenderTarget on the
+// stack every eye every frame allocates a new GNextCacheID and calls GRenDev->FlushResource()
+// 180 times/sec (~14.4 GB/sec of CreateTexture/CreateDepthStencilSurface churn on D3D9On12 at
+// Quest 3 res!), tanking FPS and fragmenting/exhausting 32-bit VA (CreateTexture 8007000E OOM).
+struct PersistentAuxTargets {
+    alignas(16) std::array<unsigned char,64> storage[2]{};
+    bool constructed[2]{false,false};
+    unsigned width=0,height=0;
+    IDirect3DDevice9* device=nullptr;
+    DWORD ownerThread=0;
+
+    void Reset() noexcept {
+        const DWORD tid=GetCurrentThreadId();
+        for(unsigned i=0;i<2;++i){
+            if(constructed[i]&&gAuxDtor&&tid==ownerThread)gAuxDtor(storage[i].data());
+            constructed[i]=false;
+            storage[i].fill(0xcd);
+        }
+        width=0;height=0;device=nullptr;ownerThread=0;
+    }
+
+    bool Ensure(IDirect3DDevice9* dev,unsigned w,unsigned h) noexcept {
+        if(!dev||!w||!h||!gAuxCtor||!gAuxDtor)return false;
+        const DWORD tid=GetCurrentThreadId();
+        if(device!=dev||width!=w||height!=h||!constructed[0]||!constructed[1]||ownerThread!=tid){
+            Reset();
+            device=dev;width=w;height=h;ownerThread=tid;
+            for(unsigned i=0;i<2;++i){
+                storage[i].fill(0xcd);
+                gAuxCtor(storage[i].data(),int(w),int(h),5);
+                constructed[i]=true;
+            }
+            char buf[160]{};
+            std::snprintf(buf,sizeof(buf),"PersistentAuxTargets OK: cached 2 reusable stereo FAuxRenderTarget surfaces (%ux%u).",w,h);
+            BridgeLogLine(buf);
+        }
+        return constructed[0]&&constructed[1];
+    }
+
+    bool SentinelIntact(unsigned eye) const noexcept {
+        if(eye>=2)return false;
+        for(unsigned i=28;i<storage[eye].size();++i)if(storage[eye][i]!=0xcd)return false;
+        return true;
+    }
+};
+PersistentAuxTargets gAuxTargets;
+void ResetPersistentAuxTargets() noexcept { gAuxTargets.Reset(); }
+
 EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::PresentationRequirements& requirements,
     const kfvr::runtime::TrackingFrame& tracking,NativeSurfaces& surfaces){
     const float units=gRequest?gRequest->unitsPerMetre:50.f;
@@ -238,6 +286,9 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
        FAILED(device->GetViewport(&viewport))||!viewport.Width||!viewport.Height)
         return EyeRenderResult::FailedRestored;
 
+    if(!gAuxTargets.Ensure(device,requirements.width,requirements.height))
+        return EyeRenderResult::FailedRestored;
+
     const auto push=reinterpret_cast<SimpleCallFn>(gTargetMethods[0]);
     const auto pop=reinterpret_cast<SimpleCallFn>(gTargetMethods[1]);
     const auto bind=reinterpret_cast<int(__thiscall*)(void*,void*)>(gTargetMethods[2]);
@@ -246,7 +297,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
 
     static bool sLoggedAutoHeal=false;
     static ULONGLONG sLastSkipLogTick=0;
-    bool okay=true,stackSafe=true,d3dRestored=true;
+    bool okay=true,stackSafe=true,d3dRestored=true,auxResetNeeded=false;
     unsigned failEye=0;
     bool lastBindOk=true,lastCamOk=true,lastSurfOk=true;
     bool lastAuxOk=true,lastStackOk=true,lastRtOk=true,lastDepthOk=true,lastVpOk=true;
@@ -259,18 +310,18 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     for(unsigned eye=0;eye<2&&okay&&stackSafe&&d3dRestored;++eye){
         failEye=eye;
         if(eye==1)eyePairScope.PrepareSecondEye();
-        alignas(16) std::array<unsigned char,64> aux;aux.fill(0xcd);
-        gAuxCtor(aux.data(),int(requirements.width),int(requirements.height),5);
+        void* auxPtr=gAuxTargets.storage[eye].data();
         push(ri);
-        lastBindOk=bind(ri,aux.data())!=0;
+        lastBindOk=bind(ri,auxPtr)!=0;
         lastCamOk=false;lastSurfOk=false;lastCamDiag={};lastSurfDesc={};
         if(!lastBindOk){
             okay=false;
+            auxResetNeeded=true;
         }else{
             setViewport(ri,0,0,int(requirements.width),int(requirements.height));
             clear(ri,1,0xff000000,1,1.f,1,0);
             const bool prevEye=gPrivateEye;gPrivateEye=true;
-            lastCamOk=RenderTrackedCamera(gRefl,gWorld,scene,aux.data(),ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU,&lastCamDiag);
+            lastCamOk=RenderTrackedCamera(gRefl,gWorld,scene,auxPtr,ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU,&lastCamDiag);
             gPrivateEye=prevEye;
             if(lastCamDiag.stackCorrupted)stackSafe=false;
             okay=lastCamOk;
@@ -281,11 +332,11 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
                      lastSurfDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&lastSurfDesc.Format==D3DFMT_A8R8G8B8&&!SameComSurface(surfaces[eye].Get(),original.Get());
             }
             lastSurfOk=okay;
+            if(!lastSurfOk)auxResetNeeded=true;
         }
-        pop(ri);gAuxDtor(aux.data());
+        pop(ri);
 
-        lastAuxOk=true;
-        for(unsigned i=28;i<aux.size();++i)lastAuxOk&=aux[i]==0xcd;
+        lastAuxOk=gAuxTargets.SentinelIntact(eye);
         lastStackAfter=SafeU32(address+0x59870u);
         lastStackOk=(lastStackAfter==stack);
         if(!lastAuxOk||!lastStackOk)stackSafe=false;
@@ -327,6 +378,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
             if(!lastRtOk||!lastDepthOk||!lastVpOk)d3dRestored=false;
         }
     }
+    if(auxResetNeeded)gAuxTargets.Reset();
     if(!stackSafe||!d3dRestored){
         char errBuf[512]{};
         std::snprintf(errBuf,sizeof(errBuf),
@@ -503,40 +555,54 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
         return;
     }
 
-    // 3. Generic stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
-    const bool worldAliveNow=gWorld.valid&&gRefl.IsWorldAlive(gWorld);
-    if(!worldAliveNow&&CurrentGenericAim().active)ResetWeaponRigState();
+    // 3. Stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
+    // Always filter by cheap integer/pointer comparisons FIRST before calling IsWorldAlive (which uses ReadProcessMemory).
     const auto& aim=CurrentGenericAim();
-    if(worldAliveNow&&aim.active&&selfAddr==aim.weapon){
-        if(fnName==o.fnRenderOverlays)return;
-        if(fnName==o.fnClientStopFire&&params){
+    if(gWorld.valid&&gWorld.rig&&fnName==o.fnRenderOverlays){
+        if(aim.active&&selfAddr==aim.weapon){
+            if(gRefl.IsWorldAlive(gWorld))return;
+            ResetWeaponRigState();
+        }else if(o.pawnWeapon){
+            std::uint32_t pawn=0;
+            if(gRefl.IsLivingLocalPawn(gWorld,pawn)&&selfAddr==SafeU32(pawn+o.pawnWeapon))return;
+        }
+    }
+    if(aim.active&&gWorld.valid&&selfAddr==aim.weapon&&fnName==o.fnClientStopFire&&params){
+        if(gRefl.IsWorldAlive(gWorld)){
             const int mode=*reinterpret_cast<const int*>(params);
             if((mode==0&&aim.wantsFire)||(mode==1&&aim.wantsAltFire))return;
+        }else{
+            ResetWeaponRigState();
         }
     }
 
     // 3b. Suppress stock controller recoil/shake view knock on ALL weapons in VR.
-    if(worldAliveNow&&gWorld.rig&&gRefl.IsClientOrStandalone(gWorld)&&
+    if(gWorld.valid&&gWorld.rig&&
        ((selfAddr==gWorld.controller&&((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView)))||
         (aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView))))){
-        ScopedVrCameraLock lock(o,gWorld);
-        gProcessEventOrig(self,function,params,result);
-        return;
+        if(gRefl.IsWorldAlive(gWorld)&&gRefl.IsClientOrStandalone(gWorld)){
+            ScopedVrCameraLock lock(o,gWorld);
+            gProcessEventOrig(self,function,params,result);
+            return;
+        }
     }
 
     // 4. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
     // Refresh live rig muzzle/aim on entry so generic Dualies can fire independently from Left or Right barrels!
     // Also lock PC.Rotation + RecoilRotator around stock fire modes so high-calibre/shotgun recoil never knocks VR view left/right.
-    if(worldAliveNow&&aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
-        RefreshGenericAim(gRefl,gWorld);
-        ScopedVrCameraLock lock(o,gWorld);
-        ++gGenericFireDepth;
-        gProcessEventOrig(self,function,params,result);
-        --gGenericFireDepth;
-        return;
+    if(aim.active&&gWorld.valid&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
+        if(gRefl.IsWorldAlive(gWorld)){
+            RefreshGenericAim(gRefl,gWorld);
+            ScopedVrCameraLock lock(o,gWorld);
+            ++gGenericFireDepth;
+            gProcessEventOrig(self,function,params,result);
+            --gGenericFireDepth;
+            return;
+        }
+        ResetWeaponRigState();
     }
 
-    // 4. Local PlayerController.PlayerTick: apply left-stick VR locomotion cleanly & restore raw axes afterward.
+    // 5. Local PlayerController.PlayerTick: apply left-stick VR locomotion cleanly & restore raw axes afterward.
     if(gWorld.valid&&selfAddr==gWorld.controller&&fnName==o.fnPlayerTick&&!gTickOwned&&gRefl.IsClientOrStandalone(gWorld)){
         gTickOwned=true;
         gTickDelta=params?*reinterpret_cast<const float*>(params):0.f;
@@ -551,6 +617,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             const bool smooth=liveCfg.valid?liveCfg.smoothTurn:(gRequest&&gRequest->smoothTurn!=0);
             const float smoothSpd=liveCfg.valid?liveCfg.smoothSpeedDeg:150.f;
             const bool swapSticks=liveCfg.valid?liveCfg.swapSticks:false;
+            const bool suppressTurn=liveCfg.valid&&liveCfg.suppressTurn;
             const float headYaw=(!liveCfg.valid||liveCfg.headOrientedMove)?CurrentHeadYawOffsetRadians():0.f;
             const auto out=gLocomotion.Update(got?&controls:nullptr,sequence,(std::uint64_t(pawn)<<32)|SafeU32(pawn+4u),true,snap,headYaw,smooth,gTickDelta,smoothSpd,swapSticks);
             // Compute live continuous movement directly from the stick when focused & tracked so a
@@ -580,9 +647,9 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             }
             float motionMag=0.f;
             if(liveMoveValid&&std::isfinite(liveFwd)&&std::isfinite(liveStrafe))motionMag=std::max(motionMag,std::clamp(std::hypot(liveFwd,liveStrafe),0.f,1.f));
-            if(out.turnValid&&smooth&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)>0.05f)motionMag=1.f;
+            if(!suppressTurn&&out.turnValid&&smooth&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)>0.05f)motionMag=1.f;
             gVignetteMotion=motionMag;
-            if(out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
+            if(!suppressTurn&&out.turnValid&&std::isfinite(out.turnDegrees)&&std::abs(out.turnDegrees)<=90.f)gQueuedTurn=out.turnDegrees;
             if(liveMoveValid&&std::isfinite(liveFwd)&&std::isfinite(liveStrafe)&&std::abs(liveFwd)<=1.001f&&std::abs(liveStrafe)<=1.001f){
                 auto* baseY=reinterpret_cast<float*>(gWorld.controller+o.pcInput[1]);
                 auto* strafe=reinterpret_cast<float*>(gWorld.controller+o.pcInput[7]);
@@ -659,54 +726,68 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
 
     // 1b. Stack-safe VR recoil/shake lock: ALWAYS invoke gCallFunctionOrig to consume UE2 FFrame params,
     // then restore PC.Rotation & clear BOTH KFPlayerController and ROPlayer RecoilRotator/RecoilSpeed.
-    if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.controller&&gRefl.IsClientOrStandalone(gWorld)&&
-       ((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView))){
+    if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.controller&&
+       ((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView))&&
+       gRefl.IsWorldAlive(gWorld)&&gRefl.IsClientOrStandalone(gWorld)){
         ScopedVrCameraLock lock(o,gWorld);
         gCallFunctionOrig(self,frame,result,function);
         return;
     }
 
-    // 2. Generic 6DoF weapon aiming/muzzle overrides (stack-safe: always calls original first, overwrites *result)
+    // 2. Generic 6DoF weapon aiming/muzzle overrides (stack-safe: always calls original first, overwrites *result).
+    // Filter strictly by cheap pointer & FName matches BEFORE calling IsWorldAlive so 99.99% of script calls do 0 syscalls!
     const auto& aim=CurrentGenericAim();
-    if(aim.active&&(!gWorld.valid||!gRefl.IsWorldAlive(gWorld)))ResetWeaponRigState();
-    if(aim.active&&gWorld.valid&&gRefl.IsWorldAlive(gWorld)){
+    if(aim.active&&gWorld.valid){
         if(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1]){
             if((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView)){
-                ScopedVrCameraLock lock(o,gWorld);
-                gCallFunctionOrig(self,frame,result,function);
-                return;
+                if(gRefl.IsWorldAlive(gWorld)){
+                    ScopedVrCameraLock lock(o,gWorld);
+                    gCallFunctionOrig(self,frame,result,function);
+                    return;
+                }
+                ResetWeaponRigState();
+            }else if(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect){
+                if(gRefl.IsWorldAlive(gWorld)){
+                    RefreshGenericAim(gRefl,gWorld);
+                    ScopedVrCameraLock lock(o,gWorld);
+                    ++gGenericFireDepth;
+                    gCallFunctionOrig(self,frame,result,function);
+                    --gGenericFireDepth;
+                    return;
+                }
+                ResetWeaponRigState();
+            }else if(fnName==o.fnAdjustAim&&result){
+                if(gRefl.IsWorldAlive(gWorld)){
+                    gCallFunctionOrig(self,frame,result,function);
+                    *reinterpret_cast<kfvr::ue2::Rotator*>(result)=aim.aimRotation;
+                    return;
+                }
+                ResetWeaponRigState();
+            }else if(fnName==o.fnGetFireStart&&result){
+                if(gRefl.IsWorldAlive(gWorld)){
+                    gCallFunctionOrig(self,frame,result,function);
+                    *reinterpret_cast<kfvr::math::Vec3*>(result)=aim.muzzleLocation;
+                    return;
+                }
+                ResetWeaponRigState();
             }
-            if(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect){
-                if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
-                ScopedVrCameraLock lock(o,gWorld);
-                ++gGenericFireDepth;
-                gCallFunctionOrig(self,frame,result,function);
-                --gGenericFireDepth;
-                return;
-            }
-            if(fnName==o.fnAdjustAim&&result){
-                gCallFunctionOrig(self,frame,result,function);
-                *reinterpret_cast<kfvr::ue2::Rotator*>(result)=aim.aimRotation;
-                return;
-            }
-            if(fnName==o.fnGetFireStart&&result){
+        }else if(selfAddr==aim.weapon&&fnName==o.fnGetEffectStart&&result){
+            if(gRefl.IsWorldAlive(gWorld)){
                 gCallFunctionOrig(self,frame,result,function);
                 *reinterpret_cast<kfvr::math::Vec3*>(result)=aim.muzzleLocation;
                 return;
             }
-        }
-        if(selfAddr==aim.weapon&&fnName==o.fnGetEffectStart&&result){
-            gCallFunctionOrig(self,frame,result,function);
-            *reinterpret_cast<kfvr::math::Vec3*>(result)=aim.muzzleLocation;
-            return;
-        }
-        if(gGenericFireDepth>0&&selfAddr==aim.pawn&&fnName==o.fnEyePosition&&result){
-            gCallFunctionOrig(self,frame,result,function);
-            *reinterpret_cast<kfvr::math::Vec3*>(result)={
-                aim.muzzleLocation.x-aim.pawnLocation.x,
-                aim.muzzleLocation.y-aim.pawnLocation.y,
-                aim.muzzleLocation.z-aim.pawnLocation.z};
-            return;
+            ResetWeaponRigState();
+        }else if(gGenericFireDepth>0&&selfAddr==aim.pawn&&fnName==o.fnEyePosition&&result){
+            if(gRefl.IsWorldAlive(gWorld)){
+                gCallFunctionOrig(self,frame,result,function);
+                *reinterpret_cast<kfvr::math::Vec3*>(result)={
+                    aim.muzzleLocation.x-aim.pawnLocation.x,
+                    aim.muzzleLocation.y-aim.pawnLocation.y,
+                    aim.muzzleLocation.z-aim.pawnLocation.z};
+                return;
+            }
+            ResetWeaponRigState();
         }
     }
 
@@ -747,6 +828,7 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
         // CreateStateBlock(D3DSBT_ALL) / MirrorQuad / DirectPresent inside 32-bit KillingFloor.exe!
         const bool skipDesktop=(gRequest->mirrorDesktop!=0);
         const bool inGameBlit=(gRequest->mirrorDesktop==1);
+        SetEyeBridgeDeviceReleaseHook(&ResetPersistentAuxTargets);
         if(!StartEyeBridge(gRequest->channelToken,skipDesktop,inGameBlit))return false;
     }
 

@@ -54,6 +54,9 @@ var int TraderDistMetres;
 var float WispPreviewEndTime, NextWispSpawnTime;
 var ShopVolume LastTraderShop;
 var Sound SndPhysicalClick, SndTouchBeep;
+var float NextBeaconScanTime, NextCompassRedrawTime;
+var KFMonster CachedBoss;
+var string PreviousCompassKey;
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
@@ -117,6 +120,8 @@ simulated function bool Initialize(KFVRWeaponRig R)
     bOptionsPage = False;
     WristCursorU = -1.0; WristCursorV = -1.0;
     WispPreviewEndTime = -1.0; NextWispSpawnTime = -1.0;
+    NextBeaconScanTime = -1.0; NextCompassRedrawTime = -1.0;
+    PreviousCompassKey = "";
     return True;
 }
 
@@ -710,6 +715,7 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
     local rotator ShopRot, RefRot;
     local int BossPct, DistM, DeltaYaw;
     local float Units, RelYawDeg, BestDist, D;
+    local bool bScanNow;
 
     bBossActive = False;
     bTraderOpenNow = False;
@@ -722,18 +728,32 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
     Units = 50.0;
     if (Rig != None && Rig.Tracking.UnitsPerMetre >= 1.0) Units = Rig.Tracking.UnitsPerMetre;
 
+    bScanNow = (NextBeaconScanTime <= 0.0 || Level.TimeSeconds >= NextBeaconScanTime);
+    if (bScanNow)
+        NextBeaconScanTime = Level.TimeSeconds + 0.25;
+
+    if (CachedBoss != None && (CachedBoss.bDeleteMe || CachedBoss.Health <= 0))
+        CachedBoss = None;
+
     KFGRI = KFGameReplicationInfo(Level.GRI);
     if (KFGRI != None)
     {
-        foreach DynamicActors(class'KFMonster', M)
+        if (CachedBoss == None && bScanNow)
         {
-            if (M.Health > 0 && M.IsA('ZombieBoss'))
+            foreach DynamicActors(class'KFMonster', M)
             {
-                bBossActive = True;
-                BossFraction = FClamp(float(M.Health) / FMax(1.0, M.HealthMax), 0.0, 1.0);
-                BossPct = int(BossFraction * 100.0);
-                break;
+                if (M.Health > 0 && M.IsA('ZombieBoss'))
+                {
+                    CachedBoss = M;
+                    break;
+                }
             }
+        }
+        if (CachedBoss != None && !CachedBoss.bDeleteMe && CachedBoss.Health > 0)
+        {
+            bBossActive = True;
+            BossFraction = FClamp(float(CachedBoss.Health) / FMax(1.0, CachedBoss.HealthMax), 0.0, 1.0);
+            BossPct = int(BossFraction * 100.0);
         }
         TargetShop = KFGRI.CurrentShop;
         bTraderOpenNow = !KFGRI.bWaveInProgress && TargetShop != None;
@@ -741,15 +761,20 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
             KFGRI.MaxMonsters, KFGRI.TimeToNextWave, bBossActive, BossPct);
     }
 
-    if (TargetShop == None && Rig != None && Rig.PC != None && Rig.PC.Pawn != None)
+    if (TargetShop == None)
     {
-        BestDist = 999999.0;
-        foreach DynamicActors(class'ShopVolume', S)
+        if (LastTraderShop != None && !LastTraderShop.bDeleteMe && !LastTraderShop.bAlwaysClosed && !bScanNow)
+            TargetShop = LastTraderShop;
+        else if (Rig != None && Rig.PC != None && Rig.PC.Pawn != None && (bScanNow || LastTraderShop == None))
         {
-            if (S.bAlwaysClosed) continue;
-            D = VSize(S.Location - Rig.PC.Pawn.Location);
-            if (S.bCurrentlyOpen) { TargetShop = S; break; }
-            if (D < BestDist) { BestDist = D; TargetShop = S; }
+            BestDist = 999999.0;
+            foreach DynamicActors(class'ShopVolume', S)
+            {
+                if (S.bAlwaysClosed) continue;
+                D = VSize(S.Location - Rig.PC.Pawn.Location);
+                if (S.bCurrentlyOpen) { TargetShop = S; break; }
+                if (D < BestDist) { BestDist = D; TargetShop = S; }
+            }
         }
     }
 
@@ -790,7 +815,8 @@ simulated function UpdateDisplay()
     local KFVRTrackedDualies D;
     local KFHumanPawn KFP;
     local KFPlayerReplicationInfo KFPRI;
-    local string Combined;
+    local string Combined, CompassKey;
+    local bool bNeedRedraw;
 
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Rig.PC.Pawn.Health <= 0 || Surface == None
         || !Rig.bTracking || !Rig.OffhandTracked() || Rig.Tracking.UnitsPerMetre < 1.0
@@ -901,35 +927,44 @@ simulated function UpdateDisplay()
         if (Rig.RigEditActiveSlot >= 0)
             ActionLine = "RIG: " $ Rig.SlotDisplayName(Rig.RigEditActiveSlot) $ " R=" $ Rig.RigEditActiveRadiusCm $ "cm";
         else
-            ActionLine = "RIG EDIT: GRAB / STICK RESIZE";
+            ActionLine = "RIG EDIT: STICK L/R SPIN";
     }
     else if (WispLeft > 0.05)
         ActionLine = "TRADER WISP GUIDE  " $ int(WispLeft + 0.9) $ "s";
-    else if (TraderLine != "")
-        ActionLine = TraderLine;
-    else if (WaveLine != "")
-        ActionLine = WaveLine;
     else if (Rig.bHolstered)
-        ActionLine = "HOLSTERED";
+        ActionLine = "PERK: " $ PerkNameAt(PerkIndex) $ "  [HOLSTERED]";
     else
-        ActionLine = "READY";
+        ActionLine = "PERK: " $ PerkNameAt(PerkIndex);
 
     Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine
         $ "|" $ bOptionsPage $ "|" $ HoverPad $ "|" $ HoverTouch $ "|" $ bLaserHoverPad
         $ "|" $ int(WristCursorU * 128) $ "|" $ int(WristCursorV * 128)
-        $ "|" $ int(TraderRelYawDeg / 3.0) $ "|" $ int(PlayerWorldYawDeg / 6.0) $ "|" $ TraderDistMetres
-        $ "|" $ int(WispLeft * 4.0) $ "|" $ PerkIndex
+        $ "|" $ TraderDistMetres $ "|" $ int(WispLeft * 4.0) $ "|" $ PerkIndex
         $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ Rig.bCfgWristInside
         $ "|" $ Rig.bCfgVisorHUD $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive;
-    if (Combined != PreviousText)
-    { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
+    CompassKey = int(TraderRelYawDeg / 4.0) $ "|" $ int(PlayerWorldYawDeg / 8.0);
+    bNeedRedraw = (Combined != PreviousText) || (TextureUpdates == 0);
+    // Avoid mid-frame D3D9On12 ScriptedTexture RT switches when the player isn't looking at their watch!
+    if (!bNeedRedraw && !bOptionsPage && PalmFacing > 0.15
+        && CompassKey != PreviousCompassKey && Level.TimeSeconds >= NextCompassRedrawTime)
+    {
+        bNeedRedraw = True;
+    }
+    if (bNeedRedraw)
+    {
+        PreviousText = Combined;
+        PreviousCompassKey = CompassKey;
+        NextCompassRedrawTime = Level.TimeSeconds + 0.08;
+        Surface.Revision++;
+        TextureUpdates++;
+    }
 }
 
 simulated function DrawCompassSegment(ScriptedTexture Tex, float X0, float Y0, float X1, float Y1, int Thick, color Col)
 {
     local int Steps, S;
     local float T, PX, PY;
-    Steps = Clamp(int(Sqrt((X1 - X0) * (X1 - X0) + (Y1 - Y0) * (Y1 - Y0)) / 2.0), 2, 48);
+    Steps = Clamp(int(Sqrt((X1 - X0) * (X1 - X0) + (Y1 - Y0) * (Y1 - Y0)) / 4.0), 2, 18);
     for (S = 0; S <= Steps; S++)
     {
         T = float(S) / float(Steps);
@@ -963,11 +998,11 @@ simulated function DrawLiteralCompass(ScriptedTexture Tex, color BorderRed, colo
     if (WispLeft > 0.05) RingCol = MakeColor(220, 56, 56);
     else if (bTraderOpenNow) RingCol = GoldCol;
 
-    // Outer circular compass bezel & inner tactical range ring
-    for (I = 0; I < 40; I++)
+    // Outer circular compass bezel & inner tactical range ring (24 outer + 12 inner dots for low draw cost)
+    for (I = 0; I < 24; I++)
     {
-        Ang = float(I) * 6.2831853 / 40.0;
-        Tex.DrawTile(float(CX) + Sin(Ang) * float(R) - 1.5, float(CY) - Cos(Ang) * float(R) - 1.5, 3, 3, 0, 0, 1, 1, White, RingCol);
+        Ang = float(I) * 6.2831853 / 24.0;
+        Tex.DrawTile(float(CX) + Sin(Ang) * float(R) - 2.0, float(CY) - Cos(Ang) * float(R) - 2.0, 4, 4, 0, 0, 1, 1, White, RingCol);
         if ((I % 2) == 0)
             Tex.DrawTile(float(CX) + Sin(Ang) * 26.0 - 1.0, float(CY) - Cos(Ang) * 26.0 - 1.0, 2, 2, 0, 0, 1, 1, White, MakeColor(44, 48, 56));
     }
@@ -999,18 +1034,18 @@ simulated function DrawLiteralCompass(ScriptedTexture Tex, color BorderRed, colo
 
         // Tail + main directional shaft
         DrawCompassSegment(Tex, float(CX) - SA * 14.0, float(CY) + CA * 14.0,
-            float(CX) + SA * float(R - 18), float(CY) - CA * float(R - 18), 4, ArrowCol);
-        // Solid triangular pointer head
+            float(CX) + SA * float(R - 18), float(CY) - CA * float(R - 18), 5, ArrowCol);
+        // Solid triangular pointer head (4 crisp tiers)
         TipX = float(CX) + SA * float(R - 7);
         TipY = float(CY) - CA * float(R - 7);
-        for (I = 0; I < 6; I++)
+        for (I = 0; I < 4; I++)
         {
-            D = float(I) * 2.4;
-            HalfW = I * 2 + 2;
+            D = float(I) * 3.6;
+            HalfW = I * 3 + 2;
             BaseX = TipX - SA * D;
             BaseY = TipY + CA * D;
             DrawCompassSegment(Tex, BaseX - PerpX * float(HalfW), BaseY - PerpY * float(HalfW),
-                BaseX + PerpX * float(HalfW), BaseY + PerpY * float(HalfW), 3, ArrowCol);
+                BaseX + PerpX * float(HalfW), BaseY + PerpY * float(HalfW), 4, ArrowCol);
         }
         // Center pivot cap
         Tex.DrawTile(CX - 4, CY - 4, 8, 8, 0, 0, 1, 1, White, GoldCol);
@@ -1211,6 +1246,7 @@ simulated function Destroyed()
     ChassisColor = None; StrapColor = None;
     KFBorderTex = None; KFThinBorderTex = None;
     LastTraderShop = None;
+    CachedBoss = None;
     if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
