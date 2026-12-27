@@ -379,6 +379,8 @@ void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char*
     gNativeDrawValid=false;
     if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld)){
         gNativeDrawValid=true;
+    }else if(!gWorld.valid){
+        ResetWeaponRigState();
     }
     gDrawOrig(self,viewport,blit,hit,size);
     gNativeDrawValid=prevValid;

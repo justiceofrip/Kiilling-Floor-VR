@@ -21,7 +21,7 @@ std::wstring gLogPath;
 std::string gLastDiagMsg;
 ULONGLONG gLastDiagTick=0;
 
-void InitBridgeLogPath() noexcept {
+void InitBridgeLogPath() noexcept {try{
     if(gLogInit)return;
     gLogInit=true;
     wchar_t dir[MAX_PATH]{};
@@ -38,9 +38,9 @@ void InitBridgeLogPath() noexcept {
     gLogPath=std::wstring(dir)+L"\\kfvr_bridge.log";
     HANDLE f=CreateFileW(gLogPath.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f!=INVALID_HANDLE_VALUE)CloseHandle(f);
-}
+}catch(...){}}
 
-void WriteBridgeLog(const char* text) noexcept {
+void WriteBridgeLog(const char* text) noexcept {try{
     if(!text||!*text)return;
     AcquireSRWLockExclusive(&gLogLock);
     InitBridgeLogPath();
@@ -58,14 +58,14 @@ void WriteBridgeLog(const char* text) noexcept {
         }
     }
     ReleaseSRWLockExclusive(&gLogLock);
-}
+}catch(...){}}
 
-void WriteBridgeDiagThrottled(const std::string& msg) noexcept {
+void WriteBridgeDiagThrottled(const std::string& msg) noexcept {try{
     const auto now=GetTickCount64();
     if(msg==gLastDiagMsg&&now-gLastDiagTick<5000)return;
     gLastDiagMsg=msg;gLastDiagTick=now;
     WriteBridgeLog(msg.c_str());
-}
+}catch(...){}}
 
 struct State {
     ipc::FrameChannel channel;

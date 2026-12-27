@@ -1,6 +1,9 @@
-// Native KF magazine-cluster supply marker. The rig owns availability/placement;
-// this actor never grants ammo, handles input, or runs a gameplay Tick.
+// High-detail tactical military MOLLE double-mag ammo pouch mounted on the player's rig.
+// The rig owns availability/placement and produces the currently held weapon's authentic
+// magazine/drum/shell/round when gripped; this actor handles visual presentation only.
 class KFVRAmmoSupplyVisual extends Actor;
+#exec TEXTURE IMPORT NAME=KFVRAmmoPouchTex FILE=Textures\KFVRAmmoPouchTex.tga GROUP=Pouch MIPS=ON
+#exec STATICMESH IMPORT NAME=KFVRAmmoPouch FILE=Models\KFVRAmmoPouch.lwo
 var string NativeAssetPath;
 var vector LocalCenter,SupplyCenter,MeasuredCenter,ExpectedLocation;
 var rotator LocalDisplayRotation,ExpectedRotation;
@@ -18,28 +21,44 @@ simulated function HideDisplay()
 }
 simulated function bool Initialize(optional float DiameterMetres)
 {
-    local StaticMesh NativeMesh;
+    local StaticMesh PouchMesh;
+    local Material PouchTex;
     local plane Bounds;
     bHidden=True; bInitialized=False;
-    NativeAssetPath=class'KFVRAmmoSupplyProfile'.static.NativeMeshPath();
     if (DiameterMetres==0) DiameterMetres=class'KFVRAmmoSupplyProfile'.static.DiameterMetres();
     if (!(DiameterMetres>=0.08 && DiameterMetres<=0.32)) return False;
-    // Only this audited mesh/material dependency is loaded; no replacement art,
-    // runtime package scan, pickup subclass or broad fallback is involved.
-    NativeMesh=StaticMesh(DynamicLoadObject(NativeAssetPath,class'StaticMesh',True));
-    if (NativeMesh==None)
-    { Log("KFVR_AMMO_SUPPLY_ERROR missing native asset=" $ NativeAssetPath); return False; }
-    SetStaticMesh(NativeMesh);
+
+    // Prefer our custom high-detail military MOLLE double-mag ammo pouch mesh + Cordura texture.
+    NativeAssetPath=class'KFVRAmmoSupplyProfile'.static.PouchMeshPath();
+    PouchMesh=StaticMesh'KFVRGameplay.KFVRAmmoPouch';
+    if (PouchMesh!=None)
+    {
+        SetStaticMesh(PouchMesh);
+        PouchTex=Texture'KFVRGameplay.Pouch.KFVRAmmoPouchTex';
+        if (PouchTex!=None)
+        {
+            Skins.Length=1;
+            Skins[0]=PouchTex;
+        }
+    }
+    else
+    {
+        NativeAssetPath=class'KFVRAmmoSupplyProfile'.static.NativeMeshPath();
+        PouchMesh=StaticMesh(DynamicLoadObject(NativeAssetPath,class'StaticMesh',True));
+        if (PouchMesh==None)
+        { Log("KFVR_AMMO_SUPPLY_ERROR missing asset=" $ NativeAssetPath); return False; }
+        SetStaticMesh(PouchMesh);
+        Skins.Length=0;
+    }
     SetLocation(vect(0,0,0)); SetRotation(rot(0,0,0));
     SetDrawScale(1); SetDrawScale3D(vect(1,1,1));
-    // At the identity transform this engine query supplies the installed
-    // model's centre/radius. Extracted coordinates are not compiled into KFVR.
+    // Measure bounding sphere at identity so PoseAt aligns exact center & real-world scale.
     Bounds=GetRenderBoundingSphere();
     LocalCenter.X=Bounds.X; LocalCenter.Y=Bounds.Y; LocalCenter.Z=Bounds.Z;
     LocalRadius=Bounds.W;
     if (!Bounded(LocalCenter.X,10000) || !Bounded(LocalCenter.Y,10000)
         || !Bounded(LocalCenter.Z,10000) || !(LocalRadius>0.01 && LocalRadius<10000))
-    { Log("KFVR_AMMO_SUPPLY_ERROR invalid native bounds=" $ NativeAssetPath); return False; }
+    { Log("KFVR_AMMO_SUPPLY_ERROR invalid bounds=" $ NativeAssetPath); return False; }
     DisplayDiameterMetres=DiameterMetres; DisplayRadiusMetres=DiameterMetres*0.5;
     LocalDisplayRotation=class'KFVRAmmoSupplyProfile'.static.LocalRotation();
     bInitialized=True;
@@ -82,7 +101,7 @@ defaultproperties
     bHidden=True
     bUnlit=False
     bStaticLighting=False
-    AmbientGlow=24
+    AmbientGlow=20
     bCollideActors=False
     bCollideWorld=False
     bBlockActors=False

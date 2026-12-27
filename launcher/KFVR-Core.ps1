@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.27-preview'
+$script:KfvrVersion = 'v0.2.28-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -1201,6 +1201,24 @@ function Save-KfvrDiagnosticsZip {
                 }
             }
         }
+        try {
+            $cutoff = (Get-Date).AddHours(-24)
+            $crashEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $cutoff } -MaxEvents 40 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'KillingFloor\.exe|KFVRXrHost\.exe|KFVRLaunch\.exe' } |
+                Select-Object -First 5)
+            if ($crashEvents.Count -gt 0) {
+                $rep.Add('')
+                $rep.Add('=== Recent Windows Crash Events (Application EventID 1000) ===')
+                foreach ($ev in $crashEvents) {
+                    $rep.Add("[$($ev.TimeCreated.ToUniversalTime().ToString('o'))]")
+                    foreach ($ml in ($ev.Message -split "`r?`n")) {
+                        if ($ml -match 'Faulting application|Faulting module|Exception code|Fault offset|Faulting process|Report Id') {
+                            $rep.Add("  $($ml.Trim())")
+                        }
+                    }
+                }
+            }
+        } catch {}
         $repText = Protect-KfvrLogText ($rep -join "`r`n")
         [IO.File]::WriteAllText((Join-Path $stage 'Report.txt'), $repText, (New-Object Text.UTF8Encoding($false)))
 

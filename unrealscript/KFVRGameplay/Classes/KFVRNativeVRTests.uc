@@ -372,6 +372,14 @@ function int Main(string Parms)
         && class'NeonSCARMK17Pickup'.default.Skins.Length > 0,
         "Gold AK47, Neon AK47, and Neon SCAR pickups expose variant skins for Trader/Holster preview");
 
+    // 21. v0.2.28: High-detail 3D tactical military MOLLE ammo pouch mesh & 512x512 Cordura texture
+    Check(StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.PouchMeshPath(), class'StaticMesh', True)) != None,
+        "Tactical military MOLLE ammo pouch StaticMesh resolves cleanly inside KFVRGameplay.u");
+    Check(Texture(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.PouchTexturePath(), class'Texture', True)) != None,
+        "Tactical military ammo pouch 512x512 Cordura texture resolves cleanly inside KFVRGameplay.u");
+    Check(Abs(class'KFVRAmmoSupplyProfile'.static.DiameterMetres() - 0.22) < 0.01,
+        "Military ammo pouch diameter stays proportionately sized (~22 cm NATO double-mag pouch)");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;
