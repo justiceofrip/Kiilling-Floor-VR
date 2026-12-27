@@ -448,6 +448,28 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
 
+    // 0. Level-transition / actor-destruction guard: immediately clear cached world & weapon
+    // pointers during ClientTravel / LoadMap / CollectGarbage so no hook ever touches freed
+    // or recycled UE2 UObjects during map transitions (e.g. Safe Room -> KF-WestLondon).
+    if(gWorld.valid&&o.fnDestroyed&&fnName==o.fnDestroyed&&
+       (selfAddr==gWorld.rig||selfAddr==gWorld.controller||selfAddr==gWorld.level)){
+        if(selfAddr==gWorld.rig){
+            gWorld.rig=0;gWorld.rigIndex=0;gWorld.rigClass=0;
+        }else{
+            gWorld={};
+        }
+        ResetWeaponRigState();
+        gTickReady=false;gTickOwned=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+        gProcessEventOrig(self,function,params,result);
+        return;
+    }
+    if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
+        ResetWeaponRigState();
+        gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+        gProcessEventOrig(self,function,params,result);
+        return;
+    }
+
     // 1. KFVRWeaponRig.Tick: auto-bind new rig (and re-anchor PC/Level across same-map ClientTravel),
     // push controller tracking + read haptics, then cache generic 6DoF aim.
     if(o.fnRigTick&&fnName==o.fnRigTick){
@@ -482,8 +504,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     }
 
     // 3. Generic stock-weapon RenderOverlays suppression & ClientStopFire hold (works on ALL ~96 KF1 weapons!).
+    const bool worldAliveNow=gWorld.valid&&gRefl.IsWorldAlive(gWorld);
+    if(!worldAliveNow&&CurrentGenericAim().active)ResetWeaponRigState();
     const auto& aim=CurrentGenericAim();
-    if(aim.active&&selfAddr==aim.weapon){
+    if(worldAliveNow&&aim.active&&selfAddr==aim.weapon){
         if(fnName==o.fnRenderOverlays)return;
         if(fnName==o.fnClientStopFire&&params){
             const int mode=*reinterpret_cast<const int*>(params);
@@ -492,7 +516,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     }
 
     // 3b. Suppress stock controller recoil/shake view knock on ALL weapons in VR.
-    if(gWorld.valid&&gWorld.rig&&gRefl.IsClientOrStandalone(gWorld)&&
+    if(worldAliveNow&&gWorld.rig&&gRefl.IsClientOrStandalone(gWorld)&&
        ((selfAddr==gWorld.controller&&((o.fnSetRecoil&&fnName==o.fnSetRecoil)||(o.fnRecoilHandler&&fnName==o.fnRecoilHandler)||(o.fnWeaponShakeView&&fnName==o.fnWeaponShakeView)))||
         (aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView))))){
         ScopedVrCameraLock lock(o,gWorld);
@@ -503,8 +527,8 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     // 4. Track ModeDoFire / DoFireEffect scope so Pawn.EyePosition returns the VR muzzle offset during stock traces.
     // Refresh live rig muzzle/aim on entry so generic Dualies can fire independently from Left or Right barrels!
     // Also lock PC.Rotation + RecoilRotator around stock fire modes so high-calibre/shotgun recoil never knocks VR view left/right.
-    if(aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
-        if(gRefl.IsWorldAlive(gWorld))RefreshGenericAim(gRefl,gWorld);
+    if(worldAliveNow&&aim.active&&(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1])&&(fnName==o.fnModeDoFire||fnName==o.fnDoFireEffect)){
+        RefreshGenericAim(gRefl,gWorld);
         ScopedVrCameraLock lock(o,gWorld);
         ++gGenericFireDepth;
         gProcessEventOrig(self,function,params,result);
@@ -587,6 +611,28 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     const auto selfAddr=reinterpret_cast<std::uint32_t>(self);
     const auto fnName=*reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint32_t>(function)+0x24u);
 
+    // 0. Level-transition / actor-destruction guard: immediately clear cached world & weapon
+    // pointers during ClientTravel / LoadMap / CollectGarbage so no hook ever touches freed
+    // or recycled UE2 UObjects during map transitions (e.g. Safe Room -> KF-WestLondon).
+    if(gWorld.valid&&o.fnDestroyed&&fnName==o.fnDestroyed&&
+       (selfAddr==gWorld.rig||selfAddr==gWorld.controller||selfAddr==gWorld.level)){
+        if(selfAddr==gWorld.rig){
+            gWorld.rig=0;gWorld.rigIndex=0;gWorld.rigClass=0;
+        }else{
+            gWorld={};
+        }
+        ResetWeaponRigState();
+        gTickReady=false;gTickOwned=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+        gCallFunctionOrig(self,frame,result,function);
+        return;
+    }
+    if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
+        ResetWeaponRigState();
+        gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+        gCallFunctionOrig(self,frame,result,function);
+        return;
+    }
+
     // 1. Right-stick snap/smooth turning & recoil suppression during KFPlayerController.UpdateRotation
     if(gTickOwned&&!gTurning&&selfAddr==gWorld.controller&&fnName==o.fnUpdateRotation){
         if(gRefl.IsClientOrStandalone(gWorld)){
@@ -622,7 +668,8 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
 
     // 2. Generic 6DoF weapon aiming/muzzle overrides (stack-safe: always calls original first, overwrites *result)
     const auto& aim=CurrentGenericAim();
-    if(aim.active){
+    if(aim.active&&(!gWorld.valid||!gRefl.IsWorldAlive(gWorld)))ResetWeaponRigState();
+    if(aim.active&&gWorld.valid&&gRefl.IsWorldAlive(gWorld)){
         if(selfAddr==aim.fireModes[0]||selfAddr==aim.fireModes[1]){
             if((o.fnHandleRecoil&&fnName==o.fnHandleRecoil)||(o.fnShakeView&&fnName==o.fnShakeView)){
                 ScopedVrCameraLock lock(o,gWorld);

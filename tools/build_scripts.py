@@ -67,14 +67,14 @@ def build(game, skip_tests=False):
     package_sources = (work / 'KFVRGameplay').resolve()
     if package_sources.exists():
         for stale in package_sources.rglob('*'):
-            if stale.is_file() and stale.suffix.lower() in ['.uc', '.lwo', '.psk', '.psa', '.tga']:
+            if stale.is_file() and stale.suffix.lower() in ['.uc', '.lwo', '.psk', '.psa', '.tga', '.wav']:
                 if not stale.resolve().is_relative_to(package_sources):
                     raise ValueError('Compiler source escaped package')
                 if not (ROOT / 'unrealscript/KFVRGameplay' / stale.relative_to(package_sources)).exists():
                     stale.unlink()
 
     for p in (ROOT / 'unrealscript').rglob('*'):
-        if not p.is_file() or p.suffix.lower() not in ['.uc', '.lwo', '.psk', '.psa', '.tga']:
+        if not p.is_file() or p.suffix.lower() not in ['.uc', '.lwo', '.psk', '.psa', '.tga', '.wav']:
             continue
         dest = work / p.relative_to(ROOT / 'unrealscript')
         dest.parent.mkdir(parents=True, exist_ok=True)

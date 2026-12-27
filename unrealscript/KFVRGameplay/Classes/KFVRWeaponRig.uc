@@ -29,14 +29,30 @@ struct SettingsPacket
     var float SnapDegrees, SmoothSpeedDeg, HeightOffsetMetres;
     var int Serial;
 };
+struct HoloRenderPacket
+{
+    var int Active;
+    var int Circular;
+    var vector LensCenter;
+    var vector BoreDir;
+    var vector SightRight;
+    var vector SightUp;
+    var vector ZeroPoint;
+    var float HalfW;
+    var float HalfH;
+    var float AngularScale;
+};
 var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
+var HoloRenderPacket HoloData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters;
+var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgWristInside;
 var config int CfgVignetteLevel;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
+var config float CfgSlotRadius[8];
+var int RigEditActiveSlot, RigEditActiveRadiusCm;
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
 var Pawn BoundPawn;
@@ -451,12 +467,56 @@ function SetSlotOffset(int Slot, vector BodyOffsetM)
     SaveConfig();
 }
 
+static function float DefaultSlotRadius(int Slot)
+{
+    if (Slot == 2 || Slot == 3) return 0.27;
+    if (Slot == 4 || Slot == 6) return 0.19;
+    if (Slot == 5) return 0.20;
+    return 0.22;
+}
+
+static function float ClampSlotRadius(float RadiusM)
+{
+    return FClamp(RadiusM, 0.10, 0.45);
+}
+
+static function string SlotDisplayName(int Slot)
+{
+    if (Slot == 0) return "R HIP";
+    if (Slot == 1) return "L HIP";
+    if (Slot == 2) return "BACK PRIMARY";
+    if (Slot == 3) return "BACK MELEE";
+    if (Slot == 4) return "CHEST SYRINGE";
+    if (Slot == 5) return "CHEST WELDER";
+    if (Slot == 6) return "CHEST FRAG";
+    if (Slot == 7) return "AMMO POUCH";
+    return "SLOT";
+}
+
+function float GetSlotRadius(int Slot)
+{
+    Slot = Clamp(Slot, 0, 7);
+    if (CfgSlotRadius[Slot] >= 0.05)
+        return ClampSlotRadius(CfgSlotRadius[Slot]);
+    return DefaultSlotRadius(Slot);
+}
+
+function SetSlotRadius(int Slot, float RadiusM)
+{
+    Slot = Clamp(Slot, 0, 7);
+    CfgSlotRadius[Slot] = ClampSlotRadius(RadiusM);
+    SaveConfig();
+}
+
 function ResetHolsterPositions()
 {
     local int I;
     bCfgCustomHolsters = False;
     for (I = 0; I < 8; I++)
+    {
         CfgSlotPos[I] = vect(0, 0, 0);
+        CfgSlotRadius[I] = 0.0;
+    }
     SaveConfig();
 }
 
@@ -1116,6 +1176,14 @@ function UpdateJumpCrouchAndFlashlight()
     local bool JumpBtn, CrouchBtn, PhysCrouch;
     if (PC == None || PC.Pawn == None) return;
 
+    // While Rig Edit Mode is active, Turn-Stick UP/DOWN resizes the hovered/grabbed grab-zone radius!
+    if (bRigEditMode)
+    {
+        bJumpPrevious = (Tracking.Flags & 256) != 0;
+        bCrouchPrevious = (Tracking.Flags & 512) != 0;
+        return;
+    }
+
     // Bit 8 (256): Right stick up -> Jump
     JumpBtn = (Tracking.Flags & 256) != 0;
     if (!JumpBtn) bJumpArmed = True;
@@ -1322,7 +1390,7 @@ function UpdateGenericReload(float RealDelta)
         ChestPos = ChestAmmoPosition();
         GunPos = DominantHandPosition();
         bOffGrip = OffhandGrip() > 0.68;
-        if (!bHoldingGenericMag && bOffGrip && !bGenericMagGripPrev && VSize(OffPos - ChestPos) < 0.26 * Units)
+        if (!bHoldingGenericMag && bOffGrip && !bGenericMagGripPrev && VSize(OffPos - ChestPos) < GetSlotRadius(7) * Units)
         {
             bHoldingGenericMag = True;
             if (bCfgLeftHanded) PulseRight(0.18, 14); else PulseLeft(0.18, 14);
@@ -2237,23 +2305,18 @@ function UpdateRig(float Delta)
     if (!bRigEditMode && bGripArmed && GripDown && !bGripPrevious)
     {
         BestHolsterIdx=-1;
-        BestHolsterDist=0.28*Tracking.UnitsPerMetre;
+        BestHolsterDist=0.50*Tracking.UnitsPerMetre;
         for (I=0;I<InventoryCount;I++)
         {
             if ((I==ActiveIndex && !bHolstered) || InventoryWeapons[I]==None || InventoryVisualFailed[I]!=0) continue;
             HolsterDist=VSize(DominantHandPosition()-DockPosition(InventorySlots[I]));
-            if (InventorySlots[I]==2 || InventorySlots[I]==3)
-            {
-                if (HolsterDist<0.27*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
-                { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
-            }
-            else if (HolsterDist<0.22*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
+            if (HolsterDist<GetSlotRadius(InventorySlots[I])*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
             { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
         }
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
     else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
-        && VSize(DominantHandPosition()-HolsterLocation)<(0.22 + float(InventorySlots[ActiveIndex]==2 || InventorySlots[ActiveIndex]==3)*0.06)*Tracking.UnitsPerMetre)
+        && VSize(DominantHandPosition()-HolsterLocation)<GetSlotRadius(InventorySlots[ActiveIndex])*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     UseDown=(Tracking.Flags & 8)!=0;
@@ -2427,7 +2490,7 @@ function UpdateRig(float Delta)
     if (OffhandTools!=None) OffhandTools.Update(self,RealDelta);
     // Visible 3D holstered weapons on hips/chest/shoulders + Alyx-style physical doors!
     if (HolsterProps==None) HolsterProps=Spawn(class'KFVRHolsterProps',self);
-    if (HolsterProps!=None) HolsterProps.UpdateHolsters(self);
+    if (HolsterProps!=None) HolsterProps.UpdateHolsters(self,RealDelta);
     if (DoorControl==None) DoorControl=Spawn(class'KFVRDoorControl',self);
     if (DoorControl!=None) DoorControl.Update(self,RealDelta);
     if (bPhysicalReloadDefault && IsManualCycleWeapon(Gun))
@@ -2646,13 +2709,15 @@ function Destroyed()
 defaultproperties
 {
     bCfgHeadMove=True
-    bCfgHoloSights=False
+    bCfgHoloSights=True
+    bCfgWristInside=False
     bCfgScopeSmoothing=True
     bCfgWheelSlowMo=False
     bCfgDualAutoReload=False
     bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
+    RigEditActiveSlot=-1
     RemoteRole=ROLE_None
     bAlwaysTick=True
 }

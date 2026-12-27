@@ -492,8 +492,8 @@ function Snapshot()
         {
             TitleLine = "OPTICS & HUD  (2/4)";
             HintLine = "SCOPE SMOOTHING, FLOATING HUD & WHEEL SLOW-MO";
-            if (Rig != None && !Rig.bCfgHoloSights) Rows[0] = "HOLO SIGHTS:  OFF (IRONS)";
-            else Rows[0] = "HOLO SIGHTS:  ON (3D)";
+            if (Rig != None && !Rig.bCfgHoloSights) Rows[0] = "HOLO SIGHTS:  OFF (STOCK DECAL)";
+            else Rows[0] = "HOLO SIGHTS:  ON (COLLIMATED 3D)";
             if (Rig != None && Rig.bCfgScopeSmoothing) Rows[1] = "SCOPE VIEW SMOOTHING:  ON";
             else Rows[1] = "SCOPE VIEW SMOOTHING:  OFF";
             if (Rig != None && Rig.bCfgVisorHUD) Rows[2] = "VISOR HUD:  CLASSIC FLOATING";
@@ -532,8 +532,8 @@ function Snapshot()
                 Rows[0] = "RELOAD MODE:  PHYSICAL (STANDARD)";
             else
                 Rows[0] = "RELOAD MODE:  BUTTON ONLY";
-            if (Rig != None && Rig.bRigEditMode) Rows[1] = "HOLSTER EDITOR:  ACTIVE (CLOSE TO DRAG)";
-            else Rows[1] = "CUSTOMIZE HOLSTERS (MOVE CHEST RIG)";
+            if (Rig != None && Rig.bRigEditMode) Rows[1] = "HOLSTER EDITOR:  ACTIVE (DRAG / RESIZE)";
+            else Rows[1] = "CUSTOMIZE RIG (MOVE & RESIZE ZONES)";
             Rows[2] = "RESET HOLSTERS & HEIGHT";
             if (Rig != None && Rig.bCfgDualAutoReload) Rows[3] = "DUAL PISTOL RELOAD:  CLASSIC (AUTO)";
             else Rows[3] = "DUAL PISTOL RELOAD:  MANUAL (POUCH+RACK)";

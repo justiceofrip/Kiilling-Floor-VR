@@ -1,4 +1,5 @@
 #include "NativeCamera.h"
+#include "kfvr/math/HoloCollimation.h"
 #include <Windows.h>
 #include <algorithm>
 #include <array>
@@ -98,6 +99,53 @@ struct ScopedUe2StereoState {
             *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeXOffset)=origSizeX;
             *reinterpret_cast<std::int32_t*>(viewport+kViewportSizeYOffset)=origSizeY;
         }
+    }
+};
+
+// Projects the KFVRHoloSight reticle onto the weapon's physical optic glass plane
+// independently for this specific eye (eye=0 left, eye=1 right), then restores
+// the actor's Location/DrawScale/bHidden immediately after the eye render finishes.
+struct ScopedHoloCollimation {
+    std::uint32_t actor=0;
+    std::uint32_t locOff=0,scaleOff=0,hiddenOff=0;
+    math::Vec3 origLoc{};
+    float origScale=1.f;
+    std::uint32_t origHiddenWord=0;
+    bool active=false;
+
+    ScopedHoloCollimation(const Ue2Reflection& refl,const ActiveWorld& world,const math::Vec3& eyeOrigin) noexcept {
+        if(!refl.IsWorldAlive(world)||!world.rig)return;
+        const auto& o=refl.Offsets();
+        if(!o.rigReady||!o.rigHoloSight||!o.rigHoloData||!o.actorLocation||!o.actorDrawScale||!o.actorHidden)return;
+        const std::uint32_t holo=U32(world.rig+o.rigHoloSight);
+        if(holo<0x10000u||U32(holo+o.actorLevel)!=world.level)return;
+        if(o.actorDeleteMe&&(U32(holo+o.actorDeleteMe.offset)&o.actorDeleteMe.mask)!=0)return;
+
+        math::HoloPacket pkt{};
+        if(!Read(world.rig+o.rigHoloData,&pkt,sizeof(pkt))||!pkt.active)return;
+        if(!Read(holo+o.actorLocation,&origLoc,12)||!Read(holo+o.actorDrawScale,&origScale,4)||
+           !Read(holo+o.actorHidden.offset,&origHiddenWord,4))return;
+
+        actor=holo;
+        locOff=o.actorLocation;
+        scaleOff=o.actorDrawScale;
+        hiddenOff=o.actorHidden.offset;
+        active=true;
+
+        const auto sol=math::SolveHoloCollimation(eyeOrigin,pkt);
+        if(sol.visible){
+            *reinterpret_cast<math::Vec3*>(actor+locOff)=sol.position;
+            *reinterpret_cast<float*>(actor+scaleOff)=sol.drawScale;
+            *reinterpret_cast<std::uint32_t*>(actor+hiddenOff)=(origHiddenWord&~o.actorHidden.mask);
+        }else{
+            *reinterpret_cast<std::uint32_t*>(actor+hiddenOff)=(origHiddenWord|o.actorHidden.mask);
+        }
+    }
+    ~ScopedHoloCollimation() noexcept {
+        if(!active)return;
+        *reinterpret_cast<math::Vec3*>(actor+locOff)=origLoc;
+        *reinterpret_cast<float*>(actor+scaleOff)=origScale;
+        *reinterpret_cast<std::uint32_t*>(actor+hiddenOff)=origHiddenWord;
     }
 };
 }
@@ -263,6 +311,7 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     auto* scene=storage.data()+16;
     {
         ScopedUe2StereoState stereoGuard(viewport,world.controller,width,height,sharedStereoFovDeg,headWorldOrigin);
+        ScopedHoloCollimation holoGuard(refl,world,complete->origin);
         construct(scene,reinterpret_cast<void*>(viewport),target,reinterpret_cast<void*>(actor),complete->origin,*rotation,eyeFovDeg);
         std::memcpy(scene+0x14,&*complete,sizeof(*complete));
         render(scene,ri);

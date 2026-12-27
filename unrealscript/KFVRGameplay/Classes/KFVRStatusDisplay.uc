@@ -1,8 +1,16 @@
-// Native-world tactile Wrist PDA. Tilting your left palm toward your eyes shows
-// vitals, Wave/Zeds/Trader/Boss status, ammo, a 3D Trader waypoint beacon, and
-// 5 physical right-finger-pokable quick buttons (MENU, PERK, DOSH, LITE, 3RD).
+// Native-world rugged tactile Wrist PDA mounted on the outside of the offhand wrist
+// (like a military wristwatch, with an Inside/Outside toggle in PDA Options).
+// Features a sculpted 3D rugged housing with 5 raised physical bezel buttons (clicky
+// dome-switch audio + strong haptics), a clean main HUD with a literal rotating circular
+// Trader compass (tap to preview KF1's red Trader Wisp trail for 4s at any time, beep +
+// lighter touch haptic), and a dedicated Options sub-menu for Rig Edit, Perk, Wrist side,
+// Visor HUD, and Holographic Sights.
 class KFVRStatusDisplay extends Actor;
 #exec STATICMESH IMPORT NAME=KFVRStatusPanel FILE=Models\KFVRStatusPanel.lwo
+#exec STATICMESH IMPORT NAME=KFVRWristPDA FILE=Models\KFVRWristPDA.lwo
+#exec TEXTURE IMPORT NAME=KFVRWristPDATex FILE=Textures\KFVRWristPDATex.tga GROUP=Textures MIPS=OFF MASKED=0
+#exec AUDIO IMPORT FILE=Sounds\KFVRPdaClick.wav NAME=KFVRPdaClick
+#exec AUDIO IMPORT FILE=Sounds\KFVRPdaBeep.wav NAME=KFVRPdaBeep
 
 var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
@@ -22,21 +30,30 @@ var float WristRevealTime, PalmFacing, HeadDistanceMetres, HeightFromHeadMetres;
 var float DisplayWidthMetres;
 var string WeaponLine, VitalLine, WaveLine, AmmoLine, ActionLine, TraderLine, PreviousText;
 
-// Physical 3D tactical PDA casing & wrist cuff mounted onto the forearm
+// Physical 3D rugged tactical PDA casing + wrist strap mesh (aligned 1:1 with recessed screen)
 var KFVRHoloFrame PdaChassis, PdaStrap;
+var FinalBlend PdaBodyMat;
 var ConstantColor ChassisColor, StrapColor;
 
-// 3D floating Trader direction arrow between waves
+// 3D floating Trader direction arrow (deprecated in favor of literal wrist compass)
 var KFVRTraderArrow TraderArrow;
 
-// 5 tactile finger-poke + dominant-laser wrist PDA buttons: 0=MENU, 1=PERK, 2=DOSH, 3=LITE, 4=RIG
-var int HoverPad, LastHoverPad;
-var bool bPokeLatched, bLaserHoverPad, bLaserTrigArmed, bLaserTrigPrev;
+// Physical lower-chin bezel buttons (0=MENU, 1=WISP, 2=DOSH, 3=LITE, 4=OPT/BACK)
+// Touchscreen targets: Main screen HoverTouch=10 (Compass Wisp), Options screen HoverTouch=0..5
+var int HoverPad, LastHoverPad, HoverTouch, LastHoverTouch;
+var bool bOptionsPage, bPokeLatched, bLaserHoverPad, bLaserTrigArmed, bLaserTrigPrev;
 var float WristCursorU, WristCursorV;
 var KFVRHoloFrame WristPointerBeam;
 var ConstantColor WristBeamColor;
 var FinalBlend WristBeamMat;
 var int PerkIndex;
+
+// Literal rotating circular compass & 4-second on-demand Red Wisp guide preview
+var float TraderRelYawDeg, PlayerWorldYawDeg;
+var int TraderDistMetres;
+var float WispPreviewEndTime, NextWispSpawnTime;
+var ShopVolume LastTraderShop;
+var Sound SndPhysicalClick, SndTouchBeep;
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
@@ -63,17 +80,28 @@ simulated function bool Initialize(KFVRWeaponRig R)
     PanelMaterial.ZWrite = True; PanelMaterial.TwoSided = True; Skins[0] = PanelMaterial;
     KFBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thick_border", class'Texture', True));
     KFThinBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thin_border", class'Texture', True));
-    // Physical tactical PDA bezel, forearm strap & wrist laser beam (only on the wrist PDA instance).
+
+    // Rugged 3D Wrist PDA casing + 5 raised physical bezel buttons + wrist strap (wrist PDA only)
     if (Class == class'KFVRStatusDisplay')
     {
-        ChassisColor = new(None) class'ConstantColor';
-        ChassisColor.Color = MakeColor(22, 26, 32);
-        StrapColor = new(None) class'ConstantColor';
-        StrapColor.Color = MakeColor(14, 16, 20);
+        SndPhysicalClick = Sound'KFVRPdaClick';
+        SndTouchBeep = Sound'KFVRPdaBeep';
+        PdaBodyMat = new(None) class'FinalBlend';
+        PdaBodyMat.Material = Texture'KFVRWristPDATex';
+        PdaBodyMat.FrameBufferBlending = FB_Overwrite;
+        PdaBodyMat.ZTest = True;
+        PdaBodyMat.ZWrite = True;
+        PdaBodyMat.TwoSided = False;
+
         PdaChassis = Spawn(class'KFVRHoloFrame', self);
-        if (PdaChassis != None) { PdaChassis.Skins[0] = ChassisColor; PdaChassis.bUnlit = False; PdaChassis.AmbientGlow = 20; PdaChassis.bHidden = True; }
-        PdaStrap = Spawn(class'KFVRHoloFrame', self);
-        if (PdaStrap != None) { PdaStrap.Skins[0] = StrapColor; PdaStrap.bUnlit = False; PdaStrap.AmbientGlow = 14; PdaStrap.bHidden = True; }
+        if (PdaChassis != None)
+        {
+            PdaChassis.SetStaticMesh(StaticMesh'KFVRWristPDA');
+            PdaChassis.Skins[0] = PdaBodyMat;
+            PdaChassis.bUnlit = False;
+            PdaChassis.AmbientGlow = 26;
+            PdaChassis.bHidden = True;
+        }
         WristBeamColor = new(None) class'ConstantColor';
         WristBeamColor.Color = MakeColor(235, 48, 52);
         WristBeamMat = new(None) class'FinalBlend';
@@ -85,7 +113,10 @@ simulated function bool Initialize(KFVRWeaponRig R)
         WristPointerBeam = Spawn(class'KFVRHoloFrame', self);
         if (WristPointerBeam != None) { WristPointerBeam.bUnlit = True; WristPointerBeam.Skins[0] = WristBeamMat; WristPointerBeam.bHidden = True; }
     }
-    HoverPad = -1; LastHoverPad = -1; WristCursorU = -1.0; WristCursorV = -1.0;
+    HoverPad = -1; LastHoverPad = -1; HoverTouch = -1; LastHoverTouch = -1;
+    bOptionsPage = False;
+    WristCursorU = -1.0; WristCursorV = -1.0;
+    WispPreviewEndTime = -1.0; NextWispSpawnTime = -1.0;
     return True;
 }
 
@@ -101,11 +132,9 @@ simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int Hea
     Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
     if (KFBorderTex != None)
         Tex.DrawTile(0, 0, W, H, 0, 0, KFBorderTex.USize, KFBorderTex.VSize, KFBorderTex, MakeColor(145, 72, 72));
-    // Re-darken the inner reading area while keeping authentic weathered KF1 menu edges
     Tex.DrawTile(16, 16, W - 32, H - 32, 0, 0, 1, 1, White, PanelBg);
     Tex.DrawTile(16, 16, W - 32, HeaderH - 16, 0, 0, 1, 1, White, DarkSteel);
 
-    // Classic Killing Floor 1 double crimson flatscreen frame borders
     Tex.DrawTile(0, 0, W, 8, 0, 0, 1, 1, White, OuterRed);
     Tex.DrawTile(0, H - 8, W, 8, 0, 0, 1, 1, White, OuterRed);
     Tex.DrawTile(0, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
@@ -116,7 +145,6 @@ simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int Hea
     Tex.DrawTile(14, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
     Tex.DrawTile(W - 17, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
 
-    // Header divider bar & corner steel accents
     Tex.DrawTile(14, HeaderH, W - 28, 4, 0, 0, 1, 1, White, OuterRed);
     Tex.DrawTile(18, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
     Tex.DrawTile(18, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
@@ -191,7 +219,8 @@ simulated function DrawFittedText(ScriptedTexture Tex, int X, int Y, int MaxW, i
 
 simulated function HideDisplay()
 {
-    bHidden = True; bWristRequested = False; WristRevealTime = -1.0; HoverPad = -1; LastHoverPad = -1;
+    bHidden = True; bWristRequested = False; WristRevealTime = -1.0;
+    HoverPad = -1; LastHoverPad = -1; HoverTouch = -1; LastHoverTouch = -1;
     bPokeLatched = False; bLaserHoverPad = False; WristCursorU = -1.0; WristCursorV = -1.0;
     if (PdaChassis != None) PdaChassis.bHidden = True;
     if (PdaStrap != None) PdaStrap.bHidden = True;
@@ -225,6 +254,19 @@ static function string PerkNameAt(int Idx)
     return "DEMOLITIONS";
 }
 
+static function string ShortPerkNameAt(int Idx)
+{
+    Idx = Idx % 7;
+    if (Idx < 0) Idx += 7;
+    if (Idx == 0) return "SHARP";
+    if (Idx == 1) return "COMM";
+    if (Idx == 2) return "SUPP";
+    if (Idx == 3) return "ZERK";
+    if (Idx == 4) return "MEDIC";
+    if (Idx == 5) return "FIRE";
+    return "DEMO";
+}
+
 static function int PerkIndexOf(class<KFVeterancyTypes> Vet)
 {
     local int I;
@@ -255,16 +297,166 @@ static function string FormatTraderCompass(float RelYawDeg, int DistMetres, bool
     return Prefix $ Max(0, DistMetres) $ "m [" $ Arrow $ "]";
 }
 
+static function string FormatWeightLine(int CurWeight, int MaxWeight)
+{
+    return "WT " $ Max(0, CurWeight) $ "/" $ Max(1, MaxWeight);
+}
+
+// Compute outside-of-wrist (dorsal wristwatch) or inside-of-wrist PDA orientation basis.
+// Screen +U runs left-to-right along -Right; screen +V runs top-to-bottom along -Up.
+static function ComputeWristFrame(rotator OffhandRot, bool bLeftHanded, bool bInsideWrist,
+    out vector OutFront, out vector OutRight, out vector OutUp)
+{
+    local vector PX, PY, PZ;
+    GetAxes(OffhandRot, PX, PY, PZ);
+    if (bInsideWrist)
+    {
+        if (bLeftHanded)
+        {
+            OutFront = Normal(-PY * 0.78 + PZ * 0.62);
+            OutRight = Normal(PX);
+        }
+        else
+        {
+            OutFront = Normal(PY * 0.78 + PZ * 0.62);
+            OutRight = Normal(-PX);
+        }
+    }
+    else
+    {
+        // Outside (dorsal / wristwatch) mount: screen sits on back of wrist, pinky edge = top,
+        // thumb edge = bottom chin with 5 raised physical hardware buttons!
+        if (bLeftHanded)
+        {
+            OutFront = Normal(PY * 0.96 - PZ * 0.28);
+            OutRight = Normal(PX);
+        }
+        else
+        {
+            OutFront = Normal(-PY * 0.96 - PZ * 0.28);
+            OutRight = Normal(-PX);
+        }
+    }
+    OutUp = Normal(OutFront cross OutRight);
+}
+
+// Pure UV hit-tester for the 2x3 Options sub-menu grid on the 512x256 wrist screen.
+static function int OptionsTileAtUV(float U, float V)
+{
+    local int Col, Row;
+    if (U < 0.03 || U > 0.97 || V < 0.18 || V > 0.84) return -1;
+    Col = Clamp(int((U - 0.03) / 0.3133), 0, 2);
+    Row = Clamp(int((V - 0.18) / 0.33), 0, 1);
+    return Row * 3 + Col;
+}
+
+static function bool IsCompassTouchUV(float U, float V)
+{
+    return U >= 0.60 && U <= 0.98 && V >= 0.17 && V <= 0.85;
+}
+
+simulated function PlayPdaFeedback(bool bPhysicalButton)
+{
+    local Sound Snd;
+    if (Rig == None) return;
+    if (bPhysicalButton) Snd = SndPhysicalClick;
+    else Snd = SndTouchBeep;
+    if (Snd != None && Rig.PC != None && Rig.PC.Pawn != None)
+    {
+        if (bPhysicalButton) Rig.PC.Pawn.PlaySound(Snd, SLOT_Interact, 0.95, , 80.0);
+        else Rig.PC.Pawn.PlaySound(Snd, SLOT_Interact, 0.72, , 80.0);
+    }
+    // Physical bezel buttons feel crisper & heavier; touchscreen taps feel lighter & snappy.
+    if (bPhysicalButton)
+    {
+        if (Rig.bCfgLeftHanded) { Rig.PulseLeft(0.42, 22); Rig.PulseRight(0.24, 14); }
+        else { Rig.PulseRight(0.42, 22); Rig.PulseLeft(0.24, 14); }
+    }
+    else
+    {
+        if (Rig.bCfgLeftHanded) { Rig.PulseLeft(0.22, 14); Rig.PulseRight(0.14, 10); }
+        else { Rig.PulseRight(0.22, 14); Rig.PulseLeft(0.14, 10); }
+    }
+}
+
+simulated function SpawnWispTrailPulse()
+{
+    local ShopVolume TargetShop;
+    local Actor PathHit;
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
+    TargetShop = LastTraderShop;
+    if (TargetShop == None) return;
+    TargetShop.InitTeleports();
+    PathHit = None;
+    if (TargetShop.TelList[0] != None)
+        PathHit = Rig.PC.FindPathToward(TargetShop.TelList[0], False);
+    if (PathHit == None)
+        PathHit = Rig.PC.FindPathToward(TargetShop, False);
+    if (PathHit != None)
+        Spawn(class'RedWhisp', Rig.PC, , Rig.PC.Pawn.Location + vect(0, 0, 16));
+}
+
+simulated function TriggerTraderWispPreview(bool bFromPhysicalButton)
+{
+    WispPreviewEndTime = Level.TimeSeconds + 4.2;
+    NextWispSpawnTime = Level.TimeSeconds + 2.0;
+    SpawnWispTrailPulse();
+    PlayPdaFeedback(bFromPhysicalButton);
+}
+
+simulated function UpdateWispPreview()
+{
+    if (WispPreviewEndTime <= Level.TimeSeconds) return;
+    if (NextWispSpawnTime > 0.0 && Level.TimeSeconds >= NextWispSpawnTime)
+    {
+        SpawnWispTrailPulse();
+        NextWispSpawnTime = Level.TimeSeconds + 2.1;
+    }
+}
+
+// 5 raised physical bezel hardware buttons along the bottom chin of the PDA:
+// 0=MENU, 1=WISP, 2=DOSH, 3=LITE, 4=OPT/BACK
 simulated function ActivatePad(int Pad)
+{
+    if (Rig == None || Rig.PC == None) return;
+    if (Pad == 0)
+    {
+        PlayPdaFeedback(True);
+        Rig.ToggleVRMenu();
+    }
+    else if (Pad == 1)
+    {
+        TriggerTraderWispPreview(True);
+    }
+    else if (Pad == 2)
+    {
+        PlayPdaFeedback(True);
+        Rig.ThrowDosh();
+    }
+    else if (Pad == 3)
+    {
+        PlayPdaFeedback(True);
+        Rig.ToggleFlashlight();
+    }
+    else if (Pad == 4)
+    {
+        bOptionsPage = !bOptionsPage;
+        PlayPdaFeedback(True);
+    }
+}
+
+// 6 touchscreen option tiles inside the wrist PDA Options sub-menu (subtle beep + touch haptic!)
+simulated function ActivateOptionTile(int Tile)
 {
     local KFPlayerController KFPC;
     local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None) return;
-    if (Pad == 0)
+
+    if (Tile == 0)
     {
-        Rig.ToggleVRMenu();
+        Rig.ToggleRigEditMode();
     }
-    else if (Pad == 1)
+    else if (Tile == 1)
     {
         KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
         if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
@@ -273,35 +465,36 @@ simulated function ActivatePad(int Pad)
         KFPC = KFPlayerController(Rig.PC);
         if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(PerkIndex));
     }
-    else if (Pad == 2)
+    else if (Tile == 2)
     {
-        Rig.ThrowDosh();
+        Rig.bCfgWristInside = !Rig.bCfgWristInside;
+        Rig.SaveConfig();
     }
-    else if (Pad == 3)
+    else if (Tile == 3)
     {
-        Rig.ToggleFlashlight();
+        Rig.bCfgVisorHUD = !Rig.bCfgVisorHUD;
+        Rig.SaveConfig();
     }
-    else if (Pad == 4)
+    else if (Tile == 4)
     {
-        Rig.ToggleRigEditMode();
+        Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
+        Rig.SaveConfig();
     }
-    Rig.PulseRight(0.25, 18);
-    Rig.PulseLeft(0.18, 14);
-}
-
-static function string FormatWeightLine(int CurWeight, int MaxWeight)
-{
-    return "WT " $ Max(0, CurWeight) $ "/" $ Max(1, MaxWeight);
+    else if (Tile == 5)
+    {
+        bOptionsPage = False;
+    }
+    PlayPdaFeedback(False);
 }
 
 static function bool CanPokeWristPDA(bool bDominantEmpty, float DominantIndexCurl, float FacingDot, float HeadDistM)
 {
-    return bDominantEmpty && DominantIndexCurl < 0.25 && FacingDot > 0.45 && HeadDistM < 0.72;
+    return bDominantEmpty && DominantIndexCurl < 0.28 && FacingDot > 0.42 && HeadDistM < 0.72;
 }
 
 static function bool CanLaserWristPDA(float FacingDot, float HeadDistM, float RayDistM)
 {
-    return FacingDot > 0.28 && HeadDistM < 0.88 && RayDistM > 0.03 && RayDistM < 0.92;
+    return FacingDot > 0.28 && HeadDistM < 0.90 && RayDistM > 0.03 && RayDistM < 0.95;
 }
 
 simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector UpAxis)
@@ -315,14 +508,14 @@ simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector U
     WristCursorV = -1.0;
     if (WristPointerBeam != None) WristPointerBeam.bHidden = True;
 
-    if (bHidden || Rig == None || !Rig.DominantTracked() || HoverPad >= 0)
+    if (bHidden || Rig == None || !Rig.DominantTracked() || HoverPad >= 0 || HoverTouch >= 0)
     {
         bLaserTrigPrev = False;
         return;
     }
 
     Units = Rig.Tracking.UnitsPerMetre;
-    if (Units < 1.0 || PalmFacing <= 0.28 || HeadDistanceMetres >= 0.88)
+    if (Units < 1.0 || PalmFacing <= 0.28 || HeadDistanceMetres >= 0.90)
     {
         bLaserTrigPrev = False;
         return;
@@ -338,7 +531,8 @@ simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector U
     Hit = Origin + Ray * T;
     U = 0.5 - ((Hit - Location) dot RightAxis) / (DisplayWidthMetres * Units);
     V = 0.5 - ((Hit - Location) dot UpAxis) / (DisplayWidthMetres * 0.5 * Units);
-    if (U < 0.0 || U > 1.0 || V < 0.0 || V > 1.0)
+    // Allow laser to reach smoothly down onto the 5 sculpted lower-chin hardware buttons (V in 1.00..1.38)!
+    if (U < 0.0 || U > 1.0 || V < 0.0 || V > 1.38)
     {
         bLaserTrigPrev = False;
         return;
@@ -346,9 +540,8 @@ simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector U
 
     bLaserHoverPad = True;
     WristCursorU = U;
-    WristCursorV = V;
+    WristCursorV = FClamp(V, 0.0, 1.0);
 
-    // Render crisp crimson 3D laser from dominant hand straight onto the Wrist PDA!
     if (WristPointerBeam != None && !WristPointerBeam.bDeleteMe && T > 1.0)
     {
         BeamFwd = Normal(Hit - Origin);
@@ -366,40 +559,71 @@ simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector U
         WristPointerBeam.bHidden = False;
     }
 
-    if (V * 256.0 >= 162.0)
-        HoverPad = Clamp(int((U * 512.0 - 14.0) / 98.0), 0, 4);
-
-    if (HoverPad != LastHoverPad && HoverPad >= 0)
+    if (V >= 0.85)
     {
-        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.11, 9);
-        else Rig.PulseRight(0.11, 9);
+        HoverPad = Clamp(int(U * 5.0), 0, 4);
+    }
+    else if (bOptionsPage)
+    {
+        HoverTouch = OptionsTileAtUV(U, V);
+    }
+    else if (IsCompassTouchUV(U, V))
+    {
+        HoverTouch = 10;
+    }
+
+    if ((HoverPad != LastHoverPad && HoverPad >= 0) || (HoverTouch != LastHoverTouch && HoverTouch >= 0))
+    {
+        if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.10, 8);
+        else Rig.PulseRight(0.10, 8);
     }
 
     Down = Rig.DominantTrigger() > 0.70;
     if (Rig.DominantTrigger() < 0.25) bLaserTrigArmed = True;
-    if (bLaserTrigArmed && Down && !bLaserTrigPrev && HoverPad >= 0)
+    if (bLaserTrigArmed && Down && !bLaserTrigPrev)
     {
-        bLaserTrigArmed = False;
-        Rig.bTriggerArmed = False;
-        ActivatePad(HoverPad);
+        if (HoverPad >= 0)
+        {
+            bLaserTrigArmed = False;
+            Rig.bTriggerArmed = False;
+            ActivatePad(HoverPad);
+        }
+        else if (HoverTouch == 10)
+        {
+            bLaserTrigArmed = False;
+            Rig.bTriggerArmed = False;
+            TriggerTraderWispPreview(False);
+        }
+        else if (HoverTouch >= 0 && HoverTouch <= 5)
+        {
+            bLaserTrigArmed = False;
+            Rig.bTriggerArmed = False;
+            ActivateOptionTile(HoverTouch);
+        }
     }
     bLaserTrigPrev = Down;
 }
 
 simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector UpAxis)
 {
-    local int I, Closest;
-    local float U, BestD, D, PadX, PadY, PlaneDist, DomIndex;
+    local int I, ClosestPad, TouchHit;
+    local float U, W, H, BestD, D, PadX, PadY, PlaneDist, DomIndex, FingerU, FingerV;
     local vector PadPos, FingerPos;
     local bool bAllowed;
 
     HoverPad = -1;
+    HoverTouch = -1;
     if (bHidden || Rig == None || !Rig.DominantTracked()) { bPokeLatched = False; return; }
     if (Rig.bCfgLeftHanded) DomIndex = Rig.Tracking.LeftIndex;
     else DomIndex = Rig.Tracking.RightIndex;
 
-    // Require an EMPTY dominant hand with extended pointer finger (prevents any accidental taps during combat/reloads!)
-    bAllowed = CanPokeWristPDA(Rig.bHolstered, DomIndex, PalmFacing, HeadDistanceMetres);
+    // Outside-of-wrist mounting prevents accidental bumps during combat; allow deliberate index poke
+    // when holstered, OR when holding a gun with index extended & grip/trigger relaxed while looking at watch!
+    if (Rig.bHolstered)
+        bAllowed = CanPokeWristPDA(True, DomIndex, PalmFacing, HeadDistanceMetres);
+    else
+        bAllowed = (!Rig.bCfgWristInside && !Rig.bFiring && Rig.DominantTrigger() < 0.22 && Rig.DominantGrip() < 0.35
+            && DomIndex < 0.22 && PalmFacing > 0.48 && HeadDistanceMetres < 0.68);
     if (!bAllowed)
     {
         bPokeLatched = False;
@@ -407,7 +631,8 @@ simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector Up
     }
 
     U = Rig.Tracking.UnitsPerMetre;
-    // Use the exact dominant index fingertip world bone when available!
+    W = DisplayWidthMetres * U;
+    H = W * 0.5;
     if (!Rig.bCfgLeftHanded && Rig.RightHand != None && !Rig.RightHand.bHidden && VSize(Rig.RightHand.IndexTipWorld) > 1.0)
         FingerPos = Rig.RightHand.IndexTipWorld;
     else if (Rig.bCfgLeftHanded && Rig.LeftHand != None && !Rig.LeftHand.bHidden && VSize(Rig.LeftHand.IndexTipWorld) > 1.0)
@@ -416,34 +641,64 @@ simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector Up
         FingerPos = Rig.DominantHandPosition() + vector(Rig.DominantHandRotation()) * (0.095 * U);
 
     PlaneDist = (FingerPos - Location) dot FrontAxis;
-    if (PlaneDist < -0.018 * U || PlaneDist > 0.055 * U)
+    if (PlaneDist < -0.020 * U || PlaneDist > 0.058 * U)
     {
-        if (Abs(PlaneDist) > 0.045 * U || VSize(FingerPos - Location) > 0.11 * U) bPokeLatched = False;
+        if (Abs(PlaneDist) > 0.048 * U || VSize(FingerPos - Location) > 0.12 * U) bPokeLatched = False;
         return;
     }
 
-    BestD = 0.040 * U;
-    Closest = -1;
-
+    // 1. Test the 5 raised sculpted physical hardware buttons along lower chin (Z = -34.5, X = +4.7)
+    BestD = 0.036 * U;
+    ClosestPad = -1;
     for (I = 0; I < 5; I++)
     {
-        PadX = (0.40 - float(I) * 0.20) * DisplayWidthMetres * U;
-        PadY = -0.35 * (DisplayWidthMetres * 0.5) * U;
-        PadPos = Location + RightAxis * PadX + UpAxis * PadY;
+        PadX = (0.40 - float(I) * 0.20) * W;
+        PadY = -0.345 * W;
+        PadPos = Location + RightAxis * PadX + UpAxis * PadY + FrontAxis * (0.047 * W);
         D = VSize(FingerPos - PadPos);
-        if (D < BestD) { BestD = D; Closest = I; }
+        if (D < BestD) { BestD = D; ClosestPad = I; }
     }
-    HoverPad = Closest;
-    if (Closest < 0)
+    if (ClosestPad >= 0)
     {
-        if (VSize(FingerPos - Location) > 0.095 * U) bPokeLatched = False;
+        HoverPad = ClosestPad;
+        if (HoverPad != LastHoverPad)
+        {
+            if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.10, 8);
+            else Rig.PulseRight(0.10, 8);
+        }
+        if (!bPokeLatched && PlaneDist < 0.026 * U && BestD < 0.026 * U)
+        {
+            bPokeLatched = True;
+            ActivatePad(ClosestPad);
+        }
         return;
     }
-    if (!bPokeLatched && PlaneDist < 0.024 * U && BestD < 0.028 * U)
+
+    // 2. Test recessed touchscreen targets (Main Compass Wisp tap OR Options 2x3 tiles)
+    FingerU = 0.5 - ((FingerPos - Location) dot RightAxis) / W;
+    FingerV = 0.5 - ((FingerPos - Location) dot UpAxis) / H;
+    TouchHit = -1;
+    if (bOptionsPage) TouchHit = OptionsTileAtUV(FingerU, FingerV);
+    else if (IsCompassTouchUV(FingerU, FingerV)) TouchHit = 10;
+
+    if (TouchHit >= 0)
     {
-        bPokeLatched = True;
-        ActivatePad(Closest);
+        HoverTouch = TouchHit;
+        if (HoverTouch != LastHoverTouch)
+        {
+            if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.09, 7);
+            else Rig.PulseRight(0.09, 7);
+        }
+        if (!bPokeLatched && PlaneDist < 0.020 * U)
+        {
+            bPokeLatched = True;
+            if (TouchHit == 10) TriggerTraderWispPreview(False);
+            else ActivateOptionTile(TouchHit);
+        }
+        return;
     }
+
+    if (VSize(FingerPos - Location) > 0.095 * U) bPokeLatched = False;
 }
 
 simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
@@ -462,6 +717,7 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
     BossFraction = 0.0;
     WaveLine = "";
     TraderLine = "";
+    TraderDistMetres = 0;
 
     Units = 50.0;
     if (Rig != None && Rig.Tracking.UnitsPerMetre >= 1.0) Units = Rig.Tracking.UnitsPerMetre;
@@ -497,38 +753,43 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
         }
     }
 
+    LastTraderShop = TargetShop;
+    if (Rig != None)
+    {
+        RefRot = Rig.GetViewForwardRotation();
+        PlayerWorldYawDeg = float(RefRot.Yaw & 65535) * (360.0 / 65536.0);
+    }
+
     if (TargetShop != None && Rig != None && Rig.PC != None && Rig.PC.Pawn != None)
     {
         bHasTraderTarget = True;
         ToShop = TargetShop.Location - Rig.PC.Pawn.Location;
         DistM = int(VSize(ToShop) / Units + 0.5);
+        TraderDistMetres = DistM;
         ToShop.Z = 0.0;
         if (VSize(ToShop) > 1.0)
         {
             ShopRot = rotator(ToShop);
-            RefRot = Rig.GetViewForwardRotation();
             DeltaYaw = Rig.NormalizeYawDelta(ShopRot.Yaw, RefRot.Yaw);
             RelYawDeg = float(DeltaYaw) * (360.0 / 65536.0);
         }
         else RelYawDeg = 0.0;
+        TraderRelYawDeg = RelYawDeg;
         TraderLine = FormatTraderCompass(RelYawDeg, DistM, bTraderOpenNow || TargetShop.bCurrentlyOpen);
     }
 
-    // Trader direction & exact distance now live cleanly on the physical Wrist PDA itself;
-    // keep the old floating green bar above the left hand permanently hidden.
     if (TraderArrow != None)
-    {
         TraderArrow.bHidden = True;
-    }
 }
 
 simulated function UpdateDisplay()
 {
-    local vector PX, PY, PZ, Front, Right, Up, ToHead;
-    local float Units, Scale;
+    local vector PX, PY, PZ, Front, Right, Up, ToHead, WristCenter;
+    local float Units, Scale, WispLeft;
     local rotator PdaRot;
     local KFVRTrackedDualies D;
     local KFHumanPawn KFP;
+    local KFPlayerReplicationInfo KFPRI;
     local string Combined;
 
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Rig.PC.Pawn.Health <= 0 || Surface == None
@@ -538,23 +799,12 @@ simulated function UpdateDisplay()
 
     Units = Rig.Tracking.UnitsPerMetre;
     GetAxes(Rig.OffhandRotation(), PX, PY, PZ);
-
-    // Physical wrist-mounted PDA strapped to the inner-top offhand forearm!
-    // Text reads cleanly left-to-right when you raise your wrist like a watch.
-    if (Rig.bCfgLeftHanded)
-    {
-        Front = Normal(-PY * 0.78 + PZ * 0.62);
-        Right = Normal(PX);
-    }
-    else
-    {
-        Front = Normal(PY * 0.78 + PZ * 0.62);
-        Right = Normal(-PX);
-    }
-    Up = Normal(Front cross Right);
+    ComputeWristFrame(Rig.OffhandRotation(), Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
     PdaRot = OrthoRotation(Front, Right, Up);
 
-    ExpectedPosition = Rig.OffhandPosition() - PX * (0.095 * Units) + Front * (0.040 * Units);
+    // Center curved wrist strap seamlessly right at the wrist cuff behind the glove
+    WristCenter = Rig.OffhandPosition() - PX * (0.068 * Units);
+    ExpectedPosition = WristCenter + Front * (0.036 * Units);
     Scale = Units * DisplayWidthMetres / 100.0;
     SetLocation(ExpectedPosition);
     SetRotation(PdaRot);
@@ -567,32 +817,25 @@ simulated function UpdateDisplay()
     if (VSize(ToHead) > 0.01) PalmFacing = Front dot Normal(ToHead);
     else PalmFacing = 0.0;
 
-    // Physical device stays strapped to your wrist at all times in-game; hides only in menus/trader/death.
     bWristRequested = True;
     bHidden = False;
     if (PdaChassis != None)
     {
-        PdaChassis.SetLocation(ExpectedPosition - Front * (0.004 * Units));
+        // Sculpted 3D rugged PDA housing + 5 chin buttons + curved strap share exact screen origin & scale!
+        PdaChassis.SetLocation(ExpectedPosition);
         PdaChassis.SetRotation(PdaRot);
-        PdaChassis.SetDrawScale(Scale * 1.09);
+        PdaChassis.SetDrawScale(Scale);
         PdaChassis.SetDrawScale3D(vect(1.0, 1.0, 1.0));
         PdaChassis.bHidden = False;
     }
-    if (PdaStrap != None)
-    {
-        PdaStrap.SetLocation(ExpectedPosition - Front * (0.022 * Units));
-        PdaStrap.SetRotation(PdaRot);
-        PdaStrap.SetDrawScale(Scale * 0.52);
-        PdaStrap.SetDrawScale3D(vect(1.0, 0.75, 1.65));
-        PdaStrap.bHidden = False;
-    }
 
     UpdateWaveAndTraderBeacon(vect(0, 0, 1));
+    UpdateWispPreview();
 
-    // Support both physical empty-hand finger pokes AND dominant-hand 3D laser pointer clicking!
     UpdateWristPoke(Front, Right, Up);
     UpdateWristLaser(Front, Right, Up);
     LastHoverPad = HoverPad;
+    LastHoverTouch = HoverTouch;
 
     DisplayedGun = Rig.Gun;
     DisplayedHealth = Max(0, Rig.PC.Pawn.Health);
@@ -612,6 +855,9 @@ simulated function UpdateDisplay()
     }
     if (Rig.PC.PlayerReplicationInfo != None) DisplayedCashAmount = int(Rig.PC.PlayerReplicationInfo.Score);
     else DisplayedCashAmount = 0;
+    KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+    if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+        PerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
     VitalLine = "HP " $ DisplayedHealth $ "  AR " $ DisplayedArmor $ "  " $ FormatWeightLine(DisplayedWeight, DisplayedMaxWeight) $ "  DOSH " $ DisplayedCashAmount;
 
     if (DisplayedGun != None)
@@ -649,8 +895,16 @@ simulated function UpdateDisplay()
         AmmoLine = "--";
     }
 
+    WispLeft = FMax(0.0, WispPreviewEndTime - Level.TimeSeconds);
     if (Rig.bRigEditMode)
-        ActionLine = "RIG EDIT: GRAB & DRAG HOLSTERS";
+    {
+        if (Rig.RigEditActiveSlot >= 0)
+            ActionLine = "RIG: " $ Rig.SlotDisplayName(Rig.RigEditActiveSlot) $ " R=" $ Rig.RigEditActiveRadiusCm $ "cm";
+        else
+            ActionLine = "RIG EDIT: GRAB / STICK RESIZE";
+    }
+    else if (WispLeft > 0.05)
+        ActionLine = "TRADER WISP GUIDE  " $ int(WispLeft + 0.9) $ "s";
     else if (TraderLine != "")
         ActionLine = TraderLine;
     else if (WaveLine != "")
@@ -660,17 +914,196 @@ simulated function UpdateDisplay()
     else
         ActionLine = "READY";
 
-    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine $ "|" $ HoverPad $ "|" $ bLaserHoverPad $ "|" $ int(WristCursorU * 128) $ "|" $ int(WristCursorV * 128) $ "|" $ Rig.bHolstered $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ bBossActive;
+    Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine
+        $ "|" $ bOptionsPage $ "|" $ HoverPad $ "|" $ HoverTouch $ "|" $ bLaserHoverPad
+        $ "|" $ int(WristCursorU * 128) $ "|" $ int(WristCursorV * 128)
+        $ "|" $ int(TraderRelYawDeg / 3.0) $ "|" $ int(PlayerWorldYawDeg / 6.0) $ "|" $ TraderDistMetres
+        $ "|" $ int(WispLeft * 4.0) $ "|" $ PerkIndex
+        $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ Rig.bCfgWristInside
+        $ "|" $ Rig.bCfgVisorHUD $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive;
     if (Combined != PreviousText)
     { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
 
+simulated function DrawCompassSegment(ScriptedTexture Tex, float X0, float Y0, float X1, float Y1, int Thick, color Col)
+{
+    local int Steps, S;
+    local float T, PX, PY;
+    Steps = Clamp(int(Sqrt((X1 - X0) * (X1 - X0) + (Y1 - Y0) * (Y1 - Y0)) / 2.0), 2, 48);
+    for (S = 0; S <= Steps; S++)
+    {
+        T = float(S) / float(Steps);
+        PX = X0 + (X1 - X0) * T;
+        PY = Y0 + (Y1 - Y0) * T;
+        Tex.DrawTile(PX - float(Thick) * 0.5, PY - float(Thick) * 0.5, Thick, Thick, 0, 0, 1, 1, White, Col);
+    }
+}
+
+simulated function DrawLiteralCompass(ScriptedTexture Tex, color BorderRed, color GoldCol, color Ink)
+{
+    local int I, CX, CY, R, HalfW;
+    local float Ang, CA, SA, TipX, TipY, BaseX, BaseY, PerpX, PerpY, WispLeft;
+    local float NorthAng, EAng, SAng, WAng, D;
+    local color BoxEdge, BoxFill, RingCol, ArrowCol, TickCol, SubCol;
+    local string SubLabel;
+
+    WispLeft = FMax(0.0, WispPreviewEndTime - Level.TimeSeconds);
+    BoxEdge = MakeColor(84, 24, 28);
+    BoxFill = MakeColor(14, 15, 19);
+    if (bTraderOpenNow) BoxEdge = GoldCol;
+    if (WispLeft > 0.05) { BoxEdge = MakeColor(255, 58, 54); BoxFill = MakeColor(28, 12, 14); }
+    if (HoverTouch == 10) { BoxEdge = GoldCol; BoxFill = MakeColor(36, 18, 20); }
+
+    // Compass card frame on right half of main OLED display
+    Tex.DrawTile(316, 46, 182, 166, 0, 0, 1, 1, White, BoxEdge);
+    Tex.DrawTile(318, 48, 178, 162, 0, 0, 1, 1, White, BoxFill);
+
+    CX = 407; CY = 114; R = 52;
+    RingCol = MakeColor(88, 96, 108);
+    if (WispLeft > 0.05) RingCol = MakeColor(220, 56, 56);
+    else if (bTraderOpenNow) RingCol = GoldCol;
+
+    // Outer circular compass bezel & inner tactical range ring
+    for (I = 0; I < 40; I++)
+    {
+        Ang = float(I) * 6.2831853 / 40.0;
+        Tex.DrawTile(float(CX) + Sin(Ang) * float(R) - 1.5, float(CY) - Cos(Ang) * float(R) - 1.5, 3, 3, 0, 0, 1, 1, White, RingCol);
+        if ((I % 2) == 0)
+            Tex.DrawTile(float(CX) + Sin(Ang) * 26.0 - 1.0, float(CY) - Cos(Ang) * 26.0 - 1.0, 2, 2, 0, 0, 1, 1, White, MakeColor(44, 48, 56));
+    }
+
+    // 12 o'clock player forward lubber mark at top of compass
+    Tex.DrawTile(CX - 3, CY - R - 7, 6, 7, 0, 0, 1, 1, White, Ink);
+
+    // Rotating cardinal markers (N in bright gold, E/S/W ticks) driven by live world yaw
+    NorthAng = -PlayerWorldYawDeg * (3.14159265 / 180.0);
+    EAng = NorthAng + 1.5707963;
+    SAng = NorthAng + 3.14159265;
+    WAng = NorthAng - 1.5707963;
+    TickCol = MakeColor(145, 152, 165);
+    DrawFittedText(Tex, int(float(CX) + Sin(NorthAng) * float(R - 11)) - 8, int(float(CY) - Cos(NorthAng) * float(R - 11)) - 8, 16, 16, "N", TinyFont, GoldCol, True);
+    Tex.DrawTile(float(CX) + Sin(EAng) * float(R - 6) - 2, float(CY) - Cos(EAng) * float(R - 6) - 2, 4, 4, 0, 0, 1, 1, White, TickCol);
+    Tex.DrawTile(float(CX) + Sin(SAng) * float(R - 6) - 2, float(CY) - Cos(SAng) * float(R - 6) - 2, 4, 4, 0, 0, 1, 1, White, TickCol);
+    Tex.DrawTile(float(CX) + Sin(WAng) * float(R - 6) - 2, float(CY) - Cos(WAng) * float(R - 6) - 2, 4, 4, 0, 0, 1, 1, White, TickCol);
+
+    // Bold glowing Trader pointer arrow rotating cleanly to live TraderRelYawDeg (0 = straight ahead up!)
+    if (bHasTraderTarget)
+    {
+        Ang = TraderRelYawDeg * (3.14159265 / 180.0);
+        SA = Sin(Ang);
+        CA = Cos(Ang);
+        PerpX = CA;
+        PerpY = SA;
+        ArrowCol = MakeColor(246, 44, 48);
+        if (bTraderOpenNow || WispLeft > 0.05) ArrowCol = MakeColor(255, 76, 62);
+
+        // Tail + main directional shaft
+        DrawCompassSegment(Tex, float(CX) - SA * 14.0, float(CY) + CA * 14.0,
+            float(CX) + SA * float(R - 18), float(CY) - CA * float(R - 18), 4, ArrowCol);
+        // Solid triangular pointer head
+        TipX = float(CX) + SA * float(R - 7);
+        TipY = float(CY) - CA * float(R - 7);
+        for (I = 0; I < 6; I++)
+        {
+            D = float(I) * 2.4;
+            HalfW = I * 2 + 2;
+            BaseX = TipX - SA * D;
+            BaseY = TipY + CA * D;
+            DrawCompassSegment(Tex, BaseX - PerpX * float(HalfW), BaseY - PerpY * float(HalfW),
+                BaseX + PerpX * float(HalfW), BaseY + PerpY * float(HalfW), 3, ArrowCol);
+        }
+        // Center pivot cap
+        Tex.DrawTile(CX - 4, CY - 4, 8, 8, 0, 0, 1, 1, White, GoldCol);
+    }
+
+    // Distance & Tap-for-Wisp prompt cleanly under circular dial
+    if (WispLeft > 0.05)
+    {
+        SubLabel = "WISP ON  " $ int(WispLeft + 0.9) $ "s";
+        SubCol = MakeColor(255, 92, 86);
+    }
+    else if (bHasTraderTarget)
+    {
+        if (bTraderOpenNow) SubLabel = TraderDistMetres $ "m  TAP:WISP";
+        else SubLabel = TraderDistMetres $ "m  TAP:WISP";
+        if (HoverTouch == 10 || bTraderOpenNow) SubCol = GoldCol;
+        else SubCol = MakeColor(196, 212, 224);
+    }
+    else
+    {
+        SubLabel = "NO TRADER";
+        SubCol = MakeColor(130, 136, 146);
+    }
+    DrawFittedText(Tex, 322, 174, 170, 32, SubLabel, SmallFont, SubCol, True);
+}
+
+simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color GoldCol, color Ink)
+{
+    local int I, Col, Row, TX, TY;
+    local string OptTitles[6], OptVals[6];
+    local byte OptOn[6];
+    local color FillCol, EdgeCol, ValCol;
+
+    OptTitles[0] = "RIG EDIT";
+    if (Rig != None && Rig.bRigEditMode) { OptVals[0] = "ACTIVE"; OptOn[0] = 1; }
+    else { OptVals[0] = "OFF"; OptOn[0] = 0; }
+
+    OptTitles[1] = "PERK";
+    OptVals[1] = ShortPerkNameAt(PerkIndex);
+    OptOn[1] = 1;
+
+    OptTitles[2] = "WRIST SIDE";
+    if (Rig != None && Rig.bCfgWristInside) { OptVals[2] = "INSIDE"; OptOn[2] = 0; }
+    else { OptVals[2] = "OUTSIDE"; OptOn[2] = 1; }
+
+    OptTitles[3] = "VISOR HUD";
+    if (Rig != None && Rig.bCfgVisorHUD) { OptVals[3] = "ON"; OptOn[3] = 1; }
+    else { OptVals[3] = "OFF"; OptOn[3] = 0; }
+
+    OptTitles[4] = "HOLO SIGHT";
+    if (Rig != None && Rig.bCfgHoloSights) { OptVals[4] = "3D ON"; OptOn[4] = 1; }
+    else { OptVals[4] = "IRONS"; OptOn[4] = 0; }
+
+    OptTitles[5] = "RETURN";
+    OptVals[5] = "< MAIN HUD";
+    OptOn[5] = 0;
+
+    for (I = 0; I < 6; I++)
+    {
+        Col = I % 3;
+        Row = I / 3;
+        TX = 16 + Col * 162;
+        TY = 48 + Row * 82;
+
+        FillCol = MakeColor(20, 18, 22);
+        EdgeCol = MakeColor(96, 26, 30);
+        ValCol = MakeColor(170, 178, 190);
+        if (OptOn[I] != 0)
+        {
+            FillCol = MakeColor(24, 34, 30);
+            EdgeCol = MakeColor(62, 184, 118);
+            ValCol = MakeColor(96, 240, 162);
+        }
+        if (I == 0 && OptOn[0] != 0) { FillCol = MakeColor(48, 42, 18); EdgeCol = GoldCol; ValCol = GoldCol; }
+        if (HoverTouch == I)
+        {
+            FillCol = MakeColor(138, 24, 28);
+            EdgeCol = GoldCol;
+            ValCol = Ink;
+        }
+
+        Tex.DrawTile(TX, TY, 154, 74, 0, 0, 1, 1, White, EdgeCol);
+        Tex.DrawTile(TX + 2, TY + 2, 150, 70, 0, 0, 1, 1, White, FillCol);
+        DrawFittedText(Tex, TX + 6, TY + 8, 142, 26, OptTitles[I], SmallFont, Ink, True);
+        DrawFittedText(Tex, TX + 6, TY + 36, 142, 30, OptVals[I], TextFont, ValCol, True);
+    }
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Ink, HpCol, ArmorCol, GoldCol, WeightCol, BorderRed, PadFill, PadEdge, ShopCol;
+    local color Ink, HpCol, ArmorCol, GoldCol, WeightCol, BorderRed, PillFill, PillEdge, ShopCol;
     local int I;
     local string Labels[5];
-    local bool bButtonsLive;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     Ink = MakeColor(238, 242, 246);
@@ -683,71 +1116,79 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (DisplayedHealth <= 30 || bBossActive) HpCol = MakeColor(242, 58, 54);
     ShopCol = MakeColor(90, 232, 170);
     if (Rig != None && Rig.bRigEditMode) ShopCol = GoldCol;
-    bButtonsLive = bLaserHoverPad || (Rig != None && Rig.bHolstered);
+    else if (WispPreviewEndTime > Level.TimeSeconds) ShopCol = MakeColor(255, 86, 82);
 
-    // Classic KF1 crimson-framed wrist PDA screen
-    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(12, 10, 12));
-    Tex.DrawTile(0, 0, 512, 42, 0, 0, 1, 1, White, MakeColor(24, 12, 14));
-    Tex.DrawTile(0, 0, 512, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 0, 6, 256, 0, 0, 1, 1, White, HpCol);
-    Tex.DrawTile(508, 0, 4, 256, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 252, 512, 4, 0, 0, 1, 1, White, BorderRed);
+    // Classic Horzine crimson-framed dark OLED screen
+    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
+    Tex.DrawTile(0, 0, 512, 40, 0, 0, 1, 1, White, MakeColor(24, 12, 14));
+    Tex.DrawTile(0, 0, 512, 3, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(0, 0, 5, 256, 0, 0, 1, 1, White, HpCol);
+    Tex.DrawTile(509, 0, 3, 256, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(0, 253, 512, 3, 0, 0, 1, 1, White, BorderRed);
 
-    // Header: Equipped weapon + ammo (left), Weight (middle-right), DOSH (right)
-    DrawFittedText(Tex, 14, 4, 244, 36, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
-    DrawFittedText(Tex, 264, 4, 96, 36, FormatWeightLine(DisplayedWeight, DisplayedMaxWeight), SmallFont, WeightCol, True);
-    DrawFittedText(Tex, 364, 4, 136, 36, "DOSH " $ DisplayedCashAmount, SmallFont, GoldCol, False, True);
+    if (bOptionsPage)
+    {
+        DrawFittedText(Tex, 14, 4, 300, 34, "WRIST PDA OPTIONS", TextFont, GoldCol);
+        DrawFittedText(Tex, 320, 4, 178, 34, "TAP TILE TO TOGGLE", TinyFont, MakeColor(175, 182, 194), False, True);
+        DrawOptionsScreen(Tex, BorderRed, GoldCol, Ink);
+    }
+    else
+    {
+        // Header: Weapon + Ammo (left), Weight (middle), DOSH (right)
+        DrawFittedText(Tex, 12, 3, 248, 34, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
+        DrawFittedText(Tex, 264, 3, 94, 34, FormatWeightLine(DisplayedWeight, DisplayedMaxWeight), SmallFont, WeightCol, True);
+        DrawFittedText(Tex, 362, 3, 138, 34, "DOSH " $ DisplayedCashAmount, SmallFont, GoldCol, False, True);
 
-    // Dual Vitals Row: Health bar (left) + Armor bar (right)
-    DrawFittedText(Tex, 16, 46, 224, 26, "HP  " $ DisplayedHealth, TextFont, HpCol);
-    Tex.DrawTile(16, 74, 228, 10, 0, 0, 1, 1, White, MakeColor(32, 36, 44));
-    Tex.DrawTile(16, 74, 228 * HealthFraction, 10, 0, 0, 1, 1, White, HpCol);
+        // Left Vitals & Wave Telemetry (clean, high-legibility, zero button clutter!)
+        DrawFittedText(Tex, 16, 48, 286, 24, "HEALTH   " $ DisplayedHealth, TextFont, HpCol);
+        Tex.DrawTile(16, 74, 286, 12, 0, 0, 1, 1, White, MakeColor(30, 34, 42));
+        Tex.DrawTile(16, 74, 286 * HealthFraction, 12, 0, 0, 1, 1, White, HpCol);
 
-    DrawFittedText(Tex, 262, 46, 236, 26, "ARMOR  " $ DisplayedArmor, TextFont, ArmorCol);
-    Tex.DrawTile(262, 74, 236, 10, 0, 0, 1, 1, White, MakeColor(32, 36, 44));
-    Tex.DrawTile(262, 74, 236 * ArmorFraction, 10, 0, 0, 1, 1, White, ArmorCol);
+        DrawFittedText(Tex, 16, 94, 286, 24, "ARMOR    " $ DisplayedArmor, TextFont, ArmorCol);
+        Tex.DrawTile(16, 120, 286, 12, 0, 0, 1, 1, White, MakeColor(30, 34, 42));
+        Tex.DrawTile(16, 120, 286 * ArmorFraction, 12, 0, 0, 1, 1, White, ArmorCol);
 
-    // Wave / Zed count + Live Next Trader Compass & Distance
-    if (WaveLine != "")
-        DrawFittedText(Tex, 16, 92, 482, 32, WaveLine, SmallFont, MakeColor(214, 220, 228));
-    DrawFittedText(Tex, 16, 128, 482, 36, ActionLine, TextFont, ShopCol);
-    Tex.DrawTile(14, 172, 484, 2, 0, 0, 1, 1, White, MakeColor(110, 24, 28));
+        if (WaveLine != "")
+            DrawFittedText(Tex, 16, 142, 288, 28, WaveLine, SmallFont, MakeColor(218, 224, 232));
+        DrawFittedText(Tex, 16, 174, 288, 32, ActionLine, SmallFont, ShopCol);
 
-    // 5 tactile finger-poke + laser-clickable buttons along bottom edge
+        // Right Column: Literal Rotating Circular Compass (tap to trigger 4s Red Wisp guide!)
+        DrawLiteralCompass(Tex, BorderRed, GoldCol, Ink);
+    }
+
+    // Bottom hardware-key legend strip directly aligned above the 5 raised physical bezel buttons!
+    Tex.DrawTile(10, 217, 492, 2, 0, 0, 1, 1, White, MakeColor(96, 24, 28));
     Labels[0] = "MENU";
-    Labels[1] = "PERK";
+    if (WispPreviewEndTime > Level.TimeSeconds) Labels[1] = "WISP*";
+    else Labels[1] = "WISP";
     Labels[2] = "DOSH";
     if (Rig != None && Rig.bFlashlightOn) Labels[3] = "LIT*";
     else Labels[3] = "LITE";
-    if (Rig != None && Rig.bRigEditMode) Labels[4] = "RIG*";
-    else Labels[4] = "RIG";
+    if (bOptionsPage) Labels[4] = "BACK";
+    else Labels[4] = "OPT";
 
     for (I = 0; I < 5; I++)
     {
-        PadFill = MakeColor(18, 16, 18);
-        PadEdge = MakeColor(98, 24, 28);
-        if (bButtonsLive)
+        PillFill = MakeColor(18, 17, 21);
+        PillEdge = MakeColor(78, 24, 28);
+        if ((I == 1 && WispPreviewEndTime > Level.TimeSeconds) || (I == 3 && Rig != None && Rig.bFlashlightOn))
         {
-            PadFill = MakeColor(28, 20, 22);
-            PadEdge = BorderRed;
+            PillFill = MakeColor(52, 20, 22);
+            PillEdge = BorderRed;
         }
-        if (I == 4 && Rig != None && Rig.bRigEditMode)
+        if (I == 4 && bOptionsPage)
         {
-            PadFill = MakeColor(34, 92, 54);
-            PadEdge = GoldCol;
+            PillFill = MakeColor(44, 38, 16);
+            PillEdge = GoldCol;
         }
         if (HoverPad == I)
         {
-            PadFill = MakeColor(152, 24, 28);
-            PadEdge = MakeColor(255, 210, 110);
+            PillFill = MakeColor(156, 26, 30);
+            PillEdge = GoldCol;
         }
-        Tex.DrawTile(14 + I * 98, 184, 92, 58, 0, 0, 1, 1, White, PadEdge);
-        Tex.DrawTile(16 + I * 98, 186, 88, 54, 0, 0, 1, 1, White, PadFill);
-        Tex.DrawTile(16 + I * 98, 186, 6, 54, 0, 0, 1, 1, White, PadEdge);
-        if (!bButtonsLive && !(I == 4 && Rig != None && Rig.bRigEditMode))
-            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, MakeColor(156, 160, 168), True);
-        else
-            DrawFittedText(Tex, 24 + I * 98, 186, 78, 54, Labels[I], SmallFont, Ink, True);
+        Tex.DrawTile(12 + I * 98, 222, 94, 28, 0, 0, 1, 1, White, PillEdge);
+        Tex.DrawTile(14 + I * 98, 224, 90, 24, 0, 0, 1, 1, White, PillFill);
+        DrawFittedText(Tex, 14 + I * 98, 224, 90, 24, Labels[I], SmallFont, Ink, True);
     }
 
     // Crisp laser cursor dot when aiming dominant hand at the Wrist PDA
@@ -763,11 +1204,13 @@ simulated function Destroyed()
 {
     if (PdaChassis != None) { PdaChassis.Skins[0] = None; PdaChassis.Destroy(); PdaChassis = None; }
     if (PdaStrap != None) { PdaStrap.Skins[0] = None; PdaStrap.Destroy(); PdaStrap = None; }
+    if (PdaBodyMat != None) { PdaBodyMat.Material = None; PdaBodyMat = None; }
     if (WristPointerBeam != None) { WristPointerBeam.Skins[0] = None; WristPointerBeam.Destroy(); WristPointerBeam = None; }
     if (WristBeamMat != None) { WristBeamMat.Material = None; WristBeamMat = None; }
     WristBeamColor = None;
     ChassisColor = None; StrapColor = None;
     KFBorderTex = None; KFThinBorderTex = None;
+    LastTraderShop = None;
     if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
@@ -778,7 +1221,7 @@ simulated function Destroyed()
 
 defaultproperties
 {
-    DisplayWidthMetres=0.135
+    DisplayWidthMetres=0.112
     WristRevealTime=-1.0
     DrawType=DT_StaticMesh
     StaticMesh=StaticMesh'KFVRStatusPanel'

@@ -145,6 +145,8 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(_wcsicmp(nameBuf,L"GetFireStart")==0)offsets_.fnGetFireStart=nameId;
             else if(_wcsicmp(nameBuf,L"GetEffectStart")==0)offsets_.fnGetEffectStart=nameId;
             else if(_wcsicmp(nameBuf,L"EyePosition")==0)offsets_.fnEyePosition=nameId;
+            else if(_wcsicmp(nameBuf,L"Destroyed")==0)offsets_.fnDestroyed=nameId;
+            else if(_wcsicmp(nameBuf,L"ClientTravel")==0)offsets_.fnClientTravel=nameId;
             continue;
         }
 
@@ -162,6 +164,12 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(_wcsicmp(nameBuf,L"Owner")==0&&size==4)offsets_.actorOwner=off;
             else if(_wcsicmp(nameBuf,L"Location")==0&&size==12)offsets_.actorLocation=off;
             else if(_wcsicmp(nameBuf,L"Rotation")==0&&size==12)offsets_.actorRotation=off;
+            else if(_wcsicmp(nameBuf,L"DrawScale")==0&&size==4)offsets_.actorDrawScale=off;
+            else if(_wcsicmp(clsBuf,L"BoolProperty")==0){
+                const std::uint32_t mask=*reinterpret_cast<const std::uint32_t*>(obj+112u);
+                if(_wcsicmp(nameBuf,L"bHidden")==0)offsets_.actorHidden={off,mask};
+                else if(_wcsicmp(nameBuf,L"bDeleteMe")==0)offsets_.actorDeleteMe={off,mask};
+            }
         }else if(_wcsicmp(outerBuf,L"LevelInfo")==0&&dim==1){
             if(_wcsicmp(nameBuf,L"NetMode")==0&&size==1)offsets_.levelNetMode=off;
             else if(_wcsicmp(nameBuf,L"Pauser")==0&&size==4)offsets_.levelPauser=off;
@@ -208,6 +216,8 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
     if(!offsets_.fnGetFireStart)offsets_.fnGetFireStart=FindNameId(L"GetFireStart");
     if(!offsets_.fnGetEffectStart)offsets_.fnGetEffectStart=FindNameId(L"GetEffectStart");
     if(!offsets_.fnEyePosition)offsets_.fnEyePosition=FindNameId(L"EyePosition");
+    if(!offsets_.fnDestroyed)offsets_.fnDestroyed=FindNameId(L"Destroyed");
+    if(!offsets_.fnClientTravel)offsets_.fnClientTravel=FindNameId(L"ClientTravel");
 
     bool inputsOk=true;
     for(auto o:offsets_.pcInput)inputsOk&=(o>=44u&&o<=8192u);
@@ -251,10 +261,12 @@ bool Ue2Reflection::ResolveRigOffsets() noexcept {
             if(_wcsicmp(nameBuf,L"Tracking")==0&&size==144u)offsets_.rigTracking=off;
             else if(_wcsicmp(nameBuf,L"Feedback")==0&&size==28u)offsets_.rigFeedback=off;
             else if(_wcsicmp(nameBuf,L"LiveSettings")==0&&size==24u)offsets_.rigSettings=off;
+            else if(_wcsicmp(nameBuf,L"HoloData")==0&&size==80u)offsets_.rigHoloData=off;
             else if(_wcsicmp(nameBuf,L"MuzzleLocation")==0&&size==12u)offsets_.rigMuzzle=off;
             else if(_wcsicmp(nameBuf,L"AimRotation")==0&&size==12u)offsets_.rigAim=off;
         }else if(_wcsicmp(clsBuf,L"ObjectProperty")==0){
             if(_wcsicmp(nameBuf,L"Gun")==0&&size==4u)offsets_.rigGun=off;
+            else if(_wcsicmp(nameBuf,L"HoloSight")==0&&size==4u)offsets_.rigHoloSight=off;
         }else if(_wcsicmp(clsBuf,L"BoolProperty")==0){
             const std::uint32_t mask=*reinterpret_cast<const std::uint32_t*>(obj+112u);
             if(_wcsicmp(nameBuf,L"bGenericAimActive")==0)offsets_.rigGenericAim={off,mask};

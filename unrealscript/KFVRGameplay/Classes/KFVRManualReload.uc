@@ -205,7 +205,10 @@ function vector CurrentSupplyLocation()
 }
 function bool NearSupply(vector Point)
 {
-    return VSize(Point-CurrentSupplyLocation())<0.16*Rig.Tracking.UnitsPerMetre;
+    local float RadM;
+    RadM = 0.22;
+    if (Rig != None) RadM = Rig.GetSlotRadius(7);
+    return VSize(Point-CurrentSupplyLocation())<RadM*Rig.Tracking.UnitsPerMetre;
 }
 // Current body-space belt position is shared by intent reservation and acquisition.
 function vector CurrentBeltLocation()

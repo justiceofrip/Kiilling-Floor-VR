@@ -83,10 +83,11 @@ function bool EffectiveSpeedLoader()
 // While the player keeps Offhand Grip held after inserting a shell/bullet, dipping their hand
 // back near the chest ammo pouch automatically picks up the next single round with zero re-grab!
 static function bool CanAutoPickupChainRound(bool bChainActive, bool bHolding, bool bGripHeld,
-    bool bCanLoadNow, int EmptySlots, int Reserve, float PouchDistM, float CooldownS)
+    bool bCanLoadNow, int EmptySlots, int Reserve, float PouchDistM, float CooldownS, optional float PouchRadiusM)
 {
+    if (PouchRadiusM <= 0.0) PouchRadiusM = 0.24;
     return bChainActive && !bHolding && bGripHeld && bCanLoadNow
-        && EmptySlots > 0 && Reserve > 0 && PouchDistM < 0.24 && CooldownS <= 0.0;
+        && EmptySlots > 0 && Reserve > 0 && PouchDistM < PouchRadiusM && CooldownS <= 0.0;
 }
 
 static function bool IsPumpAction(KFWeapon W)
@@ -1128,7 +1129,7 @@ function Update(float Delta)
         else if (!bHoldingRound && !bGripPrevious)
         {
             if ((bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && ReserveRounds() > 0 && CountState(CH_Empty) > 0
-                && VSize(HandPos - ChestPos) < 0.24 * Units)
+                && VSize(HandPos - ChestPos) < Rig.GetSlotRadius(7) * Units)
             {
                 bHoldingRound = True;
                 bChainReloading = !EffectiveSpeedLoader();
@@ -1138,7 +1139,7 @@ function Update(float Delta)
         }
         else if (CanAutoPickupChainRound(bChainReloading, bHoldingRound, LeftGrip,
             (bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction),
-            CountState(CH_Empty), ReserveRounds(), VSize(HandPos - ChestPos) / Units, ChainCooldown))
+            CountState(CH_Empty), ReserveRounds(), VSize(HandPos - ChestPos) / Units, ChainCooldown, Rig.GetSlotRadius(7)))
         {
             // Continuous hold-grip chain-loading: dipping still-gripping offhand back to chest pouch
             // automatically grabs the next single shell/bullet without needing to release & re-press Grip!

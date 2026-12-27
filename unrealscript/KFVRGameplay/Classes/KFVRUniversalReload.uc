@@ -635,7 +635,7 @@ function bool ReservesOffhand()
     Units = Rig.Tracking.UnitsPerMetre;
     OffPos = Rig.OffhandPosition();
     ChestPos = Rig.ChestAmmoPosition();
-    if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < 0.22 * Units) return True;
+    if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < Rig.GetSlotRadius(7) * Units) return True;
     bPriorityRack = bNeedsRack || (bBoltActionSingle && !bChambered)
         || (bBoltActionRepeater && !bChambered && bMagInserted)
         || (bCrossbowDraw && !bStringCocked);
@@ -1218,7 +1218,7 @@ function Update(float RealDelta)
                 }
                 if (Rig.bCfgLeftHanded) Rig.PulseRight(0.22, 16); else Rig.PulseLeft(0.22, 16);
             }
-            else if (DistChest < 0.22 * Units && ReserveRounds() > 0 && (!bCrossbowDraw || bStringCocked))
+            else if (DistChest < Rig.GetSlotRadius(7) * Units && ReserveRounds() > 0 && (!bCrossbowDraw || bStringCocked))
             {
                 // Grab fresh magazine/round/arrow from chest pouch!
                 bHoldingMag = True;

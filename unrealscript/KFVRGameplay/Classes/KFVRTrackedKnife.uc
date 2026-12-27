@@ -46,7 +46,7 @@ function UpdatePhysical(vector Tip)
     { StopFire(0); StopFire(1); FireMode[0].SetTimer(0,False); FireMode[1].SetTimer(0,False); }
     bPhysicalOwned=True;
     if (VSize(Tip-VRRig.Tracking.HeadPosition)>1.5*VRRig.Tracking.UnitsPerMetre) { ResetMotion(); return; }
-    if (VSize(VRRig.DominantHandPosition()-VRRig.DockPosition(3))<0.22*VRRig.Tracking.UnitsPerMetre)
+    if (VSize(VRRig.DominantHandPosition()-VRRig.DockPosition(3))<VRRig.GetSlotRadius(3)*VRRig.Tracking.UnitsPerMetre)
     { ResetMotion(); return; }
     if (Motion==None) Motion=new(None) class'KFVRMeleeState';
     Mode=KFVRKnifeFire(FireMode[0]);

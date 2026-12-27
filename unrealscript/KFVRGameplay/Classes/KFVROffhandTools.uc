@@ -89,14 +89,15 @@ function int CandidateToolInReach()
     local Syringe S;
     local Frag F;
     local vector OffPos;
-    local float Units, DSyr, DFrag, Reach;
+    local float Units, DSyr, DFrag, ReachSyr, ReachFrag;
 
     if (Rig == None || !Rig.OffhandTracked() || ManualReloadBusy()) return 0;
     if (KFVRTrackedDualies(Rig.Gun) != None && !Rig.bHolstered) return 0;
 
     Units = Rig.Tracking.UnitsPerMetre;
     OffPos = Rig.OffhandPosition();
-    Reach = 0.19 * Units;
+    ReachSyr = Rig.GetSlotRadius(4) * Units;
+    ReachFrag = Rig.GetSlotRadius(6) * Units;
     DSyr = 99999.0;
     DFrag = 99999.0;
 
@@ -108,8 +109,8 @@ function int CandidateToolInReach()
     if (F != None && F.AmmoAmount(0) > 0 && (Rig.bHolstered || Rig.Gun != F))
         DFrag = VSize(OffPos - Rig.DockPosition(6));
 
-    if (DSyr < Reach && DSyr <= DFrag) return 1;
-    if (DFrag < Reach) return 2;
+    if (DSyr < ReachSyr && (DFrag >= ReachFrag || DSyr <= DFrag)) return 1;
+    if (DFrag < ReachFrag) return 2;
     return 0;
 }
 

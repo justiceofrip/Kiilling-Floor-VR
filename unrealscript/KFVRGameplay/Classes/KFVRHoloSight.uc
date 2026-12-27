@@ -1,64 +1,104 @@
-// True 3D collimated parallax VR holographic sight (NOT a 2D HUD plane).
-// Mounts a physical 3D open-aperture gunmetal optic hood on top of the weapon
-// rail and projects an additive constant-MOA reticle at true target stereo depth
-// along the exact bullet bore axis, clipped optically by the 3D sight window.
+// True stereoscopic per-eye collimated holographic & red-dot sight system.
+// Strips Tripwire's flat painted reticle decals from each weapon's 3D optic glass
+// and projects a crisp additive reticle onto the exact measured glass plane along
+// the eye -> 35m bore-zero ray, independently per eye in NativeCamera.cpp:
+//   - Zero parallax when shifting your head off-axis
+//   - True binocular stereo convergence at 35 m (zero double vision)
+//   - Sharp optical bezel clipping against each weapon's real 3D optic aperture
+//   - Zero wall/Zed Z-clipping at point-blank range
 class KFVRHoloSight extends Actor;
 
-const RET_None      = 0;
-const RET_Dot       = 1; // Pistols / Revolvers: crisp reflex dot
-const RET_Holo      = 2; // Rifles / SMGs / Shotguns: EOTech circle-dot
-const RET_Crosshair = 3; // Sharpshooter / Scoped: precision mil-dot crosshair
-const RET_Launcher  = 4; // Demolitions: ballistic drop chevrons
+const RET_None  = 0;
+const RET_Dot   = 1; // Aimpoint CompM2/Micro: crisp 2-MOA crimson red dot
+const RET_Holo  = 2; // EOTech / Reflex: glowing green 65-MOA circle-dot
+const RET_ACOG  = 3; // Trijicon ACOG: illuminated crimson ballistic chevron + stadia
 
 var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
-var ConstantColor WhiteColor, FrameMetal;
-var FinalBlend ReticleMaterial, FrameMaterial;
-var KFVRHoloFrame HoodWalls[4]; // 0=Top, 1=Bottom rail, 2=Left wall, 3=Right wall
+var ConstantColor WhiteColor;
+var FinalBlend ReticleMaterial;
 var int CurrentReticle, DrawnReticle;
 var bool bApertureVisible;
 var float LastTargetDistM;
+var vector LastLensCenter;
 
-// Authentic KF1 weapons that actually ship with a built-in optical sight/scope.
-// Iron-sight weapons (9mm, Deagle, Pump Shotgun, Lever Action, etc.) return RET_None
-// so they always use their real 3D KF1 iron sights with zero invented geometry.
+// Exact stock KF1 weapons equipped with a physical glass reflex / Aimpoint / ACOG optic.
+// Iron-sight weapons (9mm, AK47, M4203, M14 EBR, Kriss, shotguns, etc.) return RET_None.
+// Sniper rifles (Crossbow, M99) use live magnified PiP scopes (KFVRScopeLens).
 static function int ReticleForWeapon(KFWeapon W)
 {
-    if (W == None) return RET_None;
-    // Crossbow & M99 use live 3D magnified PiP scopes (KFVRScopeLens); SPSniperRifle uses its stock transparent glass scope.
-    if (M14EBRBattleRifle(W) != None)
-        return RET_Crosshair;
-    if (Bullpup(W) != None || SCARMK17AssaultRifle(W) != None || M4AssaultRifle(W) != None || M4203AssaultRifle(W) != None
-        || KrissMMedicGun(W) != None || MP5MMedicGun(W) != None || MP7MMedicGun(W) != None)
-        return RET_Holo;
+    if (W == None || Dualies(W) != None) return RET_None;
+    if (W.IsA('M4203AssaultRifle')) return RET_None;
+    if (W.IsA('FNFAL_ACOG_AssaultRifle')) return RET_ACOG;
+    if (W.IsA('Bullpup') || W.IsA('M7A3MMedicGun')) return RET_Holo;
+    if (W.IsA('SCARMK17AssaultRifle') || W.IsA('M4AssaultRifle')
+        || W.IsA('MP5MMedicGun') || W.IsA('MP7MMedicGun'))
+        return RET_Dot;
     return RET_None;
 }
 
-// Rail mount offset in metres (Forward, Up) relative to dominant grip position.
-static function RailOffsetsFor(KFWeapon W, out float FwdM, out float UpM, out float ApertureM)
+// UKX-measured optical glass lens center (in chassis bone local mesh units) and aperture
+// half-extents (mesh units, shrunk 10% inside the physical bezel rim so the glowing reticle
+// clips cleanly before touching the metal housing).
+static function bool OpticSpecForWeapon(KFWeapon W, out name ChassisBone, out vector LocalCenter,
+    out float HalfWMesh, out float HalfHMesh, out int CircularFlag, out float AngularScale)
 {
-    local int R;
-    R = ReticleForWeapon(W);
-    if (R == RET_Dot)
+    if (W == None) return False;
+    if (W.IsA('M4203AssaultRifle')) return False;
+    if (W.IsA('SCARMK17AssaultRifle'))
     {
-        FwdM = 0.09; UpM = 0.058; ApertureM = 0.016;
+        ChassisBone = 'Scar';
+        LocalCenter = vect(11.81, 0.00, 51.64);
+        HalfWMesh = 2.65; HalfHMesh = 2.65; CircularFlag = 1; AngularScale = 0.044;
+        return True;
     }
-    else if (R == RET_Crosshair)
+    if (W.IsA('Bullpup'))
     {
-        FwdM = 0.13; UpM = 0.072; ApertureM = 0.020;
+        ChassisBone = 'Bullpup';
+        LocalCenter = vect(-17.74, 0.00, 33.66);
+        HalfWMesh = 3.70; HalfHMesh = 2.55; CircularFlag = 0; AngularScale = 0.062;
+        return True;
     }
-    else if (R == RET_Launcher)
+    if (W.IsA('M4AssaultRifle'))
     {
-        FwdM = 0.14; UpM = 0.082; ApertureM = 0.024;
+        ChassisBone = 'M4';
+        LocalCenter = vect(1.49, -23.12, 34.16);
+        HalfWMesh = 2.85; HalfHMesh = 2.85; CircularFlag = 1; AngularScale = 0.044;
+        return True;
     }
-    else
+    if (W.IsA('MP5MMedicGun'))
     {
-        FwdM = 0.12; UpM = 0.068; ApertureM = 0.019;
+        ChassisBone = 'MP5';
+        LocalCenter = vect(0.02, -39.22, 38.83);
+        HalfWMesh = 2.25; HalfHMesh = 2.25; CircularFlag = 1; AngularScale = 0.042;
+        return True;
     }
+    if (W.IsA('MP7MMedicGun'))
+    {
+        ChassisBone = 'MP7';
+        LocalCenter = vect(-4.75, 0.00, 24.91);
+        HalfWMesh = 2.25; HalfHMesh = 2.25; CircularFlag = 1; AngularScale = 0.042;
+        return True;
+    }
+    if (W.IsA('M7A3MMedicGun'))
+    {
+        ChassisBone = 'M7A3';
+        LocalCenter = vect(-0.03, 16.21, 39.04);
+        HalfWMesh = 3.85; HalfHMesh = 3.85; CircularFlag = 1; AngularScale = 0.064;
+        return True;
+    }
+    if (W.IsA('FNFAL_ACOG_AssaultRifle'))
+    {
+        ChassisBone = 'FAL_ACOG';
+        LocalCenter = vect(-13.94, 0.43, 34.73);
+        HalfWMesh = 2.30; HalfHMesh = 2.30; CircularFlag = 1; AngularScale = 0.056;
+        return True;
+    }
+    return False;
 }
 
-// Pure optical collimation aperture test: checks whether the ray from EyePos to
-// optical infinity along BoreDir passes within ApertureRadius of LensCenter.
+// Pure optical collimation aperture test (used by both script fallback and unit tests):
+// Projects ray from EyePos toward distant ZeroPoint onto the lens plane and tests aperture.
 static function bool IsEyeInsideAperture(vector EyePos, vector LensCenter, vector BoreDir,
     vector SightRight, vector SightUp, float ApertureRadiusUU, float MaxEyeDistUU,
     out float OutDu, out float OutDv)
@@ -68,8 +108,7 @@ static function bool IsEyeInsideAperture(vector EyePos, vector LensCenter, vecto
 
     ToLens = LensCenter - EyePos;
     EyeDist = ToLens dot BoreDir;
-    // Eye must be behind the optic lens and within comfortable cheek-weld / arm reach.
-    if (EyeDist < 3.0 || EyeDist > MaxEyeDistUU)
+    if (EyeDist < 1.5 || EyeDist > MaxEyeDistUU)
     {
         OutDu = 0; OutDv = 0;
         return False;
@@ -77,7 +116,7 @@ static function bool IsEyeInsideAperture(vector EyePos, vector LensCenter, vecto
 
     ToInf = Normal((LensCenter + BoreDir * 4000.0) - EyePos);
     Den = ToInf dot BoreDir;
-    if (Den < 0.25)
+    if (Den < 0.35)
     {
         OutDu = 0; OutDv = 0;
         return False;
@@ -90,29 +129,24 @@ static function bool IsEyeInsideAperture(vector EyePos, vector LensCenter, vecto
     return (OutDu * OutDu + OutDv * OutDv) <= (ApertureRadiusUU * ApertureRadiusUU);
 }
 
-// Constant angular MOA scale at target distance DistUU so the reticle keeps
-// true optical angular size whether aimed at 2m or 60m.
+// Constant angular MOA scale at distance DistUU from the eye.
 static function float ReticlePanelScale(float DistUU, int ReticleType)
 {
     local float AngularFrac;
-    if (ReticleType == RET_Dot) AngularFrac = 0.028;
-    else if (ReticleType == RET_Crosshair) AngularFrac = 0.060;
-    else if (ReticleType == RET_Launcher) AngularFrac = 0.068;
-    else AngularFrac = 0.048;
+    if (ReticleType == RET_Dot) AngularFrac = 0.030;
+    else if (ReticleType == RET_ACOG) AngularFrac = 0.042;
+    else AngularFrac = 0.044;
     // KFVRStatusPanel native width is 100 UU.
-    return FClamp((DistUU * AngularFrac) / 100.0, 0.008, 3.0);
+    return FClamp((DistUU * AngularFrac) / 100.0, 0.002, 3.0);
 }
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
-    local int I;
     Rig = R;
     Surface = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
     if (Surface == None) return False;
     WhiteColor = new(None) class'ConstantColor';
     WhiteColor.Color.R = 255; WhiteColor.Color.G = 255; WhiteColor.Color.B = 255; WhiteColor.Color.A = 255;
-    FrameMetal = new(None) class'ConstantColor';
-    FrameMetal.Color.R = 26; FrameMetal.Color.G = 30; FrameMetal.Color.B = 34; FrameMetal.Color.A = 255;
 
     Surface.SetSize(256, 256);
     Surface.Client = self;
@@ -125,61 +159,50 @@ simulated function bool Initialize(KFVRWeaponRig R)
     ReticleMaterial.TwoSided = True;
     Skins[0] = ReticleMaterial;
 
-    FrameMaterial = new(None) class'FinalBlend';
-    FrameMaterial.Material = FrameMetal;
-    FrameMaterial.FrameBufferBlending = FB_Overwrite;
-    FrameMaterial.ZTest = True;
-    FrameMaterial.ZWrite = True;
-    FrameMaterial.TwoSided = True;
-
-    for (I = 0; I < 4; I++)
-    {
-        HoodWalls[I] = Spawn(class'KFVRHoloFrame', self);
-        if (HoodWalls[I] != None) HoodWalls[I].Skins[0] = FrameMaterial;
-    }
-
     DrawnReticle = -1;
     bHidden = True;
     return True;
 }
 
+simulated function ClearHoloPacket()
+{
+    if (Rig != None)
+        Rig.HoloData.Active = 0;
+}
+
 simulated function HideAll()
 {
-    local int I;
     bHidden = True;
     bApertureVisible = False;
-    for (I = 0; I < 4; I++)
-        if (HoodWalls[I] != None) HoodWalls[I].bHidden = True;
+    ClearHoloPacket();
 }
 
 simulated function UpdateSight(bool bEnabled)
 {
-    local int Ret;
-    local float Units, FwdM, UpM, ApM, ApUU, Du, Dv, TargetDistUU, HoodLenUU;
-    local vector BoreDir, SightRight, SightUp, LensCenter, HitLoc, HitNorm, TraceEnd, ReticlePos, WallScale;
-    local rotator WallRot, RetRot;
-    local Actor HitAct;
+    local int Ret, CircularFlag;
+    local name ChassisBone;
+    local coords BC;
+    local float Units, Scale, HalfWMesh, HalfHMesh, HalfWUU, HalfHUU, AngularScale;
+    local float EyeDist, Den, T, Du, Dv;
+    local vector LocalCenter, BoreDir, SightRight, SightUp, LensCenter, ZeroPoint, EyePos, Ray, Hit;
+    local rotator RetRot;
 
     if (!bEnabled || Rig == None || Rig.Gun == None || Rig.Visual == None || Rig.Visual.bHidden
         || Rig.bHolstered || !Rig.DominantTracked() || (Rig.Trader != None && Rig.Trader.bOpen)
         || (Rig.VRMenu != None && Rig.VRMenu.bOpen))
     {
+        if (Rig != None && Rig.Visual != None)
+            Rig.Visual.ApplyHoloLensGlass(False);
         HideAll();
         return;
     }
 
     Ret = ReticleForWeapon(Rig.Gun);
-    if (Ret == RET_None || Dualies(Rig.Gun) != None)
+    if (Ret == RET_None || !OpticSpecForWeapon(Rig.Gun, ChassisBone, LocalCenter, HalfWMesh, HalfHMesh, CircularFlag, AngularScale))
     {
+        Rig.Visual.ApplyHoloLensGlass(False);
         HideAll();
         return;
-    }
-
-    CurrentReticle = Ret;
-    if (CurrentReticle != DrawnReticle && Surface != None)
-    {
-        DrawnReticle = CurrentReticle;
-        Surface.Revision++;
     }
 
     Units = Rig.Tracking.UnitsPerMetre;
@@ -188,57 +211,94 @@ simulated function UpdateSight(bool bEnabled)
         HideAll();
         return;
     }
+
+    // Replace Tripwire's flat static decal texture with faint clear anti-reflective glass!
+    Rig.Visual.ApplyHoloLensGlass(True);
+
+    CurrentReticle = Ret;
+    if (CurrentReticle != DrawnReticle && Surface != None)
+    {
+        DrawnReticle = CurrentReticle;
+        Surface.Revision++;
+    }
+
+    Scale = Rig.Visual.DrawScale;
+    BC = Rig.Visual.GetBoneCoords(ChassisBone);
     GetAxes(Rig.AimRotation, BoreDir, SightRight, SightUp);
-    RailOffsetsFor(Rig.Gun, FwdM, UpM, ApM);
-    ApUU = ApM * Units;
 
-    // Never spawn fake made-up metal box hoods — always use the weapon's real KF1 3D optic housing.
-    if (HoodWalls[0] != None) HoodWalls[0].bHidden = True;
-    if (HoodWalls[1] != None) HoodWalls[1].bHidden = True;
-    if (HoodWalls[2] != None) HoodWalls[2].bHidden = True;
-    if (HoodWalls[3] != None) HoodWalls[3].bHidden = True;
-
-    LensCenter = Rig.DominantHandPosition() + BoreDir * (FwdM * Units) + SightUp * (UpM * Units);
-
-    // True optical aperture test: hide the reticle whenever the eye is off-axis!
-    bApertureVisible = IsEyeInsideAperture(Rig.Tracking.HeadPosition, LensCenter, BoreDir,
-        SightRight, SightUp, ApUU * 0.92, 0.85 * Units, Du, Dv);
-
-    if (!bApertureVisible)
+    if (VSize(BC.XAxis) > 0.5 && VSize(BC.YAxis) > 0.5 && VSize(BC.ZAxis) > 0.5 && Scale > 0.001)
     {
-        bHidden = True;
-        return;
+        LensCenter = BC.Origin + (BC.XAxis * LocalCenter.X + BC.YAxis * LocalCenter.Y + BC.ZAxis * LocalCenter.Z) * Scale;
+        HalfWUU = HalfWMesh * Scale;
+        HalfHUU = HalfHMesh * Scale;
     }
-
-    // Raycast along true bore axis so the stereo collimated reticle floats at the
-    // exact target convergence depth (zero double vision, zero wall Z-clipping!).
-    TargetDistUU = 45.0 * Units;
-    if (Rig.PC != None && Rig.PC.Pawn != None)
+    else
     {
-        TraceEnd = LensCenter + BoreDir * TargetDistUU;
-        HitAct = Rig.PC.Pawn.Trace(HitLoc, HitNorm, TraceEnd, LensCenter, True);
-        if (HitAct != None)
-            TargetDistUU = FClamp(VSize(HitLoc - LensCenter) - 4.0, 0.35 * Units, 45.0 * Units);
+        LensCenter = Rig.DominantHandPosition() + BoreDir * (0.12 * Units) + SightUp * (0.068 * Units);
+        HalfWUU = 0.015 * Units;
+        HalfHUU = 0.015 * Units;
     }
-    LastTargetDistM = TargetDistUU / Units;
+    LastLensCenter = LensCenter;
 
-    ReticlePos = LensCenter + BoreDir * TargetDistUU;
+    // Zero optically at 35 metres down the real bullet bore axis (exact point-of-impact match!).
+    LastTargetDistM = 35.0;
+    ZeroPoint = Rig.MuzzleLocation + BoreDir * (35.0 * Units);
+
+    // Publish complete lens/zero geometry so NativeCamera.cpp projects this reticle independently
+    // for Left Eye (eye=0) and Right Eye (eye=1) right inside RenderTrackedCamera!
+    Rig.HoloData.Active = 1;
+    Rig.HoloData.Circular = CircularFlag;
+    Rig.HoloData.LensCenter = LensCenter;
+    Rig.HoloData.BoreDir = BoreDir;
+    Rig.HoloData.SightRight = SightRight;
+    Rig.HoloData.SightUp = SightUp;
+    Rig.HoloData.ZeroPoint = ZeroPoint;
+    Rig.HoloData.HalfW = HalfWUU;
+    Rig.HoloData.HalfH = HalfHUU;
+    Rig.HoloData.AngularScale = AngularScale;
+
+    // Orient reticle quad parallel to the optic glass plane (facing rearward toward the eye).
     RetRot = OrthoRotation(-BoreDir, -SightRight, SightUp);
-    SetLocation(ReticlePos);
     SetRotation(RetRot);
-    SetDrawScale(ReticlePanelScale(TargetDistUU, CurrentReticle));
-    // KFVRStatusPanel is 100x50 (2:1); Z=2.0 gives an exact 1:1 square reticle quad for the 256x256 texture.
+    // KFVRStatusPanel is 100x50 (2:1); Z=2.0 produces an exact 1:1 square reticle quad.
     SetDrawScale3D(vect(1, 1, 2));
-    bHidden = False;
+
+    // Single-eye / flatscreen fallback placement (overridden per-eye in stereo VR by NativeCamera.cpp)
+    EyePos = Rig.Tracking.HeadPosition;
+    EyeDist = (LensCenter - EyePos) dot BoreDir;
+    bApertureVisible = False;
+    if (EyeDist > 1.5 && EyeDist < 120.0)
+    {
+        Ray = Normal(ZeroPoint - EyePos);
+        Den = Ray dot BoreDir;
+        if (Den > 0.35)
+        {
+            T = EyeDist / Den;
+            Hit = EyePos + Ray * T;
+            Du = (Hit - LensCenter) dot SightRight;
+            Dv = (Hit - LensCenter) dot SightUp;
+            if (CircularFlag != 0) bApertureVisible = ((Du * Du + Dv * Dv) <= (HalfWUU * HalfWUU));
+            else bApertureVisible = (Abs(Du) <= HalfWUU && Abs(Dv) <= HalfHUU);
+            if (bApertureVisible)
+            {
+                SetLocation(Hit - BoreDir * 0.25);
+                SetDrawScale(FClamp((T * AngularScale) / 100.0, 0.002, 0.25));
+                bHidden = False;
+                return;
+            }
+        }
+    }
+    bHidden = True;
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Glow, DimGlow, Black;
-    local int I, CX, CY, R, X, Y;
+    local color Glow, Halo, DimGlow, Black;
+    local int I, CX, CY, R, X, Y, Step;
     local float Ang;
     if (Tex != Surface || WhiteColor == None) return;
 
+    // Pure black background disappears cleanly under additive FB_Translucent!
     Black.R = 0; Black.G = 0; Black.B = 0; Black.A = 255;
     Tex.DrawTile(0, 0, 256, 256, 0, 0, 1, 1, WhiteColor, Black);
 
@@ -246,75 +306,69 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (CurrentReticle == RET_Dot)
     {
-        // Crisp red reflex dot
-        Glow.R = 255; Glow.G = 35; Glow.B = 28; Glow.A = 255;
-        DimGlow.R = 160; DimGlow.G = 20; DimGlow.B = 18; DimGlow.A = 255;
-        Tex.DrawTile(CX - 8, CY - 8, 16, 16, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - 42, CY - 2, 18, 4, 0, 0, 1, 1, WhiteColor, DimGlow);
-        Tex.DrawTile(CX + 24, CY - 2, 18, 4, 0, 0, 1, 1, WhiteColor, DimGlow);
+        // Authentic Aimpoint 2-MOA crisp glowing crimson red dot with vivid VR visibility
+        Halo.R = 165; Halo.G = 18; Halo.B = 16; Halo.A = 255;
+        Glow.R = 255; Glow.G = 46; Glow.B = 34; Glow.A = 255;
+        DimGlow.R = 255; DimGlow.G = 215; DimGlow.B = 195; DimGlow.A = 255;
+        Tex.DrawTile(CX - 22, CY - 22, 44, 44, 0, 0, 1, 1, WhiteColor, Halo);
+        Tex.DrawTile(CX - 14, CY - 14, 28, 28, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - 7, CY - 7, 14, 14, 0, 0, 1, 1, WhiteColor, DimGlow);
     }
     else if (CurrentReticle == RET_Holo)
     {
-        // EOTech 65 MOA glowing green holographic circle-dot
-        Glow.R = 45; Glow.G = 255; Glow.B = 110; Glow.A = 255;
-        DimGlow.R = 24; DimGlow.G = 190; DimGlow.B = 72; DimGlow.A = 255;
-        Tex.DrawTile(CX - 5, CY - 5, 10, 10, 0, 0, 1, 1, WhiteColor, Glow);
-        R = 72;
-        for (I = 0; I < 36; I++)
+        // Authentic EOTech 65-MOA glowing green holographic circle + center dot
+        Glow.R = 52; Glow.G = 255; Glow.B = 118; Glow.A = 255;
+        DimGlow.R = 32; DimGlow.G = 225; DimGlow.B = 90; DimGlow.A = 255;
+        Halo.R = 210; Halo.G = 255; Halo.B = 225; Halo.A = 255;
+        Tex.DrawTile(CX - 9, CY - 9, 18, 18, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - 4, CY - 4, 8, 8, 0, 0, 1, 1, WhiteColor, Halo);
+        R = 68;
+        for (I = 0; I < 48; I++)
         {
-            Ang = float(I) * 6.2831853 / 36.0;
+            Ang = float(I) * 6.2831853 / 48.0;
             X = CX + int(Cos(Ang) * float(R));
             Y = CY + int(Sin(Ang) * float(R));
             Tex.DrawTile(X - 4, Y - 4, 8, 8, 0, 0, 1, 1, WhiteColor, DimGlow);
         }
         // Cardinal EOTech hash ticks
-        Tex.DrawTile(CX - 3, CY - R - 18, 6, 20, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - 3, CY + R - 2, 6, 20, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - R - 18, CY - 3, 20, 6, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX + R - 2, CY - 3, 20, 6, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - 4, CY - R - 20, 8, 22, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - 4, CY + R - 2, 8, 22, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - R - 20, CY - 4, 22, 8, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX + R - 2, CY - 4, 22, 8, 0, 0, 1, 1, WhiteColor, Glow);
     }
-    else if (CurrentReticle == RET_Crosshair)
+    else if (CurrentReticle == RET_ACOG)
     {
-        // Precision Sharpshooter mil-dot crosshair
-        Glow.R = 255; Glow.G = 60; Glow.B = 45; Glow.A = 255;
-        DimGlow.R = 220; DimGlow.G = 240; DimGlow.B = 255; DimGlow.A = 255;
-        Tex.DrawTile(CX - 4, CY - 4, 8, 8, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(16, CY - 2, 92, 4, 0, 0, 1, 1, WhiteColor, DimGlow);
-        Tex.DrawTile(148, CY - 2, 92, 4, 0, 0, 1, 1, WhiteColor, DimGlow);
-        Tex.DrawTile(CX - 2, 16, 4, 92, 0, 0, 1, 1, WhiteColor, DimGlow);
-        Tex.DrawTile(CX - 2, 148, 4, 92, 0, 0, 1, 1, WhiteColor, DimGlow);
-        // Mil-dot stadia ticks
-        for (I = 1; I <= 3; I++)
+        // Authentic Trijicon ACOG illuminated crimson chevron tip at exact center (CX, CY) + drop stadia!
+        Glow.R = 255; Glow.G = 42; Glow.B = 36; Glow.A = 255;
+        Halo.R = 255; Halo.G = 195; Halo.B = 175; Halo.A = 255;
+        DimGlow.R = 195; DimGlow.G = 42; DimGlow.B = 38; DimGlow.A = 255;
+        // Glowing chevron wings descending from center apex (CX, CY)
+        for (Step = 0; Step < 32; Step++)
         {
-            Tex.DrawTile(CX - 10, CY + I * 26 - 2, 20, 4, 0, 0, 1, 1, WhiteColor, Glow);
-            Tex.DrawTile(CX - 2 + I * 26, CY - 8, 4, 16, 0, 0, 1, 1, WhiteColor, DimGlow);
-            Tex.DrawTile(CX - 2 - I * 26, CY - 8, 4, 16, 0, 0, 1, 1, WhiteColor, DimGlow);
+            Tex.DrawTile(CX - Step - 4, CY + Step - 3, 8, 8, 0, 0, 1, 1, WhiteColor, Glow);
+            Tex.DrawTile(CX + Step - 4, CY + Step - 3, 8, 8, 0, 0, 1, 1, WhiteColor, Glow);
         }
-    }
-    else if (CurrentReticle == RET_Launcher)
-    {
-        // Demolitions ballistic drop ladder chevrons (amber/orange)
-        Glow.R = 255; Glow.G = 165; Glow.B = 30; Glow.A = 255;
-        DimGlow.R = 210; DimGlow.G = 110; DimGlow.B = 20; DimGlow.A = 255;
-        Tex.DrawTile(CX - 36, CY - 3, 72, 6, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - 3, CY - 18, 6, 110, 0, 0, 1, 1, WhiteColor, DimGlow);
-        Tex.DrawTile(CX - 26, CY + 28, 52, 5, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - 18, CY + 56, 36, 5, 0, 0, 1, 1, WhiteColor, Glow);
-        Tex.DrawTile(CX - 10, CY + 82, 20, 5, 0, 0, 1, 1, WhiteColor, Glow);
+        // Crisp hot apex point
+        Tex.DrawTile(CX - 4, CY - 4, 8, 8, 0, 0, 1, 1, WhiteColor, Halo);
+        // Ballistic BDC vertical stadia post & range ticks below chevron
+        Tex.DrawTile(CX - 3, CY + 32, 6, 86, 0, 0, 1, 1, WhiteColor, DimGlow);
+        Tex.DrawTile(CX - 22, CY + 54, 44, 5, 0, 0, 1, 1, WhiteColor, Glow);
+        Tex.DrawTile(CX - 16, CY + 76, 32, 5, 0, 0, 1, 1, WhiteColor, DimGlow);
+        Tex.DrawTile(CX - 12, CY + 98, 24, 5, 0, 0, 1, 1, WhiteColor, DimGlow);
+        // Subtle horizontal framing stadia bars
+        Tex.DrawTile(16, CY - 3, 68, 6, 0, 0, 1, 1, WhiteColor, DimGlow);
+        Tex.DrawTile(172, CY - 3, 68, 6, 0, 0, 1, 1, WhiteColor, DimGlow);
     }
 }
 
 simulated function Destroyed()
 {
-    local int I;
-    for (I = 0; I < 4; I++)
-        if (HoodWalls[I] != None) { HoodWalls[I].Skins[0] = None; HoodWalls[I].Destroy(); HoodWalls[I] = None; }
+    ClearHoloPacket();
     Skins[0] = None;
     if (Surface != None) { Surface.Client = None; Level.ObjectPool.FreeObject(Surface); Surface = None; }
     if (ReticleMaterial != None) { ReticleMaterial.Material = None; ReticleMaterial = None; }
-    if (FrameMaterial != None) { FrameMaterial.Material = None; FrameMaterial = None; }
     WhiteColor = None;
-    FrameMetal = None;
+    Rig = None;
     Super.Destroyed();
 }
 

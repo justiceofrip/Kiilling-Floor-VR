@@ -14,7 +14,7 @@ function int Main(string Parms)
 {
     local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin;
     local rotator RRight, RLeft, SyrRot, FragRot;
-    local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc;
+    local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc, WF, WR, WU, WFI, WRI, WUI;
     local coords CurlC;
     local bool Vis;
     local int AddR, AddL, HStep;
@@ -399,6 +399,41 @@ function int Main(string Parms)
         "MP7 behind-wrist magazine grasp is rejected cleanly");
     Check(!class'KFVRMagazineGrip'.static.IsErgonomicRestGrasp(vect(-20, -41, 31), vect(0.14, 0.43, -0.88), vect(0.11, 0.88, 0.45), 66.0),
         "MP5 inverted-hand magazine toss frame is rejected cleanly");
+
+    // 24. v0.2.31: Rugged outside-wrist PDA, literal compass, click/beep audio,
+    // resizable chest & back grab-zone radii, and stereo collimated holographic sights
+    Check(StaticMesh'KFVRGameplay.KFVRWristPDA' != None
+        && Texture'KFVRGameplay.Textures.KFVRWristPDATex' != None
+        && StaticMesh'KFVRGameplay.KFVRZoneSphere' != None
+        && Sound'KFVRGameplay.KFVRPdaClick' != None
+        && Sound'KFVRGameplay.KFVRPdaBeep' != None,
+        "Rugged Wrist PDA mesh/texture, Rig Zone sphere, and physical click + touch beep sounds resolve cleanly");
+    Check(!class'KFVRWeaponRig'.default.bCfgWristInside,
+        "Wrist PDA defaults to OUTSIDE (dorsal wristwatch) mounting to prevent accidental touches");
+    class'KFVRStatusDisplay'.static.ComputeWristFrame(rot(0, 0, 0), False, False, WF, WR, WU);
+    class'KFVRStatusDisplay'.static.ComputeWristFrame(rot(0, 0, 0), False, True, WFI, WRI, WUI);
+    Check(WF.Y < -0.90 && WFI.Y > 0.70 && (WF dot WFI) < -0.50,
+        "Outside-wrist and inside-wrist PDA mounts face opposite sides of the offhand forearm");
+    Check(class'KFVRStatusDisplay'.static.IsCompassTouchUV(0.80, 0.50)
+        && !class'KFVRStatusDisplay'.static.IsCompassTouchUV(0.25, 0.50),
+        "Main Wrist PDA compass touch region hits only the right-side circular compass");
+    Check(class'KFVRStatusDisplay'.static.OptionsTileAtUV(0.15, 0.30) == 0
+        && class'KFVRStatusDisplay'.static.OptionsTileAtUV(0.85, 0.70) == 5
+        && class'KFVRStatusDisplay'.static.OptionsTileAtUV(0.50, 0.92) == -1,
+        "Wrist PDA Options 2x3 touchscreen grid maps tiles 0..5 cleanly and excludes lower chin buttons");
+    Check(class'KFVRWeaponRig'.static.ClampSlotRadius(0.02) == 0.10
+        && class'KFVRWeaponRig'.static.ClampSlotRadius(0.95) == 0.45
+        && class'KFVRWeaponRig'.static.DefaultSlotRadius(2) >= 0.25
+        && class'KFVRWeaponRig'.static.SlotDisplayName(2) == "BACK PRIMARY"
+        && class'KFVRWeaponRig'.static.SlotDisplayName(7) == "AMMO POUCH",
+        "Grab-zone radii clamp safely to 10-45 cm across chest rig and back primary holsters");
+    Check(Abs(class'KFVRHolsterProps'.static.StepSlotRadius(0.22) - 0.24) < 0.005
+        && Abs(class'KFVRHolsterProps'.static.StepSlotRadius(0.44) - 0.12) < 0.005,
+        "Rig Edit trigger-tap radius stepper increments in 4 cm steps and wraps cleanly");
+    Check(class'KFVRWeaponRig'.default.bCfgHoloSights,
+        "True stereoscopic collimated holographic sights are enabled by default");
+    Check(class'KFVRWeaponVisual'.static.HoloGlassSkinIndex(None) == -1,
+        "Null weapon safely reports no optical glass skin override");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

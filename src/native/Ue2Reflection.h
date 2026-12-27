@@ -14,7 +14,8 @@ struct ReflectedOffsets {
     bool coreReady=false;
     bool rigReady=false;
     // Actor / LevelInfo / Controller / PlayerController / Pawn / Weapon
-    std::uint32_t actorLevel=0,actorOwner=0,actorLocation=0,actorRotation=0;
+    std::uint32_t actorLevel=0,actorOwner=0,actorLocation=0,actorRotation=0,actorDrawScale=0;
+    BoolField actorHidden{},actorDeleteMe{};
     std::uint32_t levelNetMode=0,levelPauser=0;
     std::uint32_t controllerPawn=0;
     std::uint32_t pcPlayer=0,pcViewTarget=0;
@@ -24,10 +25,11 @@ struct ReflectedOffsets {
     std::uint32_t pawnHealth=0,pawnController=0,pawnEyeHeight=0,pawnWeapon=0;
     std::uint32_t weaponFireMode=0;
     // KFVRWeaponRig fields (resolved lazily once KFVRGameplay.u is loaded)
-    std::uint32_t rigTracking=0,rigFeedback=0,rigSettings=0,rigMuzzle=0,rigAim=0,rigGun=0;
+    std::uint32_t rigTracking=0,rigFeedback=0,rigSettings=0,rigHoloData=0,rigHoloSight=0,rigMuzzle=0,rigAim=0,rigGun=0;
     BoolField rigGenericAim{},rigGenericWantsFire{},rigGenericWantsAltFire{};
     // FName IDs for hot-path event/function checks
     std::uint32_t fnPlayerTick=0,fnUpdateRotation=0,fnRigTick=0,fnPlayerCalcView=0;
+    std::uint32_t fnDestroyed=0,fnClientTravel=0;
     std::uint32_t fnRenderOverlays=0,fnClientStopFire=0;
     std::uint32_t fnSetRecoil=0,fnRecoilHandler=0,fnHandleRecoil=0,fnShakeView=0,fnWeaponShakeView=0;
     std::uint32_t fnModeDoFire=0,fnDoFireEffect=0,fnAdjustAim=0,fnGetFireStart=0,fnGetEffectStart=0,fnEyePosition=0;

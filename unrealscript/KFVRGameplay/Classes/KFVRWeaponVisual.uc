@@ -42,9 +42,11 @@ var bool bBoltRestCaptured, bBowRestCaptured;
 var vector BoltRestX, BoltRestY, BoltRestZ;
 var vector BowLRestX, BowLRestY, BowLRestZ, BowRRestX, BowRRestY, BowRRestZ;
 var KFVRHoloFrame StockCap;
-var ConstantColor StockCapColor;
-var FinalBlend StockCapMat, BodyTwoSidedMat;
-var bool bUsingLocalRepairedMesh;
+var ConstantColor StockCapColor, HoloGlassColor;
+var FinalBlend StockCapMat, BodyTwoSidedMat, HoloGlassMat;
+var Material OrigHoloGlassSkin;
+var int HoloGlassSlotIdx;
+var bool bHoloGlassActive, bUsingLocalRepairedMesh;
 var KFVRTraderProp DualRevShells[6];
 var vector DualRevLocalRel[6], DualRevBarrelX, DualRevBarrelY, DualRevBarrelZ;
 var bool bDualRevCaptured, bDualRevPropsInit;
@@ -85,6 +87,55 @@ static function bool NeedsTwoSidedBodyFallback(Weapon Source)
         || Source.IsA('Bullpup') || Source.IsA('SCARMK17AssaultRifle')
         || Source.IsA('FNFAL_ACOG_AssaultRifle')
         || Source.IsA('FlameThrower') || Source.IsA('M32GrenadeLauncher');
+}
+// Returns the exact stock material slot holding the flat painted reticle decal on
+// KF1's built-in optical sight weapons, or -1 if the weapon uses open irons / PiP scope.
+static function int HoloGlassSkinIndex(Weapon Source)
+{
+    if (Source==None) return -1;
+    // M4203 uses open iron sights (SkinRefs(1)=""); regular/Camo M4 use Aimpoint_sight_shdr in Skins[1].
+    if (Source.IsA('M4203AssaultRifle')) return -1;
+    if (Source.IsA('M7A3MMedicGun')) return 2; // Keep Skins[1] untouched (live ammo counter)!
+    if (Source.IsA('SCARMK17AssaultRifle') || Source.IsA('Bullpup') || Source.IsA('M4AssaultRifle')
+        || Source.IsA('MP5MMedicGun') || Source.IsA('MP7MMedicGun') || Source.IsA('FNFAL_ACOG_AssaultRifle'))
+        return 1;
+    return -1;
+}
+// Replaces Tripwire's flat painted reticle sticker with faint anti-reflective tinted optical
+// glass while 3D collimated holographic sights are enabled, and restores stock decals when off.
+simulated function ApplyHoloLensGlass(bool bClearGlass)
+{
+    local int Idx;
+    if (Level.NetMode==NM_DedicatedServer || SourceWeapon==None) return;
+    Idx=HoloGlassSkinIndex(SourceWeapon);
+    if (Idx<0 || Idx>=Skins.Length) return;
+    if (bClearGlass==bHoloGlassActive && HoloGlassSlotIdx==Idx) return;
+    if (bClearGlass)
+    {
+        if (OrigHoloGlassSkin==None) OrigHoloGlassSkin=Skins[Idx];
+        if (HoloGlassColor==None)
+        {
+            HoloGlassColor=new(None) class'ConstantColor';
+            HoloGlassColor.Color.R=6; HoloGlassColor.Color.G=16; HoloGlassColor.Color.B=18; HoloGlassColor.Color.A=255;
+        }
+        if (HoloGlassMat==None)
+        {
+            HoloGlassMat=new(None) class'FinalBlend';
+            HoloGlassMat.Material=HoloGlassColor;
+            HoloGlassMat.FrameBufferBlending=FB_Translucent;
+            HoloGlassMat.ZTest=True;
+            HoloGlassMat.ZWrite=False;
+            HoloGlassMat.TwoSided=False;
+        }
+        Skins[Idx]=HoloGlassMat;
+        HoloGlassSlotIdx=Idx;
+        bHoloGlassActive=True;
+    }
+    else if (bHoloGlassActive)
+    {
+        if (OrigHoloGlassSkin!=None) Skins[Idx]=OrigHoloGlassSkin;
+        bHoloGlassActive=False;
+    }
 }
 // Measured centroid offsets (metres) from stock UKX magazine bone origin to the ergonomic
 // grip center of each magazine body (used when palm-space Reload grasp is unavailable or
@@ -697,7 +748,8 @@ simulated function Destroyed()
     if (StockCap!=None) { StockCap.Skins[0]=None; StockCap.Destroy(); StockCap=None; }
     if (StockCapMat!=None) { StockCapMat.Material=None; StockCapMat=None; }
     if (BodyTwoSidedMat!=None) { BodyTwoSidedMat.Material=None; BodyTwoSidedMat=None; }
-    StockCapColor=None;
+    if (HoloGlassMat!=None) { HoloGlassMat.Material=None; HoloGlassMat=None; }
+    StockCapColor=None; HoloGlassColor=None; OrigHoloGlassSkin=None;
     for (I=0;I<6;I++) if (DualRevShells[I]!=None) { DualRevShells[I].Destroy(); DualRevShells[I]=None; }
     if (MagazineGrip!=None) MagazineGrip.Destroy();
     if (MagazineSocket!=None) MagazineSocket.Destroy();

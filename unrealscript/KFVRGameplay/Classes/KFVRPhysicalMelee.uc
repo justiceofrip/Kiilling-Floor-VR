@@ -71,7 +71,7 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
     if (bMotionSampled && (R.Tracking.InputSerial <= LastMotionSerial || Now <= LastMotionTime)) return;
     bMotionSampled = True; LastMotionSerial = R.Tracking.InputSerial; LastMotionTime = Now;
 
-    if (VSize(GripPos - R.DockPosition(3)) < 0.20 * R.Tracking.UnitsPerMetre) { ResetMotion(); return; }
+    if (VSize(GripPos - R.DockPosition(3)) < R.GetSlotRadius(3) * R.Tracking.UnitsPerMetre) { ResetMotion(); return; }
     if (Motion == None) Motion = new(None) class'KFVRMeleeState';
 
     LightMode = KFMeleeFire(M.GetFireMode(0));

@@ -386,8 +386,8 @@ function UpdateControls()
         else ManualStepIdleSec=0.0;
 
         // Step 2: Dip ejected pistol(s) to chest or hip pouch to insert fresh mags!
-        bInPouchR=bRightTracked && class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.RightPosition,ChestPos,HipR,HipL,Units);
-        bInPouchL=bLeftTracked && class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.LeftPosition,ChestPos,HipR,HipL,Units);
+        bInPouchR=bRightTracked && class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.RightPosition,ChestPos,HipR,HipL,Units,VRRig.GetSlotRadius(7),VRRig.GetSlotRadius(0),VRRig.GetSlotRadius(1));
+        bInPouchL=bLeftTracked && class'KFVRGenericDualControl'.static.IsInDualPouchZone(VRRig.Tracking.LeftPosition,ChestPos,HipR,HipL,Units,VRRig.GetSlotRadius(7),VRRig.GetSlotRadius(0),VRRig.GetSlotRadius(1));
 
         if (RightManualStep==1 && RightStepTimer>=0.20 && bInPouchR)
         {

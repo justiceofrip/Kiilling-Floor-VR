@@ -99,14 +99,16 @@ static function ComputeDualRackRefill(int CurR, int CapR, int CurL, int CapL, in
 }
 
 // Generous pouch zone (chest ammo rig OR either hip holster) for inserting fresh mags into ejected dual pistols!
-static function bool IsInDualPouchZone(vector HandPos, vector ChestPos, vector HipR, vector HipL, float Units)
+static function bool IsInDualPouchZone(vector HandPos, vector ChestPos, vector HipR, vector HipL, float Units,
+    optional float ChestRadM, optional float HipRRadM, optional float HipLRadM)
 {
-    local float Rad;
     if (Units < 1.0) return False;
-    Rad = 0.24 * Units;
-    return VSize(HandPos - ChestPos) <= Rad
-        || VSize(HandPos - HipR) <= Rad
-        || VSize(HandPos - HipL) <= Rad;
+    if (ChestRadM <= 0.0) ChestRadM = 0.24;
+    if (HipRRadM <= 0.0) HipRRadM = 0.24;
+    if (HipLRadM <= 0.0) HipLRadM = 0.24;
+    return VSize(HandPos - ChestPos) <= ChestRadM * Units
+        || VSize(HandPos - HipR) <= HipRRadM * Units
+        || VSize(HandPos - HipL) <= HipLRadM * Units;
 }
 
 // Dual pistol slide-rack ONLY arms after at least one mag-inserted (Step 2) pistol
@@ -731,8 +733,8 @@ function Update(KFVRWeaponRig R, Dualies W, float RealDelta)
         else ManualStepIdleSec = 0.0;
 
         // Step 2: Bring ejected pistol(s) down to chest or hip pouch to seat fresh magazines!
-        bInPouchR = bRightTracked && IsInDualPouchZone(Rig.Tracking.RightPosition, ChestPos, HipR, HipL, Units);
-        bInPouchL = bLeftTracked && IsInDualPouchZone(Rig.Tracking.LeftPosition, ChestPos, HipR, HipL, Units);
+        bInPouchR = bRightTracked && IsInDualPouchZone(Rig.Tracking.RightPosition, ChestPos, HipR, HipL, Units, Rig.GetSlotRadius(7), Rig.GetSlotRadius(0), Rig.GetSlotRadius(1));
+        bInPouchL = bLeftTracked && IsInDualPouchZone(Rig.Tracking.LeftPosition, ChestPos, HipR, HipL, Units, Rig.GetSlotRadius(7), Rig.GetSlotRadius(0), Rig.GetSlotRadius(1));
 
         if (RightManualStep == 1 && RightStepTimer >= 0.20 && bInPouchR)
         {
