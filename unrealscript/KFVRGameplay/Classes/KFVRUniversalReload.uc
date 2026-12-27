@@ -367,7 +367,6 @@ static function int ActionHandleSide(KFWeapon W)
 function vector HeldMagWorldPos(vector OffPos, rotator OffRot, float Units)
 {
     local vector HX, HY, HZ, P, BodyOffM;
-    local rotator TmpRot;
     local float InwardY;
     if (bBoltActionSingle)
     {
@@ -377,11 +376,10 @@ function vector HeldMagWorldPos(vector OffPos, rotator OffRot, float Units)
         return OffPos + HX * (0.095 * Units) + HY * (InwardY * 0.018 * Units);
     }
     if (Rig != None && Rig.Visual != None && Rig.Visual.MagazineGrip != None
-        && Rig.Visual.MagazineGrip.bCalibrated && Rig.Visual.MagazineGrip.bPalmSpaceGeneric
+        && Rig.Visual.MagazineGrip.bCalibrated && Rig.Visual.MagazineGrip.bGenericMagazine
         && !Rig.bCfgLeftHanded)
     {
-        Rig.Visual.MagazineGrip.ComputeHeldGenMagWorld(OffPos, OffRot, Units, P, TmpRot);
-        return P;
+        return Rig.Visual.MagazineGrip.HeldMagWorldPos(OffPos, OffRot, Units);
     }
     GetAxes(OffRot, HX, HY, HZ);
     InwardY = 1.0;
@@ -489,9 +487,9 @@ function UpdateActionHandPose(float Units)
     if (bPullingSeatedMag && Rig != None && Rig.Visual != None)
     {
         if (Rig.Visual.MagazineGrip != None && Rig.Visual.MagazineGrip.bCalibrated
-            && Rig.Visual.MagazineGrip.bPalmSpaceGeneric && !Rig.bCfgLeftHanded)
+            && Rig.Visual.MagazineGrip.bGenericMagazine && !Rig.bCfgLeftHanded)
         {
-            Rig.Visual.MagazineGrip.ComputeSeatedMagPalmWorld(Rig.Visual.GenMagRest(), Rig.Visual.Rotation, Units, MagPullPalmWorld, MagPullPalmRotation);
+            // Seated-mag latching places MagazineGrip directly at (GenMagRest, Visual.Rotation) in UpdateHands!
             bMagPullPalmValid = True;
         }
         else
@@ -1020,7 +1018,6 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
     local StaticMesh SM;
     local plane Bounds;
     local vector HX, HY, HZ, MagPos;
-    local rotator MagBoneRot, MagActorRot;
     local float InwardY, Scale;
     if (!bShow)
     {
@@ -1045,13 +1042,10 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
         if (HeldRealMag != None && HeldRealMag.bMagIsolated)
         {
             if (Rig.Visual.MagazineGrip != None && Rig.Visual.MagazineGrip.bCalibrated
-                && Rig.Visual.MagazineGrip.bPalmSpaceGeneric && !Rig.bCfgLeftHanded)
+                && Rig.Visual.MagazineGrip.bGenericMagazine && !Rig.bCfgLeftHanded)
             {
                 Rig.Visual.MagazineGrip.PoseAt(HandPos, HandRot, Units);
-                Rig.Visual.MagazineGrip.ComputeHeldGenMagWorld(HandPos, HandRot, Units, MagPos, MagBoneRot);
-                MagActorRot = class'KFVRMagazineGrip'.static.ComputeActorRotForMagBone(
-                    MagBoneRot, Rig.Visual.GenMagX, Rig.Visual.GenMagY, Rig.Visual.GenMagZ);
-                HeldRealMag.PoseAtWorld(MagPos, MagActorRot, Units);
+                HeldRealMag.PoseAtWorld(Rig.Visual.MagazineGrip.Location, HandRot, Units);
             }
             else
             {

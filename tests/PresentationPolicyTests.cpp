@@ -17,6 +17,12 @@ int main(){
     CHECK(!runtime::PairMatchesFrame(r,next,d,t));CHECK(held.CanPresent(r,next));
     CHECK(held.RenderedTracking().head.position.x==tracking.head.position.x&&held.RenderedTracking().predictedNs==t.predictedNs);
     auto stale=next;stale.predictedNs=tracking.predictedNs+100000001;CHECK(!held.CanPresent(r,stale));
+    // Trader-end GC + wave Zed loading (~0.8-3.0s) stays smoothly in ATW reprojection within 4.0s grace,
+    // while longer hangs/map transitions (>4.0s) still fall back to the Horzine OpenXR Bridge plate.
+    auto traderStall=next;traderStall.predictedNs=tracking.predictedNs+3500000000LL;
+    CHECK(held.CanPresent(r,traderStall,runtime::kGameplayReprojectionGraceNs));
+    auto longLoad=next;longLoad.predictedNs=tracking.predictedNs+runtime::kGameplayReprojectionGraceNs+1;
+    CHECK(!held.CanPresent(r,longLoad,runtime::kGameplayReprojectionGraceNs));
     stale=next;stale.predictedNs=tracking.predictedNs-1;CHECK(!held.CanPresent(r,stale));
     stale=next;++stale.spaceGeneration;CHECK(!held.CanPresent(r,stale));
     stale=next;stale.focused=false;CHECK(!held.CanPresent(r,stale));stale=next;stale.headValid=false;CHECK(!held.CanPresent(r,stale));

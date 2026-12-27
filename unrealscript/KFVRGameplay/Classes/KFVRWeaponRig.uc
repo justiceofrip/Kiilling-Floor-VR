@@ -1652,10 +1652,10 @@ function UpdateHands()
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun
             && UniversalReload.bHoldingMag && !UniversalReload.bBoltActionSingle
             && Visual!=None && !Visual.bHidden && Visual.MagazineGrip!=None
-            && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bPalmSpaceGeneric && (Tracking.Flags & 3)==3)
+            && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bGenericMagazine && (Tracking.Flags & 3)==3)
         {
-            // Tripwire's sculpted 16-bone magazine grasp in Palm space (zero wrist twist,
-            // exact drum/banana/stick/SCAR/FAL finger wrap!).
+            // Tripwire's sculpted 16-bone magazine grasp in Magazine-Rest space (1:1 with SCAR:
+            // magazine stays upright with controller while fingers wrap drum/banana/stick/box mag!).
             LeftGrasp=Visual.MagazineGrip;
         }
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && UniversalReload!=None && UniversalReload.Gun==Gun
@@ -1663,9 +1663,9 @@ function UpdateHands()
             && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             // Immediately latch the offhand onto the seated magazine (MKb42, AK47, etc.) BEFORE pulling out!
-            if (Visual.MagazineGrip!=None && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bPalmSpaceGeneric)
+            if (Visual.MagazineGrip!=None && Visual.MagazineGrip.bCalibrated && Visual.MagazineGrip.bGenericMagazine)
             {
-                Visual.MagazineGrip.PoseAt(UniversalReload.MagPullPalmWorld,UniversalReload.MagPullPalmRotation,Tracking.UnitsPerMetre);
+                Visual.MagazineGrip.PoseAtSeatedMag(Visual.GenMagRest(),Visual.Rotation,Tracking.UnitsPerMetre);
                 LeftGrasp=Visual.MagazineGrip;
             }
             else if (LeftHand!=None)

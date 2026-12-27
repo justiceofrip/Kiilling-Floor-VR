@@ -18,8 +18,12 @@ inline bool PairMatchesFrame(const PresentationRequirements& requirements,
         ticket.trackingGeneration==tracking.generation && ticket.spaceGeneration==tracking.spaceGeneration &&
         ticket.predictedNs==tracking.predictedNs;
 }
-// A completed pair can be reprojected briefly using ITS original view poses.
-// This is separate from accepting a fresh pair for the current tracking sample.
+// A completed pair can be reprojected smoothly via headset ATW using ITS original
+// view poses during brief UE2 stalls (e.g. Trader-end ClientForceCollectGarbage +
+// wave Zed package loads take ~0.8-3.0s) without jarring the player into the Horzine
+// OpenXR Bridge loading plate.
+inline constexpr std::int64_t kGameplayReprojectionGraceNs = 4000000000LL; // 4.0 s
+
 class RetainedProjection {
     PresentationRequirements requirements_{};TrackingFrame rendered_{};
     bool valid_=false;

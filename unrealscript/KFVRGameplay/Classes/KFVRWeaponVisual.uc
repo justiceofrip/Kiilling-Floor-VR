@@ -1272,7 +1272,7 @@ simulated function vector GenModelToBoneOffset(vector ModelOff, bool bAction)
 simulated function ClearGenericPhysicalPose()
 {
     bGenReloadOwned=False;
-    if (MagazineGrip!=None && MagazineGrip.bPalmSpaceGeneric) MagazineGrip.bHidden=True;
+    if (MagazineGrip!=None && MagazineGrip.bGenericMagazine) MagazineGrip.bHidden=True;
     if (bGenMagFound)
     {
         SetBoneScale(2,1.0,GenMagBone);
@@ -1298,12 +1298,12 @@ simulated function ClearGenericPhysicalPose()
 simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01, optional float BoltLift01, optional bool bLeftHanded, optional float MagGuideAlpha)
 {
     local vector ModelOff, HX, HY, HZ, PalmCenter, BodyOffM, BX, BY, BZ;
-    local rotator Desired, LiftTurn, FlexTurn, MagBoneRot, RestMagRot;
+    local rotator Desired, LiftTurn, FlexTurn;
     local float T, InwardY, Units, TravelM;
     local coords C;
     bGenReloadOwned=True;
     Units=DrawScale*ModelUnitsPerMetre;
-    if (MagazineGrip!=None && MagazineGrip.bPalmSpaceGeneric)
+    if (MagazineGrip!=None && MagazineGrip.bGenericMagazine)
     {
         if (bMagHeld && !bLeftHanded) MagazineGrip.PoseAt(HandPos,HandRot,Units);
         else MagazineGrip.bHidden=True;
@@ -1313,18 +1313,11 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
         if (bMagHeld)
         {
             SetBoneScale(2,1.0,GenMagBone);
-            if (MagazineGrip!=None && MagazineGrip.bCalibrated && MagazineGrip.bPalmSpaceGeneric && !bLeftHanded)
+            if (MagazineGrip!=None && MagazineGrip.bCalibrated && MagazineGrip.bGenericMagazine && !bLeftHanded)
             {
-                MagazineGrip.ComputeHeldGenMagWorld(HandPos,HandRot,Units,PalmCenter,MagBoneRot);
-                if (MagGuideAlpha>0.01)
-                {
-                    RestMagRot=OrthoRotation(GenMagX>>Rotation,GenMagY>>Rotation,GenMagZ>>Rotation);
-                    Desired=class'KFVRBodyIKMath'.static.LerpRotator(MagBoneRot,RestMagRot,FClamp(MagGuideAlpha,0.0,0.85));
-                }
-                else
-                {
-                    Desired=MagBoneRot;
-                }
+                // Magazine-Rest space (1:1 with SCAR PoseMagazine): magazine stays upright
+                // aligned to controller HandRot while LeftHand wraps all 15 sculpted fingers around it!
+                PalmCenter=MagazineGrip.HeldMagWorldPos(HandPos,HandRot,Units);
             }
             else
             {
@@ -1332,8 +1325,8 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
                 InwardY=1.0; if (bLeftHanded) InwardY=-1.0;
                 BodyOffM=HeldMagBodyOffsetM(SourceWeapon);
                 PalmCenter=HandPos+HX*((0.076+BodyOffM.X)*Units)+HY*(InwardY*(0.024+BodyOffM.Y)*Units)+HZ*((0.012+BodyOffM.Z)*Units);
-                Desired=OrthoRotation(GenMagX>>HandRot,GenMagY>>HandRot,GenMagZ>>HandRot);
             }
+            Desired=OrthoRotation(GenMagX>>HandRot,GenMagY>>HandRot,GenMagZ>>HandRot);
             ModelOff=((PalmCenter-Location)<<Rotation)/DrawScale-GenMagLocal;
             SetBoneDirection(GenMagBone,Desired,vect(0,0,0),1.0,1);
             SetBoneLocation(GenMagBone,GenModelToBoneOffset(ModelOff,False),1.0);

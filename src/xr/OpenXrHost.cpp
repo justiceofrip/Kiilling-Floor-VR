@@ -387,10 +387,11 @@ struct Host {
                     if(!submit)++report.rejectedPairs;
                     if(submit){fresh=true;retained.Remember(report.requirements,tracking,descriptor,ticket);retainedViews=projectionViews;}
                 }
-                // Allow up to 450 ms of smooth headset ATW reprojection on brief UE2 GC/spawn
-                // hitches before switching to the Horzine OpenXR Bridge loading plate (real map
-                // transitions take 1.5-5s and still display the loading plate cleanly!).
-                if(!submit&&retained.CanPresent(report.requirements,tracking,450000000)){
+                // Allow up to 4.0s of smooth headset ATW reprojection across Trader-end
+                // ClientForceCollectGarbage() + wave Zed asset loads (~0.8-3.0s UE2 stalls)
+                // so players are NOT pulled into the Horzine OpenXR Bridge screen when Trader
+                // time ends, while startup & prolonged map loads still show the loading plate!
+                if(!submit&&retained.CanPresent(report.requirements,tracking,runtime::kGameplayReprojectionGraceNs)){
                     // xrEndFrame uses each swapchain's most recently released image.
                     // Keep its actual render poses/FOVs, never substitute new poses.
                     projectionViews=retainedViews;submit=true;

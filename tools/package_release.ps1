@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.29-preview',
+    [string]$Version = 'v0.2.30-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'

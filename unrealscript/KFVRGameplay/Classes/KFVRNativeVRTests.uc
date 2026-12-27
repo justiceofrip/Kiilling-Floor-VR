@@ -390,6 +390,16 @@ function int Main(string Parms)
     Check(class'KFVRDroppedMag'.default.DrawType == DT_StaticMesh,
         "KFVRDroppedMag uses zero-skinning DT_StaticMesh instead of heavy 18k-tri skeletal weapon mesh");
 
+    // 23. v0.2.30: Magazine-Rest space generic grasp ergonomics & audited frame filters
+    Check(class'KFVRMagazineGrip'.static.IsErgonomicRestGrasp(vect(-15, -29, -14), vect(0.89, 0.43, 0.0), vect(-0.05, 0.11, 0.99), 66.0),
+        "M4 upright beer-can rest-space magazine grasp passes ergonomic check");
+    Check(class'KFVRMagazineGrip'.static.IsErgonomicRestGrasp(vect(-16, 5, -49), vect(0.85, 0.06, 0.51), vect(0.14, -0.98, -0.10), 66.0),
+        "SCAR/FAL under-cradle rest-space magazine grasp passes ergonomic check");
+    Check(!class'KFVRMagazineGrip'.static.IsErgonomicRestGrasp(vect(27, -13, -14), vect(0.86, 0.35, 0.35), vect(-0.31, -0.16, 0.93), 66.0),
+        "MP7 behind-wrist magazine grasp is rejected cleanly");
+    Check(!class'KFVRMagazineGrip'.static.IsErgonomicRestGrasp(vect(-20, -41, 31), vect(0.14, 0.43, -0.88), vect(0.11, 0.88, 0.45), 66.0),
+        "MP5 inverted-hand magazine toss frame is rejected cleanly");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;
