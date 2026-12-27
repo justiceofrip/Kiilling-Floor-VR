@@ -378,11 +378,7 @@ struct Host {
                                 else submit=false;
                             }
                             if(submit&&desktopMirror.Active()){
-                                const bool wasPresented=desktopMirrorPresented;
-                                if(desktopMirror.PresentTexture(device.Get(),context.Get(),swapTextures[0])&&!wasPresented){
-                                    desktopMirrorPresented=true;
-                                    std::cerr<<"desktop_mirror=first_frame_presented"<<std::endl;
-                                }
+                                desktopMirror.CaptureTexture(device.Get(),context.Get(),swapTextures[0]);
                             }
                             feedback.consumed=submit;
                             for(unsigned eye=0;eye<2;++eye){XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};Check(api.ReleaseSwapchainImage(swapchains[eye],&release),"Release eye image");waited[eye]=acquired[eye]=false;}
@@ -391,7 +387,10 @@ struct Host {
                     if(!submit)++report.rejectedPairs;
                     if(submit){fresh=true;retained.Remember(report.requirements,tracking,descriptor,ticket);retainedViews=projectionViews;}
                 }
-                if(!submit&&retained.CanPresent(report.requirements,tracking)){
+                // Allow up to 450 ms of smooth headset ATW reprojection on brief UE2 GC/spawn
+                // hitches before switching to the Horzine OpenXR Bridge loading plate (real map
+                // transitions take 1.5-5s and still display the loading plate cleanly!).
+                if(!submit&&retained.CanPresent(report.requirements,tracking,450000000)){
                     // xrEndFrame uses each swapchain's most recently released image.
                     // Keep its actual render poses/FOVs, never substitute new poses.
                     projectionViews=retainedViews;submit=true;
@@ -438,6 +437,15 @@ struct Host {
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=frameTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         if(submit||submitLoadingPlate){end.layerCount=1;end.layers=&base;}
         const auto result=api.EndFrame(session,&end);frameOpen=false;Check(result,"End frame");++report.endedFrames;
+        // Render and present the 64-bit spectator mirror AFTER xrEndFrame (non-blocking
+        // DXGI_PRESENT_DO_NOT_WAIT) so DWM/OBS/Discord capture NEVER delays HMD submission!
+        if(desktopMirror.Active()){
+            const bool wasPresented=desktopMirrorPresented;
+            if(desktopMirror.PresentCaptured(device.Get(),context.Get())&&!wasPresented){
+                desktopMirrorPresented=true;
+                std::cerr<<"desktop_mirror=first_frame_presented"<<std::endl;
+            }
+        }
         if(fresh){if(report.submittedPairs)report.maxEmptyBetweenFresh=(std::max)(report.maxEmptyBetweenFresh,emptyRun);++report.submittedPairs;}
         else if(submit)++report.reprojectedFrames;
         else {if(submitLoadingPlate)++report.loadingPlateFrames;++report.emptyFrames;}

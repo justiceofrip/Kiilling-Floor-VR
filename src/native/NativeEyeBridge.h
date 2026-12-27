@@ -9,7 +9,8 @@ enum class EyeRenderResult {Complete,FailedRestored,FailedUnsafe};
 enum class EyeBridgeResult {NoPair,PairReady,DesktopReplaced,FailedRestored,FailedUnsafe};
 using EyeRenderer=EyeRenderResult(*)(void*,void*,const runtime::PresentationRequirements&,const runtime::TrackingFrame&,NativeSurfaces&);
 
-bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true);
+bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true,bool blitDesktopMirror=false);
+bool EyeBridgeSkipDesktopRender() noexcept;
 bool EyeBridgeDesktopReady() noexcept;
 bool EyeBridgeStateUnsafe() noexcept;
 EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9*,EyeRenderer,bool replaceDesktop=false) noexcept;

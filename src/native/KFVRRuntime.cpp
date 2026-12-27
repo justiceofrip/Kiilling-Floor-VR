@@ -398,9 +398,9 @@ void __fastcall LevelRenderHook(void* self,void*,void* ri){
         ++gLevelDepth;gLevelRenderOrig(self,ri);--gLevelDepth;return;
     }
 
-    const bool wantMirror=gRequest&&gRequest->mirrorDesktop!=0;
+    const bool skipDesktop=(gRequest&&gRequest->mirrorDesktop!=0);
     bool attempted=false;
-    if(root&&wantMirror&&EyeBridgeDesktopReady()){
+    if(root&&skipDesktop&&EyeBridgeSkipDesktopRender()){
         attempted=true;
         const auto outcome=BridgeLevel(self,ri,true);
         if(outcome==EyeBridgeResult::FailedUnsafe){gRenderUnsafe=true;return;}
@@ -695,7 +695,12 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
     if(!tDraw||!tPlayer||!tLevel||!tPresent||!tReadInput||!tProcessEvent||!tCallFunction)return false;
 
     if(gRequest&&gRequest->channelToken[0]){
-        if(!StartEyeBridge(gRequest->channelToken,gRequest->mirrorDesktop!=0))return false;
+        // mirrorDesktop==2: 64-bit KFVRXrHost owns the DesktopMirrorWindow, so skip UE2's 3rd
+        // desktop scene render WITHOUT allocating a 40MB D3D9 mirror texture or calling
+        // CreateStateBlock(D3DSBT_ALL) / MirrorQuad / DirectPresent inside 32-bit KillingFloor.exe!
+        const bool skipDesktop=(gRequest->mirrorDesktop!=0);
+        const bool inGameBlit=(gRequest->mirrorDesktop==1);
+        if(!StartEyeBridge(gRequest->channelToken,skipDesktop,inGameBlit))return false;
     }
 
     if(MH_Initialize()!=MH_OK)return false;

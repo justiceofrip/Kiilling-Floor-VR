@@ -287,7 +287,10 @@ int wmain(int argc,wchar_t** argv){
         wcscpy_s(snapshot.renderer,renderer.c_str());
         wcscpy_s(snapshot.runtimeDll,dll.c_str());
         snapshot.enableOn12=cpuFallback?0u:1u;
-        snapshot.mirrorDesktop=noMirror?0u:1u;
+        // When KFVRXrHost is active, 64-bit KFVRXrHost owns the desktop mirror window;
+        // mirrorDesktop=2 skips UE2's 3rd flat-screen scene render while completely disabling
+        // the heavy 32-bit D3D9On12 MirrorQuad / CreateStateBlock / DirectPresent path!
+        snapshot.mirrorDesktop=noHost?(noMirror?0u:1u):2u;
         snapshot.enableWeapons=noWeapons?0u:1u;
         snapshot.smoothTurn=smoothTurn?1u:0u;
         snapshot.snapDegrees=snap;

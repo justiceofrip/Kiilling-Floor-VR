@@ -93,7 +93,7 @@ public:
                     UINT initW = 1280,
                     UINT initH = 720,
                     bool showWindow = true,
-                    unsigned minPresentIntervalMs = 15) noexcept {
+                    unsigned minPresentIntervalMs = 25) noexcept {
         Reset();
         lastError_.clear();
         if (!device || !initW || !initH) { lastError_ = "invalid_args"; return false; }
@@ -245,21 +245,73 @@ public:
         return true;
     }
 
-    bool PresentTexture(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* srcTex) noexcept {
+    // Fast GPU copy while OpenXR swapchain image is acquired (throttled to ~40 FPS
+    // spectator rate so desktop mirroring never wastes GPU bandwidth or delays xrEndFrame).
+    bool CaptureTexture(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* srcTex) noexcept {
         if (!Active() || !device || !ctx || !srcTex || !swapChain_) return false;
         if (IsIconic(hwnd_)) return false;
-
         const auto now = std::chrono::steady_clock::now();
         if (hasPresentedFrame_ && minIntervalMs_ > 0) {
             const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPresentAt_).count();
             if (elapsed < static_cast<long long>(minIntervalMs_)) return false;
         }
+        D3D11_TEXTURE2D_DESC srcDesc{};
+        srcTex->GetDesc(&srcDesc);
+        if (!srcDesc.Width || !srcDesc.Height || srcDesc.SampleDesc.Count != 1) return false;
+        const DXGI_FORMAT typelessFmt = TypelessFormatForMirror(srcDesc.Format);
+        const DXGI_FORMAT srvFmt = UnormSrvFormatForMirror(srcDesc.Format);
+        if (!EnsureMirrorSource(device, srcDesc.Width, srcDesc.Height, typelessFmt, srvFmt)) return false;
+        ctx->CopySubresourceRegion(mirrorSrc_.Get(), 0, 0, 0, 0, srcTex, 0, nullptr);
+        capturedPending_ = true;
+        return true;
+    }
 
-        if (!RenderTexture(device, ctx, srcTex)) return false;
-        const HRESULT hr = swapChain_->Present(0, 0);
+    // Renders the previously captured eye texture and presents non-blocking AFTER xrEndFrame
+    // using DXGI_PRESENT_DO_NOT_WAIT so DWM/OBS/Discord capture NEVER stalls the VR thread!
+    bool PresentCaptured(ID3D11Device* device, ID3D11DeviceContext* ctx) noexcept {
+        if (!capturedPending_ || !Active() || !device || !ctx || !swapChain_ || !mirrorSrc_ || !mirrorSrv_) return false;
+        capturedPending_ = false;
+        if (IsIconic(hwnd_)) return false;
+        if (!ApplyPendingResize(device, ctx)) return false;
+        if (!rtv_ || !clientWidth_ || !clientHeight_) return false;
+
+        const MirrorCropUv crop = ComputeMirrorCropUv(srcWidth_, srcHeight_, clientWidth_, clientHeight_);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+        std::memcpy(mapped.pData, &crop, sizeof(crop));
+        ctx->Unmap(cb_.Get(), 0);
+
+        ID3D11RenderTargetView* rtvs[] = {rtv_.Get()};
+        ID3D11ShaderResourceView* srvs[] = {mirrorSrv_.Get()};
+        ID3D11SamplerState* samps[] = {sampler_.Get()};
+        ID3D11Buffer* cbs[] = {cb_.Get()};
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(clientWidth_), static_cast<float>(clientHeight_), 0.0f, 1.0f};
+
+        ctx->OMSetRenderTargets(1, rtvs, nullptr);
+        ctx->OMSetBlendState(blend_.Get(), nullptr, 0xFFFFFFFFu);
+        ctx->OMSetDepthStencilState(nullptr, 0);
+        ctx->RSSetState(raster_.Get());
+        ctx->RSSetViewports(1, &vp);
+        ctx->IASetInputLayout(nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs_.Get(), nullptr, 0);
+        ctx->GSSetShader(nullptr, nullptr, 0);
+        ctx->PSSetShader(ps_.Get(), nullptr, 0);
+        ctx->PSSetShaderResources(0, 1, srvs);
+        ctx->PSSetSamplers(0, 1, samps);
+        ctx->PSSetConstantBuffers(0, 1, cbs);
+        ctx->Draw(3, 0);
+
+        ID3D11ShaderResourceView* nullSrv[] = {nullptr};
+        ID3D11RenderTargetView* nullRtv[] = {nullptr};
+        ctx->PSSetShaderResources(0, 1, nullSrv);
+        ctx->OMSetRenderTargets(1, nullRtv, nullptr);
+
+        const HRESULT hr = swapChain_->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return false;
         if (FAILED(hr)) return false;
 
-        lastPresentAt_ = now;
+        lastPresentAt_ = std::chrono::steady_clock::now();
         hasPresentedFrame_ = true;
 
         if (!raisedOnFirstFrame_ && showWindow_ && hwnd_ && !IsIconic(hwnd_)) {
@@ -267,12 +319,15 @@ public:
             if (!IsWindowVisible(hwnd_)) {
                 ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
             }
-            // Pop cleanly above KillingFloor.exe once live frames start arriving
-            // without stealing keyboard focus or sticking always-on-top.
             SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         return true;
+    }
+
+    bool PresentTexture(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* srcTex) noexcept {
+        if (!CaptureTexture(device, ctx, srcTex)) return false;
+        return PresentCaptured(device, ctx);
     }
 
     bool Present() noexcept {
@@ -641,6 +696,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     bool fullscreen_ = false;
     bool resizePending_ = false;
     bool hasPresentedFrame_ = false;
+    bool capturedPending_ = false;
     bool raisedOnFirstFrame_ = false;
     unsigned minIntervalMs_ = 15;
     UINT clientWidth_ = 0, clientHeight_ = 0;

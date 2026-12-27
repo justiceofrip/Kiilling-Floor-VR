@@ -30,9 +30,9 @@ public:
         valid_=PairMatchesFrame(r,tracking,descriptor,ticket);
         if(valid_){requirements_=r;rendered_=tracking;}return valid_;
     }
-    bool CanPresent(const PresentationRequirements& r,const TrackingFrame& current) const noexcept {
+    bool CanPresent(const PresentationRequirements& r,const TrackingFrame& current,std::int64_t maxAgeNs=100000000) const noexcept {
         return valid_&&current.headValid&&current.focused&&current.spaceGeneration==rendered_.spaceGeneration&&
-            current.predictedNs>=rendered_.predictedNs&&current.predictedNs-rendered_.predictedNs<=100000000&&
+            current.predictedNs>=rendered_.predictedNs&&current.predictedNs-rendered_.predictedNs<=maxAgeNs&&
             r.width==requirements_.width&&r.height==requirements_.height&&r.format==requirements_.format&&
             r.adapterLow==requirements_.adapterLow&&r.adapterHigh==requirements_.adapterHigh;
     }

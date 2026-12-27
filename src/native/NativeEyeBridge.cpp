@@ -84,7 +84,7 @@ struct State {
     Reset resetOriginal=nullptr;
     bool resetEnabled=false,resetAttempted=false,loggedFirstPublish=false,loggedFirstMirror=false;
     bool loggedFirstPresent=false,loggedFrame60Diag=false;
-    bool suppressDesktop=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false;
+    bool suppressDesktop=false,blitDesktopMirror=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false;
     D3DSURFACE_DESC mirrorDescription{},mirrorTextureDescription{};
     D3DTEXTUREFILTERTYPE mirrorFilter=D3DTEXF_NONE;
     DWORD mirrorTextureFilterCaps=0;
@@ -521,21 +521,26 @@ void Skip(){
 }
 }
 
-bool StartEyeBridge(const wchar_t* token,bool suppressDesktop){
+bool StartEyeBridge(const wchar_t* token,bool suppressDesktop,bool blitDesktopMirror){
     WriteBridgeLog("StartEyeBridge connecting to KFVRXrHost IPC channel...");
     if(!s.channel.ConnectProducer(token)){
         WriteBridgeLog("StartEyeBridge FAIL: ConnectProducer returned false.");
         return false;
     }
-    s.suppressDesktop=suppressDesktop;s.stop=false;s.closed=false;
-    char connBuf[128]{};
-    std::snprintf(connBuf,sizeof(connBuf),"StartEyeBridge connected (mirrorDesktop=%d).",int(suppressDesktop));
+    s.suppressDesktop=suppressDesktop;s.blitDesktopMirror=blitDesktopMirror;s.stop=false;s.closed=false;
+    char connBuf[160]{};
+    std::snprintf(connBuf,sizeof(connBuf),"StartEyeBridge connected (skipDesktop3rdView=%d inGameBlit=%d).",int(suppressDesktop),int(blitDesktopMirror));
     WriteBridgeLog(connBuf);
     return true;
 }
 void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
-bool EyeBridgeDesktopReady() noexcept {return s.suppressDesktop&&s.mirrorReady&&!s.closed.load(std::memory_order_acquire)&&!s.stop.load(std::memory_order_acquire);}
+bool EyeBridgeSkipDesktopRender() noexcept {
+    if(!s.suppressDesktop||s.closed.load(std::memory_order_acquire)||s.stop.load(std::memory_order_acquire))return false;
+    if(s.blitDesktopMirror)return s.mirrorReady;
+    return s.allocated.width>0&&s.allocated.height>0;
+}
+bool EyeBridgeDesktopReady() noexcept {return s.suppressDesktop&&s.blitDesktopMirror&&s.mirrorReady&&!s.closed.load(std::memory_order_acquire)&&!s.stop.load(std::memory_order_acquire);}
 
 bool EyeBridgeDirectPresent(void* viewportHwnd,int vpW,int vpH) noexcept {try{
     if(!s.device||!s.suppressDesktop||!s.mirrorReady||s.closed.load(std::memory_order_acquire))return false;
@@ -612,14 +617,20 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
     }
     Reap();if(s.closed.load())return EyeBridgeResult::NoPair;
     if(s.stage!=Stage::Idle){
-        // Reuse last VR eye mirror on intermediate desktop ticks to prevent spectator flicker!
-        if(replaceDesktop&&s.mirrorReady&&s.mirrorTexture){s.desktopReplacedPending=true;return EyeBridgeResult::DesktopReplaced;}
+        // Reuse last VR eye mirror / skip redundant 3rd desktop render on intermediate ticks!
+        if(replaceDesktop&&(s.blitDesktopMirror?(s.mirrorReady&&s.mirrorTexture!=nullptr):(s.allocated.width>0))){
+            s.desktopReplacedPending=s.blitDesktopMirror;
+            return EyeBridgeResult::DesktopReplaced;
+        }
         return EyeBridgeResult::NoPair;
     }
     const auto taken=s.channel.TryTake(s.request);
     if(taken==ipc::ChannelResult::Closed){Close();return EyeBridgeResult::NoPair;}
     if(taken!=ipc::ChannelResult::Ok){
-        if(replaceDesktop&&s.mirrorReady&&s.mirrorTexture){s.desktopReplacedPending=true;return EyeBridgeResult::DesktopReplaced;}
+        if(replaceDesktop&&(s.blitDesktopMirror?(s.mirrorReady&&s.mirrorTexture!=nullptr):(s.allocated.width>0))){
+            s.desktopReplacedPending=s.blitDesktopMirror;
+            return EyeBridgeResult::DesktopReplaced;
+        }
         return EyeBridgeResult::NoPair;
     }
     if(!ipc::Decode(s.request,s.requirements,s.tracking)||s.requirements.width>4096||s.requirements.height>4096||
@@ -642,6 +653,9 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
         return EyeBridgeResult::FailedRestored;
     }
     s.stage=Stage::Rendered;
+    if(replaceDesktop&&!s.blitDesktopMirror){
+        return EyeBridgeResult::DesktopReplaced;
+    }
     if(replaceDesktop&&EyeBridgeDesktopReady()&&Now()<s.request.deadlineQpc&&CurrentFocus()){
         ComPtr<IDirect3DSurface9> back;D3DSURFACE_DESC desc{};
         if(MirrorTarget(back,desc)&&SameMirrorTarget(desc)){
@@ -670,7 +684,7 @@ void EyeBridgePresent(bool worldValid,bool beforePresent) noexcept {try{
         }
         return;
     }
-    if(beforePresent&&s.suppressDesktop){
+    if(beforePresent&&s.suppressDesktop&&s.blitDesktopMirror){
         if(s.stage==Stage::Rendered&&s.eyes[0]){
             MirrorDesktop(false);s.desktopReplacedPending=false;
             if(s.mirrorStateFailures){

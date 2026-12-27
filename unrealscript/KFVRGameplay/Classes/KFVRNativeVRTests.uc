@@ -380,6 +380,16 @@ function int Main(string Parms)
     Check(Abs(class'KFVRAmmoSupplyProfile'.static.DiameterMetres() - 0.22) < 0.01,
         "Military ammo pouch diameter stays proportionately sized (~22 cm NATO double-mag pouch)");
 
+    // 22. v0.2.29: Ultra-lightweight StaticMesh dropped magazines (0 bones, 0 CPU skinning!)
+    Check(StaticMesh'KFVRGameplay.KFVRMagRifle' != None
+        && StaticMesh'KFVRGameplay.KFVRMagDrum' != None
+        && StaticMesh'KFVRGameplay.KFVRMagSMG' != None
+        && StaticMesh'KFVRGameplay.KFVRMagPistol' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagTex' != None,
+        "All 4 lightweight StaticMesh dropped magazine models and gunmetal/brass texture resolve cleanly");
+    Check(class'KFVRDroppedMag'.default.DrawType == DT_StaticMesh,
+        "KFVRDroppedMag uses zero-skinning DT_StaticMesh instead of heavy 18k-tri skeletal weapon mesh");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;
