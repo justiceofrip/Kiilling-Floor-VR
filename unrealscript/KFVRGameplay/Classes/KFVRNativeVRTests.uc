@@ -481,6 +481,11 @@ function int Main(string Parms)
             == class'KFVRTraderPanel'.static.FavoriteKeyForClass(class'KFVRTrackedSCAR'),
         "Trader Favourites tab & canonical PickupClass favourite key match stock and tracked weapons 1:1");
 
+    // 27. v0.2.34: Weapon Wheel EMPTY HANDS / FISTS slice sentinel & Berserker fist icon
+    Check(class'KFVRWeaponWheel'.static.EmptyHandsSentinel() == -2
+        && class'KFVRWeaponWheel'.static.ResolveEmptyHandsIcon() != None,
+        "Weapon Wheel exposes EMPTY HANDS holster sentinel (-2) and stock KF1 fist icon");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

@@ -257,7 +257,7 @@ std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,c
 
 bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void* original,void* target,void* ri,
     const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU,
-    CameraRenderDiag* diag) noexcept {
+    CameraRenderDiag* diag) {
     auto fail=[&](const char* r,bool stackBad=false){
         if(diag){diag->reason=r;diag->stackCorrupted=stackBad;}
         return false;

@@ -7,9 +7,10 @@ class KFVRWeaponWheel extends KFVRStatusDisplay;
 var bool bOpen, bWheelSlowMoActive;
 var float SavedTimeDilation;
 var int SliceCount, HoverSlice, LastHoverSlice, ActiveSlice;
-var int SliceInvIndices[8];
-var string SliceNames[8], SliceAmmo[8];
-var Material SliceIcons[8];
+var int SliceInvIndices[10];
+var string SliceNames[10], SliceAmmo[10];
+var Material SliceIcons[10];
+var Material EmptyHandsIcon;
 var float CursorU, CursorV;
 var vector OffhandOpenAnchor;
 var KFVRHoloFrame PointerBeam;
@@ -118,15 +119,28 @@ static function bool ShouldUseWheelSlowMo(bool bCfgEnabled, byte NetModeByte, fl
     return bCfgEnabled && NetModeByte == 0 && CurrentDilation > 0.26;
 }
 
+static function int EmptyHandsSentinel()
+{
+    return -2;
+}
+
+static function Material ResolveEmptyHandsIcon()
+{
+    local Material M;
+    M = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Berserker", class'Material', True));
+    if (M == None) M = Material(DynamicLoadObject("KillingFloorHUD.Perks.No_Perk_Icon", class'Material', True));
+    return M;
+}
+
 function PopulateSlices()
 {
     local int I;
     local KFWeapon W;
     SliceCount = 0;
     ActiveSlice = -1;
-    for (I = 0; I < 8; I++) SliceIcons[I] = None;
+    for (I = 0; I < 10; I++) SliceIcons[I] = None;
     if (Rig == None) return;
-    for (I = 0; I < Rig.InventoryCount && SliceCount < 8; I++)
+    for (I = 0; I < Rig.InventoryCount && SliceCount < 9; I++)
     {
         W = Rig.InventoryWeapons[I];
         if (W == None || W.bDeleteMe || Rig.InventoryVisualFailed[I] != 0) continue;
@@ -135,6 +149,19 @@ function PopulateSlices()
         SliceAmmo[SliceCount] = FormatSliceAmmo(W, Rig);
         SliceIcons[SliceCount] = ResolveWeaponIcon(W);
         if (I == Rig.ActiveIndex && !Rig.bHolstered) ActiveSlice = SliceCount;
+        SliceCount++;
+    }
+    // Always include a dedicated EMPTY HANDS / HOLSTER slice (with clenched fist icon) so
+    // No-Rig / Weapon-Wheel-Only players (and anyone else!) can empty their hands cleanly
+    // for Wrist PDA poking, punching Zeds, doors, and offhand grenades!
+    if (SliceCount < 10)
+    {
+        if (EmptyHandsIcon == None) EmptyHandsIcon = ResolveEmptyHandsIcon();
+        SliceInvIndices[SliceCount] = EmptyHandsSentinel();
+        SliceNames[SliceCount] = "EMPTY HANDS";
+        SliceAmmo[SliceCount] = "HOLSTER / FISTS";
+        SliceIcons[SliceCount] = EmptyHandsIcon;
+        if (Rig.bHolstered) ActiveSlice = SliceCount;
         SliceCount++;
     }
 }
@@ -200,7 +227,22 @@ function CloseWheel(optional bool bCommitSelection)
     if (Rig != None)
     {
         Rig.bTriggerArmed = False;
-        if (TargetInv >= 0 && TargetInv < Rig.InventoryCount && Rig.InventoryWeapons[TargetInv] != None)
+        if (TargetInv == EmptyHandsSentinel())
+        {
+            if (!Rig.bHolstered)
+            {
+                if (Rig.ManualReload != None && Rig.ManualReload.Gun == Rig.Gun) Rig.ManualReload.StoreForSwitch();
+                if (Rig.ChamberReload != None) Rig.ChamberReload.ClearPose();
+                if (Rig.UniversalReload != None) Rig.UniversalReload.ClearPose();
+                if (KFVRTrackedDualies(Rig.Gun) != None) KFVRTrackedDualies(Rig.Gun).StoreForSwitch();
+                Rig.bHolstered = True;
+                Rig.ResetSupport();
+                Rig.HolsterCount++;
+                if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 16);
+                else Rig.PulseRight(0.24, 16);
+            }
+        }
+        else if (TargetInv >= 0 && TargetInv < Rig.InventoryCount && Rig.InventoryWeapons[TargetInv] != None)
         {
             if (TargetInv != Rig.ActiveIndex || Rig.bHolstered)
             {
@@ -363,6 +405,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
     CardH = 148.0;
     CardR = 354.0;
     if (SliceCount <= 4) { CardW = 282.0; CardH = 158.0; CardR = 334.0; }
+    else if (SliceCount >= 8) { CardW = 222.0; CardH = 136.0; CardR = 374.0; }
 
     for (I = 0; I < SliceCount; I++)
     {
@@ -429,7 +472,10 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (HoverSlice >= 0 && HoverSlice < SliceCount)
     {
-        DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO EQUIP", SmallFont, GoldCol, True);
+        if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
+            DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO HOLSTER", SmallFont, GoldCol, True);
+        else
+            DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO EQUIP", SmallFont, GoldCol, True);
         DrawFittedText(Tex, 384, 470, 256, 62, SliceNames[HoverSlice], TitleFont, MakeColor(255, 255, 255), True);
         DrawFittedText(Tex, 384, 540, 256, 48, SliceAmmo[HoverSlice], KFBodyFont, BrightRed, True);
     }
@@ -453,7 +499,8 @@ simulated function Destroyed()
 {
     local int I;
     CloseWheel(False);
-    for (I = 0; I < 8; I++) SliceIcons[I] = None;
+    for (I = 0; I < 10; I++) SliceIcons[I] = None;
+    EmptyHandsIcon = None;
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
     BeamColor = None;

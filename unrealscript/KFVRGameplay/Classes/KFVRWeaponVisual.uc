@@ -1155,13 +1155,25 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
     MagCands[9]='Canister'; MagCands[10]='Rocket'; MagCands[11]='Arrow';
     MagCands[12]='MagazineBone'; MagCands[13]='TankBone'; MagCands[14]='RocketBone'; MagCands[15]='ArrowBone';
 
-    // Put Pump Handle / Pump FIRST so pump-action shotguns (Shotgun_Trip has both 'Charging Handle'
-    // and 'Pump Handle'; TrenchGun has both 'Bolt' and 'Pump') bind the physical sliding pump forend!
-    ActCands[0]='Pump Handle'; ActCands[1]='Pump'; ActCands[2]='Charging_Handle';
-    ActCands[3]='ChargingHandle'; ActCands[4]='Charging Handle'; ActCands[5]='Charging_Bolt';
-    ActCands[6]='Mac11_Bolt'; ActCands[7]='Launcher'; ActCands[8]='Bolt';
-    ActCands[9]='Slide'; ActCands[10]='PumpBone'; ActCands[11]='SlideBone';
-    ActCands[12]='LeverBone'; ActCands[13]='BoltBone';
+    // Only prioritize 'Pump Handle' / 'Pump' ahead of 'Charging Handle' / 'Bolt' on genuine
+    // pump-action shotguns (Shotgun, CamoShotgun, TrenchGun, KSG); rifles like M4AssaultRifle
+    // carry a leftover 'Pump Handle' bone in their skeleton and MUST bind 'Charging Handle'!
+    if (class'KFVRChamberReload'.static.IsPumpAction(KFWeapon(Source)))
+    {
+        ActCands[0]='Pump Handle'; ActCands[1]='Pump'; ActCands[2]='Charging_Handle';
+        ActCands[3]='ChargingHandle'; ActCands[4]='Charging Handle'; ActCands[5]='Charging_Bolt';
+        ActCands[6]='Mac11_Bolt'; ActCands[7]='Launcher'; ActCands[8]='Bolt';
+        ActCands[9]='Slide'; ActCands[10]='PumpBone'; ActCands[11]='SlideBone';
+        ActCands[12]='LeverBone'; ActCands[13]='BoltBone';
+    }
+    else
+    {
+        ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging Handle';
+        ActCands[3]='Charging_Bolt'; ActCands[4]='Mac11_Bolt'; ActCands[5]='Launcher';
+        ActCands[6]='Bolt'; ActCands[7]='Slide'; ActCands[8]='Pump';
+        ActCands[9]='Pump Handle'; ActCands[10]='PumpBone'; ActCands[11]='SlideBone';
+        ActCands[12]='LeverBone'; ActCands[13]='BoltBone';
+    }
 
     if (!bGenMagFound)
     {

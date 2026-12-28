@@ -179,6 +179,45 @@ bool ProtectReset(){
     return true;
 }
 
+unsigned AvailableVirtualMB() noexcept {
+    MEMORYSTATUSEX ms{};ms.dwLength=sizeof(ms);
+    if(GlobalMemoryStatusEx(&ms))return static_cast<unsigned>(ms.ullAvailVirtual/(1024ULL*1024ULL));
+    return 0;
+}
+
+void LogUe2ExceptionState(const char* where) noexcept {try{
+    const unsigned availMb=AvailableVirtualMB();
+    int crit=0;
+    char histUtf8[384]{};
+    if(HMODULE core=GetModuleHandleW(L"Core.dll")){
+        if(const auto* critPtr=reinterpret_cast<const int*>(GetProcAddress(core,"?GIsCriticalError@@3HA"))){
+            Read(critPtr,&crit,sizeof(crit));
+        }
+        if(const auto* histPtr=reinterpret_cast<const wchar_t*>(GetProcAddress(core,"?GErrorHist@@3PAGA"))){
+            wchar_t wbuf[256]{};
+            if(Read(histPtr,wbuf,sizeof(wbuf)-sizeof(wchar_t))){
+                wbuf[255]=0;
+                for(wchar_t& ch:wbuf){if(ch==L'\r'||ch==L'\n')ch=L' ';}
+                WideCharToMultiByte(CP_UTF8,0,wbuf,-1,histUtf8,sizeof(histUtf8),nullptr,nullptr);
+            }
+        }
+    }
+    char buf[512]{};
+    std::snprintf(buf,sizeof(buf),"UE2 C++ exception caught in %s (availVA=%uMB crit=%d hist=%s).",
+        where?where:"unknown",availMb,crit,histUtf8[0]?histUtf8:"<empty>");
+    WriteBridgeLog(buf);
+}catch(...){}}
+
+bool IsUe2CriticalError() noexcept {
+    if(HMODULE core=GetModuleHandleW(L"Core.dll")){
+        if(const auto* critPtr=reinterpret_cast<const int*>(GetProcAddress(core,"?GIsCriticalError@@3HA"))){
+            int crit=0;
+            if(Read(critPtr,&crit,sizeof(crit))&&crit!=0)return true;
+        }
+    }
+    return false;
+}
+
 bool Prepare(){
     LUID luid{};
     const HRESULT luidHr=graphics::D3D9CpuPair::AdapterLuid(s.device.Get(),luid);
@@ -230,10 +269,10 @@ bool Prepare(){
         return false;
     }
     s.allocated=s.requirements;
-    char okBuf[224]{};
-    std::snprintf(okBuf,sizeof(okBuf),"Prepare OK: backend=%s eye=%ux%u dxgi_fmt=%u luid=%lu:%ld",
+    char okBuf[256]{};
+    std::snprintf(okBuf,sizeof(okBuf),"Prepare OK: backend=%s eye=%ux%u dxgi_fmt=%u luid=%lu:%ld availVA=%uMB",
         s.transfer.Backend(),s.requirements.width,s.requirements.height,s.requirements.format,
-        static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart));
+        static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart),AvailableVirtualMB());
     WriteBridgeLog(okBuf);
     return true;
 }
@@ -607,7 +646,18 @@ bool SendEyeBridgeHaptics(std::uint64_t sequence,const std::array<xr::HapticPuls
 void StopEyeBridge() noexcept{s.stop.store(true,std::memory_order_release);}
 bool EyeBridgeClosed() noexcept{return s.closed.load(std::memory_order_acquire);}
 
-EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,EyeRenderer render,bool replaceDesktop) noexcept {try{
+void EyeBridgeOnLevelTravel() noexcept {try{
+    if(s.closed.load(std::memory_order_acquire))return;
+    if(s.thread&&s.thread!=GetCurrentThreadId())return;
+    for(auto& eye:s.eyes)eye.Reset();
+    s.desktopReplacedPending=false;
+    if(s.deviceReleaseHook)s.deviceReleaseHook();
+    char buf[160]{};
+    std::snprintf(buf,sizeof(buf),"Level travel: released stereo FAuxRenderTargets to maximize 32-bit VA headroom (availVA=%uMB).",AvailableVirtualMB());
+    WriteBridgeLog(buf);
+}catch(...){}}
+
+EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,EyeRenderer render,bool replaceDesktop) {try{
     if(s.closed.load(std::memory_order_acquire)||s.stop.load(std::memory_order_acquire))return EyeBridgeResult::NoPair;
     if(!s.thread)s.thread=GetCurrentThreadId();
     if(s.thread!=GetCurrentThreadId())return EyeBridgeResult::NoPair;
@@ -667,7 +717,17 @@ EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,Eye
         s.mirrorReady=false;
     }
     return EyeBridgeResult::PairReady;
-}catch(...){++s.unsafeRenderFailures;Close();return EyeBridgeResult::FailedUnsafe;}}
+}catch(...){
+    // UE2's appErrorf() (e.g. CreateTexture E_OUTOFMEMORY) throws C++ `throw 1;` inside
+    // FCameraSceneNode::Render. Log exact VA headroom + GErrorHist, close OpenXR cleanly,
+    // and rethrow so UE2's own WinMain/Tick catches it and flushes KillingFloor.log
+    // instead of hitting std::terminate() -> 0xC0000409 in KFVRRuntime.dll!
+    LogUe2ExceptionState("EyeBridgeLevel");
+    ++s.unsafeRenderFailures;
+    Close();
+    if(IsUe2CriticalError())throw;
+    return EyeBridgeResult::FailedUnsafe;
+}}
 
 void EyeBridgePresent(bool worldValid,bool beforePresent) noexcept {try{
     if(s.closed.load(std::memory_order_acquire))return;

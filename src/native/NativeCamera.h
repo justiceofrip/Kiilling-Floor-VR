@@ -25,7 +25,7 @@ std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const Activ
 std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,const ActiveWorld& world,const void* originalScene) noexcept;
 bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void* original,void* target,void* ri,
     const runtime::TrackingFrame& tracking,unsigned eye,unsigned width,unsigned height,float units,float extraEyeHeightUU=0.f,
-    CameraRenderDiag* diag=nullptr) noexcept;
+    CameraRenderDiag* diag=nullptr);
 
 // Preserves PlayerController zone-fog transition state between Eye 0 and Eye 1
 // so eyes straddling a zone portal never thrash LastZone / FogTransitionTimer.

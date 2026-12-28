@@ -239,7 +239,7 @@ struct PersistentAuxTargets {
         width=0;height=0;device=nullptr;ownerThread=0;
     }
 
-    bool Ensure(IDirect3DDevice9* dev,unsigned w,unsigned h) noexcept {
+    bool Ensure(IDirect3DDevice9* dev,unsigned w,unsigned h) {
         if(!dev||!w||!h||!gAuxCtor||!gAuxDtor)return false;
         const DWORD tid=GetCurrentThreadId();
         if(device!=dev||width!=w||height!=h||!constructed[0]||!constructed[1]||ownerThread!=tid){
@@ -321,7 +321,17 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
             setViewport(ri,0,0,int(requirements.width),int(requirements.height));
             clear(ri,1,0xff000000,1,1.f,1,0);
             const bool prevEye=gPrivateEye;gPrivateEye=true;
-            lastCamOk=RenderTrackedCamera(gRefl,gWorld,scene,auxPtr,ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU,&lastCamDiag);
+            try{
+                lastCamOk=RenderTrackedCamera(gRefl,gWorld,scene,auxPtr,ri,tracking,eye,requirements.width,requirements.height,units,extraEyeHeightUU,&lastCamDiag);
+            }catch(...){
+                gPrivateEye=prevEye;
+                pop(ri);
+                device->SetRenderTarget(0,original.Get());
+                device->SetDepthStencilSurface(depth.Get());
+                device->SetViewport(&viewport);
+                gAuxTargets.Reset();
+                throw;
+            }
             gPrivateEye=prevEye;
             if(lastCamDiag.stackCorrupted)stackSafe=false;
             okay=lastCamOk;
@@ -416,7 +426,7 @@ EyeRenderResult RenderBridgePair(void* scene,void* ri,const kfvr::runtime::Prese
     return surfaces[0]&&surfaces[1]&&!SameComSurface(surfaces[0].Get(),surfaces[1].Get())?EyeRenderResult::Complete:EyeRenderResult::FailedRestored;
 }
 
-EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) noexcept {
+EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) {
     const auto address=reinterpret_cast<std::uint32_t>(ri);
     const auto table=SafeU32(address);
     for(unsigned slot=0;slot<5;++slot)if(SafeU32(table+slot*4u)!=reinterpret_cast<std::uint32_t>(gTargetMethods[slot]))return EyeBridgeResult::NoPair;
@@ -509,6 +519,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             gWorld.rig=0;gWorld.rigIndex=0;gWorld.rigClass=0;
         }else{
             gWorld={};
+            EyeBridgeOnLevelTravel();
         }
         ResetWeaponRigState();
         gTickReady=false;gTickOwned=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
@@ -516,6 +527,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
         return;
     }
     if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
+        EyeBridgeOnLevelTravel();
         ResetWeaponRigState();
         gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
         gProcessEventOrig(self,function,params,result);
@@ -687,6 +699,7 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
             gWorld.rig=0;gWorld.rigIndex=0;gWorld.rigClass=0;
         }else{
             gWorld={};
+            EyeBridgeOnLevelTravel();
         }
         ResetWeaponRigState();
         gTickReady=false;gTickOwned=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
@@ -694,6 +707,7 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
         return;
     }
     if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
+        EyeBridgeOnLevelTravel();
         ResetWeaponRigState();
         gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
         gCallFunctionOrig(self,frame,result,function);

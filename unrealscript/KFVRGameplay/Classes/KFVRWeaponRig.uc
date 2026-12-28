@@ -2519,7 +2519,7 @@ function UpdateRig(float Delta)
             CycleHoldTime = 0.0;
             bCycleWheelOpened = False;
         }
-        if (bCycleArmed && InventoryCount > 1 && !bRigEditMode)
+        if (bCycleArmed && InventoryCount >= 1 && !bRigEditMode)
         {
             CycleHoldTime += RealDelta;
             if (!bCycleWheelOpened && CycleHoldTime >= 0.16)

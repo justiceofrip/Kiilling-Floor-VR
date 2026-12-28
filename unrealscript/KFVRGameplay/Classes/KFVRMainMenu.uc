@@ -816,6 +816,9 @@ function ExecuteRow(int Row)
         {
             Url = BuildDeployUrl(MapIndex, DiffIndex, ModeIndex, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
             CloseMenu();
+            // Evict cached Safe Room D3D9 textures/lightmaps before loading a large match map
+            // to maximize 32-bit virtual address headroom on big maps like KF-Departed & KF-Farm!
+            Rig.PC.ConsoleCommand("FLUSH");
             // TRAVEL_Absolute clears any leftover safe-room/sandbox URL flags and defers travel safely out of Tick.
             Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
             return;

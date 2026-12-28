@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.33-preview'
+$script:KfvrVersion = 'v0.2.34-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -494,9 +494,23 @@ function Prepare-KfvrProfile {
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'MultiSamples' '0'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'Use16bit' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'Use16bitTextures' 'False'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseTripleBuffering' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'ReduceMouseLag' 'False'
+    $engText = Set-KfvrIniValue $engText 'Engine.GameEngine' 'CacheSizeMegs' '64'
     $engText = Set-KfvrIniValue $engText 'Engine.LevelInfo' 'MaxClientFrameRate' "$MaxFps.000000"
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'StartupFullscreen' 'False'
+    # In VR mode the 64-bit KFVRXrHost spectator mirror handles desktop display, so shrink
+    # KillingFloor.exe's unused hidden desktop viewport to 640x360 (saves ~80-120 MB of 32-bit
+    # virtual address space + TripPostFX buffers on 1440p/4K monitors, preventing OOM on big maps!).
+    if ($Settings -and $Settings.desktop_mode) {
+        if ($engText -match '(?mi)^WindowedViewportX=(\d+)' -and [int]$Matches[1] -lt 800) {
+            $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'WindowedViewportX' '1280'
+            $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'WindowedViewportY' '720'
+        }
+    } else {
+        $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'WindowedViewportX' '640'
+        $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'WindowedViewportY' '360'
+    }
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Bloom' 'False'
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Coronas' 'False'
     $engText = Set-KfvrIniValue $engText 'SDLDrv.SDLClient' 'Coronas' 'False'

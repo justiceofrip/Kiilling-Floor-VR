@@ -367,7 +367,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     C=GetBoneCoords(FingerBones[12]); LittleBaseWorld=C.Origin;
     C=GetBoneCoords(FingerBones[5]); IndexTipWorld=C.Origin; IndexDirection=C.XAxis;
     IndexAxisError=VSize(C.XAxis-ExpectedIndexDirection); PoseFrames++;
-    UpdateForearmSleeve(Position, HandRotation, Units);
+    UpdateForearmSleeve(Position, HandRotation, Units, HandScale);
 }
 
 simulated function HideForearm()
@@ -375,10 +375,11 @@ simulated function HideForearm()
     if (ForearmProp != None) ForearmProp.bHidden = True;
 }
 
-simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float Units)
+simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float Units, float LiveHandScale)
 {
     local KFVRWeaponRig R;
     local vector FX, FY, FZ, SleevePos;
+    local float SleeveUnits, RimY, RimZ;
     R = KFVRWeaponRig(Owner);
     if (bHidden || R == None || R.bCfgFullBodyIK || !R.bCfgShowForearms || Units < 1.0)
     {
@@ -408,11 +409,26 @@ simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float U
     }
     if (ForearmProp == None) return;
     GetAxes(HandRot, FX, FY, FZ);
-    if (bNativeHandMesh) SleevePos = WristPos;
-    else SleevePos = WristPos - FX * (0.054 * Units);
+    // Match the live glove scale 1:1 (including NativeHand weapon-span scaling!) so the
+    // short wrist cuff ALWAYS sits 100% flush with the glove wrist opening on every weapon!
+    SleeveUnits = Units;
+    if (LiveHandScale > 0.01 && ModelUnitsPerMetre > 1.0)
+        SleeveUnits = LiveHandScale * ModelUnitsPerMetre;
+    if (bNativeHandMesh)
+    {
+        // Measured NativeHandLeft/Right X=0 wrist rim centroid offsets (0.20..0.25 cm Y, 0.16 cm Z)
+        if (bLeftHand) RimY = 0.0020;
+        else RimY = -0.0025;
+        RimZ = 0.0016;
+        SleevePos = WristPos + FY * (RimY * SleeveUnits) + FZ * (RimZ * SleeveUnits);
+    }
+    else
+    {
+        SleevePos = WristPos - FX * (0.054 * SleeveUnits);
+    }
     ForearmProp.SetLocation(SleevePos);
     ForearmProp.SetRotation(HandRot);
-    ForearmProp.SetDrawScale(Units / 100.0);
+    ForearmProp.SetDrawScale(SleeveUnits / 100.0);
     ForearmProp.SetDrawScale3D(vect(1.0, 1.0, 1.0));
     ForearmProp.bHidden = False;
 }
