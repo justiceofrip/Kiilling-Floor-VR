@@ -427,7 +427,8 @@ simulated function UpdateWispPreview()
 }
 
 // 5 raised physical bezel hardware buttons along the bottom chin of the PDA:
-// 0=MENU, 1=WISP, 2=DOSH, 3=LITE, 4=OPT/BACK
+// 0=MENU, 1=DROP (drop current/last held weapon), 2=DOSH, 3=LITE, 4=OPT/BACK
+// (Tapping the circular Compass still triggers the 4s Red Trader Wisp trail!)
 simulated function ActivatePad(int Pad)
 {
     if (Rig == None || Rig.PC == None) return;
@@ -438,7 +439,8 @@ simulated function ActivatePad(int Pad)
     }
     else if (Pad == 1)
     {
-        TriggerTraderWispPreview(True);
+        PlayPdaFeedback(True);
+        Rig.DropLastHeldWeapon();
     }
     else if (Pad == 2)
     {
@@ -1191,15 +1193,16 @@ simulated function DrawSubMenuScreen(ScriptedTexture Tex, color BorderRed, color
     else
     {
         Titles[0] = "HUD STYLE";
-        if (Rig != None && Rig.bCfgVisorSimplified) { Vals[0] = "SIMPLIFIED"; Subs[0] = "HP/AR + AMMO"; OnFlag[0] = 1; }
+        if (Rig != None && Rig.bCfgVisorSimplified) { Vals[0] = "SIMPLIFIED"; Subs[0] = "BOTTOM-LEFT"; OnFlag[0] = 1; }
         else { Vals[0] = "CLASSIC"; Subs[0] = "FULL KF1 HUD"; OnFlag[0] = 1; }
 
         VisSz = 0;
         if (Rig != None) VisSz = Rig.EffectiveVisorSize();
         Titles[1] = "HUD SIZE";
         if (VisSz == 0) { Vals[1] = "OFF"; Subs[1] = "TAP TO ENABLE"; OnFlag[1] = 0; }
-        else if (VisSz == 1) { Vals[1] = "SMALL"; Subs[1] = "50% SCALE"; OnFlag[1] = 1; }
-        else if (VisSz == 2) { Vals[1] = "MEDIUM"; Subs[1] = "75% SCALE"; OnFlag[1] = 1; }
+        else if (VisSz == 1) { Vals[1] = "SMALLEST"; Subs[1] = "35% SCALE"; OnFlag[1] = 1; }
+        else if (VisSz == 2) { Vals[1] = "SMALL"; Subs[1] = "50% SCALE"; OnFlag[1] = 1; }
+        else if (VisSz == 3) { Vals[1] = "MEDIUM"; Subs[1] = "75% SCALE"; OnFlag[1] = 1; }
         else { Vals[1] = "LARGE"; Subs[1] = "100% SCALE"; OnFlag[1] = 2; }
 
         Titles[2] = "BACK";
@@ -1266,8 +1269,9 @@ simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color
     if (VisSz == 0) { OptVals[3] = "OFF"; OptOn[3] = 0; }
     else
     {
-        if (VisSz == 1) OptVals[3] = "SM ";
-        else if (VisSz == 2) OptVals[3] = "MD ";
+        if (VisSz == 1) OptVals[3] = "XS ";
+        else if (VisSz == 2) OptVals[3] = "SM ";
+        else if (VisSz == 3) OptVals[3] = "MD ";
         else OptVals[3] = "LG ";
         if (Rig != None && Rig.bCfgVisorSimplified) OptVals[3] = OptVals[3] $ "SIMP";
         else OptVals[3] = OptVals[3] $ "FULL";
@@ -1355,7 +1359,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
     else if (PdaPage == 3)
     {
         DrawFittedText(Tex, 14, 4, 260, 34, "VISOR HUD MENU", TextFont, GoldCol);
-        DrawFittedText(Tex, 276, 4, 222, 34, "STYLE + SIZE (50/75/100%)", TinyFont, MakeColor(186, 194, 206), False, True);
+        DrawFittedText(Tex, 276, 4, 222, 34, "35 / 50 / 75 / 100%", TinyFont, MakeColor(186, 194, 206), False, True);
         DrawSubMenuScreen(Tex, BorderRed, GoldCol, Ink);
     }
     else
@@ -1385,8 +1389,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
     // Bottom hardware-key legend strip directly aligned above the 5 raised physical bezel buttons!
     Tex.DrawTile(10, 217, 492, 2, 0, 0, 1, 1, White, MakeColor(96, 24, 28));
     Labels[0] = "MENU";
-    if (WispPreviewEndTime > Level.TimeSeconds) Labels[1] = "WISP*";
-    else Labels[1] = "WISP";
+    Labels[1] = "DROP";
     Labels[2] = "DOSH";
     if (Rig != None && Rig.bFlashlightOn) Labels[3] = "LIT*";
     else Labels[3] = "LITE";
@@ -1397,7 +1400,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
     {
         PillFill = MakeColor(18, 17, 21);
         PillEdge = MakeColor(78, 24, 28);
-        if ((I == 1 && WispPreviewEndTime > Level.TimeSeconds) || (I == 3 && Rig != None && Rig.bFlashlightOn))
+        if (I == 1 && Rig != None && ((Rig.Gun != None && !Rig.bHolstered && class'KFVRWeaponRig'.static.CanDropWeapon(Rig.Gun))
+            || (Rig.LastDroppableWeapon != None && Rig.PC != None && Rig.PC.Pawn != None && Rig.LastDroppableWeapon.Owner == Rig.PC.Pawn)))
+        {
+            PillFill = MakeColor(42, 24, 16);
+            PillEdge = MakeColor(218, 136, 48);
+        }
+        if (I == 3 && Rig != None && Rig.bFlashlightOn)
         {
             PillFill = MakeColor(52, 20, 22);
             PillEdge = BorderRed;

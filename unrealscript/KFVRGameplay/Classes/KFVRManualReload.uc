@@ -26,7 +26,10 @@ var bool bInsertionApproached;
 var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending,bFeedArmedNotified,bBodyRackLatched;
 var float PeakSlideProgress;
 var vector BodyRackAnchor;
-var Sound SlideRackSound;
+var Sound SlideRackSound, MagOutSound, MagInSound;
+var KFVRHeldMagActor FlickMagActor;
+var bool bFlickMagInit;
+var float MagFlickCooldown;
 var int HeldInterruptions,RecoveryStowCount;
 var vector MagWell,SlideLocation,BeltLocation,SupplyLocation,MagazineWorld,MagazineTarget;
 var int ChestGrabCount,ChestStowCount;
@@ -88,6 +91,8 @@ function Suspend()
     // Tracking loss cancels the grab without completing a feed transition.
     if (bSlideHeld)
     { Ammo.bFeedArmed=False; Ammo.bExtracted=False; Ammo.Travel=0; bSlideHeld=False; PeakSlideProgress=0; bFeedArmedNotified=False; Publish(); }
+    if (FlickMagActor!=None) FlickMagActor.bHidden=True;
+    MagFlickCooldown=0.0;
     // The gun stays visible through offhand-only loss. Clear the actual bone
     // overrides as well as state: no frozen dropped magazine or pulled slide.
     if (ResetPose && Ammo!=None && Rig!=None && Rig.Gun==Gun && Rig.Visual!=None)
@@ -115,6 +120,7 @@ function EjectMagazine()
     {
         EjectCount++; Insertion.Reset(); Guide.Reset(); MagazinePull.Cancel();
         bMagazinePullHeld=False; bMagazineGuided=False; bMagazineSeatHeld=False; bGuideRearmPending=False;
+        PlayMagOutAudio();
         Rig.PulseRight(0.3,20);
         if (!Catch) BeginEjectedVisual(MagWell,Rig.Visual.Rotation);
         Publish();
@@ -217,6 +223,10 @@ function vector CurrentBeltLocation()
     GetAxes(Rig.GetTorsoRotation(),X,Y,Z);
     return Rig.Tracking.HeadPosition+(-Y*0.2-Z*0.60+X*0.12)*Rig.Tracking.UnitsPerMetre;
 }
+function bool SupportsMagFlick()
+{
+    return Gun!=None && class'KFVRWeaponProfile'.static.SupportsOffhand(Gun);
+}
 // Read-only: support must yield before it can rotate the weapon or choose a hand
 // grasp. Reserve a fresh belt attempt even if supply is empty; never mutate the
 // magazine ledger speculatively while deciding which interaction owns the hand.
@@ -227,7 +237,7 @@ function bool ReservesOffhand()
     if (Ammo.Held>0 || bSlideHeld || bMagazinePullHeld || bMagazineSeatHeld || (Rig.Tracking.Flags & 32)!=0) return True;
     if (bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && ActionInReach()) return True;
     if (bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && MagazinePullInReach()) return True;
-    return bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && Ammo.Inserted==0
+    return bLeftArmed && Rig.Tracking.LeftGrip>0.7 && !bLeftPrevious && (Ammo.Inserted==0 || SupportsMagFlick())
         && (NearSupply(Rig.Tracking.LeftPosition) || VSize(Rig.Tracking.LeftPosition-CurrentBeltLocation())<0.18*Rig.Tracking.UnitsPerMetre);
 }
 static function bool ShouldCompleteSlideRack(bool bArmed, float PeakProgress)
@@ -253,22 +263,73 @@ static function float MeasureDualSlideClackStep(vector PrevDelta, vector CurDelt
     if (DistNow > 0.155 || DistPrev > 0.175) return 0.0;
     return Abs(((CurDelta - PrevDelta) dot Normal(SlideAxis)) / Units);
 }
-function PlaySlideRackAudio()
+function EnsureReloadSounds()
 {
     if (Gun==None) return;
+    if (MagOutSound==None)
+    {
+        if (KFVRTrackedSCAR(Gun)!=None)
+            MagOutSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_011",class'Sound',True));
+        else if (KFVRTrackedBullpup(Gun)!=None)
+            MagOutSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_012",class'Sound',True));
+        else if (KFVRTrackedMK23(Gun)!=None)
+            MagOutSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipRelease",class'Sound',True));
+        else if (KFVRTrackedDeagle(Gun)!=None)
+            MagOutSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50cal_Reload_010",class'Sound',True));
+        if (MagOutSound==None)
+            MagOutSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_000",class'Sound',True));
+        if (MagOutSound==None)
+            MagOutSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Mag_Eject",class'Sound',True));
+    }
+    if (MagInSound==None)
+    {
+        if (KFVRTrackedSCAR(Gun)!=None)
+            MagInSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_047",class'Sound',True));
+        else if (KFVRTrackedBullpup(Gun)!=None)
+            MagInSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_048",class'Sound',True));
+        else if (KFVRTrackedMK23(Gun)!=None)
+            MagInSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipInsert",class'Sound',True));
+        else if (KFVRTrackedDeagle(Gun)!=None)
+            MagInSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50cal_Reload_041",class'Sound',True));
+        if (MagInSound==None)
+            MagInSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_036",class'Sound',True));
+        if (MagInSound==None)
+            MagInSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Mag_Insert",class'Sound',True));
+    }
     if (SlideRackSound==None)
     {
         if (KFVRTrackedSCAR(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_074",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedSCAR(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Forward",class'Sound',True));
+        if (SlideRackSound==None && KFVRTrackedBullpup(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_072",class'Sound',True));
+        if (SlideRackSound==None && KFVRTrackedMK23(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberForward",class'Sound',True));
         if (SlideRackSound==None)
             SlideRackSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049",class'Sound',True));
     }
-    if (SlideRackSound!=None)
-        Gun.PlayOwnedSound(SlideRackSound,SLOT_Interact,0.85,,90.0,,False);
-    else if (Gun.SelectSound!=None)
-        Gun.PlayOwnedSound(Gun.SelectSound,SLOT_Interact,0.75,,90.0,,False);
+}
+function PlayMagOutAudio()
+{
+    EnsureReloadSounds();
+    if (Rig!=None && MagOutSound!=None) Rig.PlayReloadAudio(MagOutSound,0.92);
+}
+function PlayMagInAudio()
+{
+    EnsureReloadSounds();
+    if (Rig!=None && MagInSound!=None) Rig.PlayReloadAudio(MagInSound,0.95);
+}
+function PlaySlideRackAudio()
+{
+    if (Gun==None) return;
+    EnsureReloadSounds();
+    if (Rig!=None && SlideRackSound!=None)
+        Rig.PlayReloadAudio(SlideRackSound,0.98);
+    else if (SlideRackSound!=None)
+        Gun.PlayOwnedSound(SlideRackSound,SLOT_None,2.4,,600.0,,False);
+    else if (Rig!=None && Gun.SelectSound!=None)
+        Rig.PlayReloadAudio(Gun.SelectSound,0.85);
 }
 // Real-gun thumb slide-release: pressing Reload (B) while slide is locked back
 // on a freshly seated magazine drops the slide and chambers immediately instead
@@ -323,6 +384,7 @@ function Update(float Delta)
         return;
     }
     Reconcile();
+    if (MagFlickCooldown>0.0) MagFlickCooldown=FMax(0.0,MagFlickCooldown-FClamp(Delta,0.0,0.1));
     BeltLocation=CurrentBeltLocation(); SupplyLocation=CurrentSupplyLocation();
     MagWell=Rig.Visual.MagazineRest(); SlideLocation=vect(0,0,0);
     if (Rig.Visual.ManualActionReady()) SlideLocation=Rig.Visual.ManualActionPoint(Ammo.Travel);
@@ -372,7 +434,7 @@ function Update(float Delta)
             bMagazinePullHeld=MagazinePull.Begin(SocketPalm,Rig.Tracking.InputSerial,Rig.Tracking.InputSeconds,Ammo.Inserted);
             if (bMagazinePullHeld) { PullGrabCount++; Guide.Reset(); Rig.PulseLeft(0.2,15); }
         }
-        else if ((AtSupply || NearBelt) && Ammo.GrabBelt())
+        else if ((AtSupply || NearBelt) && ((Ammo.Inserted==0 && Ammo.GrabBelt()) || (Ammo.Inserted>0 && SupportsMagFlick() && Ammo.GrabBeltAllowInserted())))
         { GrabCount++; if (AtSupply) ChestGrabCount++; Rig.PulseLeft(0.25,18); }
     }
     if (bMagazinePullHeld)
@@ -383,6 +445,7 @@ function Update(float Delta)
             {
                 PullRemoveCount++; EjectCount++; PulledNow=True; bEjectedVisible=False;
                 Guide.Reset(); bGuideRearmPending=True; PullClearancePalm=SocketPalm; PullDeepestPalm=SocketPalm.Z;
+                PlayMagOutAudio();
                 Rig.PulseLeft(0.3,20);
             }
         }
@@ -404,15 +467,34 @@ function Update(float Delta)
         if (!Down || Ammo.Held<=0 || VSize(SocketPalm-PullClearancePalm)>0.10 || SocketPalm.Z>PullDeepestPalm+0.025)
             bGuideRearmPending=False;
     }
+    // Tactical mag-flick knockout on profiled rifles (SCAR-H, Bullpup L85):
+    // bumping the seated magazine with a fresh magazine drawn from the chest pouch knocks
+    // the old magazine tumbling out, then lets the fresh magazine snap straight into the well!
+    if (SupportsMagFlick() && Ammo.Held>0 && Ammo.Inserted>0 && Down && !bMagazinePullHeld && !bMagazineSeatHeld)
+    {
+        if (VSize(MagazineTarget - MagWell) < 0.115 * Rig.Tracking.UnitsPerMetre)
+        {
+            if (Ammo.Eject(False))
+            {
+                EjectCount++; Insertion.Reset(); Guide.Reset(); MagazinePull.Cancel();
+                PlayMagOutAudio();
+                BeginEjectedVisual(MagWell, Rig.Visual.Rotation);
+                MagFlickCooldown = 0.22;
+                Rig.PulseLeft(0.35, 22);
+                Rig.PulseRight(0.38, 24);
+            }
+        }
+    }
     // Capture is forgiving; the guide then uses palm translation only. The
     // visible native hand and magazine share one locked rail/orientation.
     PreviousCaptures=Guide.CaptureCount;
-    if (!bMagazinePullHeld && !bMagazineSeatHeld && !PulledNow && !bGuideRearmPending)
+    if (!bMagazinePullHeld && !bMagazineSeatHeld && !PulledNow && !bGuideRearmPending && Ammo.Inserted==0 && MagFlickCooldown<=0.0)
     {
         if (Guide.Update(SocketPalm,InsertionPosition,MagazineAlignment,Rig.Tracking.InputSerial,
             Rig.Tracking.InputSeconds,Ammo.Held,Down && bLeftArmed) && Ammo.Seat())
         {
             SeatCount++; bMagazineSeatHeld=Down;
+            PlayMagInAudio();
             if (Rig.Visual.bFeedOnSeat) Ammo.FeedSeatedMagazine();
             GuideMagazinePose(0); Rig.PulseLeft(0.4,25);
         }
@@ -504,8 +586,33 @@ function Update(float Delta)
     else bBodyRackLatched=False;
 
     UpdateEjectedVisual(Delta); UpdateActionPalm();
-    Rig.Visual.PoseMagazine(Ammo.Inserted>0,Ammo.Held>0 || bMagazineGuided,MagazinePalmWorld,Ammo.Travel,MagazinePalmRotation,
-        bEjectedVisible,EjectedPosition,EjectedRotation);
+    if (Ammo.Held>0 && Ammo.Inserted>0 && !bMagazineGuided)
+    {
+        // Keep the old magazine visibly seated on the rifle while rendering a separate
+        // real 3D magazine in the offhand ready to flick-knockout the old mag!
+        Rig.Visual.PoseMagazine(True,False,vect(0,0,0),Ammo.Travel,rot(0,0,0),
+            bEjectedVisible,EjectedPosition,EjectedRotation);
+        if (Rig.Visual.MagazineGrip!=None)
+        {
+            Rig.Visual.MagazineGrip.bHidden=False;
+            Rig.Visual.MagazineGrip.PoseAt(MagazinePalmWorld,MagazinePalmRotation,Rig.Tracking.UnitsPerMetre);
+        }
+        if (FlickMagActor==None && !bFlickMagInit)
+        {
+            bFlickMagInit=True;
+            FlickMagActor=Spawn(class'KFVRHeldMagActor',self);
+            if (FlickMagActor!=None && !FlickMagActor.InitializeFromVisual(Rig.Visual, True))
+            { FlickMagActor.Destroy(); FlickMagActor=None; }
+        }
+        if (FlickMagActor!=None)
+            FlickMagActor.PoseAtWorld(MagazineTarget,MagazinePalmRotation,Rig.Tracking.UnitsPerMetre);
+    }
+    else
+    {
+        if (FlickMagActor!=None) FlickMagActor.bHidden=True;
+        Rig.Visual.PoseMagazine(Ammo.Inserted>0,Ammo.Held>0 || bMagazineGuided,MagazinePalmWorld,Ammo.Travel,MagazinePalmRotation,
+            bEjectedVisible,EjectedPosition,EjectedRotation);
+    }
     Part=Rig.Visual.GetBoneCoords(Rig.Visual.MagazineBone); MagazineWorld=Part.Origin;
     MagazineError=0;
     MagazineDirectionDot=Normal(Part.XAxis) dot (Rig.Visual.MagazineX>>MagazinePalmRotation);
@@ -514,6 +621,7 @@ function Update(float Delta)
 }
 function Destroyed()
 {
+    if (FlickMagActor!=None) { FlickMagActor.Destroy(); FlickMagActor=None; }
     if (Gun!=None && class'KFVRWeaponProfile'.static.Manual(Gun)==self)
     {
         class'KFVRWeaponProfile'.static.BindManual(Gun,None);

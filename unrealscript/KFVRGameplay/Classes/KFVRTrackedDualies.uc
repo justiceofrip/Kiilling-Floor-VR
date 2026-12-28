@@ -153,9 +153,9 @@ function CompleteManualRack(bool bRackR, bool bRackL)
 }
 function PlayDualSound(Sound S, optional float Vol)
 {
-    if (S==None || VRRig==None || VRRig.PC==None || VRRig.PC.Pawn==None) return;
-    if (Vol<=0.0) Vol=0.78;
-    VRRig.PC.Pawn.PlaySound(S,SLOT_Misc,Vol,,120.0);
+    if (S==None || VRRig==None) return;
+    if (Vol<=0.0) Vol=0.85;
+    VRRig.PlayReloadAudio(S,Vol);
 }
 function StartHandReload(int Hand)
 {

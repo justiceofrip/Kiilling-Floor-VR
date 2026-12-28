@@ -282,9 +282,9 @@ function LoadSoundsFor(KFWeapon W)
 
 function PlayFoley(Sound S, optional float Vol)
 {
-    if (S == None || Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
-    if (Vol <= 0.0) Vol = 0.82;
-    Rig.PC.Pawn.PlaySound(S, SLOT_Misc, Vol, , 120.0);
+    if (S == None || Rig == None) return;
+    if (Vol <= 0.0) Vol = 0.85;
+    Rig.PlayReloadAudio(S, Vol);
 }
 
 function int ReserveRounds()
@@ -1278,10 +1278,11 @@ function Update(float RealDelta)
                 bHeldMagFresh = False;
             }
             else if (bMagInserted && !bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw
-                && CanMagFlickKnockout(bMagInserted, bHeldMagFresh, DistanceToMagBody(HeldPos, Units), 0.105 * Units))
+                && CanMagFlickKnockout(bMagInserted, bHeldMagFresh, DistanceToMagBody(HeldPos, Units), 0.115 * Units))
             {
-                // AK-style tactical mag-flick reload: bumping the seated magazine with a fresh magazine
-                // knocks the old magazine tumbling out, then opens the magwell cleanly after 0.22s!
+                // Tactical mag-flick reload on ALL magazine rifles & SMGs: bumping the seated
+                // magazine with a fresh magazine knocks the old mag tumbling out, then opens
+                // the magwell cleanly after 0.22s!
                 EjectSeatedMagazine(True);
                 MagFlickSeatCooldown = 0.22;
             }

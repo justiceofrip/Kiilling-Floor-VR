@@ -15,11 +15,13 @@ function int Main(string Parms)
     local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin, PScale;
     local rotator RRight, RLeft, SyrRot, FragRot;
     local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc, WF, WR, WU, WFI, WRI, WUI;
-    local vector MHead, MFrontPos, MBackPos, MInvOff, MBackOff;
+    local vector MHead, MFrontPos, MBackPos, MInvOff, MBackOff, SimpOff;
     local coords CurlC;
     local bool Vis;
+    local byte LobbyR;
     local int AddR, AddL, HStep;
     local string HTitle, HLine1, HLine2;
+    local KFVRMagazineState MagFlickState;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
     Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
@@ -470,11 +472,12 @@ function int Main(string Parms)
         && class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.85, 0.50) == 2
         && class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.50, 0.90) == -1,
         "Wrist PDA 3-tile RIG & VISOR sub-menu hit-tester maps tiles 0..2 cleanly");
-    Check(Abs(class'KFVRVisorHUD'.static.WidthForSize(1) - 0.36) < 0.005
-        && Abs(class'KFVRVisorHUD'.static.WidthForSize(2) - 0.54) < 0.005
-        && Abs(class'KFVRVisorHUD'.static.WidthForSize(3) - 0.72) < 0.005
+    Check(Abs(class'KFVRVisorHUD'.static.WidthForSize(1) - 0.25) < 0.005
+        && Abs(class'KFVRVisorHUD'.static.WidthForSize(2) - 0.36) < 0.005
+        && Abs(class'KFVRVisorHUD'.static.WidthForSize(3) - 0.54) < 0.005
+        && Abs(class'KFVRVisorHUD'.static.WidthForSize(4) - 0.72) < 0.005
         && class'KFVRVisorHUD'.static.WidthForSize(0) == 0.0,
-        "Visor HUD scales cleanly to Off (0%), Small (50%), Medium (75%), and Large (100%)");
+        "Visor HUD scales cleanly to Off (0%), Smallest (35%), Small (50%), Medium (75%), and Large (100%)");
     Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "FAVS"
         && class'KFVRTraderPanel'.static.TabLabelAt(9) == "EQUIP"
         && class'KFVRTraderPanel'.static.FavoriteKeyForClass(class'SCARMK17AssaultRifle')
@@ -485,6 +488,54 @@ function int Main(string Parms)
     Check(class'KFVRWeaponWheel'.static.EmptyHandsSentinel() == -2
         && class'KFVRWeaponWheel'.static.ResolveEmptyHandsIcon() != None,
         "Weapon Wheel exposes EMPTY HANDS holster sentinel (-2) and stock KF1 fist icon");
+
+    // 28. v0.2.36: Right 'A' weapon wheel bind, bottom-left Simplified Visor HUD + Smallest size,
+    // all-rifle tactical mag-flick ledger, DROP weapon guard, Frag preview scale, and Match Lobby + Scrollable Options UI
+    Check(class'KFVRWeaponRig'.static.WeaponWheelButtonMask(False) == 8
+        && class'KFVRWeaponRig'.static.WeaponWheelButtonMask(True) == 4,
+        "Weapon Wheel binds to Right Primary A (bit 8) normally and Left X (bit 4) when sticks are swapped");
+    Check(!class'KFVRWeaponRig'.static.CanDropWeapon(None),
+        "CanDropWeapon safely rejects None");
+    SimpOff = class'KFVRVisorHUD'.static.SimplifiedVisorOffsetM(1);
+    Check(SimpOff.X > 0.80 && SimpOff.Y < -0.20 && SimpOff.Z < -0.20
+        && class'KFVRWeaponRig'.static.VisorSizeLabel(1) == "SMALLEST (35%)"
+        && class'KFVRWeaponRig'.static.VisorSizeLabel(4) == "LARGE (100%)",
+        "Simplified Visor HUD orients to bottom-left of player view and Smallest (35%) size label resolves");
+    MagFlickState = new class'KFVRMagazineState';
+    Check(MagFlickState.Initialize(20, 15, 60)
+        && MagFlickState.GrabBeltAllowInserted()
+        && MagFlickState.Inserted > 0 && MagFlickState.Held > 0
+        && MagFlickState.Inserted != MagFlickState.Held
+        && MagFlickState.Valid()
+        && MagFlickState.Eject(False)
+        && MagFlickState.Inserted == 0 && MagFlickState.Held > 0
+        && MagFlickState.Seat()
+        && MagFlickState.Inserted > 0 && MagFlickState.Held == 0
+        && MagFlickState.Valid(),
+        "KFVRMagazineState supports tactical mag-flick knockout on profiled rifles (SCAR/Bullpup) with exact ammo conservation");
+    Check(class'KFVRHolsterProps'.static.PreviewMeshForSlot(6, PScale) != None && PScale >= 1.0,
+        "Rig Editor Slot 6 Frag Grenade preview resolves at crisp life-size scale (>= 1.0)");
+    Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.38, LobbyR) == 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.45, 0.66, LobbyR) == 3 && LobbyR != 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.76, LobbyR) == 4 && LobbyR == 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.25, LobbyR) == 5
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.74, LobbyR) == 6
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.18, 0.88, LobbyR) == 7
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.50, 0.88, LobbyR) == 8
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.82, 0.88, LobbyR) == 9,
+        "Unified Match Lobby hit-tester maps Map, Character, Class, Preview, READY UP, Back, Options, and Rig Editor cleanly");
+    Check(class'KFVRMainMenu'.static.OptionsListHitAtUV(0.40, 0.25) == 0
+        && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.24) == 10
+        && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.72) == 11
+        && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.25, 0.88) == 20
+        && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.75, 0.88) == 21
+        && class'KFVRMainMenu'.static.ClampScrollOffset(99, class'KFVRMainMenu'.static.CategoryItemCount(2), 5) == 2,
+        "Scrollable Options Sub-Menu hit-tester & scroll clamping map rows, ^/v arrows, and navigation cleanly");
+    Check(class'KFVRMainMenu'.static.JoinKeyAtUV(0.10, 0.35) == 0
+        && class'KFVRMainMenu'.static.JoinKeyAtUV(0.30, 0.81) == 20
+        && class'KFVRMainMenu'.static.JoinKeyAtUV(0.78, 0.81) == 21
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrl(0, 1, 0, True, True, 2), "GameLength=2") > 0,
+        "Join Multiplayer VR keypad hit-tester & Match Lobby GameLength deploy URL work cleanly");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

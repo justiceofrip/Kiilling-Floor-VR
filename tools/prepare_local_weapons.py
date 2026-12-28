@@ -31,8 +31,8 @@ from ukx_mesh import build_psk_bytes, extract_skeletal_mesh
 # (ukx_filename, stock_mesh, stock_anim, output_mesh, mirror_right, max_mirror_dy, cap_rear)
 WEAPON_SPECS = [
     ('KF_Weapons2_Trip.ukx', 'M14_EBR_Trip',      'M14_EBR_anim',      'M14_EBR_VR',      True,  None, True),
-    ('KF_Weapons2_Trip.ukx', 'AK47_Trip',         'AK47_anim',         'AK47_VR',         True,  None, False),
-    ('KF_Weapons_Trip.ukx',  'Bullpup_Trip',      'BullPup_anim',      'Bullpup_VR',      True,  None, False),
+    ('KF_Weapons2_Trip.ukx', 'AK47_Trip',         'AK47_anim',         'AK47_VR',         True,  None, True),
+    ('KF_Weapons_Trip.ukx',  'Bullpup_Trip',      'BullPup_anim',      'Bullpup_VR',      True,  None, True),
     ('KF_Weapons2_Trip.ukx', 'SCAR_Trip',         'SCAR_anim',         'SCAR_VR',         True,  None, True),
     ('KF_Weapons_Trip.ukx',  'Flamethrower_Trip', 'Flamethrower_anim', 'Flamethrower_VR', True,  3.4,  True),
     ('KF_Weapons2_Trip.ukx', 'M32_MGL_Trip',      'M32_MGL_anim',      'M32_MGL_VR',      True,  2.4,  False),
@@ -184,7 +184,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 gx, gy, gz = int(math.floor(sx / cell)), int(math.floor(sy / cell)), int(math.floor(sz / cell))
                 grid[(gx, gy, gz)].append((sx, sy, sz, nrm[0], nrm[1], nrm[2]))
 
-    def has_existing_surface(px, py, pz, nx, ny, nz, radius=0.22):
+    def has_existing_surface(px, py, pz, nx, ny, nz, radius=0.12, min_dot=0.78):
         r2 = radius * radius
         gx, gy, gz = int(math.floor(px / cell)), int(math.floor(py / cell)), int(math.floor(pz / cell))
         for dx in (-1, 0, 1):
@@ -192,7 +192,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 for dz in (-1, 0, 1):
                     for sx, sy, sz, snx, sny, snz in grid.get((gx + dx, gy + dy, gz + dz), ()):
                         dd = (px - sx) ** 2 + (py - sy) ** 2 + (pz - sz) ** 2
-                        if dd <= r2 and (nx * snx + ny * sny + nz * snz) > 0.72:
+                        if dd <= r2 and (nx * snx + ny * sny + nz * snz) > min_dot:
                             return True
         return False
 
@@ -226,7 +226,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
             if is_skip:
                 continue
             cy = (a[1] + b[1] + c[1]) / 3.0
-            if cy > y_sym + 0.20 or nrm[1] > 0.25:
+            if cy > y_sym + 0.12 or nrm[1] > 0.30:
                 continue
             if max_mirror_dy is not None:
                 if max(abs(a[1] - y_sym), abs(b[1] - y_sym), abs(c[1] - y_sym)) > max_mirror_dy:
@@ -244,8 +244,9 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
                 (0.175 * ma[0] + 0.65 * mb[0] + 0.175 * mc[0], 0.175 * ma[1] + 0.65 * mb[1] + 0.175 * mc[1], 0.175 * ma[2] + 0.65 * mb[2] + 0.175 * mc[2]),
                 (0.175 * ma[0] + 0.175 * mb[0] + 0.65 * mc[0], 0.175 * ma[1] + 0.175 * mb[1] + 0.65 * mc[1], 0.175 * ma[2] + 0.175 * mb[2] + 0.65 * mc[2]),
             )
-            covered = sum(1 for tp in test_pts if has_existing_surface(tp[0], tp[1], tp[2], mnrm[0], mnrm[1], mnrm[2]))
-            if covered <= 2:
+            center_cov = has_existing_surface(mcx, mcy, mcz, mnrm[0], mnrm[1], mnrm[2], radius=0.13)
+            covered = sum(1 for tp in test_pts if has_existing_surface(tp[0], tp[1], tp[2], mnrm[0], mnrm[1], mnrm[2], radius=0.11))
+            if (not center_cov) or covered <= 2:
                 mw0 = get_mirrored_wedge(w0)
                 mw1 = get_mirrored_wedge(w1)
                 mw2 = get_mirrored_wedge(w2)
@@ -454,6 +455,7 @@ def build(game, install=False, ucc_path=None):
     uc_lines = [
         '// Locally generated 360-degree VR weapon meshes from the owner\'s installed KF1 assets.',
         'class KFVRLocalWeaponAssets extends Object;',
+        'var string WeaponsRevTag;',
         '',
     ]
     loaded_ukx = set()
@@ -496,6 +498,12 @@ def build(game, install=False, ucc_path=None):
         stats[out_mesh] = st
         print(f"  Repaired {stock_mesh:18s} -> {out_mesh:16s} (+{st['added_mirror_faces']} right, +{st['added_cap_faces']} rear cap)")
 
+    uc_lines.extend([
+        'defaultproperties',
+        '{',
+        '    WeaponsRevTag="KFVRWeaponsRev0236"',
+        '}',
+    ])
     (classes_dir / 'KFVRLocalWeaponAssets.uc').write_text('\n'.join(uc_lines) + '\n', encoding='utf-8')
 
     output = system / 'KFVRLocalWeapons.u'

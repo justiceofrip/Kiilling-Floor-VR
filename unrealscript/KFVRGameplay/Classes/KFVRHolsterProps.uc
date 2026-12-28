@@ -22,17 +22,19 @@ var KFVRTraderProp PreviewProps[7];
 var StaticMesh PreviewMeshes[7];
 var float PreviewScales[7];
 var Mesh MannequinLinkedMesh;
-var bool bMannequinArmCalibrated;
+var bool bMannequinArmCalibrated, bMannequinSpineCalibrated;
 var vector ManLUppX, ManLUppY, ManLUppZ, ManLForeX, ManLForeY, ManLForeZ, ManLPalmX, ManLPalmY, ManLPalmZ;
 var vector ManRUppX, ManRUppY, ManRUppZ, ManRForeX, ManRForeY, ManRForeZ, ManRPalmX, ManRPalmY, ManRPalmZ;
+var vector ManSp1X, ManSp1Y, ManSp1Z, ManSp2X, ManSp2Y, ManSp2Z, ManSp3X, ManSp3Y, ManSp3Z;
+var vector ManRibX, ManRibY, ManRibZ, ManNeckX, ManNeckY, ManNeckZ, ManHeadX, ManHeadY, ManHeadZ;
 var vector MannequinOrigin, MannequinHead;
 var int MannequinYaw;
 var bool bMannequinInit, bIntroToastShown;
 var KFVRHoloFrame EditMarkers[8];
 var KFVRHoloFrame EditSpheres[8];
-var ConstantColor EditNormalColor, EditHoverColor, EditGrabColor;
-var ConstantColor EditSphereNormalCol, EditSphereHoverCol, EditSphereGrabCol;
-var FinalBlend EditSphereNormalMat, EditSphereHoverMat, EditSphereGrabMat;
+var ConstantColor EditNormalColor, EditFragColor, EditAmmoColor, EditHoverColor, EditGrabColor;
+var ConstantColor EditSphereNormalCol, EditSphereFragCol, EditSphereAmmoCol, EditSphereHoverCol, EditSphereGrabCol;
+var FinalBlend EditSphereNormalMat, EditSphereFragMat, EditSphereAmmoMat, EditSphereHoverMat, EditSphereGrabMat;
 var int EditHoverSlot, EditGrabSlot, LastNotifiedCm, LastToastSlot;
 var bool bEditGrabLeft, bEditHoverLeft, bEditTrigPrev, bEditTrigArmed;
 var Sound EditClickSound;
@@ -48,12 +50,12 @@ static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
         if (W.PickupClass.default.DrawScale > 0.05)
             OutScale = FClamp(W.PickupClass.default.DrawScale * 0.56, 0.22, 0.78);
     }
-    if (SM == None && W.Class == class'Frag')
+    if (W.Class == class'Frag')
     {
-        SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
+        if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
         if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
         if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
-        OutScale = 0.58;
+        OutScale = 1.05;
     }
     if (SM == None && Syringe(W) != None)
     {
@@ -171,7 +173,7 @@ static function StaticMesh PreviewMeshForSlot(int Slot, out float OutScale)
     {
         SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
         if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
-        OutScale = 0.58;
+        OutScale = 1.05;
     }
     return SM;
 }
@@ -216,6 +218,16 @@ function EnsureEditMarkers(optional vector SpawnLoc)
         EditNormalColor = new(None) class'ConstantColor';
         EditNormalColor.Color.R = 48; EditNormalColor.Color.G = 195; EditNormalColor.Color.B = 240; EditNormalColor.Color.A = 255;
     }
+    if (EditFragColor == None)
+    {
+        EditFragColor = new(None) class'ConstantColor';
+        EditFragColor.Color.R = 86; EditFragColor.Color.G = 232; EditFragColor.Color.B = 112; EditFragColor.Color.A = 255;
+    }
+    if (EditAmmoColor == None)
+    {
+        EditAmmoColor = new(None) class'ConstantColor';
+        EditAmmoColor.Color.R = 255; EditAmmoColor.Color.G = 166; EditAmmoColor.Color.B = 52; EditAmmoColor.Color.A = 255;
+    }
     if (EditHoverColor == None)
     {
         EditHoverColor = new(None) class'ConstantColor';
@@ -228,8 +240,9 @@ function EnsureEditMarkers(optional vector SpawnLoc)
     }
     if (EditSphereNormalCol == None)
     {
+        // Sleek translucent cyan holster container volume (clearly visible without washing out mannequin!)
         EditSphereNormalCol = new(None) class'ConstantColor';
-        EditSphereNormalCol.Color.R = 3; EditSphereNormalCol.Color.G = 14; EditSphereNormalCol.Color.B = 21; EditSphereNormalCol.Color.A = 255;
+        EditSphereNormalCol.Color.R = 5; EditSphereNormalCol.Color.G = 18; EditSphereNormalCol.Color.B = 28; EditSphereNormalCol.Color.A = 255;
         EditSphereNormalMat = new(None) class'FinalBlend';
         EditSphereNormalMat.Material = EditSphereNormalCol;
         EditSphereNormalMat.FrameBufferBlending = FB_Translucent;
@@ -237,10 +250,34 @@ function EnsureEditMarkers(optional vector SpawnLoc)
         EditSphereNormalMat.ZWrite = False;
         EditSphereNormalMat.TwoSided = False;
     }
+    if (EditSphereFragCol == None)
+    {
+        // Distinct tactical green container sphere for Slot 6 (Chest Frag Grenade)
+        EditSphereFragCol = new(None) class'ConstantColor';
+        EditSphereFragCol.Color.R = 8; EditSphereFragCol.Color.G = 32; EditSphereFragCol.Color.B = 12; EditSphereFragCol.Color.A = 255;
+        EditSphereFragMat = new(None) class'FinalBlend';
+        EditSphereFragMat.Material = EditSphereFragCol;
+        EditSphereFragMat.FrameBufferBlending = FB_Translucent;
+        EditSphereFragMat.ZTest = True;
+        EditSphereFragMat.ZWrite = False;
+        EditSphereFragMat.TwoSided = False;
+    }
+    if (EditSphereAmmoCol == None)
+    {
+        // Distinct tactical amber/orange container sphere for Slot 7 (Ammo Pouch)
+        EditSphereAmmoCol = new(None) class'ConstantColor';
+        EditSphereAmmoCol.Color.R = 34; EditSphereAmmoCol.Color.G = 20; EditSphereAmmoCol.Color.B = 6; EditSphereAmmoCol.Color.A = 255;
+        EditSphereAmmoMat = new(None) class'FinalBlend';
+        EditSphereAmmoMat.Material = EditSphereAmmoCol;
+        EditSphereAmmoMat.FrameBufferBlending = FB_Translucent;
+        EditSphereAmmoMat.ZTest = True;
+        EditSphereAmmoMat.ZWrite = False;
+        EditSphereAmmoMat.TwoSided = False;
+    }
     if (EditSphereHoverCol == None)
     {
         EditSphereHoverCol = new(None) class'ConstantColor';
-        EditSphereHoverCol.Color.R = 42; EditSphereHoverCol.Color.G = 32; EditSphereHoverCol.Color.B = 6; EditSphereHoverCol.Color.A = 255;
+        EditSphereHoverCol.Color.R = 38; EditSphereHoverCol.Color.G = 28; EditSphereHoverCol.Color.B = 6; EditSphereHoverCol.Color.A = 255;
         EditSphereHoverMat = new(None) class'FinalBlend';
         EditSphereHoverMat.Material = EditSphereHoverCol;
         EditSphereHoverMat.FrameBufferBlending = FB_Translucent;
@@ -251,7 +288,7 @@ function EnsureEditMarkers(optional vector SpawnLoc)
     if (EditSphereGrabCol == None)
     {
         EditSphereGrabCol = new(None) class'ConstantColor';
-        EditSphereGrabCol.Color.R = 10; EditSphereGrabCol.Color.G = 44; EditSphereGrabCol.Color.B = 20; EditSphereGrabCol.Color.A = 255;
+        EditSphereGrabCol.Color.R = 10; EditSphereGrabCol.Color.G = 40; EditSphereGrabCol.Color.B = 18; EditSphereGrabCol.Color.A = 255;
         EditSphereGrabMat = new(None) class'FinalBlend';
         EditSphereGrabMat.Material = EditSphereGrabCol;
         EditSphereGrabMat.FrameBufferBlending = FB_Translucent;
@@ -288,10 +325,18 @@ function EnsureEditMarkers(optional vector SpawnLoc)
 function CalibrateMannequinArms()
 {
     local coords CLU, CLF, CLP, CRU, CRF, CRP;
-    local vector FX, FY, FZ, Dir, UpRef;
+    local coords CS1, CS2, CS3, CRib, CN, CH;
+    local vector FX, FY, FZ, Dir, UpRef, FwdRef;
     bMannequinArmCalibrated = False;
+    bMannequinSpineCalibrated = False;
     if (RigMannequin == None || RigMannequin.Mesh == None) return;
 
+    RigMannequin.SetBoneDirection('CHR_Spine1', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_Spine2', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_Spine3', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_Ribcage', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_Neck', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_Head', rot(0,0,0), , 0.0, 1);
     RigMannequin.SetBoneDirection('CHR_LArmUpper', rot(0,0,0), , 0.0, 1);
     RigMannequin.SetBoneDirection('CHR_LArmForeArm', rot(0,0,0), , 0.0, 1);
     RigMannequin.SetBoneDirection('CHR_LArmPalm', rot(0,0,0), , 0.0, 1);
@@ -299,6 +344,37 @@ function CalibrateMannequinArms()
     RigMannequin.SetBoneDirection('CHR_RArmForeArm', rot(0,0,0), , 0.0, 1);
     RigMannequin.SetBoneDirection('CHR_RArmPalm', rot(0,0,0), , 0.0, 1);
     RigMannequin.BoneRefresh();
+
+    // Calibrate spine, ribcage, neck, and head bind bases so we can completely straighten
+    // KF1's hunched-over Idle_Rest combat crouch into a tall, upright standing T-pose!
+    CS1  = RigMannequin.GetBoneCoords('CHR_Spine1');
+    CS2  = RigMannequin.GetBoneCoords('CHR_Spine2');
+    CS3  = RigMannequin.GetBoneCoords('CHR_Spine3');
+    CRib = RigMannequin.GetBoneCoords('CHR_Ribcage');
+    CN   = RigMannequin.GetBoneCoords('CHR_Neck');
+    CH   = RigMannequin.GetBoneCoords('CHR_Head');
+    FwdRef = vect(1, 0, 0);
+    if (VSize(CS2.Origin - CS1.Origin) >= 1.5 && VSize(CS3.Origin - CS2.Origin) >= 1.5
+        && VSize(CRib.Origin - CS3.Origin) >= 1.5 && VSize(CN.Origin - CRib.Origin) >= 1.5
+        && VSize(CH.Origin - CN.Origin) >= 1.5)
+    {
+        class'KFVRBodyIKMath'.static.MakeFrame(Normal(CS2.Origin - CS1.Origin), FwdRef, FX, FY, FZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CS1, FX, FY, FZ, ManSp1X, ManSp1Y, ManSp1Z);
+
+        class'KFVRBodyIKMath'.static.MakeFrame(Normal(CS3.Origin - CS2.Origin), FwdRef, FX, FY, FZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CS2, FX, FY, FZ, ManSp2X, ManSp2Y, ManSp2Z);
+
+        class'KFVRBodyIKMath'.static.MakeFrame(Normal(CRib.Origin - CS3.Origin), FwdRef, FX, FY, FZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CS3, FX, FY, FZ, ManSp3X, ManSp3Y, ManSp3Z);
+
+        class'KFVRBodyIKMath'.static.MakeFrame(Normal(CN.Origin - CRib.Origin), FwdRef, FX, FY, FZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CRib, FX, FY, FZ, ManRibX, ManRibY, ManRibZ);
+
+        class'KFVRBodyIKMath'.static.MakeFrame(Normal(CH.Origin - CN.Origin), FwdRef, FX, FY, FZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CN, FX, FY, FZ, ManNeckX, ManNeckY, ManNeckZ);
+        class'KFVRBodyIKMath'.static.CaptureBindBasis(CH, FX, FY, FZ, ManHeadX, ManHeadY, ManHeadZ);
+        bMannequinSpineCalibrated = True;
+    }
 
     CLU = RigMannequin.GetBoneCoords('CHR_LArmUpper');
     CLF = RigMannequin.GetBoneCoords('CHR_LArmForeArm');
@@ -339,8 +415,26 @@ function ApplyMannequinTPose(rotator MRot)
     if (RigMannequin == None || !bMannequinArmCalibrated) return;
     GetAxes(MRot, MX, MY, MZ);
 
-    // Crisp static T-pose: left arm straight out along -MY, right arm straight out along +MY,
-    // completely clearing torso, chest, hips, and shoulders so all 8 holster zones are 100% visible!
+    // 1. Straighten spine, chest/ribcage, neck, and head vertically upright (+MZ, facing +MX)
+    // so the mannequin stands tall and chest-forward with ZERO hunched-over combat stoop!
+    if (bMannequinSpineCalibrated)
+    {
+        class'KFVRBodyIKMath'.static.MakeFrame(MZ, MX, FX, FY, FZ);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManSp1X, ManSp1Y, ManSp1Z);
+        RigMannequin.SetBoneDirection('CHR_Spine1', OutRot, , 1.0, 1);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManSp2X, ManSp2Y, ManSp2Z);
+        RigMannequin.SetBoneDirection('CHR_Spine2', OutRot, , 1.0, 1);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManSp3X, ManSp3Y, ManSp3Z);
+        RigMannequin.SetBoneDirection('CHR_Spine3', OutRot, , 1.0, 1);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManRibX, ManRibY, ManRibZ);
+        RigMannequin.SetBoneDirection('CHR_Ribcage', OutRot, , 1.0, 1);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManNeckX, ManNeckY, ManNeckZ);
+        RigMannequin.SetBoneDirection('CHR_Neck', OutRot, , 1.0, 1);
+        OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManHeadX, ManHeadY, ManHeadZ);
+        RigMannequin.SetBoneDirection('CHR_Head', OutRot, , 1.0, 1);
+    }
+
+    // 2. Crisp static T-pose arms: left straight out along -MY, right straight out along +MY!
     class'KFVRBodyIKMath'.static.MakeFrame(Normal(-MY), MZ, FX, FY, FZ);
     OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManLUppX, ManLUppY, ManLUppZ);
     RigMannequin.SetBoneDirection('CHR_LArmUpper', OutRot, , 1.0, 1);
@@ -506,7 +600,13 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
     if (MannequinAmmoProp != None)
     {
         DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(7), Units);
+        MannequinAmmoProp.AmbientGlow = 72;
         MannequinAmmoProp.PoseAt(DockPos, MannequinRot, Units);
+        if (EditHoverSlot == 7 || EditGrabSlot == 7)
+        {
+            MannequinAmmoProp.SetDrawScale(MannequinAmmoProp.DrawScale * 1.15);
+            MannequinAmmoProp.AmbientGlow = 128;
+        }
     }
 
     bLeftTracked = (R.Tracking.Flags & 1) != 0;
@@ -671,8 +771,10 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
             }
             else
             {
-                EditMarkers[S].Skins[0] = EditNormalColor;
-                EditMarkers[S].SetDrawScale(Units * 0.042 / 100.0);
+                if (S == 6) EditMarkers[S].Skins[0] = EditFragColor;
+                else if (S == 7) EditMarkers[S].Skins[0] = EditAmmoColor;
+                else EditMarkers[S].Skins[0] = EditNormalColor;
+                EditMarkers[S].SetDrawScale(Units * 0.046 / 100.0);
             }
             EditMarkers[S].SetDrawScale3D(vect(1.0, 1.0, 1.4));
             EditMarkers[S].bHidden = False;
@@ -683,6 +785,8 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
             EditSpheres[S].SetRotation(MannequinRot);
             if (S == EditGrabSlot) EditSpheres[S].Skins[0] = EditSphereGrabMat;
             else if (S == EditHoverSlot) EditSpheres[S].Skins[0] = EditSphereHoverMat;
+            else if (S == 6) EditSpheres[S].Skins[0] = EditSphereFragMat;
+            else if (S == 7) EditSpheres[S].Skins[0] = EditSphereAmmoMat;
             else EditSpheres[S].Skins[0] = EditSphereNormalMat;
             // KFVRZoneSphere native radius is 100 UU -> exact 1:1 live grab-zone radius visual!
             EditSpheres[S].SetDrawScale(R.GetSlotRadius(S) * Units / 100.0);
@@ -921,10 +1025,12 @@ function Destroyed()
         if (EditSpheres[I] != None) { EditSpheres[I].Skins[0] = None; EditSpheres[I].Destroy(); EditSpheres[I] = None; }
     }
     if (EditSphereNormalMat != None) { EditSphereNormalMat.Material = None; EditSphereNormalMat = None; }
+    if (EditSphereFragMat != None) { EditSphereFragMat.Material = None; EditSphereFragMat = None; }
+    if (EditSphereAmmoMat != None) { EditSphereAmmoMat.Material = None; EditSphereAmmoMat = None; }
     if (EditSphereHoverMat != None) { EditSphereHoverMat.Material = None; EditSphereHoverMat = None; }
     if (EditSphereGrabMat != None) { EditSphereGrabMat.Material = None; EditSphereGrabMat = None; }
-    EditNormalColor = None; EditHoverColor = None; EditGrabColor = None;
-    EditSphereNormalCol = None; EditSphereHoverCol = None; EditSphereGrabCol = None;
+    EditNormalColor = None; EditFragColor = None; EditAmmoColor = None; EditHoverColor = None; EditGrabColor = None;
+    EditSphereNormalCol = None; EditSphereFragCol = None; EditSphereAmmoCol = None; EditSphereHoverCol = None; EditSphereGrabCol = None;
     Super.Destroyed();
 }
 

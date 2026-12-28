@@ -182,9 +182,9 @@ function EnsureSounds()
 
 function PlayHandSound(Sound S, optional float Vol)
 {
-    if (S == None || Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
-    if (Vol <= 0.0) Vol = 0.78;
-    Rig.PC.Pawn.PlaySound(S, SLOT_Misc, Vol, , 120.0);
+    if (S == None || Rig == None) return;
+    if (Vol <= 0.0) Vol = 0.85;
+    Rig.PlayReloadAudio(S, Vol);
 }
 
 function int LeftLoaded()

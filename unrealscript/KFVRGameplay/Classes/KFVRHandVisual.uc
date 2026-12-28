@@ -1,6 +1,6 @@
 // Sleeve-free hand presentation with optional sculpted tactical half-forearms.
 class KFVRHandVisual extends KFVRWeaponVisual;
-var bool bActionAttached;
+var bool bActionAttached, bBarrelCradlePose;
 var vector ActionPalmTarget, PalmSlideOffset;
 var rotator ActionPalmRotation;
 #exec STATICMESH IMPORT NAME=KFVRForearmSleeve FILE=Models\KFVRForearmSleeve.lwo
@@ -345,7 +345,12 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
             DesiredY=Y*Cos(Angle)+X*(Sign*Sin(Angle)); DesiredZ=Z;
             if (Finger==0)
             {
-                if (GripRole>0 && (bPalmSnap || bGripPose))
+                if (bActionAttached && bBarrelCradlePose)
+                {
+                    // Rest thumb naturally forward along the side of the barrel handguard!
+                    DesiredX=Normal(X*(0.84-float(Joint)*0.05)-Y*(Sign*(0.16+float(Joint)*0.08))+Z*(0.46-float(Joint)*0.16));
+                }
+                else if (GripRole>0 && (bPalmSnap || bGripPose))
                 {
                     // Keep thumb naturally tucked beside the tang/grip instead of hitchhiking 54 deg straight up.
                     DesiredX=Normal(X*(0.62-float(Joint)*0.08)-Y*(Sign*(0.55+float(Joint)*0.10))+Z*(0.38-float(Joint)*0.22));
@@ -581,7 +586,15 @@ simulated function PoseHand(vector Position, rotator HandRotation, float Units, 
     if (GripRole>0) GripCurl=FMax(GripCurl,0.72);
     if (GripRole==2) IndexCurl=FMax(IndexCurl,0.75);
     if (GripRole==3) IndexCurl=FMax(IndexCurl,0.45);
-    if (bActionAttached) { IndexCurl=FMax(IndexCurl,0.9); GripCurl=FMax(GripCurl,0.9); }
+    if (bActionAttached && bBarrelCradlePose)
+    {
+        // Horizontal AK-style barrel cradle wrap: fingers curve snugly around the round
+        // handguard instead of clenching into a closed vertical fist or bolt-pinch!
+        ThumbCurl = 0.30;
+        IndexCurl = 0.66;
+        GripCurl = 0.72;
+    }
+    else if (bActionAttached) { IndexCurl=FMax(IndexCurl,0.9); GripCurl=FMax(GripCurl,0.9); }
     if (bStandaloneGlove) { PoseGlove(Position,HandRotation,Units); return; }
     R=KFVRWeaponRig(Owner);
     if (R!=None && R.bArmTest && bArmValid && ArmCalibrationStage>=4)

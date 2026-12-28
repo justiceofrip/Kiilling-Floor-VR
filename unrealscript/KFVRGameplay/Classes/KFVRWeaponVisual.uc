@@ -331,8 +331,8 @@ simulated function bool Initialize(Weapon Source)
     if (!bUsingLocalRepairedMesh) LinkMesh(Source.Mesh);
     Skins=Source.Skins;
     // Render the main opaque body material two-sided as a fallback when KFVRLocalWeapons.u has not
-    // been built yet, and also on M14 EBR to seal tiny stock Picatinny/rail underside micro-slits.
-    if ((!bUsingLocalRepairedMesh || Source.IsA('M14EBRBattleRifle')) && NeedsTwoSidedBodyFallback(Source) && Level.NetMode!=NM_DedicatedServer
+    // been built yet, and also on M14 EBR & AK47 to guarantee zero micro-slits around furniture/rails.
+    if ((!bUsingLocalRepairedMesh || Source.IsA('M14EBRBattleRifle') || Source.IsA('AK47AssaultRifle')) && NeedsTwoSidedBodyFallback(Source) && Level.NetMode!=NM_DedicatedServer
         && Skins.Length>0 && Skins[0]!=None && FinalBlend(Skins[0])==None)
     {
         BodyTwoSidedMat=new(None) class'FinalBlend';

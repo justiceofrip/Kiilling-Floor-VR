@@ -7,7 +7,7 @@ class KFVRHeldMagActor extends Actor;
 
 var name IsolatedMagBone;
 var float MagModelUnitsPerMetre;
-var vector MagLocalOffset;
+var vector MagLocalOffset, MagCollapsedOrigin;
 var bool bMagIsolated;
 
 simulated function bool InitializeFromVisual(KFVRWeaponVisual SourceVis, optional bool bPreferProfileMag)
@@ -39,7 +39,7 @@ simulated function bool InitializeFromVisual(KFVRWeaponVisual SourceVis, optiona
 
 simulated function bool InitializeFromMesh(Mesh SourceMesh, name MagBone, float ModelUPM, vector MagLocal, array<Material> SourceSkins, byte Glow)
 {
-    local coords MagC, RootC;
+    local coords MagC;
     local float AxisLen;
     local name CollapseRoot;
     if (SourceMesh == None || MagBone == '' || ModelUPM < 1.0) return False;
@@ -57,35 +57,38 @@ simulated function bool InitializeFromMesh(Mesh SourceMesh, name MagBone, float 
     EnableChannelNotify(0, 0);
     BoneRefresh();
 
-    // Detect actual skeleton root (most Tripwire weapons use 'RootBone', while M4_Trip
-    // and MP5_Trip use 'Mag in Tact Vest Position' as bone 0).
-    CollapseRoot = 'RootBone';
-    RootC = GetBoneCoords('RootBone');
-    if (VSize(RootC.XAxis) < 0.1)
-    {
-        RootC = GetBoneCoords('Mag in Tact Vest Position');
-        if (VSize(RootC.XAxis) >= 0.1) CollapseRoot = 'Mag in Tact Vest Position';
-    }
+    // Determine exact skeleton root bone across the entire KF1 weapon arsenal:
+    // Every retail Tripwire weapon uses 'RootBone' EXCEPT M4_Trip and MP5_Trip, which use
+    // 'Mag in Tact Vest Position' -> 'M4'/'MP5' -> Magazine! Since GetBoneCoords('M4'/'MP5').Origin
+    // is non-zero ONLY on those two skeletons (and (0,0,0) on all others), this identifies the
+    // exact root bone synchronously on frame 0 without relying on same-frame SetBoneScale readback!
+    if (VSize(GetBoneCoords('M4').Origin) > 0.1 || VSize(GetBoneCoords('MP5').Origin) > 0.1)
+        CollapseRoot = 'Mag in Tact Vest Position';
+    else
+        CollapseRoot = 'RootBone';
 
-    // Hide arms & any parked spare magazines, collapse chassis on CollapseRoot to 0.001,
-    // and scale MagBone back up by 1000.0 so ONLY the real 3D magazine renders at 1:1!
+    // Hide arms & any parked spare magazines, collapse entire firearm on CollapseRoot to 0.001,
+    // and restore ONLY MagBone back to 1:1 (0.001 * 1000.0 == 1.0)!
     SetBoneScale(0, 0.0, 'Hands_LArmCollarbone');
     SetBoneScale(1, 0.0, 'Hands_RArmCollarbone');
     SetBoneScale(2, 0.001, CollapseRoot);
     SetBoneScale(3, 1000.0, MagBone);
     if (MagBone != 'Magazine_2') SetBoneScale(4, 0.0, 'Magazine_2');
     if (MagBone != 'Full_Magazine') SetBoneScale(5, 0.0, 'Full_Magazine');
+    if (MagBone != 'Bullets_2') SetBoneScale(6, 0.0, 'Bullets_2');
+    if (MagBone != 'M203_Round') SetBoneScale(7, 0.0, 'M203_Round');
     BoneRefresh();
 
     MagC = GetBoneCoords(MagBone);
     AxisLen = VSize(MagC.XAxis);
-    // Verify UE2's skeletal evaluator preserved true 1:1 scale (0.001 * 1000.0 == 1.0) on MagBone!
     if (AxisLen < 0.85 || AxisLen > 1.15)
     {
         bMagIsolated = False;
         bHidden = True;
         return False;
     }
+    // RootBone & 'Mag in Tact Vest Position' sit at (0,0,0), so collapsed mag origin is 0.001 * MagLocal!
+    MagCollapsedOrigin = MagLocal * 0.001;
     bMagIsolated = True;
     bHidden = True;
     return True;
@@ -98,8 +101,7 @@ simulated function PoseAtWorld(vector MagWorldPos, rotator MagWorldRot, float Un
     Scale = Units / FMax(1.0, MagModelUnitsPerMetre);
     SetDrawScale(Scale);
     SetRotation(MagWorldRot);
-    // Compensate for the tiny 0.001*MagLocal residual so the magazine centers accurately!
-    SetLocation(MagWorldPos - ((MagLocalOffset * (0.001 * Scale)) >> MagWorldRot));
+    SetLocation(MagWorldPos - ((MagCollapsedOrigin * Scale) >> MagWorldRot));
     bHidden = False;
 }
 

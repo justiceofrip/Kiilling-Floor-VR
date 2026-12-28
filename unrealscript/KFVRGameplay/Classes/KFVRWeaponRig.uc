@@ -53,10 +53,11 @@ var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
 var config float CfgSlotRadius[8];
 var config string CfgFavWeapons[24];
+var config string CfgJoinAddress;
 var int LastTraderTab;
 var int RigEditActiveSlot, RigEditActiveRadiusCm;
 var PlayerController PC;
-var KFWeapon Gun, HandSource;
+var KFWeapon Gun, HandSource, LastDroppableWeapon;
 var Pawn BoundPawn;
 var KFWeapon InventoryWeapons[16];
 var KFVRWeaponVisual InventoryVisuals[16];
@@ -469,8 +470,8 @@ function vector GetSlotOffset(int Slot)
 
 function int EffectiveVisorSize()
 {
-    if (CfgVisorSize >= 1 && CfgVisorSize <= 3) return CfgVisorSize;
-    if (bCfgVisorHUD) return 3;
+    if (CfgVisorSize >= 1 && CfgVisorSize <= 4) return CfgVisorSize;
+    if (bCfgVisorHUD) return 4;
     return 0;
 }
 
@@ -478,17 +479,108 @@ function CycleVisorSize()
 {
     local int Cur;
     Cur = EffectiveVisorSize();
-    CfgVisorSize = (Cur + 1) % 4;
+    CfgVisorSize = (Cur + 1) % 5;
     bCfgVisorHUD = (CfgVisorSize > 0);
     SaveConfig();
 }
 
 static function string VisorSizeLabel(int Sz)
 {
-    if (Sz == 1) return "SMALL (50%)";
-    if (Sz == 2) return "MEDIUM (75%)";
-    if (Sz >= 3) return "LARGE (100%)";
+    if (Sz == 1) return "SMALLEST (35%)";
+    if (Sz == 2) return "SMALL (50%)";
+    if (Sz == 3) return "MEDIUM (75%)";
+    if (Sz >= 4) return "LARGE (100%)";
     return "OFF";
+}
+
+// Weapon Wheel stays on the non-movement hand (Right Primary 'A' = bit 8 normally;
+// Left Primary 'X' = bit 4 if sticks are swapped) so players can sprint/strafe freely!
+static function int WeaponWheelButtonMask(bool bSwapSticks)
+{
+    if (bSwapSticks) return 4;
+    return 8;
+}
+
+static function bool CanDropWeapon(KFWeapon W)
+{
+    if (W == None || W.bDeleteMe || !W.bCanThrow) return False;
+    if (W.Class == class'Frag' || Knife(W) != None || Syringe(W) != None || Welder(W) != None)
+        return False;
+    return True;
+}
+
+function bool DropLastHeldWeapon()
+{
+    local KFWeapon Target;
+    local string DroppedName;
+    local int I;
+    local bool bWasHolstered;
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0) return False;
+
+    Target = None;
+    if (!bHolstered && Gun != None && Gun.Owner == PC.Pawn && CanDropWeapon(Gun))
+        Target = Gun;
+    else if (LastDroppableWeapon != None && LastDroppableWeapon.Owner == PC.Pawn && CanDropWeapon(LastDroppableWeapon))
+        Target = LastDroppableWeapon;
+    else
+    {
+        for (I = 0; I < InventoryCount; I++)
+        {
+            if (InventoryWeapons[I] != None && InventoryWeapons[I].Owner == PC.Pawn && CanDropWeapon(InventoryWeapons[I]))
+            {
+                Target = InventoryWeapons[I];
+                break;
+            }
+        }
+    }
+    if (Target == None)
+    {
+        ShowRigToast("DROP WEAPON", "NO DROPPABLE WEAPON", "Starter 9mm, Knife, Syringe, Welder & Frags cannot be dropped", 1.8);
+        return False;
+    }
+
+    DroppedName = Target.ItemName;
+    bWasHolstered = bHolstered;
+    if (ManualReload != None && ManualReload.Gun == Target) ManualReload.StoreForSwitch();
+    if (ChamberReload != None && ChamberReload.Gun == Target) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload = None; }
+    if (UniversalReload != None && UniversalReload.Gun == Target) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload = None; }
+    if (KFVRTrackedDualies(Target) != None) KFVRTrackedDualies(Target).StoreForSwitch();
+    if (GenericDual != None && GenericDual.Gun == Target) GenericDual.HideVisual();
+    Target.StopFire(0); Target.StopFire(1);
+    ResetSupport();
+    bFiring = False; bAltFiring = False; bTriggerArmed = False;
+
+    if (PC.Pawn.Weapon != Target)
+    {
+        PC.Pawn.PendingWeapon = Target;
+        PC.Pawn.ChangedWeapon();
+    }
+    if (PC.Pawn.Weapon == Target)
+    {
+        PC.ThrowWeapon();
+    }
+    else
+    {
+        Target.DropFrom(PC.Pawn.Location + vector(GetViewForwardRotation()) * 36.0 + vect(0, 0, 12.0));
+    }
+    if (LastDroppableWeapon == Target) LastDroppableWeapon = None;
+    PruneInventory();
+    if (bWasHolstered && Gun != None) bHolstered = True;
+    ShowRigToast("DROPPED WEAPON", Caps(DroppedName), "Weight freed - weapon dropped in front of you", 1.8);
+    if (bCfgLeftHanded) PulseLeft(0.32, 22);
+    else PulseRight(0.32, 22);
+    return True;
+}
+
+// Loud, crisp, non-overriding reload foley playback across ALL reload systems
+// (eliminates 44-UU waist-to-ear attenuation so every mag click, rack & shell insert pops!).
+function PlayReloadAudio(Sound S, optional float BaseVol)
+{
+    local float Gain;
+    if (S == None || PC == None || PC.Pawn == None) return;
+    if (BaseVol <= 0.0) BaseVol = 0.85;
+    Gain = FClamp(BaseVol * 2.85, 2.25, 3.50);
+    PC.Pawn.PlaySound(S, SLOT_None, Gain, True, 600.0);
 }
 
 function bool IsFavoriteWeaponKey(string Key)
@@ -881,7 +973,7 @@ function PostBeginPlay()
     Super.PostBeginPlay();
     if (CfgSnapDegrees < 15.0 || CfgSnapDegrees > 90.0) CfgSnapDegrees = 30.0;
     if (CfgSmoothSpeed < 45.0 || CfgSmoothSpeed > 360.0) CfgSmoothSpeed = 150.0;
-    if (bCfgVisorHUD && CfgVisorSize <= 0) CfgVisorSize = 3;
+    if (bCfgVisorHUD && CfgVisorSize <= 0) CfgVisorSize = 4;
     else if (CfgVisorSize > 0) bCfgVisorHUD = True;
     PublishLiveSettings();
 }
@@ -1445,9 +1537,9 @@ function EnsureGenericReloadSounds()
 
 function PlayGenericReloadSound(Sound S, optional float Vol)
 {
-    if (S == None || PC == None || PC.Pawn == None) return;
-    if (Vol <= 0.0) Vol = 0.80;
-    PC.Pawn.PlaySound(S, SLOT_Misc, Vol, , 120.0);
+    if (S == None) return;
+    if (Vol <= 0.0) Vol = 0.85;
+    PlayReloadAudio(S, Vol);
 }
 
 // Guaranteed reload for ALL non-specialized generic firearms (HSG-1 KSGShotgun, AK47,
@@ -1710,8 +1802,8 @@ function Tick(float Delta)
     UpdateRig(Delta);
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
-    if (LeftHand!=None) { LeftHand.bActionAttached=False; LeftHand.PalmSlideOffset=vect(0,0,0); }
-    if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.PalmSlideOffset=vect(0,0,0); }
+    if (LeftHand!=None) { LeftHand.bActionAttached=False; LeftHand.bBarrelCradlePose=False; LeftHand.PalmSlideOffset=vect(0,0,0); }
+    if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.bBarrelCradlePose=False; RightHand.PalmSlideOffset=vect(0,0,0); }
     if (bTracking)
     {
         UpdateHands();
@@ -1881,11 +1973,50 @@ function UpdateHands()
         }
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
-            LeftGrasp=Visual;
-            if (ChamberReload!=None && ChamberReload.Gun==Gun && class'KFVRChamberReload'.static.IsPumpAction(Gun) && ChamberReload.PumpSlide01>0.005 && LeftHand!=None)
-                LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(ChamberReload.PumpSlide01*0.095*Tracking.UnitsPerMetre);
-            else if (bUseGrabbedSupport && Abs(GrabbedBarrelSlideM)>0.005 && LeftHand!=None)
-                LeftHand.PalmSlideOffset=(vect(1,0,0)>>Visual.Rotation)*(GrabbedBarrelSlideM*Tracking.UnitsPerMetre);
+            if (bUseGrabbedSupport && LeftHand!=None && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+            {
+                // M4 forward barrel/handguard hold point: horizontal AK-47 style barrel cradle
+                // (palm facing upward under the round handguard, thumb along left side) instead of
+                // copying M4_Trip's vertical magwell foregrip hand orientation!
+                // Shift wrist origin ~4.8cm rearward along -GX so mid-palm + curled fingers wrap squarely around the handguard!
+                LeftHand.bActionAttached = True;
+                LeftHand.bBarrelCradlePose = True;
+                GetAxes(Visual.Rotation, GX, GY, GZ);
+                LeftHand.ActionPalmTarget = Visual.Location
+                    + (((Visual.PalmLocal + GrabbedSupportLocal) * Visual.DrawScale) >> Visual.Rotation)
+                    - GX * (0.048 * Tracking.UnitsPerMetre) - GY * (0.012 * Tracking.UnitsPerMetre) - GZ * (0.010 * Tracking.UnitsPerMetre);
+                // Calibrated from AK47_Trip's ergonomic under-handguard Hands_LArmPalm axes!
+                SX = Normal(GX * 0.90 + GY * 0.38 + GZ * 0.22);
+                SY = Normal(-GX * 0.14 + GY * 0.28 + GZ * 0.95);
+                SY = Normal(SY - SX * (SY dot SX));
+                SZ = Normal(SX cross SY);
+                LeftHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
+            }
+            else
+            {
+                LeftGrasp=Visual;
+                if (ChamberReload!=None && ChamberReload.Gun==Gun && class'KFVRChamberReload'.static.IsPumpAction(Gun) && ChamberReload.PumpSlide01>0.005 && LeftHand!=None)
+                    LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(ChamberReload.PumpSlide01*0.095*Tracking.UnitsPerMetre);
+                else if (bUseGrabbedSupport && Abs(GrabbedBarrelSlideM)>0.005 && LeftHand!=None)
+                    LeftHand.PalmSlideOffset=(vect(1,0,0)>>Visual.Rotation)*(GrabbedBarrelSlideM*Tracking.UnitsPerMetre);
+            }
+        }
+        else if (!bOffhandHoldingTool && bCfgLeftHanded && bSupportHeld && bUseGrabbedSupport && RightHand!=None
+            && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3
+            && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+        {
+            // Left-handed mirrored M4 horizontal barrel cradle on RightHand
+            RightHand.bActionAttached = True;
+            RightHand.bBarrelCradlePose = True;
+            GetAxes(Visual.Rotation, GX, GY, GZ);
+            RightHand.ActionPalmTarget = Visual.Location
+                + (((Visual.PalmLocal + GrabbedSupportLocal) * Visual.DrawScale) >> Visual.Rotation)
+                - GX * (0.048 * Tracking.UnitsPerMetre) + GY * (0.012 * Tracking.UnitsPerMetre) - GZ * (0.010 * Tracking.UnitsPerMetre);
+            SX = Normal(GX * 0.90 - GY * 0.38 + GZ * 0.22);
+            SY = Normal(GX * 0.14 + GY * 0.28 - GZ * 0.95);
+            SY = Normal(SY - SX * (SY dot SX));
+            SZ = Normal(SX cross SY);
+            RightHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
@@ -2452,13 +2583,66 @@ function UpdateRig(float Delta)
         && VSize(DominantHandPosition()-HolsterLocation)<GetSlotRadius(InventorySlots[ActiveIndex])*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
-    UseDown=(Tracking.Flags & 8)!=0;
-    if (!UseDown) bUseArmed=True;
-    if (bUseArmed && UseDown && !bUsePrevious) { UseTracked(); UseCount++; }
-    bUsePrevious=UseDown;
-    if (Trader!=None && Trader.bOpen) return;
+    if (!bHolstered && Gun!=None && CanDropWeapon(Gun))
+        LastDroppableWeapon = Gun;
+    // Right Primary 'A' (or Left 'X' when sticks swapped) handles BOTH quick-tap Use/Trader/Door
+    // (< 0.16s) AND hold (>= 0.16s) 3D Radial Weapon Wheel so movement stick never has to stop!
+    UseDown = (Tracking.Flags & WeaponWheelButtonMask(bCfgSwapSticks)) != 0;
+    if (!UseDown) bUseArmed = True;
+    if (Trader!=None && Trader.bOpen) { bUsePrevious=UseDown; return; }
+    if (UseDown)
+    {
+        if (bUseArmed && !bUsePrevious)
+        {
+            CycleHoldTime = 0.0;
+            bCycleWheelOpened = False;
+        }
+        if (bUseArmed && InventoryCount >= 1 && !bRigEditMode)
+        {
+            CycleHoldTime += RealDelta;
+            if (!bCycleWheelOpened && CycleHoldTime >= 0.16)
+            {
+                if (WeaponWheel == None && !bWeaponWheelFailed)
+                {
+                    WeaponWheel = Spawn(class'KFVRWeaponWheel', self);
+                    if (WeaponWheel == None) bWeaponWheelFailed = True;
+                    else if (!WeaponWheel.Initialize(self)) { WeaponWheel.Destroy(); WeaponWheel = None; bWeaponWheelFailed = True; }
+                }
+                if (WeaponWheel != None)
+                {
+                    WeaponWheel.OpenWheel();
+                    bCycleWheelOpened = WeaponWheel.bOpen;
+                }
+            }
+            if (WeaponWheel != None && WeaponWheel.bOpen)
+                WeaponWheel.UpdateDisplay();
+        }
+    }
+    else
+    {
+        if (bUsePrevious && bUseArmed)
+        {
+            if (WeaponWheel != None && WeaponWheel.bOpen)
+                WeaponWheel.CloseWheel(True);
+            else if (!bCycleWheelOpened)
+            {
+                UseTracked();
+                UseCount++;
+                if (Trader!=None && Trader.bOpen) { bUsePrevious=UseDown; CycleHoldTime=0.0; bCycleWheelOpened=False; return; }
+            }
+        }
+        else if (WeaponWheel != None && WeaponWheel.bOpen)
+        {
+            WeaponWheel.CloseWheel(False);
+        }
+        CycleHoldTime = 0.0;
+        bCycleWheelOpened = False;
+    }
+    bUsePrevious = UseDown;
     PollFireModeToggle();
-    ReloadDown=(Tracking.Flags & 32)!=0; CycleDown=(Tracking.Flags & 4)!=0;
+    ReloadDown=(Tracking.Flags & 32)!=0;
+    if (bCfgSwapSticks) CycleDown=(Tracking.Flags & 8)!=0;
+    else CycleDown=(Tracking.Flags & 4)!=0;
     if (bPhysicalReloadDefault && !bHolstered) EnableManualReload();
     ManualDown=(Tracking.Flags & 16)!=0;
     if (!ManualDown) bManualArmed=True;
@@ -2511,50 +2695,10 @@ function UpdateRig(float Delta)
         else if ((!bPhysicalReloadDefault || (!Visual.ManualActionReady() && !Visual.bFeedOnSeat)) && Gun.AllowReload())
         { Gun.ReloadMeNow(); ReloadCount++; }
     }
-    // Left X: quick tap (< 0.16s) cycles next weapon; hold (>= 0.16s) opens 3D Radial Weapon Select Wheel!
-    if (CycleDown)
+    // Left X (or Right A if sticks swapped): quick tap cycles to next equipped weapon.
+    if (bCycleArmed && CycleDown && !bCyclePrevious && !bRigEditMode && InventoryCount > 1)
     {
-        if (bCycleArmed && !bCyclePrevious)
-        {
-            CycleHoldTime = 0.0;
-            bCycleWheelOpened = False;
-        }
-        if (bCycleArmed && InventoryCount >= 1 && !bRigEditMode)
-        {
-            CycleHoldTime += RealDelta;
-            if (!bCycleWheelOpened && CycleHoldTime >= 0.16)
-            {
-                if (WeaponWheel == None && !bWeaponWheelFailed)
-                {
-                    WeaponWheel = Spawn(class'KFVRWeaponWheel', self);
-                    if (WeaponWheel == None) bWeaponWheelFailed = True;
-                    else if (!WeaponWheel.Initialize(self)) { WeaponWheel.Destroy(); WeaponWheel = None; bWeaponWheelFailed = True; }
-                }
-                if (WeaponWheel != None)
-                {
-                    WeaponWheel.OpenWheel();
-                    bCycleWheelOpened = WeaponWheel.bOpen;
-                }
-            }
-            if (WeaponWheel != None && WeaponWheel.bOpen)
-                WeaponWheel.UpdateDisplay();
-        }
-    }
-    else
-    {
-        if (bCyclePrevious && bCycleArmed)
-        {
-            if (WeaponWheel != None && WeaponWheel.bOpen)
-                WeaponWheel.CloseWheel(True);
-            else if (!bCycleWheelOpened && InventoryCount > 1)
-                SelectInventoryWeapon((ActiveIndex + 1) % InventoryCount);
-        }
-        else if (WeaponWheel != None && WeaponWheel.bOpen)
-        {
-            WeaponWheel.CloseWheel(False);
-        }
-        CycleHoldTime = 0.0;
-        bCycleWheelOpened = False;
+        SelectInventoryWeapon((ActiveIndex + 1) % InventoryCount);
     }
     bReloadPrevious=ReloadDown; bCyclePrevious=CycleDown;
     if (bHolstered)
@@ -2851,6 +2995,7 @@ defaultproperties
     bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
+    CfgJoinAddress="127.0.0.1:7777"
     LastTraderTab=-1
     RigEditActiveSlot=-1
     RemoteRole=ROLE_None

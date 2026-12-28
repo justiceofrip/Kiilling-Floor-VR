@@ -202,7 +202,8 @@ function OpenWheel()
     PreviousText = "";
     if (ClickSound != None && Rig.PC.Pawn != None)
         Rig.PC.Pawn.PlaySound(ClickSound, SLOT_Interact, 0.55, , 80.0);
-    Rig.PulseLeft(0.18, 14);
+    if (Rig.bCfgSwapSticks) Rig.PulseLeft(0.18, 14);
+    else Rig.PulseRight(0.18, 14);
 }
 
 function CloseWheel(optional bool bCommitSelection)
@@ -472,17 +473,30 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (HoverSlice >= 0 && HoverSlice < SliceCount)
     {
-        if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
-            DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO HOLSTER", SmallFont, GoldCol, True);
+        if (Rig != None && Rig.bCfgSwapSticks)
+        {
+            if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
+                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO HOLSTER", SmallFont, GoldCol, True);
+            else
+                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO EQUIP", SmallFont, GoldCol, True);
+        }
         else
-            DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO EQUIP", SmallFont, GoldCol, True);
+        {
+            if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
+                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE A TO HOLSTER", SmallFont, GoldCol, True);
+            else
+                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE A TO EQUIP", SmallFont, GoldCol, True);
+        }
         DrawFittedText(Tex, 384, 470, 256, 62, SliceNames[HoverSlice], TitleFont, MakeColor(255, 255, 255), True);
         DrawFittedText(Tex, 384, 540, 256, 48, SliceAmmo[HoverSlice], KFBodyFont, BrightRed, True);
     }
     else
     {
         DrawFittedText(Tex, 384, 444, 256, 40, "WEAPON WHEEL", KFBodyFont, BrightRed, True);
-        DrawFittedText(Tex, 384, 492, 256, 44, "AIM & RELEASE X", TextFont, MakeColor(224, 228, 234), True);
+        if (Rig != None && Rig.bCfgSwapSticks)
+            DrawFittedText(Tex, 384, 492, 256, 44, "AIM & RELEASE X", TextFont, MakeColor(224, 228, 234), True);
+        else
+            DrawFittedText(Tex, 384, 492, 256, 44, "AIM & RELEASE A", TextFont, MakeColor(224, 228, 234), True);
         DrawFittedText(Tex, 384, 542, 256, 40, "(CENTER = CANCEL)", SmallFont, MakeColor(168, 174, 184), True);
     }
 

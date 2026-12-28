@@ -86,8 +86,15 @@ function int SupplyRounds()
 }
 function bool GrabBelt()
 {
+    if (Inserted>0) return False;
+    return GrabBeltAllowInserted();
+}
+// Tactical mag-flick supply grab: draws a fresh/best non-inserted magazine from chest pouch
+// even while a magazine is still seated, keeping strict total-ammo conservation intact.
+function bool GrabBeltAllowInserted()
+{
     local int I,Best,Empty,Fresh;
-    if (Held>0 || Inserted>0) return False;
+    if (Held>0) return False;
     Best=-1; Empty=-1;
     for (I=0;I<MagazineCount;I++)
     {

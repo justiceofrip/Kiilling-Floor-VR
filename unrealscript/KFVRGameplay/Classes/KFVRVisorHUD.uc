@@ -15,11 +15,23 @@ var KFMonster CachedVisorBoss;
 
 static function float WidthForSize(int SizeMode)
 {
-    // Large (3) = 100% (0.72m), Medium (2) = 75% (0.54m), Small (1) = 50% (0.36m)
-    if (SizeMode == 1) return 0.36;
-    if (SizeMode == 2) return 0.54;
-    if (SizeMode >= 3) return 0.72;
+    // Large (4) = 100% (0.72m), Medium (3) = 75% (0.54m), Small (2) = 50% (0.36m), Smallest (1) = 35% (0.25m)
+    if (SizeMode == 1) return 0.25;
+    if (SizeMode == 2) return 0.36;
+    if (SizeMode == 3) return 0.54;
+    if (SizeMode >= 4) return 0.72;
     return 0.0;
+}
+
+// Pure testable head-local offset (X=forward, Y=right, Z=up in metres) for Simplified Visor HUD:
+// anchored cleanly in the bottom-left quadrant of the player's view (negative Y, negative Z).
+static function vector SimplifiedVisorOffsetM(int SizeMode)
+{
+    local float LeftM;
+    LeftM = 0.27;
+    if (SizeMode == 1) LeftM = 0.29;
+    else if (SizeMode >= 4) LeftM = 0.22;
+    return vect(0.92, 0.0, -0.25) - vect(0.0, 1.0, 0.0) * LeftM;
 }
 
 simulated function bool Initialize(KFVRWeaponRig R)
@@ -46,7 +58,7 @@ simulated function HideDisplay()
 
 simulated function UpdateVisor(float RealDelta)
 {
-    local vector HX, HY, HZ, Pos;
+    local vector HX, HY, HZ, Pos, OffM, VFront, VRight, VUp;
     local rotator HeadRot, TargetRot, VisorRot;
     local int TargetYaw, DeltaYaw, SizeMode;
     local float Units, Alpha, WidthM;
@@ -98,13 +110,26 @@ simulated function UpdateVisor(float RealDelta)
     TargetRot.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9500, 9500);
     GetAxes(TargetRot, HX, HY, HZ);
 
-    // Lower-center transparent HUD strip scaled to Small (50%), Medium (75%), or Large (100%)
+    // Classic Full HUD stays lower-center; Simplified HUD anchors cleanly to the bottom-left
+    // of the player's view, angled gently inward toward the eyes for effortless peripheral glance!
     WidthM = WidthForSize(SizeMode);
     RenderedVisorSize = SizeMode;
     bRenderedSimplified = Rig.bCfgVisorSimplified;
-    Pos = Rig.Tracking.HeadPosition + (HX * 0.94 - HZ * 0.25) * Units;
-    VisorRot = OrthoRotation(-HX, -HY, HZ);
-    VisorRot.Pitch += 2200;
+    if (bRenderedSimplified)
+    {
+        OffM = SimplifiedVisorOffsetM(SizeMode);
+        Pos = Rig.Tracking.HeadPosition + (HX * OffM.X + HY * OffM.Y + HZ * OffM.Z) * Units;
+        VFront = Normal(-HX * 0.94 + HY * 0.30 + HZ * 0.22);
+        VRight = Normal(-HY - VFront * (-HY dot VFront));
+        VUp = Normal(HZ - VFront * (HZ dot VFront));
+        VisorRot = OrthoRotation(VFront, VRight, VUp);
+    }
+    else
+    {
+        Pos = Rig.Tracking.HeadPosition + (HX * 0.94 - HZ * 0.25) * Units;
+        VisorRot = OrthoRotation(-HX, -HY, HZ);
+        VisorRot.Pitch += 2200;
+    }
     SetLocation(Pos);
     SetRotation(VisorRot);
     SetDrawScale(Units * WidthM / 100.0);
@@ -223,42 +248,43 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (DisplayedHealth > 55) HpCol = MakeColor(66, 224, 144);
     else if (DisplayedHealth > 30) HpCol = MakeColor(246, 188, 56);
 
-    // Simplified Visor HUD Style: compact Health, Armor, and Ammo ONLY with crisp small icons!
+    // Simplified Visor HUD Style: full-width compact Health, Armor, and Ammo pills ONLY
+    // (fills the canvas cleanly so even Smallest 35% in the bottom-left stays razor-sharp!)
     if (bRenderedSimplified)
     {
         // Health pill (left)
-        DrawHudBox(Tex, 152, 96, 210, 118, Crimson, DarkGlass);
+        DrawHudBox(Tex, 14, 52, 304, 168, Crimson, DarkGlass);
         if (IconHealth != None)
-            Tex.DrawTile(168, 127, 44, 44, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, HpCol);
+            Tex.DrawTile(32, 86, 56, 56, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, HpCol);
         else
-            DrawFittedText(Tex, 168, 127, 44, 44, "+", TitleFont, HpCol, True);
-        DrawFittedText(Tex, 218, 114, 132, 70, string(DisplayedHealth), TitleFont, HpCol, True);
-        Tex.DrawTile(168, 190, 178, 10, 0, 0, 1, 1, White, MakeColor(40, 16, 18));
-        Tex.DrawTile(168, 190, 178.0 * HealthFraction, 10, 0, 0, 1, 1, White, HpCol);
+            DrawFittedText(Tex, 32, 86, 56, 56, "+", TitleFont, HpCol, True);
+        DrawFittedText(Tex, 96, 68, 206, 98, string(DisplayedHealth), TitleFont, HpCol, True);
+        Tex.DrawTile(32, 184, 268, 16, 0, 0, 1, 1, White, MakeColor(40, 16, 18));
+        Tex.DrawTile(32, 184, 268.0 * HealthFraction, 16, 0, 0, 1, 1, White, HpCol);
 
         // Armor pill (middle)
-        DrawHudBox(Tex, 378, 96, 210, 118, Crimson, DarkGlass);
+        DrawHudBox(Tex, 336, 52, 304, 168, Crimson, DarkGlass);
         if (IconShield != None)
-            Tex.DrawTile(394, 127, 44, 44, 0, 0, IconShield.USize, IconShield.VSize, IconShield, ArmorCol);
+            Tex.DrawTile(354, 86, 56, 56, 0, 0, IconShield.USize, IconShield.VSize, IconShield, ArmorCol);
         else
-            DrawFittedText(Tex, 394, 127, 44, 44, "AR", KFBodyFont, ArmorCol, True);
-        DrawFittedText(Tex, 444, 114, 132, 70, string(DisplayedArmor), TitleFont, ArmorCol, True);
-        Tex.DrawTile(394, 190, 178, 10, 0, 0, 1, 1, White, MakeColor(18, 30, 44));
-        Tex.DrawTile(394, 190, 178.0 * ArmorFraction, 10, 0, 0, 1, 1, White, ArmorCol);
+            DrawFittedText(Tex, 354, 86, 56, 56, "AR", KFBodyFont, ArmorCol, True);
+        DrawFittedText(Tex, 418, 68, 206, 98, string(DisplayedArmor), TitleFont, ArmorCol, True);
+        Tex.DrawTile(354, 184, 268, 16, 0, 0, 1, 1, White, MakeColor(18, 30, 44));
+        Tex.DrawTile(354, 184, 268.0 * ArmorFraction, 16, 0, 0, 1, 1, White, ArmorCol);
 
         // Ammo pill (right) with crisp 3-cartridge geometric ammo icon
-        DrawHudBox(Tex, 604, 96, 268, 118, Crimson, DarkGlass);
-        Tex.DrawTile(620, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(621, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(622, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(632, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(633, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(634, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(644, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(645, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(646, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(618, 170, 36, 4, 0, 0, 1, 1, White, Crimson);
-        DrawFittedText(Tex, 666, 118, 194, 72, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+        DrawHudBox(Tex, 658, 52, 352, 168, Crimson, DarkGlass);
+        Tex.DrawTile(680, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(682, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(683, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(698, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(700, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(701, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(716, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(718, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(719, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(676, 162, 54, 5,  0, 0, 1, 1, White, Crimson);
+        DrawFittedText(Tex, 742, 76, 254, 112, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
         return;
     }
 
