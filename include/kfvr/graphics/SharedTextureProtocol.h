@@ -43,9 +43,10 @@ inline bool CopyCompatibleFormats(std::uint32_t a,std::uint32_t b) noexcept {
 }
 // OpenXR advertises signed 64-bit DXGI values. Select only an exact advertised
 // typed format; never truncate an unknown value into a supported enum. Preserve
-// sRGB interpretation and the established RGBA-first fallback order.
+// sRGB interpretation and prefer native D3D9 byte order (BGRA) to eliminate
+// intermediate 32-bit RGBA swizzle render targets (-80 MB VA at 3072x3264!).
 inline constexpr std::uint32_t SelectSwapchainFormat(std::span<const std::int64_t> advertised) noexcept {
-    for(const auto preferred:std::array<std::uint32_t,4>{29,91,28,87})
+    for(const auto preferred:std::array<std::uint32_t,4>{91,29,87,28})
         for(const auto format:advertised)if(format==std::int64_t(preferred))return preferred;
     return 0;
 }

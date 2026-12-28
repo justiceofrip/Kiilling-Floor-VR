@@ -18,9 +18,9 @@ int main(){
     CHECK(select({91})==91);CHECK(select({87})==87);
     CHECK(select({87,29})==29);CHECK(select({29,87})==29); // Do not trade sRGB for native byte order.
     CHECK(select({28,91})==91);CHECK(select({91,28})==91);
-    CHECK(select({28,87})==28);CHECK(select({87,28})==28);
-    CHECK(select({29,91})==29);CHECK(select({91,29})==29);
-    CHECK(select({28,29,87,91})==29);CHECK(select({91,87,29,28})==29);
+    CHECK(select({28,87})==87);CHECK(select({87,28})==87); // Prefer native D3D9 BGRA byte order when both linear.
+    CHECK(select({29,91})==91);CHECK(select({91,29})==91); // Prefer native D3D9 BGRA sRGB (-80 MB swizzle RTs).
+    CHECK(select({28,29,87,91})==91);CHECK(select({91,87,29,28})==91);
     CHECK(select({-91,0x10000005bLL,29,29,27})==29); // Exact advertised values, including fallback.
     return 0;
 }

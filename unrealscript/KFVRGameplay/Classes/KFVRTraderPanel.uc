@@ -22,11 +22,11 @@ var float CashBefore, CashAfter, LastPrice;
 var int AmmoBefore, AmmoAfter;
 var float LastSellValue;
 
-// 3D showcase prop beside the board + crisp 3D laser pointer beam
+// 3D showcase prop beside the board + crisp 3D laser pointer beam & reticle dot
 var KFVRTraderProp RackProps[8];
 var StaticMesh AmmoBoxMesh, VestMesh, MedkitMesh;
-var KFVRHoloFrame PointerBeam;
-var ConstantColor BeamColor;
+var KFVRHoloFrame PointerBeam, PointerDot;
+var ConstantColor BeamColor, DotColor;
 var FinalBlend BeamMaterial;
 var Sound ClickSound, CashSound, AmmoSound, VestSound, MedSound;
 var vector RackAnchor;
@@ -79,6 +79,16 @@ simulated function bool Initialize(KFVRWeaponRig R)
         PointerBeam.bUnlit = True;
         PointerBeam.Skins[0] = BeamMaterial;
         PointerBeam.bHidden = True;
+    }
+    DotColor = new(None) class'ConstantColor';
+    DotColor.Color = MakeColor(255, 224, 118);
+    PointerDot = Spawn(class'KFVRHoloFrame', self);
+    if (PointerDot != None)
+    {
+        PointerDot.SetStaticMesh(StaticMesh'KFVRZoneSphere');
+        PointerDot.bUnlit = True;
+        PointerDot.Skins[0] = DotColor;
+        PointerDot.bHidden = True;
     }
     HoverRow = -1; LastHoverRow = -1; HoverTab = -1; LastHoverTab = -1; ActiveTab = 0; PageIndex = 0; BottomSubButton = 1;
     return True;
@@ -416,6 +426,7 @@ function CloseShop()
     bOpen = False; bHidden = True; bCheatAnyShop = False; CloseCount++; HoverRow = -1; LastHoverRow = -1;
     bSelectArmed = False; bCloseArmed = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
+    if (PointerDot != None) PointerDot.bHidden = True;
     HideRackProps();
     if (Rig != None)
     {
@@ -621,7 +632,9 @@ function Snapshot()
     }
     else HighlightLine = "STAR ANY GUN FOR FAVS  |  POINT + TRIGGER  |  B: CLOSE";
 
-    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
+    // NOTE: Do NOT bake CursorU/CursorV into Combined! A 3D PointerDot renders the live
+    // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
+    Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton;
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
     for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
@@ -906,7 +919,7 @@ simulated function UpdateDisplay()
     local bool Down, CloseDown, PageDown, bLaserHit, bPointerFromOffhand;
     local int I, ShowcaseIdx;
 
-    if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; HideRackProps(); return; }
+    if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideRackProps(); return; }
     if (Rig == None || Surface == None || !Eligible() || !Rig.bTracking
         || Rig.Tracking.UnitsPerMetre < 1.0 || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { CloseShop(); return; }
@@ -916,6 +929,7 @@ simulated function UpdateDisplay()
     HoverRow = -1; HoverTab = -1; CursorU = -1; CursorV = -1;
     bLaserHit = False; bPointerFromOffhand = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
+    if (PointerDot != None) PointerDot.bHidden = True;
 
     // 1. Primary interaction: crisp visible 3D laser pointer from dominant hand (automatic fallback to offhand!)
     if (Rig.DominantTracked())
@@ -968,6 +982,14 @@ simulated function UpdateDisplay()
             BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.0045 * Units) / 50.0;
             PointerBeam.SetDrawScale3D(BeamScale);
             PointerBeam.bHidden = False;
+        }
+        if (PointerDot != None && !PointerDot.bDeleteMe)
+        {
+            PointerDot.SetLocation(Hit + Front * (0.006 * Units));
+            PointerDot.SetRotation(Rotation);
+            PointerDot.SetDrawScale(Units * 0.011 / 100.0);
+            PointerDot.SetDrawScale3D(vect(0.35, 1.0, 1.0));
+            PointerDot.bHidden = False;
         }
     }
 
@@ -1260,13 +1282,6 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(694, YPos, 290, 74, 0, 0, 1, 1, White, Fill);
     Tex.DrawTile(694, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
     DrawFittedText(Tex, 710, YPos, 266, 74, "CLOSE", KFBodyFont, Ink, True);
-
-    if (CursorU >= 0)
-    {
-        Tex.DrawTile(CursorU * 1024 - 16, CursorV * 1024 - 2, 32, 4, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
-        Tex.DrawTile(CursorU * 1024 - 2, CursorV * 1024 - 16, 4, 32, 0, 0, 1, 1, White, MakeColor(255, 65, 65));
-        Tex.DrawTile(CursorU * 1024 - 5, CursorV * 1024 - 5, 10, 10, 0, 0, 1, 1, White, MakeColor(255, 245, 165));
-    }
 }
 
 simulated function Destroyed()
@@ -1274,8 +1289,9 @@ simulated function Destroyed()
     local int I;
     CloseShop();
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
+    if (PointerDot != None) { PointerDot.Skins[0] = None; PointerDot.Destroy(); PointerDot = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
-    BeamColor = None;
+    BeamColor = None; DotColor = None;
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
     for (I = 0; I < 7; I++) PerkIcons[I] = None;

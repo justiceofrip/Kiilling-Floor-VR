@@ -513,17 +513,28 @@ function int Main(string Parms)
         && MagFlickState.Inserted > 0 && MagFlickState.Held == 0
         && MagFlickState.Valid(),
         "KFVRMagazineState supports tactical mag-flick knockout on profiled rifles (SCAR/Bullpup) with exact ammo conservation");
-    Check(class'KFVRHolsterProps'.static.PreviewMeshForSlot(6, PScale) != None && PScale >= 1.0,
-        "Rig Editor Slot 6 Frag Grenade preview resolves at crisp life-size scale (>= 1.0)");
-    Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.38, LobbyR) == 0
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.45, 0.66, LobbyR) == 3 && LobbyR != 0
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.76, LobbyR) == 4 && LobbyR == 0
+    Check(class'KFVRHolsterProps'.static.PreviewMeshForSlot(6, PScale) != None && Abs(PScale - 0.58) < 0.02,
+        "Rig Editor Slot 6 Frag Grenade preview restored to original compact scale (0.58)");
+    Check(class'KFVRHolsterProps'.static.SlotVisibleInProfile(0, 0)
+        && class'KFVRHolsterProps'.static.SlotVisibleInProfile(6, 0)
+        && class'KFVRHolsterProps'.static.SlotVisibleInProfile(7, 0)
+        && !class'KFVRHolsterProps'.static.SlotVisibleInProfile(0, 1)
+        && !class'KFVRHolsterProps'.static.SlotVisibleInProfile(5, 1)
+        && class'KFVRHolsterProps'.static.SlotVisibleInProfile(6, 1)
+        && class'KFVRHolsterProps'.static.SlotVisibleInProfile(7, 1)
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.42) == 0
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.62) == 1
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.82) == 2,
+        "3D Rig Editor dual-profile visibility (Full Rig vs Radial Frag+Pouch) and control panel buttons work cleanly");
+    Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.40, LobbyR) == 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.45, 0.64, LobbyR) == 2 && LobbyR != 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.75, LobbyR) == 3 && LobbyR == 0
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.25, LobbyR) == 5
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.74, LobbyR) == 6
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.18, 0.88, LobbyR) == 7
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.50, 0.88, LobbyR) == 8
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.82, 0.88, LobbyR) == 9,
-        "Unified Match Lobby hit-tester maps Map, Character, Class, Preview, READY UP, Back, Options, and Rig Editor cleanly");
+        "Unified Match Lobby hit-tester maps Difficulty, Length, Character, Class, single Map Card, READY UP, and nav cleanly");
     Check(class'KFVRMainMenu'.static.OptionsListHitAtUV(0.40, 0.25) == 0
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.24) == 10
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.72) == 11

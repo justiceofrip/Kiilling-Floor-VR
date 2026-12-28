@@ -47,15 +47,17 @@ var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgWristInside, bCfgRigDisabled;
+var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
 var config int CfgVignetteLevel, CfgVisorSize;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
 var config float CfgSlotRadius[8];
+var config vector CfgRadialFragPos, CfgRadialAmmoPos;
+var config float CfgRadialFragRadius, CfgRadialAmmoRadius;
 var config string CfgFavWeapons[24];
 var config string CfgJoinAddress;
 var int LastTraderTab;
-var int RigEditActiveSlot, RigEditActiveRadiusCm;
+var int RigEditProfile, RigEditActiveSlot, RigEditActiveRadiusCm;
 var PlayerController PC;
 var KFWeapon Gun, HandSource, LastDroppableWeapon;
 var Pawn BoundPawn;
@@ -445,18 +447,37 @@ static function bool IsNearLeftTemple(vector HandPos, vector HeadPos, rotator He
     return VSize(HandPos - Temple) < 0.17 * Units;
 }
 
-function vector GetSlotOffset(int Slot)
+function int ActiveRigProfile()
+{
+    if (bRigEditMode) return Clamp(RigEditProfile, 0, 1);
+    if (bCfgRigDisabled) return 1;
+    return 0;
+}
+
+static function vector DefaultRadialSlotOffset(int Slot)
+{
+    if (Slot == 6) return vect(0.14, 0.0, -0.40);
+    if (Slot == 7) return vect(0.06, -0.22, -0.60);
+    return DefaultSlotOffset(Slot);
+}
+
+function vector GetSlotOffsetForProfile(int Slot, int Profile)
 {
     local vector Off;
     Slot = Clamp(Slot, 0, 7);
-    // When Body Rig is turned OFF (Weapon Wheel Only mode), keep Frag Grenades centered
-    // on the chest and the Ammo Pouch on the offhand/left hip!
-    if (bCfgRigDisabled && !bRigEditMode)
+    if (Profile == 1)
     {
-        if (Slot == 6) return vect(0.14, 0.0, -0.40);
+        if (Slot == 6)
+        {
+            if (bCfgCustomRadialRig && VSize(CfgRadialFragPos) > 0.05)
+                return ClampSlotOffset(CfgRadialFragPos);
+            return DefaultRadialSlotOffset(6);
+        }
         if (Slot == 7)
         {
-            Off = vect(0.06, -0.22, -0.60);
+            if (bCfgCustomRadialRig && VSize(CfgRadialAmmoPos) > 0.05)
+                return ClampSlotOffset(CfgRadialAmmoPos);
+            Off = DefaultRadialSlotOffset(7);
             if (bCfgLeftHanded) Off.Y = -Off.Y;
             return Off;
         }
@@ -466,6 +487,11 @@ function vector GetSlotOffset(int Slot)
     Off = DefaultSlotOffset(Slot);
     if (bCfgLeftHanded) Off.Y = -Off.Y;
     return Off;
+}
+
+function vector GetSlotOffset(int Slot)
+{
+    return GetSlotOffsetForProfile(Slot, ActiveRigProfile());
 }
 
 function int EffectiveVisorSize()
@@ -618,12 +644,27 @@ function bool ToggleFavoriteWeaponKey(string Key)
 
 function SetSlotOffset(int Slot, vector BodyOffsetM, optional bool bDeferSave)
 {
-    local int I;
+    local int I, Prof;
     Slot = Clamp(Slot, 0, 7);
+    Prof = ActiveRigProfile();
+    if (Prof == 1)
+    {
+        if (!bCfgCustomRadialRig)
+        {
+            CfgRadialFragPos = GetSlotOffsetForProfile(6, 1);
+            CfgRadialAmmoPos = GetSlotOffsetForProfile(7, 1);
+            bCfgCustomRadialRig = True;
+        }
+        if (Slot == 6) CfgRadialFragPos = ClampSlotOffset(BodyOffsetM);
+        else if (Slot == 7) CfgRadialAmmoPos = ClampSlotOffset(BodyOffsetM);
+        if (bDeferSave) bHolsterConfigDirty = True;
+        else { bHolsterConfigDirty = False; SaveConfig(); }
+        return;
+    }
     if (!bCfgCustomHolsters)
     {
         for (I = 0; I < 8; I++)
-            CfgSlotPos[I] = GetSlotOffset(I);
+            CfgSlotPos[I] = GetSlotOffsetForProfile(I, 0);
         bCfgCustomHolsters = True;
     }
     CfgSlotPos[Slot] = ClampSlotOffset(BodyOffsetM);
@@ -657,17 +698,38 @@ static function string SlotDisplayName(int Slot)
     return "SLOT";
 }
 
-function float GetSlotRadius(int Slot)
+function float GetSlotRadiusForProfile(int Slot, int Profile)
 {
     Slot = Clamp(Slot, 0, 7);
+    if (Profile == 1)
+    {
+        if (Slot == 6 && CfgRadialFragRadius >= 0.05) return ClampSlotRadius(CfgRadialFragRadius);
+        if (Slot == 7 && CfgRadialAmmoRadius >= 0.05) return ClampSlotRadius(CfgRadialAmmoRadius);
+        return DefaultSlotRadius(Slot);
+    }
     if (CfgSlotRadius[Slot] >= 0.05)
         return ClampSlotRadius(CfgSlotRadius[Slot]);
     return DefaultSlotRadius(Slot);
 }
 
+function float GetSlotRadius(int Slot)
+{
+    return GetSlotRadiusForProfile(Slot, ActiveRigProfile());
+}
+
 function SetSlotRadius(int Slot, float RadiusM, optional bool bDeferSave)
 {
+    local int Prof;
     Slot = Clamp(Slot, 0, 7);
+    Prof = ActiveRigProfile();
+    if (Prof == 1)
+    {
+        if (Slot == 6) CfgRadialFragRadius = ClampSlotRadius(RadiusM);
+        else if (Slot == 7) CfgRadialAmmoRadius = ClampSlotRadius(RadiusM);
+        if (bDeferSave) bHolsterConfigDirty = True;
+        else { bHolsterConfigDirty = False; SaveConfig(); }
+        return;
+    }
     CfgSlotRadius[Slot] = ClampSlotRadius(RadiusM);
     if (bDeferSave) bHolsterConfigDirty = True;
     else { bHolsterConfigDirty = False; SaveConfig(); }
@@ -682,16 +744,46 @@ function FlushHolsterConfig()
     }
 }
 
-function ResetHolsterPositions()
+function ResetHolsterPositions(optional bool bOnlyActiveProfile)
 {
-    local int I;
-    bCfgCustomHolsters = False;
-    for (I = 0; I < 8; I++)
+    local int I, Prof;
+    Prof = ActiveRigProfile();
+    if (!bOnlyActiveProfile || Prof == 0)
     {
-        CfgSlotPos[I] = vect(0, 0, 0);
-        CfgSlotRadius[I] = 0.0;
+        bCfgCustomHolsters = False;
+        for (I = 0; I < 8; I++)
+        {
+            CfgSlotPos[I] = vect(0, 0, 0);
+            CfgSlotRadius[I] = 0.0;
+        }
     }
+    if (!bOnlyActiveProfile || Prof == 1)
+    {
+        bCfgCustomRadialRig = False;
+        CfgRadialFragPos = vect(0, 0, 0);
+        CfgRadialAmmoPos = vect(0, 0, 0);
+        CfgRadialFragRadius = 0.0;
+        CfgRadialAmmoRadius = 0.0;
+    }
+    bHolsterConfigDirty = False;
     SaveConfig();
+}
+
+function SwapRigEditProfile()
+{
+    FlushHolsterConfig();
+    if (RigEditProfile == 0) RigEditProfile = 1;
+    else RigEditProfile = 0;
+    if (HolsterProps != None) HolsterProps.ResetEditorSelection();
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.85, , 80.0);
+    PulseLeft(0.24, 18); PulseRight(0.24, 18);
+    if (RigEditProfile == 1)
+        ShowRigToast("PROFILE: RADIAL (WHEEL-ONLY)", "Editing Frag + Ammo Pouch placement", "Saved separately from Full Rig!", 2.8);
+    else
+        ShowRigToast("PROFILE: FULL RIG (8 SLOTS)", "Editing all 8 weapon + Frag + Pouch holsters", "Saved separately from Radial mode!", 2.8);
 }
 
 function EnsureHintTooltip()
@@ -717,6 +809,8 @@ function ToggleRigEditMode()
     bRigEditMode = !bRigEditMode;
     if (bRigEditMode)
     {
+        if (bCfgRigDisabled) RigEditProfile = 1;
+        else RigEditProfile = 0;
         bWasHolsteredBeforeRigEdit = bHolstered;
         bHolstered = True;
         ResetSupport();
@@ -724,6 +818,7 @@ function ToggleRigEditMode()
         if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
         bFiring = False; bAltFiring = False; bTriggerArmed = False;
         bReloadArmed = False; bReloadPrevious = True;
+        bUseArmed = False; bUsePrevious = True;
     }
     else
     {
@@ -2622,7 +2717,11 @@ function UpdateRig(float Delta)
     {
         if (bUsePrevious && bUseArmed)
         {
-            if (WeaponWheel != None && WeaponWheel.bOpen)
+            if (bRigEditMode)
+            {
+                SwapRigEditProfile();
+            }
+            else if (WeaponWheel != None && WeaponWheel.bOpen)
                 WeaponWheel.CloseWheel(True);
             else if (!bCycleWheelOpened)
             {

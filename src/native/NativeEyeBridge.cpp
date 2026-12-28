@@ -1,7 +1,7 @@
 #include "NativeEyeBridge.h"
 #include <MinHook.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -92,6 +92,8 @@ struct State {
     ComPtr<IDirect3DTexture9> mirrorTexture;
     unsigned mirrorStateFailures=0,unsafeRenderFailures=0;
     std::uint64_t frame=0,epoch=0,mirrorFrames=0;
+    ULONGLONG lastVaWatchTick=0,lastTrimTick=0;
+    unsigned lastLoggedAvailVa=0;
     const char* lastMirrorPath="none";
     DeviceReleaseHook deviceReleaseHook=nullptr;
 } s;
@@ -185,6 +187,70 @@ unsigned AvailableVirtualMB() noexcept {
     return 0;
 }
 
+void TrimDxgiDevice(ID3D11Device* d11) noexcept {try{
+    if(!d11)return;
+    ComPtr<IDXGIDevice3> dxgi3;
+    if(SUCCEEDED(d11->QueryInterface(IID_PPV_ARGS(&dxgi3)))&&dxgi3)dxgi3->Trim();
+}catch(...){}}
+
+void LogVaBreakdown(const char* tag) noexcept {try{
+    std::uint64_t freeB=0,largestFreeB=0,privB=0,mapB=0,imgB=0,resB=0;
+    std::uintptr_t addr=0;
+    constexpr std::uintptr_t limit=0xFFFF0000u;
+    MEMORY_BASIC_INFORMATION mbi{};
+    while(addr<limit&&VirtualQuery(reinterpret_cast<LPCVOID>(addr),&mbi,sizeof(mbi))!=0){
+        if(mbi.State==MEM_FREE){
+            freeB+=mbi.RegionSize;
+            if(mbi.RegionSize>largestFreeB)largestFreeB=mbi.RegionSize;
+        }else if(mbi.State==MEM_RESERVE){
+            resB+=mbi.RegionSize;
+        }else if(mbi.State==MEM_COMMIT){
+            if(mbi.Type==MEM_PRIVATE)privB+=mbi.RegionSize;
+            else if(mbi.Type==MEM_MAPPED)mapB+=mbi.RegionSize;
+            else if(mbi.Type==MEM_IMAGE)imgB+=mbi.RegionSize;
+        }
+        if(mbi.RegionSize==0||addr+mbi.RegionSize<=addr)break;
+        addr+=mbi.RegionSize;
+    }
+    char buf[256]{};
+    std::snprintf(buf,sizeof(buf),
+        "VA breakdown [%s]: avail=%uMB largestFree=%uMB priv=%uMB mapped=%uMB image=%uMB reserve=%uMB",
+        tag?tag:"watch",
+        unsigned(freeB/(1024ULL*1024ULL)),unsigned(largestFreeB/(1024ULL*1024ULL)),
+        unsigned(privB/(1024ULL*1024ULL)),unsigned(mapB/(1024ULL*1024ULL)),
+        unsigned(imgB/(1024ULL*1024ULL)),unsigned(resB/(1024ULL*1024ULL)));
+    WriteBridgeLog(buf);
+}catch(...){}}
+
+void WatchdogCheckVA() noexcept {try{
+    const auto now=GetTickCount64();
+    if(now-s.lastVaWatchTick<8000)return;
+    s.lastVaWatchTick=now;
+    const unsigned avail=AvailableVirtualMB();
+    // Periodically trim NVIDIA/DXGI D3D11 deferred staging pools (s.d11 has no swapchain Present!)
+    if(avail<1200u||(now-s.lastTrimTick>=30000)){
+        TrimDxgiDevice(s.d11.Get());
+        s.lastTrimTick=now;
+    }
+    if(s.lastLoggedAvailVa==0){
+        s.lastLoggedAvailVa=avail;
+        return;
+    }
+    const bool bigDrop=(avail+250u<=s.lastLoggedAvailVa);
+    if(bigDrop||avail<700u){
+        const unsigned afterTrim=AvailableVirtualMB();
+        if(afterTrim<700u){
+            LogVaBreakdown("lowVA");
+        }else{
+            char buf[160]{};
+            std::snprintf(buf,sizeof(buf),"VA watch: availVA=%uMB (was %uMB, frames=%llu).",
+                afterTrim,s.lastLoggedAvailVa,static_cast<unsigned long long>(s.frame));
+            WriteBridgeLog(buf);
+        }
+        s.lastLoggedAvailVa=afterTrim;
+    }
+}catch(...){}}
+
 void LogUe2ExceptionState(const char* where) noexcept {try{
     const unsigned availMb=AvailableVirtualMB();
     int crit=0;
@@ -206,6 +272,7 @@ void LogUe2ExceptionState(const char* where) noexcept {try{
     std::snprintf(buf,sizeof(buf),"UE2 C++ exception caught in %s (availVA=%uMB crit=%d hist=%s).",
         where?where:"unknown",availMb,crit,histUtf8[0]?histUtf8:"<empty>");
     WriteBridgeLog(buf);
+    LogVaBreakdown("ue2_exception");
 }catch(...){}}
 
 bool IsUe2CriticalError() noexcept {
@@ -649,12 +716,16 @@ bool EyeBridgeClosed() noexcept{return s.closed.load(std::memory_order_acquire);
 void EyeBridgeOnLevelTravel() noexcept {try{
     if(s.closed.load(std::memory_order_acquire))return;
     if(s.thread&&s.thread!=GetCurrentThreadId())return;
-    for(auto& eye:s.eyes)eye.Reset();
-    s.desktopReplacedPending=false;
-    if(s.deviceReleaseHook)s.deviceReleaseHook();
-    char buf[160]{};
-    std::snprintf(buf,sizeof(buf),"Level travel: released stereo FAuxRenderTargets to maximize 32-bit VA headroom (availVA=%uMB).",AvailableVirtualMB());
+    // Release BOTH stereo FAuxRenderTargets AND D3D9GpuPair shared/D3D11 surfaces + Trim DXGI
+    // during LoadMap so heavy maps (KF-Stronghold, KF-Farm) get +320-400 MB extra 32-bit VA!
+    ReleaseDeviceResources();
+    TrimDxgiDevice(s.d11.Get());
+    const unsigned avail=AvailableVirtualMB();
+    s.lastLoggedAvailVa=avail;
+    char buf[192]{};
+    std::snprintf(buf,sizeof(buf),"Level travel: released stereo FAuxRenderTargets + D3D9GpuPair & trimmed DXGI (availVA=%uMB).",avail);
     WriteBridgeLog(buf);
+    if(avail<850u)LogVaBreakdown("level_travel");
 }catch(...){}}
 
 EyeBridgeResult EyeBridgeLevel(void* scene,void* ri,IDirect3DDevice9* device,EyeRenderer render,bool replaceDesktop) {try{
@@ -784,6 +855,7 @@ void EyeBridgePresent(bool worldValid,bool beforePresent) noexcept {try{
             WriteBridgeLog(buf);
         }
         s.stage=Stage::Publish;
+        WatchdogCheckVA();
     }
     if(s.stage==Stage::Publish){
         const auto result=s.channel.Publish(s.transfer.Descriptor(),s.ticket);
