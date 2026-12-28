@@ -514,7 +514,11 @@ function Snapshot()
             else Rows[0] = "HOLO SIGHTS:  ON (COLLIMATED 3D)";
             if (Rig != None && Rig.bCfgScopeSmoothing) Rows[1] = "SCOPE VIEW SMOOTHING:  ON";
             else Rows[1] = "SCOPE VIEW SMOOTHING:  OFF";
-            if (Rig != None && Rig.bCfgVisorHUD) Rows[2] = "VISOR HUD:  CLASSIC FLOATING";
+            if (Rig != None && Rig.EffectiveVisorSize() > 0)
+            {
+                if (Rig.bCfgVisorSimplified) Rows[2] = "VISOR HUD:  " $ class'KFVRWeaponRig'.static.VisorSizeLabel(Rig.EffectiveVisorSize()) $ " SIMP";
+                else Rows[2] = "VISOR HUD:  " $ class'KFVRWeaponRig'.static.VisorSizeLabel(Rig.EffectiveVisorSize());
+            }
             else Rows[2] = "VISOR HUD:  OFF (WRIST PDA)";
             if (Rig != None && Rig.bCfgWheelSlowMo) Rows[3] = "WHEEL ZED-TIME (SOLO):  ON";
             else Rows[3] = "WHEEL ZED-TIME (SOLO):  OFF";
@@ -526,8 +530,9 @@ function Snapshot()
         else if (SettingsPage == 2)
         {
             TitleLine = "BODY & CHARACTER  (3/4)";
-            HintLine = "SWITCH SURVIVOR, FULL-BODY IK & HEIGHT";
+            HintLine = "FULL BODY, HALF-FOREARMS, SURVIVOR & HEIGHT";
             if (Rig != None && Rig.bCfgFullBodyIK) Rows[0] = "BODY MODE:  FULL BODY IK";
+            else if (Rig != None && Rig.bCfgShowForearms) Rows[0] = "BODY MODE:  HANDS + FOREARMS";
             else Rows[0] = "BODY MODE:  HANDS ONLY";
             Rows[1] = "CHARACTER:  " $ CurrentCharacterLabel();
             if (Rig != None && Rig.bCfgSeatedMode) Rows[2] = "POSTURE:  SEATED (+35cm)";
@@ -555,7 +560,8 @@ function Snapshot()
             Rows[2] = "RESET HOLSTERS & HEIGHT";
             if (Rig != None && Rig.bCfgDualAutoReload) Rows[3] = "DUAL PISTOL RELOAD:  CLASSIC (AUTO)";
             else Rows[3] = "DUAL PISTOL RELOAD:  MANUAL (POUCH+RACK)";
-            Rows[4] = "VERSION:  " $ class'KFVRBodyReplica'.static.GetModVersion();
+            if (Rig != None && Rig.bCfgRigDisabled) Rows[4] = "BODY RIG:  OFF (WHEEL + FRAG/MAG)";
+            else Rows[4] = "BODY RIG:  ON (FULL HOLSTERS)";
             Rows[5] = "<  BODY & CHARACTER (3/4)";
             Rows[6] = "<  BACK TO MENU";
         }
@@ -603,6 +609,7 @@ function Snapshot()
         if (Level.NetMode == NM_Standalone) Rows[2] = "OPEN TRADER HERE";
         else Rows[2] = "OPEN TRADER (SOLO ONLY)";
         if (Rig != None && Rig.bCfgFullBodyIK) Rows[3] = "VR SETTINGS:  FULL BODY";
+        else if (Rig != None && Rig.bCfgShowForearms) Rows[3] = "VR SETTINGS:  FOREARMS";
         else Rows[3] = "VR SETTINGS:  HANDS";
         Rows[4] = "PERK:  " $ PerkNameAt(MenuPerkIndex);
         if (Level.NetMode == NM_Standalone) Rows[5] = "FIRING RANGE (TRADER + 50K)";
@@ -688,7 +695,7 @@ function ExecuteRow(int Row)
         {
             if (Row == 0) Rig.bCfgHoloSights = !Rig.bCfgHoloSights;
             else if (Row == 1) Rig.bCfgScopeSmoothing = !Rig.bCfgScopeSmoothing;
-            else if (Row == 2) Rig.bCfgVisorHUD = !Rig.bCfgVisorHUD;
+            else if (Row == 2) Rig.CycleVisorSize();
             else if (Row == 3) Rig.bCfgWheelSlowMo = !Rig.bCfgWheelSlowMo;
             else if (Row == 4) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
             else if (Row == 5) SettingsPage = 2;
@@ -696,7 +703,24 @@ function ExecuteRow(int Row)
         }
         else if (SettingsPage == 2)
         {
-            if (Row == 0) Rig.bCfgFullBodyIK = !Rig.bCfgFullBodyIK;
+            if (Row == 0)
+            {
+                // Cycle: Hands + Forearms -> Full Body IK -> Hands Only -> Hands + Forearms
+                if (Rig.bCfgFullBodyIK)
+                {
+                    Rig.bCfgFullBodyIK = False;
+                    Rig.bCfgShowForearms = False;
+                }
+                else if (Rig.bCfgShowForearms)
+                {
+                    Rig.bCfgFullBodyIK = True;
+                }
+                else
+                {
+                    Rig.bCfgFullBodyIK = False;
+                    Rig.bCfgShowForearms = True;
+                }
+            }
             else if (Row == 1) CycleCharacter();
             else if (Row == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
             else if (Row == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
@@ -740,6 +764,10 @@ function ExecuteRow(int Row)
             else if (Row == 3)
             {
                 Rig.bCfgDualAutoReload = !Rig.bCfgDualAutoReload;
+            }
+            else if (Row == 4)
+            {
+                Rig.bCfgRigDisabled = !Rig.bCfgRigDisabled;
             }
             else if (Row == 5) SettingsPage = 2;
             else if (Row == 6) { bSettingsTab = False; SettingsPage = 0; }

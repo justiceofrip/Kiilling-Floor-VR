@@ -101,9 +101,14 @@ function int CandidateToolInReach()
     DSyr = 99999.0;
     DFrag = 99999.0;
 
-    S = FindOwnedSyringe();
-    if (S != None && (Rig.bHolstered || Rig.Gun != S))
-        DSyr = VSize(OffPos - Rig.DockPosition(4));
+    // When Body Rig is turned OFF (Weapon Wheel Only), keep center-chest Frag Grenades active
+    // while disabling chest Syringe holster grab.
+    if (!Rig.bCfgRigDisabled)
+    {
+        S = FindOwnedSyringe();
+        if (S != None && (Rig.bHolstered || Rig.Gun != S))
+            DSyr = VSize(OffPos - Rig.DockPosition(4));
+    }
 
     F = FindOwnedFrag();
     if (F != None && F.AmmoAmount(0) > 0 && (Rig.bHolstered || Rig.Gun != F))

@@ -77,6 +77,7 @@ defaultproperties
     Physics=PHYS_None
     RemoteRole=ROLE_None
     bCollideActors=False
+    bCollideWhenPlacing=False
     bBlockActors=False
     bBlockPlayers=False
     bCollideWorld=False

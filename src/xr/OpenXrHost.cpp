@@ -78,7 +78,8 @@ struct Host {
     std::array<XrCompositionLayerProjectionView,2> retainedViews{};
     std::uint64_t emptyRun=0;
     HostReport& report;
-    bool running=false,exit=false,frameOpen=false,referenceValid=false,logPoses=true;
+    bool running=false,exit=false,frameOpen=false,referenceValid=false,startupRecenterComplete=false,logPoses=true;
+    XrSessionState prevSessionState=XR_SESSION_STATE_UNKNOWN;
     XrTime frameTime=0;
     std::vector<XrTime> spaceChanges;
     math::Pose referenceHead{};
@@ -289,9 +290,14 @@ struct Host {
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& change=reinterpret_cast<const XrEventDataSessionStateChanged&>(event);if(change.session!=session)continue;
+            prevSessionState=sessionState;
             sessionState=change.state;report.lastSessionState=std::int32_t(sessionState);std::cerr<<"xr_session_state="<<int(sessionState)<<std::endl;
             if(sessionState==XR_SESSION_STATE_READY&&!running){XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-                Check(api.BeginSession(session,&begin),"Begin OpenXR session");running=true;referenceValid=false;++spaceGeneration;}
+                Check(api.BeginSession(session,&begin),"Begin OpenXR session");running=true;referenceValid=false;startupRecenterComplete=false;++spaceGeneration;}
+            // Re-capture head origin when putting headset on during startup boot/loading plate!
+            if(sessionState==XR_SESSION_STATE_FOCUSED&&prevSessionState!=XR_SESSION_STATE_FOCUSED&&report.submittedPairs==0){
+                referenceValid=false;
+            }
             if(sessionState==XR_SESSION_STATE_STOPPING&&running){Check(api.EndSession(session),"End OpenXR session");running=false;}
             if(sessionState==XR_SESSION_STATE_EXITING||sessionState==XR_SESSION_STATE_LOSS_PENDING)exit=true;
         }
@@ -321,9 +327,28 @@ struct Host {
                 haveHeadPose=true;latestHeadPose=head.pose;
                 runtime::TrackingFrame tracking{};tracking.generation=++trackingGeneration;tracking.spaceGeneration=spaceGeneration;tracking.predictedNs=frameTime;
                 tracking.focused=sessionState==XR_SESSION_STATE_FOCUSED;tracking.headValid=true;tracking.head=Pose(head.pose);
-                if(!referenceValid&&tracking.focused){
+                if(tracking.focused){
                     const auto levelReference=math::MakeYawReferencePose(tracking.head);
-                    if(levelReference){referenceHead=*levelReference;referenceValid=true;}
+                    if(levelReference){
+                        if(!referenceValid){
+                            referenceHead=*levelReference;
+                            referenceValid=true;
+                        }else if(!startupRecenterComplete&&report.submittedPairs==0){
+                            // While KillingFloor.exe is still booting/loading on the Horzine loading plate,
+                            // keep referenceHead following the player as they put on the headset or stand up
+                            // from their desk so they spawn dead-center without needing a Quest button recenter!
+                            if(const auto rel=math::MakeRelativePose(referenceHead,tracking.head)){
+                                const float posDrift=std::sqrt(rel->position.x*rel->position.x+rel->position.y*rel->position.y+rel->position.z*rel->position.z);
+                                const auto& q=rel->orientation;
+                                const float fx=-(2.f*(q.x*q.z+q.w*q.y));
+                                const float fz=-(1.f-2.f*(q.x*q.x+q.y*q.y));
+                                const float yawDrift=std::fabs(std::atan2(fx,-fz));
+                                if(posDrift>0.04f||yawDrift>0.10f){
+                                    referenceHead=*levelReference;
+                                }
+                            }
+                        }
+                    }
                 }
                 tracking.referenceHead=referenceHead;
                 bool valid=referenceValid&&bool(math::MakeRelativePose(tracking.referenceHead,tracking.head));
@@ -447,7 +472,30 @@ struct Host {
                 std::cerr<<"desktop_mirror=first_frame_presented"<<std::endl;
             }
         }
-        if(fresh){if(report.submittedPairs)report.maxEmptyBetweenFresh=(std::max)(report.maxEmptyBetweenFresh,emptyRun);++report.submittedPairs;}
+        if(fresh){
+            if(!startupRecenterComplete){
+                startupRecenterComplete=true;
+                if(haveHeadPose&&referenceValid){
+                    if(const auto rel=math::MakeRelativePose(referenceHead,Pose(latestHeadPose))){
+                        const float posDrift=std::sqrt(rel->position.x*rel->position.x+rel->position.y*rel->position.y+rel->position.z*rel->position.z);
+                        const auto& q=rel->orientation;
+                        const float fx=-(2.f*(q.x*q.z+q.w*q.y));
+                        const float fz=-(1.f-2.f*(q.x*q.x+q.y*q.y));
+                        const float yawDrift=std::fabs(std::atan2(fx,-fz));
+                        if(posDrift>0.05f||yawDrift>0.10f){
+                            if(const auto levelRef=math::MakeYawReferencePose(Pose(latestHeadPose))){
+                                referenceHead=*levelRef;
+                                ++spaceGeneration;
+                                std::cerr<<"xr_startup_recenter=snapped drift_m="<<posDrift<<" drift_rad="<<yawDrift<<std::endl;
+                            }
+                        }else{
+                            std::cerr<<"xr_startup_recenter=centered"<<std::endl;
+                        }
+                    }
+                }
+            }
+            if(report.submittedPairs)report.maxEmptyBetweenFresh=(std::max)(report.maxEmptyBetweenFresh,emptyRun);++report.submittedPairs;
+        }
         else if(submit)++report.reprojectedFrames;
         else {if(submitLoadingPlate)++report.loadingPlateFrames;++report.emptyFrames;}
         if(submit)emptyRun=0;else ++emptyRun;

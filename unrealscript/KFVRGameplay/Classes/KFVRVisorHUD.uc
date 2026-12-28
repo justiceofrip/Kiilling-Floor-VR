@@ -7,10 +7,20 @@ class KFVRVisorHUD extends KFVRStatusDisplay;
 var Texture IconHealth, IconShield, IconWeight, IconDosh, IconBullets;
 var int VisorYaw;
 var bool bYawInit;
-var int VisorWeight, VisorMaxWeight;
+var int VisorWeight, VisorMaxWeight, RenderedVisorSize;
+var bool bRenderedSimplified;
 var string VisorWaveLine;
 var float NextVisorBossScanTime;
 var KFMonster CachedVisorBoss;
+
+static function float WidthForSize(int SizeMode)
+{
+    // Large (3) = 100% (0.72m), Medium (2) = 75% (0.54m), Small (1) = 50% (0.36m)
+    if (SizeMode == 1) return 0.36;
+    if (SizeMode == 2) return 0.54;
+    if (SizeMode >= 3) return 0.72;
+    return 0.0;
+}
 
 simulated function bool Initialize(KFVRWeaponRig R)
 {
@@ -38,8 +48,8 @@ simulated function UpdateVisor(float RealDelta)
 {
     local vector HX, HY, HZ, Pos;
     local rotator HeadRot, TargetRot, VisorRot;
-    local int TargetYaw, DeltaYaw;
-    local float Units, Alpha;
+    local int TargetYaw, DeltaYaw, SizeMode;
+    local float Units, Alpha, WidthM;
     local KFHumanPawn KFP;
     local KFGameReplicationInfo KFGRI;
     local KFMonster M;
@@ -47,7 +57,9 @@ simulated function UpdateVisor(float RealDelta)
     local int BossPct;
     local string Combined;
 
-    if (Rig == None || !Rig.bCfgVisorHUD || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
+    SizeMode = 0;
+    if (Rig != None) SizeMode = Rig.EffectiveVisorSize();
+    if (Rig == None || SizeMode <= 0 || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
         || !Rig.Active() || Rig.Tracking.UnitsPerMetre < 1.0
         || (Rig.VRMenu != None && Rig.VRMenu.bOpen)
         || (Rig.Trader != None && Rig.Trader.bOpen)
@@ -86,13 +98,16 @@ simulated function UpdateVisor(float RealDelta)
     TargetRot.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9500, 9500);
     GetAxes(TargetRot, HX, HY, HZ);
 
-    // Lower-center transparent HUD strip (0.94 m ahead, 0.25 m below eye center, 0.72 m wide x 0.18 m tall)
+    // Lower-center transparent HUD strip scaled to Small (50%), Medium (75%), or Large (100%)
+    WidthM = WidthForSize(SizeMode);
+    RenderedVisorSize = SizeMode;
+    bRenderedSimplified = Rig.bCfgVisorSimplified;
     Pos = Rig.Tracking.HeadPosition + (HX * 0.94 - HZ * 0.25) * Units;
     VisorRot = OrthoRotation(-HX, -HY, HZ);
     VisorRot.Pitch += 2200;
     SetLocation(Pos);
     SetRotation(VisorRot);
-    SetDrawScale(Units * 0.72 / 100.0);
+    SetDrawScale(Units * WidthM / 100.0);
     SetDrawScale3D(vect(1.0, 1.0, 0.50));
     bHidden = False;
 
@@ -170,7 +185,8 @@ simulated function UpdateVisor(float RealDelta)
     }
 
     Combined = DisplayedHealth $ "|" $ DisplayedArmor $ "|" $ VisorWeight $ "/" $ VisorMaxWeight
-        $ "|" $ DisplayedCashAmount $ "|" $ WeaponLine $ "|" $ AmmoLine $ "|" $ VisorWaveLine;
+        $ "|" $ DisplayedCashAmount $ "|" $ WeaponLine $ "|" $ AmmoLine $ "|" $ VisorWaveLine
+        $ "|" $ bRenderedSimplified $ "|" $ RenderedVisorSize;
     if (Combined != PreviousText)
     {
         PreviousText = Combined;
@@ -206,6 +222,45 @@ simulated event RenderTexture(ScriptedTexture Tex)
     HpCol     = MakeColor(232, 54, 52);
     if (DisplayedHealth > 55) HpCol = MakeColor(66, 224, 144);
     else if (DisplayedHealth > 30) HpCol = MakeColor(246, 188, 56);
+
+    // Simplified Visor HUD Style: compact Health, Armor, and Ammo ONLY with crisp small icons!
+    if (bRenderedSimplified)
+    {
+        // Health pill (left)
+        DrawHudBox(Tex, 152, 96, 210, 118, Crimson, DarkGlass);
+        if (IconHealth != None)
+            Tex.DrawTile(168, 127, 44, 44, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, HpCol);
+        else
+            DrawFittedText(Tex, 168, 127, 44, 44, "+", TitleFont, HpCol, True);
+        DrawFittedText(Tex, 218, 114, 132, 70, string(DisplayedHealth), TitleFont, HpCol, True);
+        Tex.DrawTile(168, 190, 178, 10, 0, 0, 1, 1, White, MakeColor(40, 16, 18));
+        Tex.DrawTile(168, 190, 178.0 * HealthFraction, 10, 0, 0, 1, 1, White, HpCol);
+
+        // Armor pill (middle)
+        DrawHudBox(Tex, 378, 96, 210, 118, Crimson, DarkGlass);
+        if (IconShield != None)
+            Tex.DrawTile(394, 127, 44, 44, 0, 0, IconShield.USize, IconShield.VSize, IconShield, ArmorCol);
+        else
+            DrawFittedText(Tex, 394, 127, 44, 44, "AR", KFBodyFont, ArmorCol, True);
+        DrawFittedText(Tex, 444, 114, 132, 70, string(DisplayedArmor), TitleFont, ArmorCol, True);
+        Tex.DrawTile(394, 190, 178, 10, 0, 0, 1, 1, White, MakeColor(18, 30, 44));
+        Tex.DrawTile(394, 190, 178.0 * ArmorFraction, 10, 0, 0, 1, 1, White, ArmorCol);
+
+        // Ammo pill (right) with crisp 3-cartridge geometric ammo icon
+        DrawHudBox(Tex, 604, 96, 268, 118, Crimson, DarkGlass);
+        Tex.DrawTile(620, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(621, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(622, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(632, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(633, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(634, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(644, 140, 8, 28, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(645, 132, 6, 8,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
+        Tex.DrawTile(646, 128, 4, 4,  0, 0, 1, 1, White, MakeColor(246, 174, 96));
+        Tex.DrawTile(618, 170, 36, 4, 0, 0, 1, 1, White, Crimson);
+        DrawFittedText(Tex, 666, 118, 194, 72, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+        return;
+    }
 
     // Top thin Wave / Zeds / Trader bar (center)
     if (VisorWaveLine != "")

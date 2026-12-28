@@ -32,8 +32,10 @@ var Sound ClickSound, CashSound, AmmoSound, VestSound, MedSound;
 var vector RackAnchor;
 var rotator RackRot;
 var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
-var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons
+var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons, 2 = FAVOURITE STAR
 var byte RowHasSellBoth[5];
+var byte RowHasWeapon[5];
+var byte RowIsFav[5];
 var int RowBothPrice[5];
 var Texture PerkIcons[7];
 
@@ -84,7 +86,7 @@ simulated function bool Initialize(KFVRWeaponRig R)
 
 static function string TabLabelAt(int Idx)
 {
-    Idx = Clamp(Idx, 0, 8);
+    Idx = Clamp(Idx, 0, 9);
     if (Idx == 0) return "SHARP";
     if (Idx == 1) return "COMM";
     if (Idx == 2) return "SUPP";
@@ -93,12 +95,13 @@ static function string TabLabelAt(int Idx)
     if (Idx == 5) return "FIRE";
     if (Idx == 6) return "DEMO";
     if (Idx == 7) return "OFF";
+    if (Idx == 8) return "FAVS";
     return "EQUIP";
 }
 
 static function string TabTitleAt(int Idx)
 {
-    Idx = Clamp(Idx, 0, 8);
+    Idx = Clamp(Idx, 0, 9);
     if (Idx == 0) return "SHARPSHOOTER";
     if (Idx == 1) return "COMMANDO";
     if (Idx == 2) return "SUPPORT";
@@ -107,7 +110,15 @@ static function string TabTitleAt(int Idx)
     if (Idx == 5) return "FIREBUG";
     if (Idx == 6) return "DEMOLITIONS";
     if (Idx == 7) return "OFF-PERK";
+    if (Idx == 8) return "FAVOURITES";
     return "EQUIPPED";
+}
+
+static function string FavoriteKeyForClass(class<KFWeapon> Kind)
+{
+    if (Kind == None) return "";
+    if (Kind.default.PickupClass != None) return string(Kind.default.PickupClass);
+    return string(Kind);
 }
 
 static function bool CanSellBothDual(KFWeapon W)
@@ -201,15 +212,33 @@ function AddCategory(array<class<Pickup> > Items)
     }
 }
 
+function AddFavoriteCategory(array<class<Pickup> > Items)
+{
+    local int I, J;
+    local class<KFWeapon> W;
+    local bool Exists;
+    if (Rig == None) return;
+    for (I = 0; I < Items.Length; I++)
+    {
+        if (Items[I] == None) continue;
+        W = class<KFWeapon>(Items[I].default.InventoryType);
+        if (W == None || W == class'Single' || W == class'Frag' || W == class'Knife' || W == class'Syringe' || W == class'Welder') continue;
+        if (!Rig.IsFavoriteWeaponKey(FavoriteKeyForClass(W))) continue;
+        Exists = False;
+        for (J = 0; J < Catalog.Length; J++) if (Catalog[J] == W) { Exists = True; break; }
+        if (!Exists) Catalog[Catalog.Length] = W;
+    }
+}
+
 function BuildCatalogForTab(int TabIdx)
 {
     local Inventory Inv;
     local KFWeapon W;
     local int J;
     local bool Exists;
-    ActiveTab = Clamp(TabIdx, 0, 8);
+    ActiveTab = Clamp(TabIdx, 0, 9);
     Catalog.Length = 0;
-    if (ActiveTab == 8)
+    if (ActiveTab == 9)
     {
         // EQUIPPED tab: list every sellable/equipped weapon currently in the player's inventory!
         if (Customer != None)
@@ -231,6 +260,23 @@ function BuildCatalogForTab(int TabIdx)
         return;
     }
     if (Rules == None) foreach DynamicActors(class'KFLevelRules', Rules) break;
+    if (ActiveTab == 8)
+    {
+        // FAVOURITES tab: every weapon starred by the player across all perks (saved in KFVRUser.ini)!
+        if (Rules != None)
+        {
+            AddFavoriteCategory(Rules.ShrpItemForSale);
+            AddFavoriteCategory(Rules.CommItemForSale);
+            AddFavoriteCategory(Rules.SuppItemForSale);
+            AddFavoriteCategory(Rules.MediItemForSale);
+            AddFavoriteCategory(Rules.BersItemForSale);
+            AddFavoriteCategory(Rules.FireItemForSale);
+            AddFavoriteCategory(Rules.DemoItemForSale);
+            AddFavoriteCategory(Rules.NeutItemForSale);
+        }
+        PageIndex = 0;
+        return;
+    }
     if (Rules != None)
     {
         if (ActiveTab == 0) AddCategory(Rules.ShrpItemForSale);
@@ -252,6 +298,7 @@ function BuildCatalogForTab(int TabIdx)
 function SelectTab(int TabIdx)
 {
     BuildCatalogForTab(TabIdx);
+    if (Rig != None) Rig.LastTraderTab = ActiveTab;
     RefreshRackMeshes();
     PreviousText = "";
     if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.75, , 80.0);
@@ -337,7 +384,14 @@ function bool OpenShop(ShopVolume S)
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
     if (S != None) bCheatAnyShop = False;
     if (!Eligible()) { bCheatAnyShop = False; return False; }
-    BuildCatalogForTab(TabIndexForVeteran(Veteran()));
+    // Automatically reopen to the last tab the player visited instead of always resetting to Sharpshooter!
+    if (Rig.LastTraderTab >= 0 && Rig.LastTraderTab <= 9)
+        BuildCatalogForTab(Rig.LastTraderTab);
+    else
+    {
+        BuildCatalogForTab(TabIndexForVeteran(Veteran()));
+        Rig.LastTraderTab = ActiveTab;
+    }
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
     GetAxes(RackRot, X, Y, Z);
@@ -494,16 +548,22 @@ function Snapshot()
     for (I = 0; I < 5; I++)
     {
         RowHasSellBoth[I] = 0;
+        RowHasWeapon[I] = 0;
+        RowIsFav[I] = 0;
         RowBothPrice[I] = 0;
         Idx = PageIndex * 5 + I;
         if (Idx >= Catalog.Length || Catalog[Idx] == None)
         {
-            if (ActiveTab == 8 && I == 0 && Catalog.Length == 0) Rows[I] = "NO SELLABLE WEAPONS EQUIPPED";
+            if (ActiveTab == 9 && I == 0 && Catalog.Length == 0) Rows[I] = "NO SELLABLE WEAPONS EQUIPPED";
+            else if (ActiveTab == 8 && I == 0 && Catalog.Length == 0) Rows[I] = "NO FAVOURITES YET  (CLICK STAR ON ANY GUN)";
             else Rows[I] = "";
             StateRows[I].Enabled = False;
             continue;
         }
         Kind = Catalog[Idx];
+        RowHasWeapon[I] = 1;
+        if (Rig != None && Rig.IsFavoriteWeaponKey(FavoriteKeyForClass(Kind)))
+            RowIsFav[I] = 1;
         W = Owned(Kind);
         if (W != None)
         {
@@ -539,6 +599,11 @@ function Snapshot()
     StateRows[8].Enabled = True;
 
     if (HoverTab >= 0) HighlightLine = "TRIGGER: SWITCH TO " $ TabTitleAt(HoverTab) $ " WEAPONS";
+    else if (HoverRow >= 0 && HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && HoverSubAction == 2)
+    {
+        if (RowIsFav[HoverRow] != 0) HighlightLine = "TRIGGER: REMOVE FROM FAVOURITES";
+        else HighlightLine = "TRIGGER: ADD TO FAVOURITES (SAVED TO DISK)";
+    }
     else if (HoverRow >= 0 && HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && HoverSubAction == 1)
     {
         HighlightLine = "TRIGGER: SELL BOTH DUAL WEAPONS (+" $ RowBothPrice[HoverRow] $ ")";
@@ -554,10 +619,11 @@ function Snapshot()
         else if (BottomSubButton == 2) HighlightLine = "TRIGGER: CLOSE TRADER";
         else HighlightLine = "TRIGGER: NEXT PAGE";
     }
-    else HighlightLine = "SELECT CLASS TAB  |  POINT LASER + TRIGGER  |  B: CLOSE";
+    else HighlightLine = "STAR ANY GUN FOR FAVS  |  POINT + TRIGGER  |  B: CLOSE";
 
     Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton $ "|" $ int(CursorU * 1024) $ "|" $ int(CursorV * 1024);
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
+    for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
 
@@ -688,6 +754,21 @@ function ExecuteRow(int Row)
     local bool bHadSingle;
     if (!Eligible() || Customer.PlayerReplicationInfo == None || Row < 0 || Row > 8) { RejectedCount++; return; }
     Snapshot();
+    // Clicking the Favourite Star works on ANY weapon row regardless of cash/weight affordability!
+    if (Row < 5 && HoverSubAction == 2 && RowHasWeapon[Row] != 0)
+    {
+        Idx = PageIndex * 5 + Row;
+        if (Idx < Catalog.Length && Catalog[Idx] != None && Rig != None)
+        {
+            Rig.ToggleFavoriteWeaponKey(FavoriteKeyForClass(Catalog[Idx]));
+            if (ActiveTab == 8) { BuildCatalogForTab(8); RefreshRackMeshes(); }
+            PreviousText = "";
+            if (ClickSound != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.85, , 85.0);
+            if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 18);
+            else Rig.PulseRight(0.24, 18);
+        }
+        return;
+    }
     if (!StateRows[Row].Enabled)
     {
         RejectedCount++;
@@ -717,7 +798,7 @@ function ExecuteRow(int Row)
                 SellTracked(W);
                 SellCount++;
             }
-            if (ActiveTab == 8) { BuildCatalogForTab(8); RefreshRackMeshes(); }
+            if (ActiveTab == 9) { BuildCatalogForTab(9); RefreshRackMeshes(); }
         }
         else
         {
@@ -857,12 +938,14 @@ simulated function UpdateDisplay()
         HoverSubAction = 0;
         if (U >= 0.03 && U <= 0.97 && V * 1024 >= 146 && V * 1024 <= 212)
         {
-            HoverTab = Clamp(int(((U * 1024.0) - 38.0) / 105.5), 0, 8);
+            HoverTab = Clamp(int(((U * 1024.0) - 34.0) / 95.6), 0, 9);
         }
         else if (U >= 0.03 && U <= 0.97 && V * 1024 >= 220 && V * 1024 < 996)
         {
             HoverRow = Clamp(int((V * 1024 - 220) / 86), 0, 8);
-            if (HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && U >= 0.68)
+            if (HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && U >= 0.892)
+                HoverSubAction = 2;
+            else if (HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && U >= 0.618)
                 HoverSubAction = 1;
             if (HoverRow == 8)
             {
@@ -929,16 +1012,39 @@ simulated function UpdateDisplay()
     if (!CloseDown) bCloseArmed = True;
 
     if (bCloseArmed && CloseDown && !bClosePrevious) CloseShop();
-    else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 9); bSelectArmed = False; }
+    else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 10); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverTab >= 0) { SelectTab(HoverTab); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
     bSelectPrevious = Down || PageDown; bClosePrevious = CloseDown;
 }
 
+// Crisp geometric 5-point star icon drawn cleanly in UE2 ScriptedTexture tiles (no missing glyph!)
+simulated function DrawStarIcon(ScriptedTexture Tex, int CX, int CY, int Rad, color Col)
+{
+    local int R;
+    local float T;
+    // Upper point
+    for (R = 0; R <= Rad; R += 2)
+    {
+        T = float(R) / FMax(1.0, float(Rad));
+        Tex.DrawTile(CX - int(T * float(Rad) * 0.34) - 1, CY - Rad + R, Max(2, int(T * float(Rad) * 0.68) + 2), 2, 0, 0, 1, 1, White, Col);
+    }
+    // Horizontal cross arms
+    Tex.DrawTile(CX - Rad, CY - int(float(Rad) * 0.22), Rad * 2, Max(3, int(float(Rad) * 0.36)), 0, 0, 1, 1, White, Col);
+    Tex.DrawTile(CX - int(float(Rad) * 0.72), CY + int(float(Rad) * 0.12), int(float(Rad) * 1.44), Max(3, int(float(Rad) * 0.26)), 0, 0, 1, 1, White, Col);
+    // Two lower star legs
+    for (R = 0; R <= int(float(Rad) * 0.65); R += 2)
+    {
+        T = float(R) / FMax(1.0, float(Rad) * 0.65);
+        Tex.DrawTile(CX - int(float(Rad) * (0.28 + T * 0.44)) - 2, CY + int(float(Rad) * 0.32) + R, Max(3, int(float(Rad) * 0.34 * (1.0 - T * 0.45))), 2, 0, 0, 1, 1, White, Col);
+        Tex.DrawTile(CX + int(float(Rad) * (0.12 + T * 0.40)), CY + int(float(Rad) * 0.32) + R, Max(3, int(float(Rad) * 0.34 * (1.0 - T * 0.45))), 2, 0, 0, 1, 1, White, Col);
+    }
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, TabX, SplitPos, TitleX;
-    local color Ink, PriceInk, Fill, Accent, RowBorder, GoldCol, IconTint;
+    local color Ink, PriceInk, Fill, Accent, RowBorder, GoldCol, IconTint, StarFill, StarEdge, StarCol;
     local Texture TabIcon;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
@@ -953,20 +1059,32 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(42, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], MakeColor(255, 224, 224));
         TitleX = 94;
     }
+    else if (ActiveTab == 8)
+    {
+        DrawStarIcon(Tex, 62, 38, 17, GoldCol);
+        TitleX = 94;
+    }
     DrawFittedText(Tex, TitleX, 16, 980 - TitleX, 44, "TRADER ARMORY  [" $ TabTitleAt(ActiveTab) $ "]", TitleFont, MakeColor(244, 54, 56));
     DrawFittedText(Tex, 44, 64, 936, 36, HeaderLine, KFBodyFont, MakeColor(236, 232, 232));
     DrawFittedText(Tex, 44, 104, 936, 32, HighlightLine, TextFont, MakeColor(255, 224, 118));
 
-    // 9 Clickable Perk Class Tabs with real stock KF1 class icons (SHARP, COMM, SUPP, MEDIC, ZERK fist, FIRE, DEMO, OFF, EQUIP)
-    for (I = 0; I < 9; I++)
+    // 10 Clickable Tabs (SHARP, COMM, SUPP, MEDIC, ZERK, FIRE, DEMO, OFF, FAVS ★, EQUIP)
+    for (I = 0; I < 10; I++)
     {
-        TabX = 38 + I * 105;
+        TabX = 34 + I * 95;
         Fill = MakeColor(24, 16, 18);
         RowBorder = MakeColor(108, 24, 28);
         Accent = MakeColor(96, 26, 30);
         Ink = MakeColor(208, 206, 210);
         IconTint = MakeColor(218, 204, 204);
         if (I == 8)
+        {
+            Fill = MakeColor(46, 36, 14);
+            RowBorder = MakeColor(218, 174, 58);
+            Accent = GoldCol;
+            Ink = MakeColor(255, 238, 168);
+        }
+        else if (I == 9)
         {
             Fill = MakeColor(18, 42, 34);
             RowBorder = MakeColor(58, 174, 114);
@@ -989,19 +1107,24 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Ink = MakeColor(255, 255, 255);
             IconTint = MakeColor(255, 255, 255);
         }
-        Tex.DrawTile(TabX, 150, 102, 58, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(TabX + 2, 152, 98, 54, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(TabX + 2, 201, 98, 5, 0, 0, 1, 1, White, Accent);
+        Tex.DrawTile(TabX, 150, 92, 58, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(TabX + 2, 152, 88, 54, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(TabX + 2, 201, 88, 5, 0, 0, 1, 1, White, Accent);
         TabIcon = None;
         if (I < 7) TabIcon = PerkIcons[I];
         if (TabIcon != None)
         {
-            Tex.DrawTile(TabX + 36, 153, 30, 30, 0, 0, TabIcon.USize, TabIcon.VSize, TabIcon, IconTint);
-            DrawFittedText(Tex, TabX + 4, 182, 94, 18, TabLabelAt(I), TinyFont, Ink, True);
+            Tex.DrawTile(TabX + 31, 153, 30, 30, 0, 0, TabIcon.USize, TabIcon.VSize, TabIcon, IconTint);
+            DrawFittedText(Tex, TabX + 3, 182, 86, 18, TabLabelAt(I), TinyFont, Ink, True);
+        }
+        else if (I == 8)
+        {
+            DrawStarIcon(Tex, TabX + 46, 168, 11, GoldCol);
+            DrawFittedText(Tex, TabX + 3, 182, 86, 18, "FAVS", TinyFont, Ink, True);
         }
         else
         {
-            DrawFittedText(Tex, TabX + 4, 152, 94, 48, TabLabelAt(I), SmallFont, Ink, True);
+            DrawFittedText(Tex, TabX + 3, 152, 86, 48, TabLabelAt(I), SmallFont, Ink, True);
         }
     }
 
@@ -1020,37 +1143,76 @@ simulated event RenderTexture(ScriptedTexture Tex)
             RowBorder = MakeColor(62, 34, 38);
             Accent = MakeColor(66, 40, 44);
         }
-        if (I < 5 && RowHasSellBoth[I] != 0)
+        if (I < 5 && RowHasWeapon[I] != 0)
         {
-            // Dual weapon row: split cleanly into [SELL 1] (left 65%) and [SELL BOTH] (right 35%)!
-            if (HoverRow == I && HoverSubAction == 0)
+            if (RowHasSellBoth[I] != 0)
             {
-                Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
-                Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
-            }
-            Tex.DrawTile(38, YPos - 2, 646, 78, 0, 0, 1, 1, White, RowBorder);
-            Tex.DrawTile(40, YPos, 642, 74, 0, 0, 1, 1, White, Fill);
-            Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
-            SplitPos = InStr(Rows[I], "   ");
-            if (SplitPos > 0)
-            {
-                DrawFittedText(Tex, 66, YPos, 452, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-                DrawFittedText(Tex, 524, YPos, 146, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                // Dual weapon row: [SELL 1] | [SELL BOTH] | [STAR]
+                if (HoverRow == I && HoverSubAction == 0)
+                {
+                    Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
+                    Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
+                }
+                Tex.DrawTile(38, YPos - 2, 588, 78, 0, 0, 1, 1, White, RowBorder);
+                Tex.DrawTile(40, YPos, 584, 74, 0, 0, 1, 1, White, Fill);
+                Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                SplitPos = InStr(Rows[I], "   ");
+                if (SplitPos > 0)
+                {
+                    DrawFittedText(Tex, 64, YPos, 404, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                    DrawFittedText(Tex, 474, YPos, 138, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                }
+                else DrawFittedText(Tex, 64, YPos, 548, 74, Rows[I], KFBodyFont, Ink);
+
+                Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
+                if (HoverRow == I && HoverSubAction == 1)
+                {
+                    Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                }
+                Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
+                Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
+                Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+                DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
             }
             else
             {
-                DrawFittedText(Tex, 66, YPos, 604, 74, Rows[I], KFBodyFont, Ink);
+                // Standard weapon row: [BUY/SELL WEAPON ... PRICE] | [STAR]
+                if (HoverRow == I && HoverSubAction == 0)
+                {
+                    Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
+                    Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
+                }
+                Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
+                Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
+                Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                SplitPos = InStr(Rows[I], "   ");
+                if (SplitPos > 0)
+                {
+                    DrawFittedText(Tex, 68, YPos, 632, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                    DrawFittedText(Tex, 706, YPos, 184, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                }
+                else DrawFittedText(Tex, 68, YPos, 822, 74, Rows[I], KFBodyFont, Ink);
             }
 
-            Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
-            if (HoverRow == I && HoverSubAction == 1)
+            // Dedicated clickable Favourite Star tile on the right edge of every weapon row!
+            StarFill = MakeColor(24, 20, 22);
+            StarEdge = MakeColor(92, 42, 44);
+            StarCol  = MakeColor(112, 108, 114);
+            if (RowIsFav[I] != 0)
             {
-                Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                StarFill = MakeColor(62, 46, 14);
+                StarEdge = GoldCol;
+                StarCol  = MakeColor(255, 224, 74);
             }
-            Tex.DrawTile(694, YPos - 2, 292, 78, 0, 0, 1, 1, White, RowBorder);
-            Tex.DrawTile(696, YPos, 288, 74, 0, 0, 1, 1, White, Fill);
-            Tex.DrawTile(696, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-            DrawFittedText(Tex, 712, YPos, 264, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+            if (HoverRow == I && HoverSubAction == 2)
+            {
+                StarFill = MakeColor(168, 118, 24);
+                StarEdge = MakeColor(255, 248, 190);
+                StarCol  = MakeColor(255, 255, 255);
+            }
+            Tex.DrawTile(916, YPos - 2, 70, 78, 0, 0, 1, 1, White, StarEdge);
+            Tex.DrawTile(918, YPos, 66, 74, 0, 0, 1, 1, White, StarFill);
+            DrawStarIcon(Tex, 951, YPos + 37, 17, StarCol);
             continue;
         }
         if (HoverRow == I)

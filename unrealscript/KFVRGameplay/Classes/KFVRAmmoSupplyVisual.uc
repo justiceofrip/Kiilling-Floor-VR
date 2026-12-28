@@ -104,6 +104,7 @@ defaultproperties
     AmbientGlow=20
     bCollideActors=False
     bCollideWorld=False
+    bCollideWhenPlacing=False
     bBlockActors=False
     bBlockPlayers=False
     bUseCollisionStaticMesh=False

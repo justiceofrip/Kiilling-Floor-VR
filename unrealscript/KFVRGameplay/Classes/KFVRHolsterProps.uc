@@ -22,6 +22,9 @@ var KFVRTraderProp PreviewProps[7];
 var StaticMesh PreviewMeshes[7];
 var float PreviewScales[7];
 var Mesh MannequinLinkedMesh;
+var bool bMannequinArmCalibrated;
+var vector ManLUppX, ManLUppY, ManLUppZ, ManLForeX, ManLForeY, ManLForeZ, ManLPalmX, ManLPalmY, ManLPalmZ;
+var vector ManRUppX, ManRUppY, ManRUppZ, ManRForeX, ManRForeY, ManRForeZ, ManRPalmX, ManRPalmY, ManRPalmZ;
 var vector MannequinOrigin, MannequinHead;
 var int MannequinYaw;
 var bool bMannequinInit, bIntroToastShown;
@@ -203,9 +206,11 @@ function HideAll()
     LastToastSlot = -1;
 }
 
-function EnsureEditMarkers()
+function EnsureEditMarkers(optional vector SpawnLoc)
 {
     local int I;
+    if (VSize(SpawnLoc) < 1.0 && Rig != None && Rig.PC != None && Rig.PC.Pawn != None)
+        SpawnLoc = Rig.PC.Pawn.Location;
     if (EditNormalColor == None)
     {
         EditNormalColor = new(None) class'ConstantColor';
@@ -260,7 +265,7 @@ function EnsureEditMarkers()
     {
         if (EditMarkers[I] == None || EditMarkers[I].bDeleteMe)
         {
-            EditMarkers[I] = Spawn(class'KFVRHoloFrame', self);
+            EditMarkers[I] = Spawn(class'KFVRHoloFrame', self, , SpawnLoc);
             if (EditMarkers[I] != None)
             {
                 EditMarkers[I].bUnlit = True;
@@ -269,7 +274,7 @@ function EnsureEditMarkers()
         }
         if (EditSpheres[I] == None || EditSpheres[I].bDeleteMe)
         {
-            EditSpheres[I] = Spawn(class'KFVRHoloFrame', self);
+            EditSpheres[I] = Spawn(class'KFVRHoloFrame', self, , SpawnLoc);
             if (EditSpheres[I] != None)
             {
                 EditSpheres[I].SetStaticMesh(StaticMesh'KFVRZoneSphere');
@@ -280,6 +285,79 @@ function EnsureEditMarkers()
     }
 }
 
+function CalibrateMannequinArms()
+{
+    local coords CLU, CLF, CLP, CRU, CRF, CRP;
+    local vector FX, FY, FZ, Dir, UpRef;
+    bMannequinArmCalibrated = False;
+    if (RigMannequin == None || RigMannequin.Mesh == None) return;
+
+    RigMannequin.SetBoneDirection('CHR_LArmUpper', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_LArmForeArm', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_LArmPalm', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_RArmUpper', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_RArmForeArm', rot(0,0,0), , 0.0, 1);
+    RigMannequin.SetBoneDirection('CHR_RArmPalm', rot(0,0,0), , 0.0, 1);
+    RigMannequin.BoneRefresh();
+
+    CLU = RigMannequin.GetBoneCoords('CHR_LArmUpper');
+    CLF = RigMannequin.GetBoneCoords('CHR_LArmForeArm');
+    CLP = RigMannequin.GetBoneCoords('CHR_LArmPalm');
+    CRU = RigMannequin.GetBoneCoords('CHR_RArmUpper');
+    CRF = RigMannequin.GetBoneCoords('CHR_RArmForeArm');
+    CRP = RigMannequin.GetBoneCoords('CHR_RArmPalm');
+    if (VSize(CLF.Origin - CLU.Origin) < 4.0 || VSize(CLP.Origin - CLF.Origin) < 4.0
+        || VSize(CRF.Origin - CRU.Origin) < 4.0 || VSize(CRP.Origin - CRF.Origin) < 4.0)
+        return;
+
+    UpRef = vect(0, 0, 1);
+    Dir = Normal(CLF.Origin - CLU.Origin);
+    class'KFVRBodyIKMath'.static.MakeFrame(Dir, UpRef, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLU, FX, FY, FZ, ManLUppX, ManLUppY, ManLUppZ);
+
+    Dir = Normal(CLP.Origin - CLF.Origin);
+    class'KFVRBodyIKMath'.static.MakeFrame(Dir, UpRef, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLF, FX, FY, FZ, ManLForeX, ManLForeY, ManLForeZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLP, FX, FY, FZ, ManLPalmX, ManLPalmY, ManLPalmZ);
+
+    Dir = Normal(CRF.Origin - CRU.Origin);
+    class'KFVRBodyIKMath'.static.MakeFrame(Dir, UpRef, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRU, FX, FY, FZ, ManRUppX, ManRUppY, ManRUppZ);
+
+    Dir = Normal(CRP.Origin - CRF.Origin);
+    class'KFVRBodyIKMath'.static.MakeFrame(Dir, UpRef, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRF, FX, FY, FZ, ManRForeX, ManRForeY, ManRForeZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRP, FX, FY, FZ, ManRPalmX, ManRPalmY, ManRPalmZ);
+
+    bMannequinArmCalibrated = True;
+}
+
+function ApplyMannequinTPose(rotator MRot)
+{
+    local vector MX, MY, MZ, FX, FY, FZ;
+    local rotator OutRot;
+    if (RigMannequin == None || !bMannequinArmCalibrated) return;
+    GetAxes(MRot, MX, MY, MZ);
+
+    // Crisp static T-pose: left arm straight out along -MY, right arm straight out along +MY,
+    // completely clearing torso, chest, hips, and shoulders so all 8 holster zones are 100% visible!
+    class'KFVRBodyIKMath'.static.MakeFrame(Normal(-MY), MZ, FX, FY, FZ);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManLUppX, ManLUppY, ManLUppZ);
+    RigMannequin.SetBoneDirection('CHR_LArmUpper', OutRot, , 1.0, 1);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManLForeX, ManLForeY, ManLForeZ);
+    RigMannequin.SetBoneDirection('CHR_LArmForeArm', OutRot, , 1.0, 1);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManLPalmX, ManLPalmY, ManLPalmZ);
+    RigMannequin.SetBoneDirection('CHR_LArmPalm', OutRot, , 1.0, 1);
+
+    class'KFVRBodyIKMath'.static.MakeFrame(Normal(MY), MZ, FX, FY, FZ);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManRUppX, ManRUppY, ManRUppZ);
+    RigMannequin.SetBoneDirection('CHR_RArmUpper', OutRot, , 1.0, 1);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManRForeX, ManRForeY, ManRForeZ);
+    RigMannequin.SetBoneDirection('CHR_RArmForeArm', OutRot, , 1.0, 1);
+    OutRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, ManRPalmX, ManRPalmY, ManRPalmZ);
+    RigMannequin.SetBoneDirection('CHR_RArmPalm', OutRot, , 1.0, 1);
+}
+
 function EnsureMannequin(KFVRWeaponRig R)
 {
     local Pawn P;
@@ -288,21 +366,12 @@ function EnsureMannequin(KFVRWeaponRig R)
     P = R.PC.Pawn;
     if (RigMannequin == None || RigMannequin.bDeleteMe)
     {
-        RigMannequin = Spawn(class'KFVRHoloFrame', self);
+        RigMannequin = Spawn(class'KFVRHoloFrame', self, , P.Location);
         MannequinLinkedMesh = None;
+        bMannequinArmCalibrated = False;
     }
     if (RigMannequin != None && P.Mesh != None)
     {
-        if (MannequinLinkedMesh != P.Mesh)
-        {
-            RigMannequin.SetDrawType(DT_Mesh);
-            RigMannequin.LinkMesh(P.Mesh);
-            MannequinLinkedMesh = P.Mesh;
-            if (RigMannequin.HasAnim('Idle_Rest')) RigMannequin.LoopAnim('Idle_Rest', 0.45, 0.1);
-            else if (RigMannequin.HasAnim('Idle_Knife')) RigMannequin.LoopAnim('Idle_Knife', 0.45, 0.1);
-            else if (RigMannequin.HasAnim('Idle_Pistol')) RigMannequin.LoopAnim('Idle_Pistol', 0.45, 0.1);
-            else if (RigMannequin.HasAnim('Idle_Rifle')) RigMannequin.LoopAnim('Idle_Rifle', 0.45, 0.1);
-        }
         RigMannequin.Skins.Length = P.Skins.Length;
         for (I = 0; I < P.Skins.Length; I++)
             RigMannequin.Skins[I] = P.Skins[I];
@@ -311,6 +380,25 @@ function EnsureMannequin(KFVRWeaponRig R)
         RigMannequin.PrePivot = P.PrePivot;
         RigMannequin.bUnlit = False;
         RigMannequin.AmbientGlow = 46;
+
+        if (MannequinLinkedMesh != P.Mesh)
+        {
+            RigMannequin.SetDrawType(DT_Mesh);
+            RigMannequin.LinkMesh(P.Mesh);
+            MannequinLinkedMesh = P.Mesh;
+            bMannequinArmCalibrated = False;
+            // Freeze animation completely static at frame 0 (rate 0.0 -> zero idle sway,
+            // while keeping UE2.5's skeletal bone evaluator alive for SetBoneDirection T-pose!)
+            if (RigMannequin.HasAnim('Idle_Rest')) RigMannequin.PlayAnim('Idle_Rest', 0.0, 0.0);
+            else if (RigMannequin.HasAnim('Idle_Knife')) RigMannequin.PlayAnim('Idle_Knife', 0.0, 0.0);
+            else if (RigMannequin.HasAnim('Idle_Pistol')) RigMannequin.PlayAnim('Idle_Pistol', 0.0, 0.0);
+            else if (RigMannequin.HasAnim('Idle_Rifle')) RigMannequin.PlayAnim('Idle_Rifle', 0.0, 0.0);
+            RigMannequin.SetAnimFrame(0.0);
+            RigMannequin.bHidden = False;
+            RigMannequin.SetLocation(P.Location);
+            RigMannequin.SetRotation(rot(0, 0, 0));
+            CalibrateMannequinArms();
+        }
     }
     if (MannequinBaseCol == None)
     {
@@ -319,7 +407,7 @@ function EnsureMannequin(KFVRWeaponRig R)
     }
     if (MannequinBase == None || MannequinBase.bDeleteMe)
     {
-        MannequinBase = Spawn(class'KFVRHoloFrame', self);
+        MannequinBase = Spawn(class'KFVRHoloFrame', self, , P.Location);
         if (MannequinBase != None)
         {
             MannequinBase.SetStaticMesh(StaticMesh'KFVRZoneSphere');
@@ -330,7 +418,7 @@ function EnsureMannequin(KFVRWeaponRig R)
     }
     if (MannequinAmmoProp == None || MannequinAmmoProp.bDeleteMe)
     {
-        MannequinAmmoProp = Spawn(class'KFVRAmmoSupplyVisual', self);
+        MannequinAmmoProp = Spawn(class'KFVRAmmoSupplyVisual', self, , P.Location);
         if (MannequinAmmoProp != None && !MannequinAmmoProp.Initialize())
         {
             MannequinAmmoProp.Destroy();
@@ -347,7 +435,7 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
     local rotator MannequinRot, ViewRot;
     local bool bLeftTracked, bRightTracked, bHoverLeft, bGrow, bShrink, bSpinLeft, bSpinRight, bTrigDown, bActiveLeft, bResized;
 
-    EnsureEditMarkers();
+    EnsureEditMarkers(R.PC.Pawn.Location);
     EnsureMannequin(R);
     Units = R.Tracking.UnitsPerMetre;
     EyeHeightUU = 33.0;
@@ -394,9 +482,13 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
 
     if (RigMannequin != None)
     {
+        RigMannequin.bHidden = False;
         RigMannequin.SetLocation(MannequinOrigin);
         RigMannequin.SetRotation(MannequinRot);
-        RigMannequin.bHidden = False;
+        RigMannequin.SetAnimFrame(0.0);
+        if (!bMannequinArmCalibrated)
+            CalibrateMannequinArms();
+        ApplyMannequinTPose(MannequinRot);
     }
     if (MannequinBase != None)
     {
@@ -429,6 +521,7 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
 
         if ((bEditGrabLeft && !bLeftTracked) || (!bEditGrabLeft && !bRightTracked) || GrabGrip < 0.30)
         {
+            R.FlushHolsterConfig();
             if (EditClickSound != None && R.PC != None && R.PC.Pawn != None)
                 R.PC.Pawn.PlaySound(EditClickSound, SLOT_Interact, 0.85, , 80.0);
             if (bEditGrabLeft) R.PulseLeft(0.28, 18);
@@ -438,7 +531,7 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
         else
         {
             BodyOff = WorldToMannequinOffsetM(ActivePos, MannequinHead, MannequinYaw, Units);
-            R.SetSlotOffset(EditGrabSlot, BodyOff);
+            R.SetSlotOffset(EditGrabSlot, BodyOff, True);
         }
     }
 
@@ -526,7 +619,7 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
 
         if (bResized)
         {
-            R.SetSlotRadius(ActiveSlot, NewRad);
+            R.SetSlotRadius(ActiveSlot, NewRad, True);
             CurCm = int(R.GetSlotRadius(ActiveSlot) * 100.0 + 0.5);
             if (Abs(CurCm - LastNotifiedCm) >= 2 || LastToastSlot != ActiveSlot)
             {
@@ -546,9 +639,12 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
                 "GRAB RADIUS: " $ CurCm $ " cm  (10-45 cm)",
                 "GRIP: MOVE  |  STICK U/D or TRIG: RESIZE  |  L/R: SPIN", 2.4);
         }
+        if (!bGrow && !bShrink && !bResized && EditGrabSlot < 0)
+            R.FlushHolsterConfig();
     }
     else
     {
+        R.FlushHolsterConfig();
         R.RigEditActiveRadiusCm = 0;
         bEditTrigPrev = False;
         LastToastSlot = -1;
@@ -644,7 +740,8 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
     GetAxes(RefBodyRot, BX, BY, BZ);
 
     // Identify which holstered weapon the dominant hand is hovering closest to using per-slot grab radius
-    if (!R.bRigEditMode && R.DominantTracked())
+    // (disabled when Body Rig is turned OFF for Weapon-Wheel-Only play!)
+    if (!R.bRigEditMode && !R.bCfgRigDisabled && R.DominantTracked())
     {
         BestD = 0.50 * Units;
         for (I = 0; I < R.InventoryCount; I++)
@@ -667,7 +764,11 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
             W = R.InventoryWeapons[I];
             bHeld = (I == R.ActiveIndex && !R.bHolstered);
             if (bHeld || W == None) continue;
-            if (Syringe(W) == None && !(W.Class == class'Frag' && W.AmmoAmount(0) > 0)) continue;
+            if (R.bCfgRigDisabled)
+            {
+                if (!(W.Class == class'Frag' && W.AmmoAmount(0) > 0)) continue;
+            }
+            else if (Syringe(W) == None && !(W.Class == class'Frag' && W.AmmoAmount(0) > 0)) continue;
             SlotRad = R.GetSlotRadius(R.InventorySlots[I]) * Units;
             D = VSize(OffPos - R.DockPosition(R.InventorySlots[I]));
             if (D < SlotRad && D < BestOffD) { BestOffD = D; OffHoverIdx = I; }
@@ -707,6 +808,13 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         }
 
         Slot = Clamp(R.InventorySlots[I], 0, 7);
+        // When Body Rig is OFF (Weapon Wheel Only mode), hide weapon holsters (Slots 0..5)
+        // while still keeping center-chest Frag Grenades (Slot 6) visible and grabbable!
+        if (!R.bRigEditMode && R.bCfgRigDisabled && Slot != 6)
+        {
+            if (Props[I] != None) Props[I].bHidden = True;
+            continue;
+        }
         if (SlotUsed[Slot] >= 2)
         {
             if (Props[I] != None) Props[I].bHidden = True;
@@ -721,7 +829,7 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         }
 
         if (Props[I] == None)
-            Props[I] = Spawn(class'KFVRTraderProp', self);
+            Props[I] = Spawn(class'KFVRTraderProp', self, , R.PC.Pawn.Location);
         if (Props[I] == None) continue;
 
         if (BoundMeshes[I] != SM || BoundClasses[I] != W.Class)
@@ -772,7 +880,7 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         if (PreviewMeshes[Slot] == None) continue;
         if (PreviewProps[Slot] == None)
         {
-            PreviewProps[Slot] = Spawn(class'KFVRTraderProp', self);
+            PreviewProps[Slot] = Spawn(class'KFVRTraderProp', self, , R.PC.Pawn.Location);
             if (PreviewProps[Slot] != None)
                 PreviewProps[Slot].SetupMesh(PreviewMeshes[Slot], PreviewScales[Slot]);
         }

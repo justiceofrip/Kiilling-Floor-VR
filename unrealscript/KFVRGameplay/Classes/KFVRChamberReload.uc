@@ -1294,12 +1294,22 @@ function Update(float Delta)
     bGripPrevious = LeftGrip;
     bPumpPrevious = LeftGrip;
 
-    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun) && Rig.Visual != None && Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated)
+    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun) && Rig.Visual != None)
     {
-        if (PumpSlide01 > 0.01)
-            Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, Rig.Visual.GenModelToBoneOffset(vect(-1, 0, 0) * (PumpSlide01 * 0.095 * Rig.Visual.ModelUnitsPerMetre), True), 1.0);
-        else
-            Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, vect(0, 0, 0), 1.0);
+        if (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated)
+        {
+            if (PumpSlide01 > 0.01)
+                Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, Rig.Visual.GenModelToBoneOffset(vect(-1, 0, 0) * (PumpSlide01 * 0.095 * Rig.Visual.ModelUnitsPerMetre), True), 1.0);
+            else
+                Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, vect(0, 0, 0), 1.0);
+        }
+        if (Rig.Visual.bGenSecActionFound && Rig.Visual.bGenSecActionCalibrated)
+        {
+            if (PumpSlide01 > 0.01)
+                Rig.Visual.SetBoneLocation(Rig.Visual.GenSecActionBone, Rig.Visual.GenSecModelToBoneOffset(vect(-1, 0, 0) * (PumpSlide01 * 0.065 * Rig.Visual.ModelUnitsPerMetre)), 1.0);
+            else
+                Rig.Visual.SetBoneLocation(Rig.Visual.GenSecActionBone, vect(0, 0, 0), 1.0);
+        }
     }
 
     UpdateHeldShellVisual(bHoldingRound && Rig.OffhandTracked(), HandPos, Rig.OffhandRotation(), Units);
@@ -1317,6 +1327,8 @@ function ClearPose()
         if (HingeBone != '') Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
         if (IsPumpAction(Gun) && Rig.Visual.bGenActionFound)
             Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, vect(0, 0, 0), 1.0);
+        if (IsPumpAction(Gun) && Rig.Visual.bGenSecActionFound)
+            Rig.Visual.SetBoneLocation(Rig.Visual.GenSecActionBone, vect(0, 0, 0), 1.0);
         if (BoomStick(Gun) != None)
         {
             Rig.Visual.SetBoneScale(4, 1.0, 'Shell_left');

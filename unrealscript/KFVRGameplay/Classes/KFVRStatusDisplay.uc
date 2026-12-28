@@ -39,8 +39,8 @@ var ConstantColor ChassisColor, StrapColor;
 var KFVRTraderArrow TraderArrow;
 
 // Physical lower-chin bezel buttons (0=MENU, 1=WISP, 2=DOSH, 3=LITE, 4=OPT/BACK)
-// Touchscreen targets: Main screen HoverTouch=10 (Compass Wisp), Options screen HoverTouch=0..5
-var int HoverPad, LastHoverPad, HoverTouch, LastHoverTouch;
+// PdaPage: 0=MAIN HUD, 1=OPTIONS (2x3), 2=RIG SUB-MENU (3 tiles), 3=VISOR HUD SUB-MENU (3 tiles)
+var int HoverPad, LastHoverPad, HoverTouch, LastHoverTouch, PdaPage;
 var bool bOptionsPage, bPokeLatched, bLaserHoverPad, bLaserTrigArmed, bLaserTrigPrev;
 var float WristCursorU, WristCursorV;
 var KFVRHoloFrame WristPointerBeam;
@@ -117,7 +117,7 @@ simulated function bool Initialize(KFVRWeaponRig R)
         if (WristPointerBeam != None) { WristPointerBeam.bUnlit = True; WristPointerBeam.Skins[0] = WristBeamMat; WristPointerBeam.bHidden = True; }
     }
     HoverPad = -1; LastHoverPad = -1; HoverTouch = -1; LastHoverTouch = -1;
-    bOptionsPage = False;
+    PdaPage = 0; bOptionsPage = False;
     WristCursorU = -1.0; WristCursorV = -1.0;
     WispPreviewEndTime = -1.0; NextWispSpawnTime = -1.0;
     NextBeaconScanTime = -1.0; NextCompassRedrawTime = -1.0;
@@ -355,6 +355,13 @@ static function int OptionsTileAtUV(float U, float V)
     return Row * 3 + Col;
 }
 
+// Pure UV hit-tester for the 3-column RIG and VISOR HUD sub-menu pages (tiles 0..2).
+static function int SubMenuTileAtUV(float U, float V)
+{
+    if (U < 0.03 || U > 0.97 || V < 0.22 || V > 0.84) return -1;
+    return Clamp(int((U - 0.03) / 0.3133), 0, 2);
+}
+
 static function bool IsCompassTouchUV(float U, float V)
 {
     return U >= 0.60 && U <= 0.98 && V >= 0.17 && V <= 0.85;
@@ -445,21 +452,58 @@ simulated function ActivatePad(int Pad)
     }
     else if (Pad == 4)
     {
-        bOptionsPage = !bOptionsPage;
+        if (PdaPage == 0) PdaPage = 1;
+        else if (PdaPage >= 2) PdaPage = 1;
+        else PdaPage = 0;
+        bOptionsPage = (PdaPage != 0);
         PlayPdaFeedback(True);
     }
 }
 
-// 6 touchscreen option tiles inside the wrist PDA Options sub-menu (subtle beep + touch haptic!)
+// Touchscreen tiles inside PDA Options (PdaPage==1), RIG Sub-Menu (PdaPage==2), and VISOR Sub-Menu (PdaPage==3)
 simulated function ActivateOptionTile(int Tile)
 {
     local KFPlayerController KFPC;
     local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None) return;
 
+    if (PdaPage == 2)
+    {
+        // RIG Sub-Menu: 0=3D RIG EDITOR, 1=BODY RIG ON/OFF, 2=BACK
+        if (Tile == 0) Rig.ToggleRigEditMode();
+        else if (Tile == 1)
+        {
+            Rig.bCfgRigDisabled = !Rig.bCfgRigDisabled;
+            Rig.SaveConfig();
+        }
+        else if (Tile == 2) PdaPage = 1;
+        bOptionsPage = (PdaPage != 0);
+        PlayPdaFeedback(False);
+        return;
+    }
+
+    if (PdaPage == 3)
+    {
+        // VISOR HUD Sub-Menu: 0=STYLE (FULL / SIMPLIFIED), 1=SIZE (OFF/SMALL/MED/LARGE), 2=BACK
+        if (Tile == 0)
+        {
+            Rig.bCfgVisorSimplified = !Rig.bCfgVisorSimplified;
+            Rig.SaveConfig();
+        }
+        else if (Tile == 1)
+        {
+            Rig.CycleVisorSize();
+        }
+        else if (Tile == 2) PdaPage = 1;
+        bOptionsPage = (PdaPage != 0);
+        PlayPdaFeedback(False);
+        return;
+    }
+
+    // Main Options Page (PdaPage == 1)
     if (Tile == 0)
     {
-        Rig.ToggleRigEditMode();
+        PdaPage = 2;
     }
     else if (Tile == 1)
     {
@@ -477,8 +521,7 @@ simulated function ActivateOptionTile(int Tile)
     }
     else if (Tile == 3)
     {
-        Rig.bCfgVisorHUD = !Rig.bCfgVisorHUD;
-        Rig.SaveConfig();
+        PdaPage = 3;
     }
     else if (Tile == 4)
     {
@@ -487,8 +530,9 @@ simulated function ActivateOptionTile(int Tile)
     }
     else if (Tile == 5)
     {
-        bOptionsPage = False;
+        PdaPage = 0;
     }
+    bOptionsPage = (PdaPage != 0);
     PlayPdaFeedback(False);
 }
 
@@ -568,9 +612,13 @@ simulated function UpdateWristLaser(vector FrontAxis, vector RightAxis, vector U
     {
         HoverPad = Clamp(int(U * 5.0), 0, 4);
     }
-    else if (bOptionsPage)
+    else if (PdaPage == 1)
     {
         HoverTouch = OptionsTileAtUV(U, V);
+    }
+    else if (PdaPage >= 2)
+    {
+        HoverTouch = SubMenuTileAtUV(U, V);
     }
     else if (IsCompassTouchUV(U, V))
     {
@@ -679,11 +727,12 @@ simulated function UpdateWristPoke(vector FrontAxis, vector RightAxis, vector Up
         return;
     }
 
-    // 2. Test recessed touchscreen targets (Main Compass Wisp tap OR Options 2x3 tiles)
+    // 2. Test recessed touchscreen targets (Main Compass Wisp tap, Options 2x3, or Sub-Menu 3 tiles)
     FingerU = 0.5 - ((FingerPos - Location) dot RightAxis) / W;
     FingerV = 0.5 - ((FingerPos - Location) dot UpAxis) / H;
     TouchHit = -1;
-    if (bOptionsPage) TouchHit = OptionsTileAtUV(FingerU, FingerV);
+    if (PdaPage == 1) TouchHit = OptionsTileAtUV(FingerU, FingerV);
+    else if (PdaPage >= 2) TouchHit = SubMenuTileAtUV(FingerU, FingerV);
     else if (IsCompassTouchUV(FingerU, FingerV)) TouchHit = 10;
 
     if (TouchHit >= 0)
@@ -809,12 +858,13 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
 
 simulated function UpdateDisplay()
 {
-    local vector PX, PY, PZ, Front, Right, Up, ToHead, WristCenter;
-    local float Units, Scale, WispLeft;
-    local rotator PdaRot;
+    local vector PX, PY, PZ, Front, Right, Up, ToHead, WristCenter, AnchorPos;
+    local float Units, Scale, WispLeft, WristBackM;
+    local rotator PdaRot, AnchorRot;
     local KFVRTrackedDualies D;
     local KFHumanPawn KFP;
     local KFPlayerReplicationInfo KFPRI;
+    local KFVRHandVisual OffHand;
     local string Combined, CompassKey;
     local bool bNeedRedraw;
 
@@ -824,12 +874,30 @@ simulated function UpdateDisplay()
     { HideDisplay(); return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
-    GetAxes(Rig.OffhandRotation(), PX, PY, PZ);
-    ComputeWristFrame(Rig.OffhandRotation(), Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
+    // Lock Wrist PDA directly to the posed offhand glove (0-frame lag even while gripping rifles
+    // or pumping shotguns!), falling back cleanly to raw controller pose if hand actor is absent.
+    OffHand = Rig.LeftHand;
+    if (Rig.bCfgLeftHanded) OffHand = Rig.RightHand;
+    if (OffHand != None && !OffHand.bHidden && VSize(OffHand.PalmWorld) > 1.0)
+    {
+        AnchorPos = OffHand.PalmWorld;
+        AnchorRot = OffHand.Rotation;
+        if (OffHand.bNativeHandMesh) WristBackM = 0.046;
+        else WristBackM = 0.088;
+    }
+    else
+    {
+        AnchorPos = Rig.OffhandPosition();
+        AnchorRot = Rig.OffhandRotation();
+        WristBackM = 0.068;
+    }
+
+    GetAxes(AnchorRot, PX, PY, PZ);
+    ComputeWristFrame(AnchorRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
     PdaRot = OrthoRotation(Front, Right, Up);
 
-    // Center curved wrist strap seamlessly right at the wrist cuff behind the glove
-    WristCenter = Rig.OffhandPosition() - PX * (0.068 * Units);
+    // Center curved wrist strap seamlessly on the wrist cuff / half-forearm right behind the glove!
+    WristCenter = AnchorPos - PX * (WristBackM * Units);
     ExpectedPosition = WristCenter + Front * (0.036 * Units);
     Scale = Units * DisplayWidthMetres / 100.0;
     SetLocation(ExpectedPosition);
@@ -936,19 +1004,27 @@ simulated function UpdateDisplay()
     else
         ActionLine = "PERK: " $ PerkNameAt(PerkIndex);
 
+    bOptionsPage = (PdaPage != 0);
     Combined = WeaponLine $ "|" $ VitalLine $ "|" $ AmmoLine $ "|" $ WaveLine $ "|" $ ActionLine
-        $ "|" $ bOptionsPage $ "|" $ HoverPad $ "|" $ HoverTouch $ "|" $ bLaserHoverPad
+        $ "|" $ PdaPage $ "|" $ HoverPad $ "|" $ HoverTouch $ "|" $ bLaserHoverPad
         $ "|" $ int(WristCursorU * 128) $ "|" $ int(WristCursorV * 128)
         $ "|" $ TraderDistMetres $ "|" $ int(WispLeft * 4.0) $ "|" $ PerkIndex
         $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ Rig.bCfgWristInside
-        $ "|" $ Rig.bCfgVisorHUD $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive;
+        $ "|" $ Rig.EffectiveVisorSize() $ "|" $ Rig.bCfgVisorSimplified
+        $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive;
     CompassKey = int(TraderRelYawDeg / 4.0) $ "|" $ int(PlayerWorldYawDeg / 8.0);
-    bNeedRedraw = (Combined != PreviousText) || (TextureUpdates == 0);
-    // Avoid mid-frame D3D9On12 ScriptedTexture RT switches when the player isn't looking at their watch!
-    if (!bNeedRedraw && !bOptionsPage && PalmFacing > 0.15
-        && CompassKey != PreviousCompassKey && Level.TimeSeconds >= NextCompassRedrawTime)
+    bNeedRedraw = False;
+    // Skip ALL ScriptedTexture redraws when the wrist watch isn't facing the player's eyes
+    // (eliminates mid-frame D3D9On12 render-target switches during full-auto gunfights!),
+    // then redraw immediately on the very first frame the player raises/tilts their watch!
+    if (TextureUpdates == 0 || PalmFacing > 0.05 || bLaserHoverPad || HoverPad >= 0 || HoverTouch >= 0)
     {
-        bNeedRedraw = True;
+        bNeedRedraw = (Combined != PreviousText) || (TextureUpdates == 0);
+        if (!bNeedRedraw && PdaPage == 0 && PalmFacing > 0.15
+            && CompassKey != PreviousCompassKey && Level.TimeSeconds >= NextCompassRedrawTime)
+        {
+            bNeedRedraw = True;
+        }
     }
     if (bNeedRedraw)
     {
@@ -1072,16 +1148,91 @@ simulated function DrawLiteralCompass(ScriptedTexture Tex, color BorderRed, colo
     DrawFittedText(Tex, 322, 174, 170, 32, SubLabel, SmallFont, SubCol, True);
 }
 
+simulated function DrawSubMenuScreen(ScriptedTexture Tex, color BorderRed, color GoldCol, color Ink)
+{
+    local int I, TX, VisSz;
+    local string Titles[3], Vals[3], Subs[3];
+    local byte OnFlag[3];
+    local color FillCol, EdgeCol, ValCol;
+
+    if (PdaPage == 2)
+    {
+        Titles[0] = "3D RIG EDITOR";
+        if (Rig != None && Rig.bRigEditMode) { Vals[0] = "ACTIVE"; Subs[0] = "TAP TO FINISH"; OnFlag[0] = 2; }
+        else { Vals[0] = "LAUNCH"; Subs[0] = "T-POSE MODEL"; OnFlag[0] = 1; }
+
+        Titles[1] = "BODY RIG";
+        if (Rig != None && Rig.bCfgRigDisabled) { Vals[1] = "OFF"; Subs[1] = "WHEEL + FRAG/MAG"; OnFlag[1] = 0; }
+        else { Vals[1] = "FULL ON"; Subs[1] = "ALL HOLSTERS"; OnFlag[1] = 1; }
+
+        Titles[2] = "BACK";
+        Vals[2] = "< OPTIONS";
+        Subs[2] = "RETURN";
+        OnFlag[2] = 0;
+    }
+    else
+    {
+        Titles[0] = "HUD STYLE";
+        if (Rig != None && Rig.bCfgVisorSimplified) { Vals[0] = "SIMPLIFIED"; Subs[0] = "HP/AR + AMMO"; OnFlag[0] = 1; }
+        else { Vals[0] = "CLASSIC"; Subs[0] = "FULL KF1 HUD"; OnFlag[0] = 1; }
+
+        VisSz = 0;
+        if (Rig != None) VisSz = Rig.EffectiveVisorSize();
+        Titles[1] = "HUD SIZE";
+        if (VisSz == 0) { Vals[1] = "OFF"; Subs[1] = "TAP TO ENABLE"; OnFlag[1] = 0; }
+        else if (VisSz == 1) { Vals[1] = "SMALL"; Subs[1] = "50% SCALE"; OnFlag[1] = 1; }
+        else if (VisSz == 2) { Vals[1] = "MEDIUM"; Subs[1] = "75% SCALE"; OnFlag[1] = 1; }
+        else { Vals[1] = "LARGE"; Subs[1] = "100% SCALE"; OnFlag[1] = 2; }
+
+        Titles[2] = "BACK";
+        Vals[2] = "< OPTIONS";
+        Subs[2] = "RETURN";
+        OnFlag[2] = 0;
+    }
+
+    for (I = 0; I < 3; I++)
+    {
+        TX = 16 + I * 162;
+        FillCol = MakeColor(20, 18, 22);
+        EdgeCol = MakeColor(96, 26, 30);
+        ValCol = MakeColor(175, 182, 194);
+        if (OnFlag[I] == 1)
+        {
+            FillCol = MakeColor(22, 34, 30);
+            EdgeCol = MakeColor(62, 184, 118);
+            ValCol = MakeColor(96, 240, 162);
+        }
+        else if (OnFlag[I] == 2)
+        {
+            FillCol = MakeColor(48, 40, 16);
+            EdgeCol = GoldCol;
+            ValCol = GoldCol;
+        }
+        if (HoverTouch == I)
+        {
+            FillCol = MakeColor(138, 24, 28);
+            EdgeCol = GoldCol;
+            ValCol = Ink;
+        }
+        Tex.DrawTile(TX, 56, 154, 146, 0, 0, 1, 1, White, EdgeCol);
+        Tex.DrawTile(TX + 2, 58, 150, 142, 0, 0, 1, 1, White, FillCol);
+        DrawFittedText(Tex, TX + 6, 66, 142, 30, Titles[I], SmallFont, Ink, True);
+        DrawFittedText(Tex, TX + 6, 104, 142, 42, Vals[I], KFBodyFont, ValCol, True);
+        DrawFittedText(Tex, TX + 6, 156, 142, 28, Subs[I], SmallFont, MakeColor(198, 204, 214), True);
+    }
+}
+
 simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color GoldCol, color Ink)
 {
-    local int I, Col, Row, TX, TY;
+    local int I, Col, Row, TX, TY, VisSz;
     local string OptTitles[6], OptVals[6];
     local byte OptOn[6];
     local color FillCol, EdgeCol, ValCol;
 
-    OptTitles[0] = "RIG EDIT";
-    if (Rig != None && Rig.bRigEditMode) { OptVals[0] = "ACTIVE"; OptOn[0] = 1; }
-    else { OptVals[0] = "OFF"; OptOn[0] = 0; }
+    OptTitles[0] = "RIG  >";
+    if (Rig != None && Rig.bRigEditMode) { OptVals[0] = "EDITING"; OptOn[0] = 1; }
+    else if (Rig != None && Rig.bCfgRigDisabled) { OptVals[0] = "WHEEL ONLY"; OptOn[0] = 0; }
+    else { OptVals[0] = "FULL RIG"; OptOn[0] = 1; }
 
     OptTitles[1] = "PERK";
     OptVals[1] = ShortPerkNameAt(PerkIndex);
@@ -1091,9 +1242,19 @@ simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color
     if (Rig != None && Rig.bCfgWristInside) { OptVals[2] = "INSIDE"; OptOn[2] = 0; }
     else { OptVals[2] = "OUTSIDE"; OptOn[2] = 1; }
 
-    OptTitles[3] = "VISOR HUD";
-    if (Rig != None && Rig.bCfgVisorHUD) { OptVals[3] = "ON"; OptOn[3] = 1; }
-    else { OptVals[3] = "OFF"; OptOn[3] = 0; }
+    OptTitles[3] = "VISOR HUD  >";
+    VisSz = 0;
+    if (Rig != None) VisSz = Rig.EffectiveVisorSize();
+    if (VisSz == 0) { OptVals[3] = "OFF"; OptOn[3] = 0; }
+    else
+    {
+        if (VisSz == 1) OptVals[3] = "SM ";
+        else if (VisSz == 2) OptVals[3] = "MD ";
+        else OptVals[3] = "LG ";
+        if (Rig != None && Rig.bCfgVisorSimplified) OptVals[3] = OptVals[3] $ "SIMP";
+        else OptVals[3] = OptVals[3] $ "FULL";
+        OptOn[3] = 1;
+    }
 
     OptTitles[4] = "HOLO SIGHT";
     if (Rig != None && Rig.bCfgHoloSights) { OptVals[4] = "3D ON"; OptOn[4] = 1; }
@@ -1161,11 +1322,23 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(509, 0, 3, 256, 0, 0, 1, 1, White, BorderRed);
     Tex.DrawTile(0, 253, 512, 3, 0, 0, 1, 1, White, BorderRed);
 
-    if (bOptionsPage)
+    if (PdaPage == 1)
     {
         DrawFittedText(Tex, 14, 4, 300, 34, "WRIST PDA OPTIONS", TextFont, GoldCol);
-        DrawFittedText(Tex, 320, 4, 178, 34, "TAP TILE TO TOGGLE", TinyFont, MakeColor(175, 182, 194), False, True);
+        DrawFittedText(Tex, 320, 4, 178, 34, "TAP TILE TO OPEN", TinyFont, MakeColor(175, 182, 194), False, True);
         DrawOptionsScreen(Tex, BorderRed, GoldCol, Ink);
+    }
+    else if (PdaPage == 2)
+    {
+        DrawFittedText(Tex, 14, 4, 260, 34, "RIG SUB-MENU", TextFont, GoldCol);
+        DrawFittedText(Tex, 276, 4, 222, 34, "OFF KEEPS FRAG + POUCH", TinyFont, MakeColor(186, 194, 206), False, True);
+        DrawSubMenuScreen(Tex, BorderRed, GoldCol, Ink);
+    }
+    else if (PdaPage == 3)
+    {
+        DrawFittedText(Tex, 14, 4, 260, 34, "VISOR HUD MENU", TextFont, GoldCol);
+        DrawFittedText(Tex, 276, 4, 222, 34, "STYLE + SIZE (50/75/100%)", TinyFont, MakeColor(186, 194, 206), False, True);
+        DrawSubMenuScreen(Tex, BorderRed, GoldCol, Ink);
     }
     else
     {

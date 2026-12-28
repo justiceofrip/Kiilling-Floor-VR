@@ -11,6 +11,7 @@ defaultproperties
     bHidden=True
     bCollideActors=False
     bCollideWorld=False
+    bCollideWhenPlacing=False
     bBlockActors=False
     bBlockPlayers=False
     bAcceptsProjectors=False

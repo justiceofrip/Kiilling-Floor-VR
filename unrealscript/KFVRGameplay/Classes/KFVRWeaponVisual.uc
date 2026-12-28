@@ -1155,9 +1155,11 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
     MagCands[9]='Canister'; MagCands[10]='Rocket'; MagCands[11]='Arrow';
     MagCands[12]='MagazineBone'; MagCands[13]='TankBone'; MagCands[14]='RocketBone'; MagCands[15]='ArrowBone';
 
-    ActCands[0]='Charging_Handle'; ActCands[1]='ChargingHandle'; ActCands[2]='Charging Handle';
-    ActCands[3]='Charging_Bolt'; ActCands[4]='Mac11_Bolt'; ActCands[5]='Launcher';
-    ActCands[6]='Bolt'; ActCands[7]='Pump Handle'; ActCands[8]='Pump';
+    // Put Pump Handle / Pump FIRST so pump-action shotguns (Shotgun_Trip has both 'Charging Handle'
+    // and 'Pump Handle'; TrenchGun has both 'Bolt' and 'Pump') bind the physical sliding pump forend!
+    ActCands[0]='Pump Handle'; ActCands[1]='Pump'; ActCands[2]='Charging_Handle';
+    ActCands[3]='ChargingHandle'; ActCands[4]='Charging Handle'; ActCands[5]='Charging_Bolt';
+    ActCands[6]='Mac11_Bolt'; ActCands[7]='Launcher'; ActCands[8]='Bolt';
     ActCands[9]='Slide'; ActCands[10]='PumpBone'; ActCands[11]='SlideBone';
     ActCands[12]='LeverBone'; ActCands[13]='BoltBone';
 
@@ -1186,9 +1188,16 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
             break;
         }
     }
-    // On rifles with a separate Charging_Handle AND visible ejection-port Bolt carrier
-    // (M4, Camo M4, M4203, M7A3, Kriss), animate BOTH together when racking!
-    if (bGenActionFound && GenActionBone!='Bolt' && TryPickGenericBone('Bolt',C))
+    // On pump shotguns (Shotgun_Trip: 'Pump Handle' + 'Charging Handle'; TrenchGun: 'Pump' + 'Bolt')
+    // and rifles with a separate Charging_Handle + Bolt (M4, Camo M4, M4203, M7A3, Kriss),
+    // animate BOTH the primary pump/handle AND the secondary ejection-port bolt together!
+    if (bGenActionFound && GenActionBone=='Pump Handle' && TryPickGenericBone('Charging Handle',C))
+    {
+        GenSecActionBone='Charging Handle';
+        GenSecActionLocal=C.Origin;
+        bGenSecActionFound=True;
+    }
+    else if (bGenActionFound && GenActionBone!='Bolt' && TryPickGenericBone('Bolt',C))
     {
         GenSecActionBone='Bolt';
         GenSecActionLocal=C.Origin;
@@ -1320,6 +1329,10 @@ simulated function vector GenModelToBoneOffset(vector ModelOff, bool bAction)
 {
     if (bAction) return ProjectModelToBoneBasis(ModelOff,GenActBasisX,GenActBasisY,GenActBasisZ);
     return ProjectModelToBoneBasis(ModelOff,GenMagBasisX,GenMagBasisY,GenMagBasisZ);
+}
+simulated function vector GenSecModelToBoneOffset(vector ModelOff)
+{
+    return ProjectModelToBoneBasis(ModelOff,GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ);
 }
 simulated function ClearGenericPhysicalPose()
 {

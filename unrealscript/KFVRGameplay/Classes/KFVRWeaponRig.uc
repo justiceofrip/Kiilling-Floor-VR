@@ -47,11 +47,13 @@ var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgHoloSights, bCfgVisorHUD, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgWristInside;
-var config int CfgVignetteLevel;
+var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgWristInside, bCfgRigDisabled;
+var config int CfgVignetteLevel, CfgVisorSize;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
 var config float CfgSlotRadius[8];
+var config string CfgFavWeapons[24];
+var int LastTraderTab;
 var int RigEditActiveSlot, RigEditActiveRadiusCm;
 var PlayerController PC;
 var KFWeapon Gun, HandSource;
@@ -105,7 +107,7 @@ var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
 var float NextCheatSweepTime;
 var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
-var bool bRigEditMode, bReturnToMenuAfterRigEdit, bWasHolsteredBeforeRigEdit, bTraderTrigArmed, bTraderTrigPrev;
+var bool bRigEditMode, bReturnToMenuAfterRigEdit, bWasHolsteredBeforeRigEdit, bHolsterConfigDirty, bTraderTrigArmed, bTraderTrigPrev;
 var Sound FlashlightClickSound;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
 var bool bPistolSupportHeld;
@@ -446,6 +448,18 @@ function vector GetSlotOffset(int Slot)
 {
     local vector Off;
     Slot = Clamp(Slot, 0, 7);
+    // When Body Rig is turned OFF (Weapon Wheel Only mode), keep Frag Grenades centered
+    // on the chest and the Ammo Pouch on the offhand/left hip!
+    if (bCfgRigDisabled && !bRigEditMode)
+    {
+        if (Slot == 6) return vect(0.14, 0.0, -0.40);
+        if (Slot == 7)
+        {
+            Off = vect(0.06, -0.22, -0.60);
+            if (bCfgLeftHanded) Off.Y = -Off.Y;
+            return Off;
+        }
+    }
     if (bCfgCustomHolsters && VSize(CfgSlotPos[Slot]) > 0.05)
         return ClampSlotOffset(CfgSlotPos[Slot]);
     Off = DefaultSlotOffset(Slot);
@@ -453,7 +467,64 @@ function vector GetSlotOffset(int Slot)
     return Off;
 }
 
-function SetSlotOffset(int Slot, vector BodyOffsetM)
+function int EffectiveVisorSize()
+{
+    if (CfgVisorSize >= 1 && CfgVisorSize <= 3) return CfgVisorSize;
+    if (bCfgVisorHUD) return 3;
+    return 0;
+}
+
+function CycleVisorSize()
+{
+    local int Cur;
+    Cur = EffectiveVisorSize();
+    CfgVisorSize = (Cur + 1) % 4;
+    bCfgVisorHUD = (CfgVisorSize > 0);
+    SaveConfig();
+}
+
+static function string VisorSizeLabel(int Sz)
+{
+    if (Sz == 1) return "SMALL (50%)";
+    if (Sz == 2) return "MEDIUM (75%)";
+    if (Sz >= 3) return "LARGE (100%)";
+    return "OFF";
+}
+
+function bool IsFavoriteWeaponKey(string Key)
+{
+    local int I;
+    if (Key == "") return False;
+    for (I = 0; I < 24; I++)
+        if (CfgFavWeapons[I] ~= Key) return True;
+    return False;
+}
+
+function bool ToggleFavoriteWeaponKey(string Key)
+{
+    local int I, EmptyIdx;
+    if (Key == "") return False;
+    EmptyIdx = -1;
+    for (I = 0; I < 24; I++)
+    {
+        if (CfgFavWeapons[I] ~= Key)
+        {
+            CfgFavWeapons[I] = "";
+            SaveConfig();
+            return False;
+        }
+        if (EmptyIdx < 0 && CfgFavWeapons[I] == "") EmptyIdx = I;
+    }
+    if (EmptyIdx >= 0)
+    {
+        CfgFavWeapons[EmptyIdx] = Key;
+        SaveConfig();
+        return True;
+    }
+    return False;
+}
+
+function SetSlotOffset(int Slot, vector BodyOffsetM, optional bool bDeferSave)
 {
     local int I;
     Slot = Clamp(Slot, 0, 7);
@@ -464,7 +535,8 @@ function SetSlotOffset(int Slot, vector BodyOffsetM)
         bCfgCustomHolsters = True;
     }
     CfgSlotPos[Slot] = ClampSlotOffset(BodyOffsetM);
-    SaveConfig();
+    if (bDeferSave) bHolsterConfigDirty = True;
+    else { bHolsterConfigDirty = False; SaveConfig(); }
 }
 
 static function float DefaultSlotRadius(int Slot)
@@ -501,11 +573,21 @@ function float GetSlotRadius(int Slot)
     return DefaultSlotRadius(Slot);
 }
 
-function SetSlotRadius(int Slot, float RadiusM)
+function SetSlotRadius(int Slot, float RadiusM, optional bool bDeferSave)
 {
     Slot = Clamp(Slot, 0, 7);
     CfgSlotRadius[Slot] = ClampSlotRadius(RadiusM);
-    SaveConfig();
+    if (bDeferSave) bHolsterConfigDirty = True;
+    else { bHolsterConfigDirty = False; SaveConfig(); }
+}
+
+function FlushHolsterConfig()
+{
+    if (bHolsterConfigDirty)
+    {
+        bHolsterConfigDirty = False;
+        SaveConfig();
+    }
 }
 
 function ResetHolsterPositions()
@@ -553,6 +635,7 @@ function ToggleRigEditMode()
     }
     else
     {
+        FlushHolsterConfig();
         bHolstered = bWasHolsteredBeforeRigEdit;
         if (HolsterProps != None) HolsterProps.HideMannequin();
         bReopenMenu = bReturnToMenuAfterRigEdit;
@@ -798,6 +881,8 @@ function PostBeginPlay()
     Super.PostBeginPlay();
     if (CfgSnapDegrees < 15.0 || CfgSnapDegrees > 90.0) CfgSnapDegrees = 30.0;
     if (CfgSmoothSpeed < 45.0 || CfgSmoothSpeed > 360.0) CfgSmoothSpeed = 150.0;
+    if (bCfgVisorHUD && CfgVisorSize <= 0) CfgVisorSize = 3;
+    else if (CfgVisorSize > 0) bCfgVisorHUD = True;
     PublishLiveSettings();
 }
 function PublishLiveSettings()
@@ -1554,8 +1639,8 @@ function ReleaseInput()
     if (bAltFiring && Gun!=None) Gun.StopFire(1);
     bFiring=False; bAltFiring=False;
     if (Visual!=None) Visual.bHidden=True;
-    if (LeftHand!=None) LeftHand.bHidden=True;
-    if (RightHand!=None) RightHand.bHidden=True;
+    if (LeftHand!=None) { LeftHand.bHidden=True; LeftHand.HideForearm(); }
+    if (RightHand!=None) { RightHand.bHidden=True; RightHand.HideForearm(); }
     if (StatusDisplay!=None) StatusDisplay.HideDisplay();
     if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
     if (VisorHUD!=None) VisorHUD.HideDisplay();
@@ -1630,6 +1715,10 @@ function Tick(float Delta)
     if (bTracking)
     {
         UpdateHands();
+        // Update Wrist PDA AFTER UpdateHands() so it stays locked 0-frame 1:1 onto the
+        // posed offhand glove & forearm even while holding rifle foregrips or pumping shotguns!
+        if (StatusDisplay!=None && (Trader==None || !Trader.bOpen))
+            StatusDisplay.UpdateDisplay();
         PublishMultiplayerBodyPose(Delta);
     }
     PresentationSerial=Tracking.Serial;
@@ -1863,6 +1952,7 @@ function UpdateHands()
             LeftHand.ActionPalmRotation=UniversalReload.ActionPalmRotation;
         }
         LeftHand.bHidden=(Tracking.Flags & 1)==0;
+        if (LeftHand.bHidden) LeftHand.HideForearm();
         if ((Tracking.Flags & 1)!=0)
         {
             LeftHand.PoseHand(LeftPosition,LeftRotation,Tracking.UnitsPerMetre,Tracking.LeftThumb,Tracking.LeftIndex,Tracking.LeftCurl,LeftRole,LeftGrasp,True);
@@ -1890,6 +1980,7 @@ function UpdateHands()
             RightHand.ActionPalmRotation=UniversalReload.MagPullPalmRotation;
         }
         RightHand.bHidden=(Tracking.Flags & 2)==0;
+        if (RightHand.bHidden) RightHand.HideForearm();
         if ((Tracking.Flags & 2)!=0) RightHand.PoseHand(RightPosition,RightRotation,Tracking.UnitsPerMetre,Tracking.RightThumb,Tracking.RightIndex,Tracking.RightCurl,RightRole,RightGrasp,False);
     }
 }
@@ -2207,14 +2298,14 @@ function UpdateRig(float Delta)
         if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
         ResetSupport();
-        // Keep Wrist PDA visible & laser-clickable while the Main/Pause Menu is open!
+        // Keep Wrist PDA spawned & laser-clickable while the Main/Pause Menu is open
+        // (actual pose & redraw runs in Tick() right after UpdateHands() so it locks 1:1 to the glove!).
         if (StatusDisplay==None && !bStatusFailed)
         {
             StatusDisplay=Spawn(class'KFVRStatusDisplay',self);
             if (StatusDisplay==None) bStatusFailed=True;
             else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay=None; bStatusFailed=True; }
         }
-        if (StatusDisplay!=None) StatusDisplay.UpdateDisplay();
         VRMenu.UpdateDisplay();
         return;
     }
@@ -2302,8 +2393,7 @@ function UpdateRig(float Delta)
         if (StatusDisplay==None) bStatusFailed=True;
         else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay=None; bStatusFailed=True; }
     }
-    if (StatusDisplay!=None) StatusDisplay.UpdateDisplay();
-    if (bCfgVisorHUD)
+    if (EffectiveVisorSize() > 0)
     {
         if (VisorHUD==None && !bVisorHudFailed)
         {
@@ -2345,7 +2435,7 @@ function UpdateRig(float Delta)
     HolsterLocation=DockPosition(InventorySlots[ActiveIndex]);
     GripDown=DominantGrip()>0.7;
     if (!GripDown) bGripArmed=True;
-    if (!bRigEditMode && bGripArmed && GripDown && !bGripPrevious)
+    if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && GripDown && !bGripPrevious)
     {
         BestHolsterIdx=-1;
         BestHolsterDist=0.50*Tracking.UnitsPerMetre;
@@ -2358,7 +2448,7 @@ function UpdateRig(float Delta)
         }
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
-    else if (!bRigEditMode && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
+    else if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
         && VSize(DominantHandPosition()-HolsterLocation)<GetSlotRadius(InventorySlots[ActiveIndex])*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
@@ -2752,6 +2842,7 @@ function Destroyed()
 defaultproperties
 {
     bCfgHeadMove=True
+    bCfgShowForearms=True
     bCfgHoloSights=True
     bCfgWristInside=False
     bCfgScopeSmoothing=True
@@ -2760,6 +2851,7 @@ defaultproperties
     bCfgHideBileBlood=True
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
+    LastTraderTab=-1
     RigEditActiveSlot=-1
     RemoteRole=ROLE_None
     bAlwaysTick=True

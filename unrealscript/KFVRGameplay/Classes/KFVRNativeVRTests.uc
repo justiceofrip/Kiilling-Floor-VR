@@ -139,7 +139,7 @@ function int Main(string Parms)
     Check((vect(0, 1, 0) >> rot(0, 0, -16384)).Z > 0.99, "Trader pickup roll=-16384 stands +Y-top weapon meshes right-side up");
     Check(Abs(class'KFVRGenericDualControl'.static.AdvanceReloadDwell(0.20, True, 0.05) - 0.25) < 0.001, "Dual reload dwell accumulates while held in zone");
     Check(class'KFVRGenericDualControl'.static.AdvanceReloadDwell(0.35, False, 0.05) == 0.0, "Dual reload dwell resets immediately on leaving zone");
-    Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "EQUIP", "Trader EQUIP tab resolves at index 8");
+    Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "FAVS" && class'KFVRTraderPanel'.static.TabLabelAt(9) == "EQUIP", "Trader FAVS and EQUIP tabs resolve at indices 8 and 9");
     Check(class'KFVRWeaponRig'.static.DefaultSlotOffset(2).Z > -0.06, "Default over-shoulder slot sits at natural shoulder height");
 
     // 11. v0.2.11: Right-hand curled finger roll, verified shell static meshes, palm-centered grenades & Firing Range targets
@@ -458,6 +458,28 @@ function int Main(string Parms)
     Check(class'KFVRHolsterProps'.static.PreviewMeshForSlot(2, PScale) != None
         && class'KFVRHolsterProps'.static.PreviewMeshForSlot(1, PScale) != None,
         "3D Mannequin preview meshes resolve for empty Back Primary (SCAR) and Left Hip (Deagle) slots");
+
+    // 26. v0.2.33: Half-forearm sleeve asset, PDA RIG/VISOR sub-menus, Visor HUD 50/75/100% sizes,
+    // Trader Favourites tab + canonical PickupClass keys
+    Check(StaticMesh'KFVRGameplay.KFVRForearmSleeve' != None
+        && Texture'KFVRGameplay.Textures.KFVRForearmTex' != None
+        && class'KFVRWeaponRig'.default.bCfgShowForearms,
+        "Sculpted tactical half-forearm sleeve mesh & texture resolve and default enabled");
+    Check(class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.15, 0.50) == 0
+        && class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.50, 0.50) == 1
+        && class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.85, 0.50) == 2
+        && class'KFVRStatusDisplay'.static.SubMenuTileAtUV(0.50, 0.90) == -1,
+        "Wrist PDA 3-tile RIG & VISOR sub-menu hit-tester maps tiles 0..2 cleanly");
+    Check(Abs(class'KFVRVisorHUD'.static.WidthForSize(1) - 0.36) < 0.005
+        && Abs(class'KFVRVisorHUD'.static.WidthForSize(2) - 0.54) < 0.005
+        && Abs(class'KFVRVisorHUD'.static.WidthForSize(3) - 0.72) < 0.005
+        && class'KFVRVisorHUD'.static.WidthForSize(0) == 0.0,
+        "Visor HUD scales cleanly to Off (0%), Small (50%), Medium (75%), and Large (100%)");
+    Check(class'KFVRTraderPanel'.static.TabLabelAt(8) == "FAVS"
+        && class'KFVRTraderPanel'.static.TabLabelAt(9) == "EQUIP"
+        && class'KFVRTraderPanel'.static.FavoriteKeyForClass(class'SCARMK17AssaultRifle')
+            == class'KFVRTraderPanel'.static.FavoriteKeyForClass(class'KFVRTrackedSCAR'),
+        "Trader Favourites tab & canonical PickupClass favourite key match stock and tracked weapons 1:1");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

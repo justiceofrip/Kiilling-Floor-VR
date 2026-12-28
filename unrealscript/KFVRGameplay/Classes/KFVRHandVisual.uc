@@ -1,8 +1,10 @@
-// Sleeve-free hand presentation: authored defaults or optional locally built KF art.
+// Sleeve-free hand presentation with optional sculpted tactical half-forearms.
 class KFVRHandVisual extends KFVRWeaponVisual;
 var bool bActionAttached;
 var vector ActionPalmTarget, PalmSlideOffset;
 var rotator ActionPalmRotation;
+#exec STATICMESH IMPORT NAME=KFVRForearmSleeve FILE=Models\KFVRForearmSleeve.lwo
+#exec TEXTURE IMPORT NAME=KFVRForearmTex FILE=Textures\KFVRForearmTex.tga GROUP=Textures MIPS=ON MASKED=0
 #exec MESH MODELIMPORT MESH=KFVRGloveRight MODELFILE=Models\KFVRGloveRight.psk
 #exec MESH ORIGIN MESH=KFVRGloveRight X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0
 #exec MESH SCALE MESH=KFVRGloveRight X=1 Y=1 Z=1
@@ -23,6 +25,8 @@ var bool bGripPose,bPalmSnap,bGripSourceLeft;
 var float ThumbPoseBlend,LastPoseTime,ControllerPalmError;
 var vector TrackedPalmPosition,GripPalmTarget;
 var ConstantColor GloveMaterial,PadMaterial;
+var KFVRHoloFrame ForearmProp;
+var FinalBlend ForearmMat;
 var vector PalmForward,PalmRight,PalmUp,IndexDirection;
 var float PalmAxisError,IndexAxisError;
 var vector ExpectedIndexDirection;
@@ -363,6 +367,61 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     C=GetBoneCoords(FingerBones[12]); LittleBaseWorld=C.Origin;
     C=GetBoneCoords(FingerBones[5]); IndexTipWorld=C.Origin; IndexDirection=C.XAxis;
     IndexAxisError=VSize(C.XAxis-ExpectedIndexDirection); PoseFrames++;
+    UpdateForearmSleeve(Position, HandRotation, Units);
+}
+
+simulated function HideForearm()
+{
+    if (ForearmProp != None) ForearmProp.bHidden = True;
+}
+
+simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float Units)
+{
+    local KFVRWeaponRig R;
+    local vector FX, FY, FZ, SleevePos;
+    R = KFVRWeaponRig(Owner);
+    if (bHidden || R == None || R.bCfgFullBodyIK || !R.bCfgShowForearms || Units < 1.0)
+    {
+        HideForearm();
+        return;
+    }
+    if (ForearmMat == None)
+    {
+        ForearmMat = new(None) class'FinalBlend';
+        ForearmMat.Material = Texture'KFVRGameplay.Textures.KFVRForearmTex';
+        ForearmMat.FrameBufferBlending = FB_Overwrite;
+        ForearmMat.ZTest = True;
+        ForearmMat.ZWrite = True;
+        ForearmMat.TwoSided = False;
+    }
+    if (ForearmProp == None || ForearmProp.bDeleteMe)
+    {
+        ForearmProp = Spawn(class'KFVRHoloFrame', self);
+        if (ForearmProp != None)
+        {
+            ForearmProp.SetStaticMesh(StaticMesh'KFVRGameplay.KFVRForearmSleeve');
+            ForearmProp.Skins[0] = ForearmMat;
+            ForearmProp.bUnlit = False;
+            ForearmProp.AmbientGlow = 26;
+            ForearmProp.bHidden = True;
+        }
+    }
+    if (ForearmProp == None) return;
+    GetAxes(HandRot, FX, FY, FZ);
+    if (bNativeHandMesh) SleevePos = WristPos;
+    else SleevePos = WristPos - FX * (0.054 * Units);
+    ForearmProp.SetLocation(SleevePos);
+    ForearmProp.SetRotation(HandRot);
+    ForearmProp.SetDrawScale(Units / 100.0);
+    ForearmProp.SetDrawScale3D(vect(1.0, 1.0, 1.0));
+    ForearmProp.bHidden = False;
+}
+
+simulated function Destroyed()
+{
+    if (ForearmProp != None) { ForearmProp.Skins[0] = None; ForearmProp.Destroy(); ForearmProp = None; }
+    if (ForearmMat != None) { ForearmMat.Material = None; ForearmMat = None; }
+    Super.Destroyed();
 }
 simulated function ClearArmPose()
 {
