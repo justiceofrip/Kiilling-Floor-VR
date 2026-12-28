@@ -36,7 +36,16 @@ def read_mesh(path):
     return chunks
 
 
-def extract_hand(chunks,left):
+def axis_angle_quat(axis, angle):
+    n = math.sqrt(sum(c * c for c in axis))
+    if n < 1e-8 or abs(angle) < 1e-8:
+        return (0.0, 0.0, 0.0, 1.0)
+    h = 0.5 * angle
+    s = math.sin(h) / n
+    return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(h))
+
+
+def extract_hand(chunks, left, cut_x=0.0):
     source_bones=[struct.unpack('<64sIii11f',r) for r in chunks['REFSKELT']]
     names=[r[0].split(b'\0')[0].decode() for r in source_bones]
     points=[struct.unpack('<3f',r) for r in chunks['PNTS0000']]
@@ -76,18 +85,42 @@ def extract_hand(chunks,left):
         relative=quaternion_product(inverse(rotations[parent]),orientation)
         parents.append(parent);offsets.append(offset);targets.append(position);rotations.append(orientation);local_rotations.append(inverse(relative))
     selected_map={old:i for i,old in enumerate(selected)}
-    lower_arm=names.index(prefix+'2');eligible={lower_arm}
+    lower_arm=names.index(prefix+'2')
+    upper_arm=names.index(prefix+'1')
+    eligible={lower_arm}
+    if cut_x < -0.5:
+        eligible.add(upper_arm)
     for i,b in enumerate(source_bones):
         if i!=lower_arm and b[3] in eligible:eligible.add(i)
     side_weight=lambda p:sum(w for w,b in weights[p] if b in eligible)
+
+    # When including the native KF1 forearm (cut_x < 0), smoothly straighten the 9mm idle wrist bend
+    # so the authentic KF1 forearm extends cleanly along -X behind the glove (zero kink, zero seam!).
+    align_axis = (0.0, 0.0, 0.0)
+    align_angle = 0.0
+    if cut_x < -0.5:
+        fore_v = rotate(world_turn, sub(world[lower_arm][1], pp))
+        fl = math.sqrt(sum(c * c for c in fore_v))
+        if fl > 1.0:
+            d = (fore_v[0] / fl, fore_v[1] / fl, fore_v[2] / fl)
+            # Cross product d x (-1, 0, 0) = (0, -d_z, d_y)
+            align_axis = (0.0, -d[2], d[1])
+            an = math.sqrt(align_axis[1] ** 2 + align_axis[2] ** 2)
+            align_angle = math.atan2(an, -d[0])
+
     new_points=[];new_weights=[];new_wedges=[];new_faces=[];rim={};point_map={}
     def vertex(j):
         p,u,v,_,_,_=wedges[j];influences=collections.defaultdict(float);total=sum(w for w,b in weights[p])
         if not .99<total<1.01:raise ValueError('Non-unit skin weights')
         for w,b in weights[p]:influences[selected_map.get(b,0)]+=w/total
-        return (rotate(world_turn,sub(points[p],pp)),(u,v),dict(influences))
+        pos = rotate(world_turn, sub(points[p], pp))
+        if cut_x < -0.5 and pos[0] < 0.0 and align_angle > 1e-4:
+            s = min(1.0, max(0.0, -pos[0] / 1.8))
+            blend = s * s * (3.0 - 2.0 * s)
+            pos = rotate(axis_angle_quat(align_axis, align_angle * blend), pos)
+        return (pos,(u,v),dict(influences))
     def crossing(a,b):
-        t=-a[0][0]/(b[0][0]-a[0][0]);pos=(0.,*(a[0][i]+t*(b[0][i]-a[0][i]) for i in [1,2]))
+        t=(cut_x-a[0][0])/(b[0][0]-a[0][0]);pos=(cut_x,*(a[0][i]+t*(b[0][i]-a[0][i]) for i in [1,2]))
         uv=tuple(x+t*(y-x) for x,y in zip(a[1],b[1]))
         rim[tuple(round(x,5) for x in pos)]=pos
         return pos,uv,{0:1.}  # Keep the cut rim rigid with its palm-owned cap.
@@ -106,13 +139,13 @@ def extract_hand(chunks,left):
     for face in faces:
         if face[3]!=1 or not all(side_weight(wedges[j][0])>=.5 for j in face[:3]):continue
         polygon=[vertex(j) for j in face[:3]];clipped=[]
-        # A geometric wrist cut avoids the ragged palm-weight threshold edge.
+        # A geometric cut avoids the ragged weight threshold edge.
         for a,b in zip(polygon,polygon[1:]+polygon[:1]):
-            if a[0][0]>=0:clipped.append(a)
-            if (a[0][0]>=0)!=(b[0][0]>=0):clipped.append(crossing(a,b))
+            if a[0][0]>=cut_x:clipped.append(a)
+            if (a[0][0]>=cut_x)!=(b[0][0]>=cut_x):clipped.append(crossing(a,b))
         for i in range(1,len(clipped)-1):triangle([clipped[0],clipped[i],clipped[i+1]],0,face[5])
     if len(rim)<6:raise ValueError('No closed wrist intersection')
-    centre=(0.,sum(p[1] for p in rim.values())/len(rim),sum(p[2] for p in rim.values())/len(rim))
+    centre=(cut_x,sum(p[1] for p in rim.values())/len(rim),sum(p[2] for p in rim.values())/len(rim))
     ring=sorted(rim.values(),key=lambda p:math.atan2(p[2]-centre[2],p[1]-centre[1]))
     # ActorX/UE winding is opposite the conventional right-handed cross product.
     for a,b in zip(ring,ring[1:]+ring[:1]):triangle([(centre,(.5,.5),{0:1.}),(a,(.5,.5),{0:1.}),(b,(.5,.5),{0:1.})],1)
@@ -127,8 +160,8 @@ def extract_hand(chunks,left):
     anim=chunk('ANIMHEAD')+chunk('BONENAMES',120,bones)
     anim+=chunk('ANIMINFO',168,[pack('64s64s4i3f3i',b'Idle',b'None',16,1,0,16,0,1,30,0,0,1)])
     anim+=chunk('ANIMKEYS',32,(pack('8f',*v,*q,1) for v,q in zip(offsets,local_rotations)))
-    if not 1000<len(new_faces)<4000 or len(new_wedges)>65535 or max(abs(x) for v in new_points for x in v)>20:raise ValueError('Unexpected isolated hand geometry')
-    return mesh,anim,dict(vertices=len(new_points),triangles=len(new_faces),wrist_cap_triangles=len(ring),bones=16,bounds=[[min(v[a] for v in new_points),max(v[a] for v in new_points)] for a in range(3)],original_selected_bones=[names[b] for b in selected],units_per_metre=60,skin_source_slot=1)
+    if not 1000<len(new_faces)<5500 or len(new_wedges)>65535 or max(abs(x) for v in new_points for x in v)>25:raise ValueError('Unexpected isolated hand geometry')
+    return mesh,anim,dict(vertices=len(new_points),triangles=len(new_faces),wrist_cap_triangles=len(ring),bones=16,cut_x=cut_x,bounds=[[min(v[a] for v in new_points),max(v[a] for v in new_points)] for a in range(3)],original_selected_bones=[names[b] for b in selected],units_per_metre=60,skin_source_slot=1)
 
 
 def build(game,umodel=None):
@@ -151,10 +184,12 @@ def build(game,umodel=None):
     chunks=read_mesh(psk)
     compiler=ROOT/'local/compiler';package=compiler/'KFVRLocalHands';models=package/'Models';classes=package/'Classes';models.mkdir(parents=True,exist_ok=True);classes.mkdir(exist_ok=True)
     lines=['class KFVRLocalHandAssets extends Object;'];stats={}
-    for left in [False,True]:
-        name='NativeHand'+('Left' if left else 'Right');mesh,anim,stats[name]=extract_hand(chunks,left)
-        (models/(name+'.psk')).write_bytes(mesh);(models/(name+'.psa')).write_bytes(anim)
-        lines.extend([f'#exec MESH MODELIMPORT MESH={name} MODELFILE=Models\\{name}.psk',f'#exec MESH ORIGIN MESH={name} X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0',f'#exec MESH SCALE MESH={name} X=1 Y=1 Z=1',f'#exec ANIM IMPORT ANIM={name}Anim ANIMFILE=Models\\{name}.psa IMPORTSEQS=1',f'#exec ANIM DIGEST ANIM={name}Anim VERBOSE USERAWINFO',f'#exec MESH DEFAULTANIM MESH={name} ANIM={name}Anim'])
+    for variant, cut_x in [('NativeHand', 0.0), ('NativeHandArm', -8.2)]:
+        for left in [False, True]:
+            name = variant + ('Left' if left else 'Right')
+            mesh, anim, stats[name] = extract_hand(chunks, left, cut_x=cut_x)
+            (models/(name+'.psk')).write_bytes(mesh);(models/(name+'.psa')).write_bytes(anim)
+            lines.extend([f'#exec MESH MODELIMPORT MESH={name} MODELFILE=Models\\{name}.psk',f'#exec MESH ORIGIN MESH={name} X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0',f'#exec MESH SCALE MESH={name} X=1 Y=1 Z=1',f'#exec ANIM IMPORT ANIM={name}Anim ANIMFILE=Models\\{name}.psa IMPORTSEQS=1',f'#exec ANIM DIGEST ANIM={name}Anim VERBOSE USERAWINFO',f'#exec MESH DEFAULTANIM MESH={name} ANIM={name}Anim'])
     (classes/'KFVRLocalHandAssets.uc').write_text('\n'.join(lines)+'\n')
     system=compiler/'System';config=(system/'KFVRMake.ini').read_text();needle='EditPackages=KFVRGameplay';assert config.count(needle)==1
     (system/'KFVRHandsMake.ini').write_text(config.replace(needle,needle+'\nEditPackages=KFVRLocalHands'))

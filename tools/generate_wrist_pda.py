@@ -153,18 +153,19 @@ class MeshBuilder:
     def add_strap_loop(self, uv_rect):
         """Curved ergonomic wristwatch strap wrapping behind the PDA around a wrist."""
         u0, v0, u1, v1 = uv_rect
-        # Cross-section in (X, Z) behind the PDA: oval around wrist centered at X=-32, Z=-4
-        # Ends embed directly into the PDA rear chassis at X=-12.3 (zero floating gap!)
+        # Cross-section in (X, Z) behind the PDA (100 LWO = DisplayWidthMetres = 11.2 cm, so 1 LWO = 1.12 mm).
+        # With WristOutM = 4.7 cm, forearm centerline is at X = -42.0 LWO; real KF1 NativeHandArm sleeve
+        # extends to ~3.7 cm (~33 LWO) on volar underside and sides -> inner 34.5 LWO (3.86 cm), outer 38.5 LWO!
         n_seg = 28
-        y_half = 23.0
-        cx, cz = -32.0, -4.0
-        rx_out, rz_out = 26.5, 33.5
-        thick = 3.4
+        y_half = 24.0
+        cx, cz = -42.0, -1.0
+        rx_out, rz_out = 38.5, 38.5
+        thick = 4.0
         outer_pts = []
         inner_pts = []
         for i in range(n_seg + 1):
             t = i / n_seg
-            ang = math.radians(42.0 + t * 276.0)  # 42 deg -> 318 deg (embeds into PDA body at both lugs!)
+            ang = math.radians(32.0 + t * 296.0)  # 32 deg -> 328 deg (embeds solidly into PDA body at both lugs!)
             ca, sa = math.cos(ang), math.sin(ang)
             outer_pts.append((cx + rx_out * ca, cz + rz_out * sa))
             inner_pts.append((cx + (rx_out - thick) * ca, cz + (rz_out - thick) * sa))

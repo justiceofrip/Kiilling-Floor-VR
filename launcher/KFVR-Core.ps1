@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.34-preview'
+$script:KfvrVersion = 'v0.2.35-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -656,15 +656,27 @@ function Get-KfvrDetectedOverlays {
 function Test-KfvrLocalHandsStatus {
     param([string]$GameDir)
     $installed = $false
+    $hasArms = $false
     $sdkPresent = $false
     if ($GameDir) {
-        $installed = Test-Path -LiteralPath (Join-Path $GameDir 'System\KFVRLocalHands.u')
+        $handsPath = Join-Path $GameDir 'System\KFVRLocalHands.u'
+        $installed = Test-Path -LiteralPath $handsPath
+        if ($installed) {
+            try {
+                $rawBytes = [IO.File]::ReadAllBytes($handsPath)
+                $ascii = [Text.Encoding]::ASCII.GetString($rawBytes)
+                $hasArms = $ascii.Contains('NativeHandArmLeft')
+            } catch {}
+        }
         $sdkPresent = [bool](Find-KfvrSdkUcc -GameDir $GameDir)
     }
     return [pscustomobject]@{
         Installed  = $installed
+        HasArms    = $hasArms
         SdkPresent = $sdkPresent
-        Label      = if ($installed) { 'Native KF1 hands installed (KFVRLocalHands.u)' } else { 'Standalone tactical gloves (optional: build local KF1 assets)' }
+        Label      = if ($installed -and $hasArms) { 'Native KF1 hands + forearms installed (KFVRLocalHands.u)' }
+                     elseif ($installed) { 'Native KF1 hands installed (will auto-upgrade with real KF1 forearms on launch)' }
+                     else { 'Standalone tactical gloves (optional: build local KF1 assets)' }
     }
 }
 
@@ -1006,6 +1018,20 @@ function Invoke-KfvrLaunch {
     Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRGameplay.u and syncing persistent VR INI profile...'
     if (!(Test-Path -LiteralPath $Layout.PackageSrc)) { throw "Missing required mod file: $($Layout.PackageSrc)" }
     Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $kfGame 'System\KFVRGameplay.u') -Force
+    # If user previously built KFVRLocalHands.u without the v0.2.35 real KF1 forearm meshes,
+    # automatically rebuild it once in ~5 seconds so they get authentic KF1 sleeves seamlessly!
+    $handsStat = Test-KfvrLocalHandsStatus -GameDir $kfGame
+    if ($handsStat.Installed -and !$handsStat.HasArms) {
+        $handsPrereqs = Get-KfvrHandsPrereqs -Layout $Layout -Settings $Settings
+        if ($handsPrereqs.AllReady) {
+            try {
+                Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Upgrading local KFVRLocalHands.u with authentic KF1 forearms...'
+                Build-KfvrLocalHands -Layout $Layout -Settings $Settings | Out-Null
+            } catch {
+                Write-Host "Optional KFVRLocalHands forearm upgrade skipped: $($_.Exception.Message)"
+            }
+        }
+    }
     $prof = Prepare-KfvrProfile -Layout $Layout -GameDir $kfGame -MaxFps ([int]$Settings.max_fps) -Settings $Settings
 
     $Settings.last_played_summary = $summaryLabel

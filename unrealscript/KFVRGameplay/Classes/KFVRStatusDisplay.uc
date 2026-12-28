@@ -859,7 +859,7 @@ simulated function UpdateWaveAndTraderBeacon(vector UpAxis)
 simulated function UpdateDisplay()
 {
     local vector PX, PY, PZ, Front, Right, Up, ToHead, WristCenter, AnchorPos;
-    local float Units, Scale, WispLeft, WristBackM;
+    local float Units, Scale, WispLeft, WristBackM, WristOutM, ArmUnits;
     local rotator PdaRot, AnchorRot;
     local KFVRTrackedDualies D;
     local KFHumanPawn KFP;
@@ -874,16 +874,34 @@ simulated function UpdateDisplay()
     { HideDisplay(); return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
+    ArmUnits = Units;
     // Lock Wrist PDA directly to the posed offhand glove (0-frame lag even while gripping rifles
-    // or pumping shotguns!), falling back cleanly to raw controller pose if hand actor is absent.
+    // or pumping shotguns!), sized & seated snugly onto the real KF1 NativeHandArm sleeve!
     OffHand = Rig.LeftHand;
     if (Rig.bCfgLeftHanded) OffHand = Rig.RightHand;
+    WristOutM = 0.036;
     if (OffHand != None && !OffHand.bHidden && VSize(OffHand.PalmWorld) > 1.0)
     {
         AnchorPos = OffHand.PalmWorld;
         AnchorRot = OffHand.Rotation;
-        if (OffHand.bNativeHandMesh) WristBackM = 0.046;
-        else WristBackM = 0.088;
+        if (OffHand.LiveHandUnits > 1.0)
+            ArmUnits = FClamp(OffHand.LiveHandUnits, Units * 0.78, Units * 1.32);
+        if (OffHand.bUsingNativeArmMesh)
+        {
+            // Seated flush on the real KF1 NativeHandArm sleeve surface (chassis back at 4.7 - 1.38 = 3.32 cm)
+            WristBackM = 0.064;
+            WristOutM = 0.047;
+        }
+        else if (OffHand.bNativeHandMesh)
+        {
+            WristBackM = 0.046;
+            WristOutM = 0.038;
+        }
+        else
+        {
+            WristBackM = 0.088;
+            WristOutM = 0.038;
+        }
     }
     else
     {
@@ -896,10 +914,10 @@ simulated function UpdateDisplay()
     ComputeWristFrame(AnchorRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
     PdaRot = OrthoRotation(Front, Right, Up);
 
-    // Center curved wrist strap seamlessly on the wrist cuff / half-forearm right behind the glove!
-    WristCenter = AnchorPos - PX * (WristBackM * Units);
-    ExpectedPosition = WristCenter + Front * (0.036 * Units);
-    Scale = Units * DisplayWidthMetres / 100.0;
+    // Center curved wrist strap seamlessly around the real KF1 forearm sleeve!
+    WristCenter = AnchorPos - PX * (WristBackM * ArmUnits);
+    ExpectedPosition = WristCenter + Front * (WristOutM * ArmUnits);
+    Scale = ArmUnits * DisplayWidthMetres / 100.0;
     SetLocation(ExpectedPosition);
     SetRotation(PdaRot);
     SetDrawScale(Scale);

@@ -17,7 +17,10 @@ var rotator ActionPalmRotation;
 #exec ANIM IMPORT ANIM=KFVRGloveLeftAnim ANIMFILE=Models\KFVRGloveLeft.psa IMPORTSEQS=1
 #exec ANIM DIGEST ANIM=KFVRGloveLeftAnim VERBOSE USERAWINFO
 #exec MESH DEFAULTANIM MESH=KFVRGloveLeft ANIM=KFVRGloveLeftAnim
-var bool bStandaloneGlove,bNativeHandMesh;
+var bool bStandaloneGlove,bNativeHandMesh,bUsingNativeArmMesh;
+var SkeletalMesh NativeHandOnlyMesh,NativeHandArmMesh;
+var Material SavedNativeHandSkin;
+var float LiveHandUnits;
 var float NativeFingerRollCos[15],NativeFingerRollSin[15],NativePalmSpan;
 var coords NativeBind[15],FingerWorld[15];
 var KFVRWeaponVisual GripVisual;
@@ -157,19 +160,35 @@ static function bool ComputeNativeFingerRoll(coords C, out float OutCos, out flo
 simulated function bool InitializeGlove(Weapon Source)
 {
     local coords C;
-    local SkeletalMesh NativeMesh;
+    local SkeletalMesh NativeMesh, ArmMesh;
     local int NativeFinger;
-    local string NativeName;
+    local string NativeName, ArmName;
+    local KFVRWeaponRig R;
     SourceWeapon=Source; bStandaloneGlove=True; ModelUnitsPerMetre=100.0;
-    // Automatically use the authentic in-game Killing Floor gloved hands whenever
-    // KFVRLocalHands.u is installed in KillingFloor\System (falling back cleanly
-    // to the standalone tactical glove mesh only if KFVRLocalHands.u is absent).
+    R = KFVRWeaponRig(Owner);
+    // Automatically use the authentic in-game Killing Floor gloved hands (and real KF1
+    // first-person forearms when KFVRLocalHands.u includes NativeHandArmLeft/Right!)
+    // falling back cleanly to the standalone tactical glove only if KFVRLocalHands.u is absent.
     NativeName="KFVRLocalHands.NativeHandRight";
-    if (bLeftHand) NativeName="KFVRLocalHands.NativeHandLeft";
+    ArmName="KFVRLocalHands.NativeHandArmRight";
+    if (bLeftHand) { NativeName="KFVRLocalHands.NativeHandLeft"; ArmName="KFVRLocalHands.NativeHandArmLeft"; }
     NativeMesh=SkeletalMesh(DynamicLoadObject(NativeName,class'SkeletalMesh',True));
+    ArmMesh=SkeletalMesh(DynamicLoadObject(ArmName,class'SkeletalMesh',True));
+    NativeHandOnlyMesh = NativeMesh;
+    NativeHandArmMesh = ArmMesh;
+    bUsingNativeArmMesh = False;
     if (NativeMesh!=None)
     {
-        LinkMesh(NativeMesh); bNativeHandMesh=True; ModelUnitsPerMetre=60.0;
+        if (ArmMesh!=None && (R == None || (!R.bCfgFullBodyIK && R.bCfgShowForearms)))
+        {
+            LinkMesh(ArmMesh);
+            bUsingNativeArmMesh = True;
+        }
+        else
+        {
+            LinkMesh(NativeMesh);
+        }
+        bNativeHandMesh=True; ModelUnitsPerMetre=60.0;
     }
     else if (KFVRWeaponRig(Owner)!=None && KFVRWeaponRig(Owner).bNativeHandTest)
     {
@@ -200,7 +219,8 @@ simulated function bool InitializeGlove(Weapon Source)
         }
         NativePalmSpan=VSize(NativeBind[6].Origin);
         KFWeapon(Source).HandleSleeveSwapping();
-        Skins.Length=2; Skins[0]=Source.Skins[KFWeapon(Source).SleeveNum];
+        SavedNativeHandSkin = Source.Skins[KFWeapon(Source).SleeveNum];
+        Skins.Length=2; Skins[0]=SavedNativeHandSkin;
         PadMaterial=new(None) class'ConstantColor';
         PadMaterial.Color.R=28; PadMaterial.Color.G=25; PadMaterial.Color.B=23; PadMaterial.Color.A=255; Skins[1]=PadMaterial;
         if (Skins[0]==None) { Log("KFVR_NATIVE_HAND_ERROR missing stock hand material"); return False; }
@@ -221,6 +241,23 @@ simulated function bool InitializeGlove(Weapon Source)
     Log("KFVR_GLOVE_CAL left=" $ bLeftHand $ " palm=" $ PalmLocal $ " X=" $ C.XAxis $ " Y=" $ C.YAxis $ " Z=" $ C.ZAxis);
     return bCalibrated;
 }
+simulated function SyncNativeArmVariant()
+{
+    local KFVRWeaponRig R;
+    local bool bWantArm;
+    if (!bNativeHandMesh || NativeHandOnlyMesh == None || NativeHandArmMesh == None) return;
+    R = KFVRWeaponRig(Owner);
+    bWantArm = (R == None || (!R.bCfgFullBodyIK && R.bCfgShowForearms));
+    if (bWantArm == bUsingNativeArmMesh) return;
+    bUsingNativeArmMesh = bWantArm;
+    if (bWantArm) LinkMesh(NativeHandArmMesh);
+    else LinkMesh(NativeHandOnlyMesh);
+    if (HasAnim('Idle')) { PlayAnim('Idle', 0.0, 0.0); SetAnimFrame(0.0); StopAnimating(); }
+    Skins.Length = 2;
+    Skins[0] = SavedNativeHandSkin;
+    Skins[1] = PadMaterial;
+}
+
 simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
 {
     local int Finger,Joint,GripBase,Index;
@@ -228,6 +265,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     local rotator OpenRotation,ClosedRotation,FinalRotation;
     local vector X,Y,Z,DesiredX,DesiredY,DesiredZ,UnrolledY;
     local coords C,Closed;
+    SyncNativeArmVariant();
     TrackedPalmPosition=Position;
     if (bActionAttached) { Position=ActionPalmTarget; HandRotation=ActionPalmRotation; }
     else if (bPalmSnap)
@@ -260,6 +298,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     // skeleton with last frame's finger overrides. Queue the entire hand pose
     // before its first skeletal evaluation on this Tick.
     SetDrawScale(HandScale); SetRotation(HandRotation);
+    LiveHandUnits = HandScale * ModelUnitsPerMetre;
     SetLocation(Position-((PalmLocal*DrawScale)>>HandRotation)); bHidden=False;
     GetAxes(HandRotation,X,Y,Z); Sign=1; if (bLeftHand) Sign=-1;
     for (Finger=0;Finger<5;Finger++)
@@ -381,7 +420,9 @@ simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float U
     local vector FX, FY, FZ, SleevePos;
     local float SleeveUnits, RimY, RimZ;
     R = KFVRWeaponRig(Owner);
-    if (bHidden || R == None || R.bCfgFullBodyIK || !R.bCfgShowForearms || Units < 1.0)
+    // When using the authentic native KF1 hand+forearm mesh (NativeHandArmLeft/Right),
+    // the real continuous KF1 sleeve is already part of the hand mesh -> hide synthetic cuff!
+    if (bHidden || bUsingNativeArmMesh || R == None || R.bCfgFullBodyIK || !R.bCfgShowForearms || Units < 1.0)
     {
         HideForearm();
         return;
@@ -437,6 +478,9 @@ simulated function Destroyed()
 {
     if (ForearmProp != None) { ForearmProp.Skins[0] = None; ForearmProp.Destroy(); ForearmProp = None; }
     if (ForearmMat != None) { ForearmMat.Material = None; ForearmMat = None; }
+    NativeHandOnlyMesh = None;
+    NativeHandArmMesh = None;
+    SavedNativeHandSkin = None;
     Super.Destroyed();
 }
 simulated function ClearArmPose()
