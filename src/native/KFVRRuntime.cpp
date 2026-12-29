@@ -847,6 +847,7 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
     }
 
     if(MH_Initialize()!=MH_OK)return false;
+    InstallVaReserveDiagHook();
     if(MH_CreateHook(tDraw,reinterpret_cast<void*>(&DrawHook),reinterpret_cast<void**>(&gDrawOrig))!=MH_OK||
        MH_CreateHook(tPlayer,reinterpret_cast<void*>(&PlayerRenderHook),reinterpret_cast<void**>(&gPlayerRenderOrig))!=MH_OK||
        MH_CreateHook(tLevel,reinterpret_cast<void*>(&LevelRenderHook),reinterpret_cast<void**>(&gLevelRenderOrig))!=MH_OK||

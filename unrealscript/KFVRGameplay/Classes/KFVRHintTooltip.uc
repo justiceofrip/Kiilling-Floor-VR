@@ -16,6 +16,8 @@ var string HintHeadLine, HintLine1, HintLine2;
 var int HintActiveStep;
 var string ToastTitle, ToastLine1, ToastLine2;
 var float ToastTimer;
+var string FireModeText;
+var float FireModeTimer;
 
 function ShowToast(string InTitle, string InLine1, optional string InLine2, optional float Duration)
 {
@@ -24,6 +26,34 @@ function ShowToast(string InTitle, string InLine1, optional string InLine2, opti
     ToastLine1 = InLine1;
     ToastLine2 = InLine2;
     ToastTimer = Duration;
+}
+
+// Compact weapon-side fire-mode pill (follows weapon lateral/vertical translation ONLY,
+// NEVER weapon rotation, positioned cleanly to the right of the held gun for 1.0 second!).
+function ShowWeaponFireMode(string ModeText, optional float Duration)
+{
+    if (Duration <= 0.0) Duration = 1.0;
+    FireModeText = ModeText;
+    FireModeTimer = Duration;
+}
+
+// Pure testable position/rotation solver for the weapon-side fire-mode tooltip:
+// Anchored to WeaponPos translation only (ignoring weapon rotation completely),
+// shifted cleanly to the right of the held gun in level viewer coordinates.
+static function ComputeWeaponFireModePose(
+    vector WeaponPos, rotator HeadRot, float Units,
+    out vector OutPos, out rotator OutRot)
+{
+    local vector HX, HY, HZ;
+    local rotator LevelHead;
+    LevelHead.Yaw = HeadRot.Yaw & 65535;
+    LevelHead.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9000, 9000);
+    LevelHead.Roll = 0;
+    GetAxes(LevelHead, HX, HY, HZ);
+    // 12.5 cm right of weapon grip/receiver (+5.2cm half-pill-width -> ~4.5cm clean gap outside gun mesh),
+    // +8.0 cm forward along view & +3.5 cm up so it hugs the side of the receiver cleanly without touching it!
+    OutPos = WeaponPos + (HX * 0.080 + HY * 0.125 + HZ * 0.035) * Units;
+    OutRot = OrthoRotation(-HX, -HY, HZ);
 }
 
 // Pure testable contextual hint state selector for 3-step manual dual pistol reloads.
@@ -111,9 +141,10 @@ simulated function UpdateHint(float RealDelta)
     local float IdleSec, Units, Alpha;
     local string NewTitle, NewLine1, NewLine2, Combined;
     local KFVRTrackedDualies TD;
-    local vector HX, HY, HZ, Pos;
+    local vector HX, HY, HZ, Pos, GunAnchor;
     local rotator HeadRot, TargetRot, PanelRot;
     local int TargetYaw, DeltaYaw;
+    local bool bWeaponPill;
 
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
         || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1
@@ -164,7 +195,18 @@ simulated function UpdateHint(float RealDelta)
         if (EquipHintTimer > 0.0) EquipHintTimer = FMax(0.0, EquipHintTimer - RealDelta);
     }
 
-    if (ToastTimer > 0.0)
+    bWeaponPill = False;
+    if (FireModeTimer > 0.0 && !Rig.bRigEditMode && Rig.Gun != None && !Rig.bHolstered)
+    {
+        FireModeTimer = FMax(0.0, FireModeTimer - RealDelta);
+        bShow = True;
+        bWeaponPill = True;
+        NewTitle = FireModeText;
+        NewLine1 = "";
+        NewLine2 = "";
+        NewStep = -2;
+    }
+    else if (ToastTimer > 0.0)
     {
         ToastTimer = FMax(0.0, ToastTimer - RealDelta);
         bShow = True;
@@ -190,40 +232,57 @@ simulated function UpdateHint(float RealDelta)
     if ((Rig.Tracking.Flags & 64) != 0) HeadRot = Rig.Tracking.HeadRotation;
     else HeadRot = Rig.GetTorsoRotation();
 
-    // Smoothly track HMD yaw with +/- 24 deg deadband so quick glances never jerk the tooltip
-    TargetYaw = HeadRot.Yaw & 65535;
-    if (!bHintYawInit)
+    if (bWeaponPill)
     {
-        HintYaw = TargetYaw;
-        bHintYawInit = True;
+        // Compact ~10.5cm x 3.1cm weapon-side pill: follows weapon lateral/vertical translation ONLY (NO rotation!)
+        // Anchored to true weapon grip/hand center (not raw skeletal mesh origin which sits ~14cm higher).
+        if (Rig.DominantTracked()) GunAnchor = Rig.DominantHandPosition();
+        else if (Rig.Visual != None && !Rig.Visual.bHidden) GunAnchor = Rig.Visual.Location;
+        else GunAnchor = Rig.Tracking.HeadPosition;
+        ComputeWeaponFireModePose(GunAnchor, HeadRot, Units, Pos, PanelRot);
+        SetLocation(Pos);
+        SetRotation(PanelRot);
+        SetDrawScale(Units * 0.30 / 100.0);
+        SetDrawScale3D(vect(1.0, 1.0, 0.66));
+        bHidden = False;
     }
     else
     {
-        DeltaYaw = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetYaw - HintYaw);
-        if (Abs(DeltaYaw) > 4400)
+        // Smoothly track HMD yaw with +/- 24 deg deadband so quick glances never jerk the tooltip
+        TargetYaw = HeadRot.Yaw & 65535;
+        if (!bHintYawInit)
         {
-            if (DeltaYaw > 0) HintYaw = (TargetYaw - 4400) & 65535;
-            else HintYaw = (TargetYaw + 4400) & 65535;
-            DeltaYaw = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetYaw - HintYaw);
+            HintYaw = TargetYaw;
+            bHintYawInit = True;
         }
-        Alpha = FClamp(RealDelta * 7.0, 0.05, 0.60);
-        HintYaw = (HintYaw + int(float(DeltaYaw) * Alpha)) & 65535;
+        else
+        {
+            DeltaYaw = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetYaw - HintYaw);
+            if (Abs(DeltaYaw) > 4400)
+            {
+                if (DeltaYaw > 0) HintYaw = (TargetYaw - 4400) & 65535;
+                else HintYaw = (TargetYaw + 4400) & 65535;
+                DeltaYaw = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetYaw - HintYaw);
+            }
+            Alpha = FClamp(RealDelta * 7.0, 0.05, 0.60);
+            HintYaw = (HintYaw + int(float(DeltaYaw) * Alpha)) & 65535;
+        }
+
+        TargetRot = rot(0, 0, 0);
+        TargetRot.Yaw = HintYaw;
+        TargetRot.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9000, 9000);
+        GetAxes(TargetRot, HX, HY, HZ);
+
+        // Upper-center original KF1 hint placement (0.96 m forward, +0.20 m above eye line)
+        Pos = Rig.Tracking.HeadPosition + (HX * 0.96 + HZ * 0.20) * Units;
+        PanelRot = OrthoRotation(-HX, -HY, HZ);
+        PanelRot.Pitch -= 1800;
+        SetLocation(Pos);
+        SetRotation(PanelRot);
+        SetDrawScale(Units * 0.62 / 100.0);
+        SetDrawScale3D(vect(1.0, 1.0, 0.50));
+        bHidden = False;
     }
-
-    TargetRot = rot(0, 0, 0);
-    TargetRot.Yaw = HintYaw;
-    TargetRot.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9000, 9000);
-    GetAxes(TargetRot, HX, HY, HZ);
-
-    // Upper-center original KF1 hint placement (0.96 m forward, +0.20 m above eye line)
-    Pos = Rig.Tracking.HeadPosition + (HX * 0.96 + HZ * 0.20) * Units;
-    PanelRot = OrthoRotation(-HX, -HY, HZ);
-    PanelRot.Pitch -= 1800;
-    SetLocation(Pos);
-    SetRotation(PanelRot);
-    SetDrawScale(Units * 0.62 / 100.0);
-    SetDrawScale3D(vect(1.0, 1.0, 0.50));
-    bHidden = False;
 
     HintHeadLine = NewTitle;
     HintLine1 = NewLine1;
@@ -257,6 +316,21 @@ simulated event RenderTexture(ScriptedTexture Tex)
     BodyInk    = MakeColor(234, 236, 240);
     DoneGrn    = MakeColor(74, 224, 138);
     DimInk     = MakeColor(148, 142, 142);
+
+    // Compact weapon-side fire-rate selector pill (HintActiveStep == -2):
+    // Tight 360x80 centered box inside transparent 1024x256 canvas -> crisp ~10.5cm x 3.1cm pill
+    // where 24px TitleFont fills the pill boldly instead of looking tiny!
+    if (HintActiveStep == -2)
+    {
+        Tex.DrawTile(332, 88, 360, 80, 0, 0, 1, 1, White, MakeColor(28, 10, 12));
+        Tex.DrawTile(332, 88, 360, 4, 0, 0, 1, 1, White, BorderRed);
+        Tex.DrawTile(332, 164, 360, 4, 0, 0, 1, 1, White, BorderRed);
+        Tex.DrawTile(332, 88, 4, 80, 0, 0, 1, 1, White, BorderRed);
+        Tex.DrawTile(688, 88, 4, 80, 0, 0, 1, 1, White, BorderRed);
+        Tex.DrawTile(342, 98, 8, 60, 0, 0, 1, 1, White, GoldCol);
+        DrawFittedText(Tex, 358, 96, 322, 64, HintHeadLine, TitleFont, MakeColor(255, 224, 118), True);
+        return;
+    }
 
     // Classic Killing Floor 1 HUD Hint box with weathered thin border
     Tex.DrawTile(16, 10, 992, 236, 0, 0, 1, 1, White, BgFill);

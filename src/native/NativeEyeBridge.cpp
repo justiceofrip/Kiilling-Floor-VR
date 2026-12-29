@@ -2,6 +2,7 @@
 #include <MinHook.h>
 #include <d3d11.h>
 #include <dxgi1_3.h>
+#include <intrin.h>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -195,6 +196,21 @@ void TrimDxgiDevice(ID3D11Device* d11) noexcept {try{
 
 void LogVaBreakdown(const char* tag) noexcept {try{
     std::uint64_t freeB=0,largestFreeB=0,privB=0,mapB=0,imgB=0,resB=0;
+    struct ReserveEntry { std::uintptr_t base=0; std::uint64_t bytes=0; unsigned regions=0; };
+    std::array<ReserveEntry,8> topRes{};
+    std::uintptr_t curAllocBase=0;
+    std::uint64_t curAllocBytes=0;
+    unsigned curAllocRegions=0;
+    auto flushAlloc=[&](){
+        if(!curAllocBase||curAllocBytes<16ULL*1024*1024)return;
+        for(std::size_t i=0;i<topRes.size();++i){
+            if(curAllocBytes>topRes[i].bytes){
+                for(std::size_t j=topRes.size()-1;j>i;--j)topRes[j]=topRes[j-1];
+                topRes[i]={curAllocBase,curAllocBytes,curAllocRegions};
+                break;
+            }
+        }
+    };
     std::uintptr_t addr=0;
     constexpr std::uintptr_t limit=0xFFFF0000u;
     MEMORY_BASIC_INFORMATION mbi{};
@@ -204,6 +220,14 @@ void LogVaBreakdown(const char* tag) noexcept {try{
             if(mbi.RegionSize>largestFreeB)largestFreeB=mbi.RegionSize;
         }else if(mbi.State==MEM_RESERVE){
             resB+=mbi.RegionSize;
+            const auto ab=reinterpret_cast<std::uintptr_t>(mbi.AllocationBase);
+            if(ab!=curAllocBase){
+                flushAlloc();
+                curAllocBase=ab;curAllocBytes=mbi.RegionSize;curAllocRegions=1;
+            }else{
+                curAllocBytes+=mbi.RegionSize;
+                ++curAllocRegions;
+            }
         }else if(mbi.State==MEM_COMMIT){
             if(mbi.Type==MEM_PRIVATE)privB+=mbi.RegionSize;
             else if(mbi.Type==MEM_MAPPED)mapB+=mbi.RegionSize;
@@ -212,15 +236,65 @@ void LogVaBreakdown(const char* tag) noexcept {try{
         if(mbi.RegionSize==0||addr+mbi.RegionSize<=addr)break;
         addr+=mbi.RegionSize;
     }
-    char buf[256]{};
+    flushAlloc();
+    char buf[288]{};
     std::snprintf(buf,sizeof(buf),
-        "VA breakdown [%s]: avail=%uMB largestFree=%uMB priv=%uMB mapped=%uMB image=%uMB reserve=%uMB",
+        "VA breakdown [%s]: avail=%uMB largestFree=%uMB priv=%uMB mapped=%uMB image=%uMB reserve=%uMB d3d11=%d",
         tag?tag:"watch",
         unsigned(freeB/(1024ULL*1024ULL)),unsigned(largestFreeB/(1024ULL*1024ULL)),
         unsigned(privB/(1024ULL*1024ULL)),unsigned(mapB/(1024ULL*1024ULL)),
-        unsigned(imgB/(1024ULL*1024ULL)),unsigned(resB/(1024ULL*1024ULL)));
+        unsigned(imgB/(1024ULL*1024ULL)),unsigned(resB/(1024ULL*1024ULL)),
+        GetModuleHandleW(L"d3d11.dll")?1:0);
     WriteBridgeLog(buf);
+    if(topRes[0].bytes>0){
+        std::string line="VA top reserves [";line+=tag?tag:"watch";line+="]:";
+        for(const auto& e:topRes){
+            if(!e.bytes)break;
+            char item[64]{};
+            std::snprintf(item,sizeof(item)," 0x%08lX=%uMB(n=%u)",
+                static_cast<unsigned long>(e.base),unsigned(e.bytes/(1024ULL*1024ULL)),e.regions);
+            line+=item;
+        }
+        WriteBridgeLog(line.c_str());
+    }
 }catch(...){}}
+
+using VirtualAllocFn=LPVOID(WINAPI*)(LPVOID,SIZE_T,DWORD,DWORD);
+VirtualAllocFn gVirtualAllocOrig=nullptr;
+std::atomic<unsigned> gBigReserveLogCount{0};
+thread_local bool gInVaLog=false;
+
+LPVOID WINAPI VirtualAllocDiagHook(LPVOID lpAddress,SIZE_T dwSize,DWORD flAllocationType,DWORD flProtect){
+    LPVOID ret=gVirtualAllocOrig(lpAddress,dwSize,flAllocationType,flProtect);
+    if(ret&&(flAllocationType&MEM_RESERVE)&&dwSize>=32u*1024u*1024u&&!gInVaLog){
+        const unsigned idx=gBigReserveLogCount.fetch_add(1,std::memory_order_relaxed);
+        if(idx<48u){
+            gInVaLog=true;
+            void* caller=_ReturnAddress();
+            HMODULE mod=nullptr;
+            char modName[128]="unknown";
+            std::uintptr_t rva=0;
+            if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                  reinterpret_cast<LPCWSTR>(caller),&mod)&&mod){
+                rva=reinterpret_cast<std::uintptr_t>(caller)-reinterpret_cast<std::uintptr_t>(mod);
+                wchar_t wpath[MAX_PATH]{};
+                if(GetModuleFileNameW(mod,wpath,MAX_PATH)){
+                    const wchar_t* slash=wcsrchr(wpath,L'\\');
+                    const wchar_t* baseName=slash?(slash+1):wpath;
+                    WideCharToMultiByte(CP_UTF8,0,baseName,-1,modName,sizeof(modName),nullptr,nullptr);
+                }
+            }
+            char buf[256]{};
+            std::snprintf(buf,sizeof(buf),
+                "[VA-RESERVE #%u] size=%uMB base=0x%08lX flags=0x%lX caller=%s+0x%lX availVA=%uMB",
+                idx+1u,unsigned(dwSize/(1024u*1024u)),static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(ret)),
+                static_cast<unsigned long>(flAllocationType),modName,static_cast<unsigned long>(rva),AvailableVirtualMB());
+            WriteBridgeLog(buf);
+            gInVaLog=false;
+        }
+    }
+    return ret;
+}
 
 void WatchdogCheckVA() noexcept {try{
     const auto now=GetTickCount64();
@@ -303,9 +377,23 @@ bool Prepare(){
         return false;
     }
     ProtectReset();
-    if(!s.d11){
+    const bool useDirectGpu=graphics::D3D9GpuPair::Supported(s.device.Get());
+    if(!useDirectGpu&&!s.d11){
+        // Only load dxgi.dll / d3d11.dll inside 32-bit KillingFloor.exe if falling back to
+        // D3D9CpuPair (--cpu). Direct D3D9On12 GPU mode hands off straight via D3D12 NT handles!
+        HMODULE dxgiMod=LoadLibraryExW(L"dxgi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!dxgiMod)dxgiMod=LoadLibraryW(L"dxgi.dll");
+        HMODULE d3d11Mod=LoadLibraryExW(L"d3d11.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!d3d11Mod)d3d11Mod=LoadLibraryW(L"d3d11.dll");
+        using CreateFactory1Fn=HRESULT(WINAPI*)(REFIID,void**);
+        const auto createFactory=dxgiMod?reinterpret_cast<CreateFactory1Fn>(GetProcAddress(dxgiMod,"CreateDXGIFactory1")):nullptr;
+        const auto createD11=d3d11Mod?reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(GetProcAddress(d3d11Mod,"D3D11CreateDevice")):nullptr;
+        if(!createFactory||!createD11){
+            WriteBridgeDiagThrottled("Prepare FAIL: could not load dxgi.dll/d3d11.dll for CPU fallback.");
+            return false;
+        }
         ComPtr<IDXGIFactory1> factory;
-        HRESULT hr=CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        HRESULT hr=createFactory(IID_PPV_ARGS(&factory));
         if(FAILED(hr)){
             char buf[128]{};std::snprintf(buf,sizeof(buf),"Prepare FAIL: CreateDXGIFactory1 hr=0x%08lX",static_cast<unsigned long>(hr));
             WriteBridgeDiagThrottled(buf);return false;
@@ -321,7 +409,7 @@ bool Prepare(){
             return false;
         }
         const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0};D3D_FEATURE_LEVEL level{};
-        hr=D3D11CreateDevice(chosen.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels,1,D3D11_SDK_VERSION,&s.d11,&level,nullptr);
+        hr=createD11(chosen.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels,1,D3D11_SDK_VERSION,&s.d11,&level,nullptr);
         if(FAILED(hr)){
             char buf[128]{};std::snprintf(buf,sizeof(buf),"Prepare FAIL: D3D11CreateDevice hr=0x%08lX",static_cast<unsigned long>(hr));
             WriteBridgeDiagThrottled(buf);return false;
@@ -336,10 +424,11 @@ bool Prepare(){
         return false;
     }
     s.allocated=s.requirements;
-    char okBuf[256]{};
-    std::snprintf(okBuf,sizeof(okBuf),"Prepare OK: backend=%s eye=%ux%u dxgi_fmt=%u luid=%lu:%ld availVA=%uMB",
+    char okBuf[288]{};
+    std::snprintf(okBuf,sizeof(okBuf),"Prepare OK: backend=%s eye=%ux%u dxgi_fmt=%u luid=%lu:%ld availVA=%uMB d3d11_loaded=%d",
         s.transfer.Backend(),s.requirements.width,s.requirements.height,s.requirements.format,
-        static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart),AvailableVirtualMB());
+        static_cast<unsigned long>(luid.LowPart),static_cast<long>(luid.HighPart),AvailableVirtualMB(),
+        GetModuleHandleW(L"d3d11.dll")?1:0);
     WriteBridgeLog(okBuf);
     return true;
 }
@@ -641,6 +730,18 @@ bool StartEyeBridge(const wchar_t* token,bool suppressDesktop,bool blitDesktopMi
     WriteBridgeLog(connBuf);
     return true;
 }
+void InstallVaReserveDiagHook() noexcept {try{
+    if(gVirtualAllocOrig)return;
+    HMODULE mod=GetModuleHandleW(L"kernelbase.dll");
+    void* target=mod?reinterpret_cast<void*>(GetProcAddress(mod,"VirtualAlloc")):nullptr;
+    if(!target){
+        mod=GetModuleHandleW(L"kernel32.dll");
+        target=mod?reinterpret_cast<void*>(GetProcAddress(mod,"VirtualAlloc")):nullptr;
+    }
+    if(target&&MH_CreateHook(target,reinterpret_cast<void*>(&VirtualAllocDiagHook),reinterpret_cast<void**>(&gVirtualAllocOrig))==MH_OK){
+        MH_EnableHook(target);
+    }
+}catch(...){}}
 void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept { s.deviceReleaseHook=fn; }
 void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
@@ -861,6 +962,17 @@ void EyeBridgePresent(bool worldValid,bool beforePresent) noexcept {try{
         const auto result=s.channel.Publish(s.transfer.Descriptor(),s.ticket);
         if(result==ipc::ChannelResult::Busy)return;
         if(result==ipc::ChannelResult::Ok){s.stage=Stage::Feedback;return;}
+        {
+            const auto d=s.transfer.Descriptor();
+            char buf[288]{};
+            std::snprintf(buf,sizeof(buf),
+                "ChannelPublish FAIL: res=%d validDesc=%d validTkt=%d match=%d d=(%ux%u fmt=%u r0=%u luid=%lu:%ld) req=(%ux%u fmt=%u luid=%lu:%ld)",
+                int(result),int(graphics::Valid(d)),int(graphics::Valid(s.ticket,d)),
+                int(runtime::PairMatchesFrame(s.requirements,s.tracking,d,s.ticket)),
+                d.width,d.height,d.format,d.reserved[0],static_cast<unsigned long>(d.adapterLow),static_cast<long>(d.adapterHigh),
+                s.requirements.width,s.requirements.height,s.requirements.format,static_cast<unsigned long>(s.requirements.adapterLow),static_cast<long>(s.requirements.adapterHigh));
+            WriteBridgeDiagThrottled(buf);
+        }
         s.transfer.PairConsumed(s.ticket,false);
         if(result==ipc::ChannelResult::Closed){Close();return;}
         Skip();

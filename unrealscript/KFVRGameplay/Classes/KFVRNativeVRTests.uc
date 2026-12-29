@@ -15,7 +15,8 @@ function int Main(string Parms)
     local float Du, Dv, SNear, SFar, RelDeg, RCos, RSin, PScale;
     local rotator RRight, RLeft, SyrRot, FragRot;
     local vector ClampedOff, NeedleWorld, BoostedV, AimedV, BoneOff, FragLoc, WF, WR, WU, WFI, WRI, WUI;
-    local vector MHead, MFrontPos, MBackPos, MInvOff, MBackOff, SimpOff;
+    local vector MHead, MFrontPos, MBackPos, MInvOff, MBackOff, SimpOff, TipPosA, TipPosB;
+    local rotator TipRotA, TipRotB;
     local coords CurlC;
     local bool Vis;
     local byte LobbyR;
@@ -522,10 +523,11 @@ function int Main(string Parms)
         && !class'KFVRHolsterProps'.static.SlotVisibleInProfile(5, 1)
         && class'KFVRHolsterProps'.static.SlotVisibleInProfile(6, 1)
         && class'KFVRHolsterProps'.static.SlotVisibleInProfile(7, 1)
-        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.42) == 0
-        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.62) == 1
-        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.82) == 2,
-        "3D Rig Editor dual-profile visibility (Full Rig vs Radial Frag+Pouch) and control panel buttons work cleanly");
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.36) == 0
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.54) == 3
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.70) == 1
+        && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.86) == 2,
+        "3D Rig Editor dual-profile visibility (Full Rig vs Radial Frag+Pouch), opacity slider, and control panel buttons work cleanly");
     Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.40, LobbyR) == 0
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.45, 0.64, LobbyR) == 2 && LobbyR != 0
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.75, LobbyR) == 3 && LobbyR == 0
@@ -547,6 +549,42 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.JoinKeyAtUV(0.78, 0.81) == 21
         && InStr(class'KFVRMainMenu'.static.BuildDeployUrl(0, 1, 0, True, True, 2), "GameLength=2") > 0,
         "Join Multiplayer VR keypad hit-tester & Match Lobby GameLength deploy URL work cleanly");
+
+    // 29. v0.2.38: Trader DLC lock check, uniform star & TV-static icons, arsenal-wide pickup angles/fit scale,
+    // Rig Editor live slot opacity slider, translation-only weapon fire-mode tooltip, and Visor HUD fire-mode readout
+    Check(Texture'KFVRGameplay.Icons.KFVRStarFilled' != None
+        && Texture'KFVRGameplay.Icons.KFVRStarOutline' != None
+        && Texture'KFVRGameplay.Icons.KFVRNoDlcBadge' != None
+        && Texture'KFVRGameplay.Icons.KFVRTVStatic0' != None
+        && Texture'KFVRGameplay.Icons.KFVRTVStatic3' != None,
+        "Trader uniform 5-point stars, crossed-out No-DLC badge, and Horzine CRT TV-static textures resolve cleanly");
+    Check(class'KFVRTraderPanel'.static.CheckWeaponLockStatus(class'SCARMK17AssaultRifle', None) == 0
+        && class'KFVRTraderPanel'.static.CheckWeaponLockStatus(class'NeonSCARMK17AssaultRifle', None) == 1,
+        "Trader DLC lock check allows stock weapons and blocks unowned Steam DLC weapons");
+    Check(Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Mp5_Pickup') - 107.9) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('MKB42_Pickup') - 114.2) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('SCAR_Pickup') - 86.9) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('M4_Pickup') - 47.7) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('M99_Sniper_Pickup') + 62.7) < 0.2
+        && Abs(class'KFVRTraderProp'.static.ComputeFitScale(40.0, 10.0, 0.44) - 0.25) < 0.005,
+        "Trader preview angle table levels vertical/diagonal/flipped pickups and ComputeFitScale fits bounding box");
+    Check(class'KFVRRigEditPanel'.static.OpacityFromSliderU(0.12, 50) == 40
+        && class'KFVRRigEditPanel'.static.OpacityFromSliderU(0.88, 50) == 60
+        && class'KFVRRigEditPanel'.static.OpacityFromSliderU(0.50, 0) == 50
+        && class'KFVRRigEditPanel'.static.OpacityFromSliderU(0.10, 0) == 0
+        && class'KFVRRigEditPanel'.static.OpacityFromSliderU(0.90, 100) == 100,
+        "Rig Editor live slot visibility opacity slider steps -10%/+10%, snaps to bar U, and clamps 0..100%");
+    class'KFVRHintTooltip'.static.ComputeWeaponFireModePose(vect(100, 20, 50), rot(0, 0, 0), 50.0, TipPosA, TipRotA);
+    class'KFVRHintTooltip'.static.ComputeWeaponFireModePose(vect(100, 30, 55), rot(0, 0, 0), 50.0, TipPosB, TipRotB);
+    Check(TipPosA.Y > 25.0 && TipPosA.Z > 51.0
+        && Abs((TipPosB.Y - TipPosA.Y) - 10.0) < 0.01
+        && Abs((TipPosB.Z - TipPosA.Z) - 5.0) < 0.01
+        && TipRotA == TipRotB && TipRotA.Roll == 0,
+        "Weapon-side fire-mode tooltip floats clear to the right of gun and tracks lateral/vertical translation only");
+    Check(class'KFVRVisorHUD'.static.FireModeLabelFor(None) == "",
+        "Visor HUD fire-mode label handles None safely");
+    Check(!class'KFVRAmmoSupplyVisual'.default.bPullTranslucent,
+        "Ammo pouch defaults opaque until pulled translucent at 50% opacity");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

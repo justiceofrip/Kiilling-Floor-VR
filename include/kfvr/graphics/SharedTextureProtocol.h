@@ -11,12 +11,15 @@ namespace kfvr::graphics {
 inline constexpr std::uint32_t TextureMagic=0x3156464b; // KFVR1
 inline constexpr std::uint32_t TicketMagic=0x31545646;  // FVT1
 inline constexpr std::uint32_t TextureProtocol=1;
+inline constexpr std::uint32_t TextureTransportKeyedMutex=0;
+inline constexpr std::uint32_t TextureTransportD3D12Fence=1;
 struct alignas(8) TextureDescriptor {
     std::uint32_t magic=TextureMagic, version=TextureProtocol, bytes=64, format=0;
     std::uint32_t width=0, height=0, adapterLow=0;
     std::int32_t adapterHigh=0;
     std::uint64_t resourceEpoch=0;
     std::array<std::uint8_t,16> session{};
+    // reserved[0]: transport mode (0 = D3D11 keyed mutex, 1 = direct D3D12 shared textures + fences).
     std::array<std::uint32_t,2> reserved{};
 };
 struct FrameMetadata {
@@ -55,7 +58,8 @@ inline bool Valid(const TextureDescriptor& d) noexcept {
     // Resolved, typed RGBA8/BGRA8, with explicit linear or sRGB interpretation.
     return d.magic==TextureMagic && d.version==TextureProtocol && d.bytes==sizeof(d) &&
         (d.format==28 || d.format==29 || d.format==87 || d.format==91) && d.width && d.width<=16384 &&
-        d.height && d.height<=16384 && d.resourceEpoch && any && !d.reserved[0] && !d.reserved[1];
+        d.height && d.height<=16384 && d.resourceEpoch && any &&
+        d.reserved[0]<=TextureTransportD3D12Fence && !d.reserved[1];
 }
 inline bool Valid(const PairTicket& t,const TextureDescriptor& d) noexcept {
     return Valid(d) && t.magic==TicketMagic && t.version==TextureProtocol && t.bytes==sizeof(t) &&

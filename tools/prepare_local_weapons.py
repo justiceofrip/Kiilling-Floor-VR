@@ -222,6 +222,7 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
         return new_wi
 
     if mirror_right:
+        is_fal = (mesh.get('name', '').upper() == 'FAL_ACOG')
         for _, a, b, c, nrm, _, (i0, i1, i2), (w0, w1, w2), mat, aux, sm, is_skip in gun_tris:
             if is_skip:
                 continue
@@ -238,6 +239,16 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
             mcx = (ma[0] + mb[0] + mc[0]) / 3.0
             mcy = (ma[1] + mb[1] + mc[1]) / 3.0
             mcz = (ma[2] + mb[2] + mc[2]) / 3.0
+            # Keep the FN FAL's right-side shell ejection port opening (X=13.46..16.28, Z=-3.34..-1.88)
+            # visibly recessed: check full triangle X/Z overlap (not just centroid, since long left-side
+            # dust-cover strips span X=5.38..16.71 and would otherwise plaster right across the port!).
+            if is_fal and mcy > 0.18:
+                min_mx = min(ma[0], mb[0], mc[0])
+                max_mx = max(ma[0], mb[0], mc[0])
+                min_mz = min(ma[2], mb[2], mc[2])
+                max_mz = max(ma[2], mb[2], mc[2])
+                if max_mx > 13.55 and min_mx < 16.20 and max_mz > -3.32 and min_mz < -1.85:
+                    continue
             test_pts = (
                 (mcx, mcy, mcz),
                 (0.65 * ma[0] + 0.175 * mb[0] + 0.175 * mc[0], 0.65 * ma[1] + 0.175 * mb[1] + 0.175 * mc[1], 0.65 * ma[2] + 0.175 * mb[2] + 0.175 * mc[2]),
@@ -318,6 +329,63 @@ def repair_weapon_mesh(mesh, mirror_right=True, max_mirror_dy=None, cap_rear=Tru
             mirrored_verts_for_cap.append((wa, wb, mwb, mat))
             mirrored_verts_for_cap.append((wa, mwb, mwa, mat))
         added_mirror_faces += added_bridge_faces
+
+        # Build a crisp, solid, recessed shell ejection port cavity + 3D stepped bolt carrier on FAL_ACOG
+        # matched to Tripwire's exact measured receiver rim (X=13.44..16.30, Z=-3.38..-2.02, Y=+0.72)
+        # so the ejection port clearly exists with recessed bolt-carrier depth and ZERO see-through holes!
+        if is_fal:
+            fal_bone = next((i for i, b in enumerate(bones) if b[0].lower() == 'fal_acog'), 0)
+            x0, x1 = 13.44, 16.30
+            z0, z1 = -3.38, -2.02
+            y_in, y_bolt, y_out = 0.20, 0.42, 0.72
+            # Dark shadow recess walls (charging-handle shadow steel) vs brighter steel bolt carrier (dust cover / metallic steel)
+            dark_uv = (0.550, 0.606, 0.562, 0.618)
+            steel_uv = (0.748, 0.036, 0.762, 0.088)
+
+            def add_fal_quad(p0, p1, p2, p3, want_n, uv_rect=dark_uv):
+                nonlocal added_mirror_faces
+                u0, v0, u1, v1 = uv_rect
+                wids = []
+                uvs = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
+                for pt, (uu, vv) in zip((p0, p1, p2, p3), uvs):
+                    pi = len(points)
+                    points.append(pt)
+                    influences.append((1.0, pi, fal_bone))
+                    wi = len(wedges)
+                    wedges.append((pi, uu, vv))
+                    wids.append(wi)
+                n_chk, _ = _tri_normal(p0, p1, p2)
+                dot = n_chk[0] * want_n[0] + n_chk[1] * want_n[1] + n_chk[2] * want_n[2]
+                if dot >= 0.0:
+                    faces.append((wids[0], wids[1], wids[2], 0, 0, 1))
+                    faces.append((wids[0], wids[2], wids[3], 0, 0, 1))
+                else:
+                    faces.append((wids[0], wids[2], wids[1], 0, 0, 1))
+                    faces.append((wids[0], wids[3], wids[2], 0, 0, 1))
+                added_mirror_faces += 2
+
+            # 1. Deep dark sealed backing plate across the full port cutout (guarantees zero see-through holes)
+            add_fal_quad((x0 - 0.06, y_in, z0 - 0.04), (x1 + 0.06, y_in, z0 - 0.04),
+                         (x1 + 0.06, y_in, z1 + 0.04), (x0 - 0.06, y_in, z1 + 0.04), (0.0, 1.0, 0.0), dark_uv)
+            # 2. Four recessed beveled rim walls sealing the port cavity cleanly inside the outer receiver skin
+            add_fal_quad((x0, y_in, z0), (x0, y_out, z0), (x0, y_out, z1), (x0, y_in, z1), (1.0, 0.0, 0.0), dark_uv)
+            add_fal_quad((x1, y_in, z0), (x1, y_in, z1), (x1, y_out, z1), (x1, y_out, z0), (-1.0, 0.0, 0.0), dark_uv)
+            add_fal_quad((x0, y_in, z0), (x1, y_in, z0), (x1, y_out, z0), (x0, y_out, z0), (0.0, 0.0, 1.0), dark_uv)
+            add_fal_quad((x0, y_in, z1), (x0, y_out, z1), (x1, y_out, z1), (x1, y_in, z1), (0.0, 0.0, -1.0), dark_uv)
+            # 3. 3D stepped FN FAL bolt carrier slab recessed cleanly inside the ejection port (Y=0.42 < rim 0.72),
+            #    split into rear + front bolt flats with an authentic recessed finger-cutout notch at X=14.38..14.88!
+            bz0, bz1 = -3.26, -2.18
+            nx0, nx1 = 14.38, 14.88
+            # Rear bolt carrier face + top/bottom bevels
+            add_fal_quad((x0 + 0.08, y_bolt, bz0), (nx0, y_bolt, bz0), (nx0, y_bolt, bz1), (x0 + 0.08, y_bolt, bz1), (0.0, 1.0, 0.0), steel_uv)
+            add_fal_quad((x0 + 0.08, y_bolt, bz1), (nx0, y_bolt, bz1), (nx0, y_in, bz1 + 0.08), (x0 + 0.08, y_in, bz1 + 0.08), (0.0, 0.5, 0.85), steel_uv)
+            add_fal_quad((x0 + 0.08, y_in, bz0 - 0.06), (nx0, y_in, bz0 - 0.06), (nx0, y_bolt, bz0), (x0 + 0.08, y_bolt, bz0), (0.0, 0.5, -0.85), steel_uv)
+            add_fal_quad((nx0, y_in, bz0), (nx0, y_bolt, bz0), (nx0, y_bolt, bz1), (nx0, y_in, bz1), (1.0, 0.0, 0.0), dark_uv)
+            # Front bolt carrier face + top/bottom bevels
+            add_fal_quad((nx1, y_bolt, bz0), (x1 - 0.08, y_bolt, bz0), (x1 - 0.08, y_bolt, bz1), (nx1, y_bolt, bz1), (0.0, 1.0, 0.0), steel_uv)
+            add_fal_quad((nx1, y_bolt, bz1), (x1 - 0.08, y_bolt, bz1), (x1 - 0.08, y_in, bz1 + 0.08), (nx1, y_in, bz1 + 0.08), (0.0, 0.5, 0.85), steel_uv)
+            add_fal_quad((nx1, y_in, bz0 - 0.06), (x1 - 0.08, y_in, bz0 - 0.06), (x1 - 0.08, y_bolt, bz0), (nx1, y_bolt, bz0), (0.0, 0.5, -0.85), steel_uv)
+            add_fal_quad((nx1, y_in, bz0), (nx1, y_in, bz1), (nx1, y_bolt, bz1), (nx1, y_bolt, bz0), (-1.0, 0.0, 0.0), dark_uv)
 
     added_cap_faces = 0
     if cap_rear:
@@ -501,7 +569,7 @@ def build(game, install=False, ucc_path=None):
     uc_lines.extend([
         'defaultproperties',
         '{',
-        '    WeaponsRevTag="KFVRWeaponsRev0236"',
+        '    WeaponsRevTag="KFVRWeaponsRev0238"',
         '}',
     ])
     (classes_dir / 'KFVRLocalWeaponAssets.uc').write_text('\n'.join(uc_lines) + '\n', encoding='utf-8')

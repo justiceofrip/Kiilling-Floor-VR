@@ -4,6 +4,14 @@
 // or point + trigger as a backup. Dynamically lists ALL buyable KFLevelRules weapons.
 class KFVRTraderPanel extends KFVRStatusDisplay;
 
+#exec TEXTURE IMPORT NAME=KFVRStarFilled FILE=Textures\KFVRStarFilled.tga GROUP=Icons MIPS=OFF ALPHA=1
+#exec TEXTURE IMPORT NAME=KFVRStarOutline FILE=Textures\KFVRStarOutline.tga GROUP=Icons MIPS=OFF ALPHA=1
+#exec TEXTURE IMPORT NAME=KFVRNoDlcBadge FILE=Textures\KFVRNoDlcBadge.tga GROUP=Icons MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRTVStatic0 FILE=Textures\KFVRTVStatic0.tga GROUP=Icons MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRTVStatic1 FILE=Textures\KFVRTVStatic1.tga GROUP=Icons MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRTVStatic2 FILE=Textures\KFVRTVStatic2.tga GROUP=Icons MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRTVStatic3 FILE=Textures\KFVRTVStatic3.tga GROUP=Icons MIPS=OFF MASKED=0
+
 var ShopVolume Shop;
 var KFLevelRules Rules;
 var KFHumanPawn Customer;
@@ -22,8 +30,12 @@ var float CashBefore, CashAfter, LastPrice;
 var int AmmoBefore, AmmoAfter;
 var float LastSellValue;
 
-// 3D showcase prop beside the board + crisp 3D laser pointer beam & reticle dot
+// 3D showcase prop inside dedicated Horzine TV-Static Preview Window + laser pointer
 var KFVRTraderProp RackProps[8];
+var KFVRHoloFrame PreviewScreen;
+var FinalBlend PreviewMat;
+var Texture TVStaticFrames[4];
+var Texture StarFilledTex, StarOutlineTex, NoDlcBadgeTex;
 var StaticMesh AmmoBoxMesh, VestMesh, MedkitMesh;
 var KFVRHoloFrame PointerBeam, PointerDot;
 var ConstantColor BeamColor, DotColor;
@@ -31,11 +43,14 @@ var FinalBlend BeamMaterial;
 var Sound ClickSound, CashSound, AmmoSound, VestSound, MedSound;
 var vector RackAnchor;
 var rotator RackRot;
+var int TraderYaw, LastShowcaseIdx;
+var float LastDisplayUpdateTime;
 var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
 var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons, 2 = FAVOURITE STAR
 var byte RowHasSellBoth[5];
 var byte RowHasWeapon[5];
 var byte RowIsFav[5];
+var byte RowLocked[5]; // 0 = unlocked, 1 = DLC not owned, 2 = achievement locked
 var int RowBothPrice[5];
 var Texture PerkIcons[7];
 
@@ -57,6 +72,27 @@ simulated function bool Initialize(KFVRWeaponRig R)
     if (!Super.Initialize(R)) return False;
     Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
     for (I = 0; I < 7; I++) PerkIcons[I] = PerkIconForTab(I);
+    StarFilledTex  = Texture'KFVRGameplay.Icons.KFVRStarFilled';
+    StarOutlineTex = Texture'KFVRGameplay.Icons.KFVRStarOutline';
+    NoDlcBadgeTex  = Texture'KFVRGameplay.Icons.KFVRNoDlcBadge';
+    TVStaticFrames[0] = Texture'KFVRGameplay.Icons.KFVRTVStatic0';
+    TVStaticFrames[1] = Texture'KFVRGameplay.Icons.KFVRTVStatic1';
+    TVStaticFrames[2] = Texture'KFVRGameplay.Icons.KFVRTVStatic2';
+    TVStaticFrames[3] = Texture'KFVRGameplay.Icons.KFVRTVStatic3';
+    PreviewMat = new(None) class'FinalBlend';
+    PreviewMat.Material = TVStaticFrames[0];
+    PreviewMat.FrameBufferBlending = FB_Overwrite;
+    PreviewMat.ZTest = True;
+    PreviewMat.ZWrite = True;
+    PreviewMat.TwoSided = True;
+    PreviewScreen = Spawn(class'KFVRHoloFrame', self);
+    if (PreviewScreen != None)
+    {
+        PreviewScreen.bUnlit = True;
+        PreviewScreen.Skins[0] = PreviewMat;
+        PreviewScreen.bHidden = True;
+    }
+    LastShowcaseIdx = -1;
     AmmoBoxMesh = StaticMesh(DynamicLoadObject("kf_generic_sm.pickups.Metal_Ammo_Box", class'StaticMesh', True));
     VestMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.Vest", class'StaticMesh', True));
     MedkitMesh = StaticMesh(DynamicLoadObject("KillingFloorStatics.FirstAidKit", class'StaticMesh', True));
@@ -351,19 +387,45 @@ function RefreshRackMeshes()
 function HideRackProps()
 {
     local int I;
+    if (PreviewScreen != None && !PreviewScreen.bDeleteMe) PreviewScreen.bHidden = True;
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None && !RackProps[I].bDeleteMe) RackProps[I].bHidden = True;
+    LastShowcaseIdx = -1;
+}
+
+// Compute the world center & orientation of the dedicated Horzine TV-Static Preview Monitor
+// cleanly to the right of the Trader board (zero overlap, 12 deg inward cant toward player).
+function GetPreviewMonitorPose(out vector ScreenCenter, out vector WeaponCenter, out rotator ScreenRot, out rotator WeaponBaseRot)
+{
+    local vector Fwd, Right, Up, MonFront, MonRight, MonUp;
+    local float U;
+    if (Rig == None)
+    {
+        ScreenCenter = RackAnchor;
+        WeaponCenter = RackAnchor;
+        ScreenRot = Rotation;
+        WeaponBaseRot = RackRot;
+        return;
+    }
+    U = Rig.Tracking.UnitsPerMetre;
+    GetAxes(RackRot, Fwd, Right, Up);
+    // Board right edge = +0.566m; Monitor width = 0.62m centered at +0.93m -> 5.4cm clean gap!
+    ScreenCenter = Location + Right * (0.93 * U) - Up * (0.01 * U) - Fwd * (0.06 * U);
+    MonFront = Normal(-Fwd * 0.978 - Right * 0.208); // angled 12 deg inward toward player
+    MonRight = Normal(-Right - MonFront * ((-Right) dot MonFront));
+    MonUp = Normal(MonFront cross MonRight);
+    ScreenRot = OrthoRotation(MonFront, MonRight, MonUp);
+    // Float weapon bounding sphere strictly in front of the TV static screen (depth = 0.235m > fit radius 0.210m)
+    WeaponCenter = ScreenCenter + MonFront * (0.235 * U);
+    WeaponBaseRot = OrthoRotation(-MonFront, -MonRight, MonUp);
 }
 
 function vector PropSlotPosition(int Slot)
 {
-    local vector Fwd, Right, Up;
-    local float U;
-    if (Rig == None) return RackAnchor;
-    U = Rig.Tracking.UnitsPerMetre;
-    GetAxes(RackRot, Fwd, Right, Up);
-    // Clean rotating 3D showcase floats cleanly beside the right edge of the Trader board (never blocks pointer!)
-    return Location + Right * (0.82 * U) - Up * (0.04 * U) - Fwd * (0.06 * U);
+    local vector ScreenC, WeapC;
+    local rotator ScreenR, WeapR;
+    GetPreviewMonitorPose(ScreenC, WeapC, ScreenR, WeapR);
+    return WeapC;
 }
 
 function bool Eligible()
@@ -404,6 +466,9 @@ function bool OpenShop(ShopVolume S)
     }
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
+    RackRot.Pitch = 0; RackRot.Roll = 0;
+    TraderYaw = RackRot.Yaw & 65535;
+    LastDisplayUpdateTime = Level.TimeSeconds;
     GetAxes(RackRot, X, Y, Z);
     // Comfortable Horzine Armory terminal distance (1.22m forward, slight upward tilt for crisp laser aiming).
     RackAnchor = Rig.Tracking.HeadPosition + (X * 1.22 - Z * 0.06) * Rig.Tracking.UnitsPerMetre;
@@ -412,7 +477,7 @@ function bool OpenShop(ShopVolume S)
     SetLocation(RackAnchor);
     SetRotation(Tilt); SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.96 / 100.0);
     bOpen = True; bHidden = False; bSelectArmed = False; bCloseArmed = False; bSelectPrevious = True; bClosePrevious = True;
-    OpenCount++; HoverRow = -1; LastHoverRow = -1; HoverTab = -1; LastHoverTab = -1; BottomSubButton = 1; PreviousText = "";
+    OpenCount++; HoverRow = -1; LastHoverRow = -1; HoverTab = -1; LastHoverTab = -1; LastShowcaseIdx = -1; BottomSubButton = 1; PreviousText = "";
     RefreshRackMeshes();
     if (ClickSound != None && Customer != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.18, 18);
@@ -434,6 +499,11 @@ function CloseShop()
         Rig.bHolstered = bWasHolstered;
         Rig.bTriggerArmed = False;
         Rig.bAltTriggerArmed = False;
+        // CRITICAL: Disarm TryOpenTraderOnTrigger + enforce 0.45s reopen cooldown so clicking
+        // CLOSE with Trigger NEVER immediately re-opens the Trader on the very next tick!
+        Rig.bTraderTrigArmed = False;
+        Rig.bTraderTrigPrev = True;
+        Rig.TraderReopenCooldown = 0.45;
         Rig.bUseArmed = False;
         Rig.bUsePrevious = True;
         Rig.bGripArmed = False;
@@ -542,6 +612,45 @@ function int TotalPages()
     return (Catalog.Length + 4) / 5;
 }
 
+// Exact stock KF1 KFTab_BuyMenu.IsLocked() DLC & Achievement ownership check.
+// Returns 0 = unlocked, 1 = unowned Steam DLC (shows crossed-out DLC badge), 2 = achievement locked.
+static function byte CheckWeaponLockStatus(class<KFWeapon> Kind, KFSteamStatsAndAchievements Stats)
+{
+    local bool bHasAch, bHasApp;
+    if (Kind == None) return 0;
+    if (Kind.default.AppID <= 0 && Kind.default.UnlockedByAchievement == -1) return 0;
+    if (Stats != None)
+    {
+        if (Kind.default.UnlockedByAchievement != -1
+            && Kind.default.UnlockedByAchievement >= 0
+            && Kind.default.UnlockedByAchievement < Stats.Achievements.Length)
+            bHasAch = (Stats.Achievements[Kind.default.UnlockedByAchievement].bCompleted == 1);
+        if (Kind.default.AppID > 0)
+            bHasApp = Stats.PlayerOwnsWeaponDLC(Kind.default.AppID);
+    }
+    if (Kind.default.AppID > 0 && Kind.default.UnlockedByAchievement != -1)
+    {
+        if (!bHasAch && !bHasApp) return 1;
+        return 0;
+    }
+    if (Kind.default.AppID > 0)
+    {
+        if (!bHasApp) return 1;
+        return 0;
+    }
+    if (Kind.default.UnlockedByAchievement != -1 && !bHasAch)
+        return 2;
+    return 0;
+}
+
+function byte GetWeaponLockStatus(class<KFWeapon> Kind)
+{
+    local KFSteamStatsAndAchievements Stats;
+    if (Rig != None && Rig.PC != None)
+        Stats = KFSteamStatsAndAchievements(Rig.PC.SteamStatsAndAchievements);
+    return CheckWeaponLockStatus(Kind, Stats);
+}
+
 function Snapshot()
 {
     local int I, Idx, Pages;
@@ -561,6 +670,7 @@ function Snapshot()
         RowHasSellBoth[I] = 0;
         RowHasWeapon[I] = 0;
         RowIsFav[I] = 0;
+        RowLocked[I] = 0;
         RowBothPrice[I] = 0;
         Idx = PageIndex * 5 + I;
         if (Idx >= Catalog.Length || Catalog[Idx] == None)
@@ -592,9 +702,18 @@ function Snapshot()
         }
         else
         {
-            Price = WeaponPrice(Kind); Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
-            P = class<KFWeaponPickup>(Kind.default.PickupClass);
-            StateRows[I].Enabled = P != None && DisplayedCash >= Price && Customer.CanCarry(P.default.Weight);
+            RowLocked[I] = GetWeaponLockStatus(Kind);
+            if (RowLocked[I] != 0)
+            {
+                Rows[I] = Kind.default.ItemName;
+                StateRows[I].Enabled = False;
+            }
+            else
+            {
+                Price = WeaponPrice(Kind); Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
+                P = class<KFWeaponPickup>(Kind.default.PickupClass);
+                StateRows[I].Enabled = P != None && DisplayedCash >= Price && Customer.CanCarry(P.default.Weight);
+            }
         }
     }
     Price = TotalAmmoPrice();
@@ -619,6 +738,14 @@ function Snapshot()
     {
         HighlightLine = "TRIGGER: SELL BOTH DUAL WEAPONS (+" $ RowBothPrice[HoverRow] $ ")";
     }
+    else if (HoverRow >= 0 && HoverRow < 5 && RowLocked[HoverRow] == 1)
+    {
+        HighlightLine = "DLC WEAPON NOT OWNED ON STEAM  -  CANNOT PURCHASE";
+    }
+    else if (HoverRow >= 0 && HoverRow < 5 && RowLocked[HoverRow] == 2)
+    {
+        HighlightLine = "ACHIEVEMENT LOCKED WEAPON  -  CANNOT PURCHASE";
+    }
     else if (HoverRow >= 0 && HoverRow < 8)
     {
         if (Rows[HoverRow] != "") HighlightLine = "TRIGGER TO SELECT:  " $ Rows[HoverRow];
@@ -636,7 +763,7 @@ function Snapshot()
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
     Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton;
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
-    for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I];
+    for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I] $ RowLocked[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
 
@@ -815,6 +942,14 @@ function ExecuteRow(int Row)
         }
         else
         {
+            // Hard block unowned DLC / achievement-locked purchases so KF1 NEVER crashes!
+            if (GetWeaponLockStatus(Kind) != 0)
+            {
+                RejectedCount++;
+                if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 12);
+                else Rig.PulseRight(0.12, 12);
+                return;
+            }
             P = class<KFWeaponPickup>(Kind.default.PickupClass);
             if (P == None) return;
             SingleBase = SingleBaseClassForDualClass(Kind);
@@ -915,9 +1050,11 @@ simulated function bool CastLaserPointer(vector Origin, vector Ray, vector Front
 simulated function UpdateDisplay()
 {
     local vector Front, Right, Up, Ray, Hit, Origin, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
-    local float T, U, V, Units;
+    local vector HeadFwd, HeadRight, HeadUp, TargetAnchor, ScreenCenter, WeapCenter;
+    local rotator HeadRot, Tilt, ScreenRot, WeapRot;
+    local float T, U, V, Units, RealDt, Alpha, FitRad;
     local bool Down, CloseDown, PageDown, bLaserHit, bPointerFromOffhand;
-    local int I, ShowcaseIdx;
+    local int I, ShowcaseIdx, TargetYaw, DeltaYaw, StaticIdx;
 
     if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideRackProps(); return; }
     if (Rig == None || Surface == None || !Eligible() || !Rig.bTracking
@@ -925,6 +1062,36 @@ simulated function UpdateDisplay()
     { CloseShop(); return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
+    if (LastDisplayUpdateTime > 0.0 && Level.TimeSeconds >= LastDisplayUpdateTime)
+        RealDt = FClamp((Level.TimeSeconds - LastDisplayUpdateTime) / FMax(Level.TimeDilation, 0.1), 0.001, 0.05);
+    else
+        RealDt = 0.016;
+    LastDisplayUpdateTime = Level.TimeSeconds;
+
+    // Smoothly float the Trader console in front of the player even while walking around!
+    // Uses a +/- 42 deg yaw deadband so looking left/right between menu & TV preview stays rock-steady,
+    // while walking or turning around smoothly brings the entire console + TV monitor with you!
+    HeadRot = Rig.GetViewForwardRotation();
+    TargetYaw = HeadRot.Yaw & 65535;
+    DeltaYaw = class'KFVRBodyIKMath'.static.NormalizeAngle(TargetYaw - TraderYaw);
+    if (Abs(DeltaYaw) > 7600)
+    {
+        if (DeltaYaw > 0) TraderYaw = (TargetYaw - 7600) & 65535;
+        else TraderYaw = (TargetYaw + 7600) & 65535;
+    }
+    RackRot.Yaw = TraderYaw;
+    RackRot.Pitch = 0;
+    RackRot.Roll = 0;
+    GetAxes(RackRot, HeadFwd, HeadRight, HeadUp);
+    TargetAnchor = Rig.Tracking.HeadPosition + (HeadFwd * 1.22 - HeadUp * 0.06) * Units;
+    Alpha = FClamp(RealDt * 8.5, 0.06, 0.55);
+    RackAnchor = RackAnchor + (TargetAnchor - RackAnchor) * Alpha;
+    Tilt = OrthoRotation(-HeadFwd, -HeadRight, HeadUp);
+    Tilt.Pitch += 900;
+    SetLocation(RackAnchor);
+    SetRotation(Tilt);
+    SetDrawScale(Units * 0.96 / 100.0);
+
     GetAxes(Rotation, Front, Right, Up);
     HoverRow = -1; HoverTab = -1; CursorU = -1; CursorV = -1;
     bLaserHit = False; bPointerFromOffhand = False;
@@ -963,8 +1130,8 @@ simulated function UpdateDisplay()
                 HoverSubAction = 1;
             if (HoverRow == 8)
             {
-                if (U < 0.34) BottomSubButton = 0;
-                else if (U > 0.68) BottomSubButton = 2;
+                if (U < 0.342) BottomSubButton = 0;
+                else if (U >= 0.670) BottomSubButton = 2;
                 else BottomSubButton = 1;
             }
         }
@@ -1012,14 +1179,47 @@ simulated function UpdateDisplay()
 
     Snapshot();
 
-    // Display one clean, large rotating 3D preview beside the Trader board for the hovered item (never blocks the board!)
+    // Update dedicated Horzine CRT TV-Static Preview Monitor to the right of the Trader board!
+    // Inner window opening is 0.56m x 0.56m; every weapon bounding sphere is strictly fit to 0.210m
+    // radius (0.42m diameter) dead-center in front of the screen so NO weapon ever leaves the box!
+    GetPreviewMonitorPose(ScreenCenter, WeapCenter, ScreenRot, WeapRot);
+    if (PreviewScreen != None && !PreviewScreen.bDeleteMe)
+    {
+        StaticIdx = int(Level.TimeSeconds * 14.0) & 3;
+        if (PreviewMat != None && TVStaticFrames[StaticIdx] != None)
+            PreviewMat.Material = TVStaticFrames[StaticIdx];
+        PreviewScreen.SetLocation(ScreenCenter);
+        PreviewScreen.SetRotation(ScreenRot);
+        PreviewScreen.SetDrawScale(Units * 0.62 / 100.0);
+        PreviewScreen.SetDrawScale3D(vect(1.0, 1.0, 2.0));
+        PreviewScreen.bHidden = False;
+    }
+
     ShowcaseIdx = HoverRow;
-    if (ShowcaseIdx < 0 || ShowcaseIdx > 7) ShowcaseIdx = 0;
+    if (ShowcaseIdx < 0 || ShowcaseIdx > 7 || (ShowcaseIdx < 5 && RowHasWeapon[ShowcaseIdx] == 0))
+    {
+        if (LastShowcaseIdx >= 0 && LastShowcaseIdx <= 7 && (LastShowcaseIdx >= 5 || RowHasWeapon[LastShowcaseIdx] != 0))
+            ShowcaseIdx = LastShowcaseIdx;
+        else if (RowHasWeapon[0] != 0)
+            ShowcaseIdx = 0;
+        else
+            ShowcaseIdx = 5;
+    }
+    if (ShowcaseIdx != LastShowcaseIdx)
+    {
+        LastShowcaseIdx = ShowcaseIdx;
+        if (ShowcaseIdx >= 0 && ShowcaseIdx < 8 && RackProps[ShowcaseIdx] != None)
+            RackProps[ShowcaseIdx].ResetSpin();
+    }
     for (I = 0; I < 8; I++)
     {
         if (RackProps[I] == None || RackProps[I].bDeleteMe) continue;
         if (I == ShowcaseIdx)
-            RackProps[I].UpdateProp(PropSlotPosition(I), RackRot, 0.018, True, StateRows[I].Enabled);
+        {
+            if (I < 5) FitRad = 0.210 * Units;
+            else FitRad = 0.175 * Units;
+            RackProps[I].UpdateShowcase(WeapCenter, WeapRot, FitRad, RealDt, StateRows[I].Enabled);
+        }
         else
             RackProps[I].bHidden = True;
     }
@@ -1033,34 +1233,27 @@ simulated function UpdateDisplay()
         bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
 
-    if (bCloseArmed && CloseDown && !bClosePrevious) CloseShop();
+    if (bCloseArmed && CloseDown && !bClosePrevious) { CloseShop(); return; }
     else if (PageDown && !bSelectPrevious && bSelectArmed) { SelectTab((ActiveTab + 1) % 10); bSelectArmed = False; }
     else if (bSelectArmed && Down && !bSelectPrevious && HoverTab >= 0) { SelectTab(HoverTab); bSelectArmed = False; }
-    else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; }
+    else if (bSelectArmed && Down && !bSelectPrevious && HoverRow >= 0) { ExecuteRow(HoverRow); bSelectArmed = False; if (!bOpen) return; }
     bSelectPrevious = Down || PageDown; bClosePrevious = CloseDown;
 }
 
-// Crisp geometric 5-point star icon drawn cleanly in UE2 ScriptedTexture tiles (no missing glyph!)
-simulated function DrawStarIcon(ScriptedTexture Tex, int CX, int CY, int Rad, color Col)
+// Crisp anti-aliased uniform 5-point star texture icon (filled when active, clean outline when unstarred).
+simulated function DrawStarIcon(ScriptedTexture Tex, int CX, int CY, int Rad, color Col, optional bool bOutlineOnly)
 {
-    local int R;
-    local float T;
-    // Upper point
-    for (R = 0; R <= Rad; R += 2)
+    local Texture StarTex;
+    local int Sz;
+    Sz = Max(12, Rad * 2);
+    if (bOutlineOnly && StarOutlineTex != None) StarTex = StarOutlineTex;
+    else StarTex = StarFilledTex;
+    if (StarTex != None)
     {
-        T = float(R) / FMax(1.0, float(Rad));
-        Tex.DrawTile(CX - int(T * float(Rad) * 0.34) - 1, CY - Rad + R, Max(2, int(T * float(Rad) * 0.68) + 2), 2, 0, 0, 1, 1, White, Col);
+        Tex.DrawTile(CX - (Sz / 2), CY - (Sz / 2), Sz, Sz, 0, 0, StarTex.USize, StarTex.VSize, StarTex, Col);
+        return;
     }
-    // Horizontal cross arms
-    Tex.DrawTile(CX - Rad, CY - int(float(Rad) * 0.22), Rad * 2, Max(3, int(float(Rad) * 0.36)), 0, 0, 1, 1, White, Col);
-    Tex.DrawTile(CX - int(float(Rad) * 0.72), CY + int(float(Rad) * 0.12), int(float(Rad) * 1.44), Max(3, int(float(Rad) * 0.26)), 0, 0, 1, 1, White, Col);
-    // Two lower star legs
-    for (R = 0; R <= int(float(Rad) * 0.65); R += 2)
-    {
-        T = float(R) / FMax(1.0, float(Rad) * 0.65);
-        Tex.DrawTile(CX - int(float(Rad) * (0.28 + T * 0.44)) - 2, CY + int(float(Rad) * 0.32) + R, Max(3, int(float(Rad) * 0.34 * (1.0 - T * 0.45))), 2, 0, 0, 1, 1, White, Col);
-        Tex.DrawTile(CX + int(float(Rad) * (0.12 + T * 0.40)), CY + int(float(Rad) * 0.32) + R, Max(3, int(float(Rad) * 0.34 * (1.0 - T * 0.45))), 2, 0, 0, 1, 1, White, Col);
-    }
+    Tex.DrawTile(CX - Rad, CY - Rad, Sz, Sz, 0, 0, 1, 1, White, Col);
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
@@ -1141,7 +1334,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         else if (I == 8)
         {
-            DrawStarIcon(Tex, TabX + 46, 168, 11, GoldCol);
+            DrawStarIcon(Tex, TabX + 46, 168, 15, GoldCol, False);
             DrawFittedText(Tex, TabX + 3, 182, 86, 18, "FAVS", TinyFont, Ink, True);
         }
         else
@@ -1198,28 +1391,59 @@ simulated event RenderTexture(ScriptedTexture Tex)
             }
             else
             {
-                // Standard weapon row: [BUY/SELL WEAPON ... PRICE] | [STAR]
-                if (HoverRow == I && HoverSubAction == 0)
+                // Standard weapon row: [BUY/SELL WEAPON ... PRICE or NO-DLC BADGE] | [STAR]
+                if (RowLocked[I] != 0)
                 {
-                    Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
-                    Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
+                    Fill = MakeColor(18, 15, 16);
+                    RowBorder = MakeColor(74, 34, 38);
+                    Accent = MakeColor(86, 30, 34);
+                    Ink = MakeColor(108, 104, 108);
+                    if (HoverRow == I && HoverSubAction == 0)
+                    {
+                        Fill = MakeColor(36, 20, 22);
+                        RowBorder = MakeColor(156, 46, 48);
+                        Accent = MakeColor(168, 42, 46);
+                        Ink = MakeColor(166, 152, 154);
+                    }
+                    Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                    DrawFittedText(Tex, 68, YPos, 672, 74, Rows[I], KFBodyFont, Ink);
+                    if (RowLocked[I] == 1 && NoDlcBadgeTex != None)
+                    {
+                        Tex.DrawTile(754, YPos + 7, 132, 60, 0, 0, NoDlcBadgeTex.USize, NoDlcBadgeTex.VSize, NoDlcBadgeTex, MakeColor(255, 255, 255));
+                    }
+                    else
+                    {
+                        Tex.DrawTile(754, YPos + 12, 132, 50, 0, 0, 1, 1, White, MakeColor(124, 32, 36));
+                        Tex.DrawTile(757, YPos + 15, 126, 44, 0, 0, 1, 1, White, MakeColor(28, 18, 20));
+                        DrawFittedText(Tex, 760, YPos + 15, 120, 44, "LOCKED", SmallFont, MakeColor(218, 92, 92), True);
+                    }
                 }
-                Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
-                Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
-                Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
-                SplitPos = InStr(Rows[I], "   ");
-                if (SplitPos > 0)
+                else
                 {
-                    DrawFittedText(Tex, 68, YPos, 632, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-                    DrawFittedText(Tex, 706, YPos, 184, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                    if (HoverRow == I && HoverSubAction == 0)
+                    {
+                        Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
+                        Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
+                    }
+                    Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                    SplitPos = InStr(Rows[I], "   ");
+                    if (SplitPos > 0)
+                    {
+                        DrawFittedText(Tex, 68, YPos, 632, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                        DrawFittedText(Tex, 706, YPos, 184, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                    }
+                    else DrawFittedText(Tex, 68, YPos, 822, 74, Rows[I], KFBodyFont, Ink);
                 }
-                else DrawFittedText(Tex, 68, YPos, 822, 74, Rows[I], KFBodyFont, Ink);
             }
 
             // Dedicated clickable Favourite Star tile on the right edge of every weapon row!
             StarFill = MakeColor(24, 20, 22);
             StarEdge = MakeColor(92, 42, 44);
-            StarCol  = MakeColor(112, 108, 114);
+            StarCol  = MakeColor(152, 148, 154);
             if (RowIsFav[I] != 0)
             {
                 StarFill = MakeColor(62, 46, 14);
@@ -1234,7 +1458,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
             }
             Tex.DrawTile(916, YPos - 2, 70, 78, 0, 0, 1, 1, White, StarEdge);
             Tex.DrawTile(918, YPos, 66, 74, 0, 0, 1, 1, White, StarFill);
-            DrawStarIcon(Tex, 951, YPos + 37, 17, StarCol);
+            DrawStarIcon(Tex, 951, YPos + 37, 22, StarCol, RowIsFav[I] == 0);
             continue;
         }
         if (HoverRow == I)
@@ -1290,8 +1514,12 @@ simulated function Destroyed()
     CloseShop();
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (PointerDot != None) { PointerDot.Skins[0] = None; PointerDot.Destroy(); PointerDot = None; }
+    if (PreviewScreen != None) { PreviewScreen.Skins[0] = None; PreviewScreen.Destroy(); PreviewScreen = None; }
+    if (PreviewMat != None) { PreviewMat.Material = None; PreviewMat = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
     BeamColor = None; DotColor = None;
+    StarFilledTex = None; StarOutlineTex = None; NoDlcBadgeTex = None;
+    for (I = 0; I < 4; I++) TVStaticFrames[I] = None;
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
     for (I = 0; I < 7; I++) PerkIcons[I] = None;

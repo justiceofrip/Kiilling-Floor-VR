@@ -36,25 +36,25 @@ if(WIN32)
   add_library(KFVRD3D11 STATIC src/graphics/d3d11/D3D11SharedPair.cpp)
   target_include_directories(KFVRD3D11 PUBLIC include)
   target_compile_definitions(KFVRD3D11 PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(KFVRD3D11 PUBLIC d3d11 dxgi ole32)
+  target_link_libraries(KFVRD3D11 PUBLIC ole32)
 
   add_library(KFVRD3D9Cpu STATIC src/graphics/d3d9/D3D9CpuPair.cpp)
   target_link_libraries(KFVRD3D9Cpu PUBLIC KFVRD3D11 d3d9)
 
   add_library(KFVRD3D9Gpu STATIC src/graphics/d3d9/D3D9GpuPair.cpp)
-  target_link_libraries(KFVRD3D9Gpu PUBLIC KFVRD3D11 d3d9 d3d12 d3dcompiler dxguid)
+  target_link_libraries(KFVRD3D9Gpu PUBLIC KFVRD3D11 d3d9 ole32 dxguid)
 
   add_library(KFVRFrameChannel STATIC src/platform/windows/FrameChannel.cpp src/ipc/RemoteFrameProvider.cpp)
   target_link_libraries(KFVRFrameChannel PUBLIC KFVRCore ole32)
   target_compile_definitions(KFVRFrameChannel PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 
   add_library(KFVRDiagnosticScene STATIC src/xr/DiagnosticScene.cpp)
-  target_link_libraries(KFVRDiagnosticScene PUBLIC KFVRCore KFVRD3D11 d3dcompiler)
+  target_link_libraries(KFVRDiagnosticScene PUBLIC KFVRCore KFVRD3D11 d3d11 dxgi d3dcompiler)
 
   if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_library(KFVROpenXR STATIC src/xr/OpenXrHost.cpp)
     target_include_directories(KFVROpenXR PRIVATE third_party/openxr-1.1.61/include)
-    target_link_libraries(KFVROpenXR PUBLIC KFVRCore KFVRD3D11 user32 gdi32)
+    target_link_libraries(KFVROpenXR PUBLIC KFVRCore KFVRD3D11 d3d11 dxgi user32 gdi32)
 
     add_executable(KFVRXrHost src/platform/windows/OpenXrHostMain.cpp)
     target_link_libraries(KFVRXrHost PRIVATE KFVROpenXR KFVRDiagnosticScene KFVRFrameChannel)
@@ -109,7 +109,7 @@ if(WIN32)
 
     add_executable(DesktopMirrorTests tests/DesktopMirrorTests.cpp)
     target_include_directories(DesktopMirrorTests PRIVATE src/xr)
-    target_link_libraries(DesktopMirrorTests PRIVATE KFVRD3D11 user32 gdi32)
+    target_link_libraries(DesktopMirrorTests PRIVATE KFVRD3D11 d3d11 dxgi user32 gdi32)
     add_test(NAME DesktopMirror COMMAND DesktopMirrorTests)
   endif()
 endif()

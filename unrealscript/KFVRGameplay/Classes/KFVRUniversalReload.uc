@@ -266,6 +266,27 @@ function LoadSoundsFor(KFWeapon W)
         SndMagIn = Sound(DynamicLoadObject("KF_IJC_Halloween_Weps3.Thompson_Handling_Mag_Insert_02", class'Sound', True));
         SndBoltBack = Sound(DynamicLoadObject("KF_IJC_Halloween_Weps3.Thompson_Handling_Bolt_Back", class'Sound', True));
     }
+    else if (W.IsA('Deagle'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_011", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_043", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberBack", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_055", class'Sound', True));
+    }
+    else if (W.IsA('MK23Pistol'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipRelease", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipInsert", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberBack", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberForward", class'Sound', True));
+    }
+    else if (W.IsA('Single'))
+    {
+        SndMagOut = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_026", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_036", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberBack", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_049", class'Sound', True));
+    }
     else if (W.IsA('MKb42AssaultRifle'))
     {
         SndMagOut = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Mag_Eject", class'Sound', True));
@@ -957,7 +978,7 @@ function CompleteRack()
         bNeedsRack = False;
         if (bBoltActionSingle) Rig.ReloadCount++;
     }
-    PlayFoley(SndBoltFwd, 0.88);
+    PlayFoley(SndBoltFwd, 1.15);
     Rig.PulseLeft(0.42, 26);
     Rig.PulseRight(0.36, 24);
 }
@@ -1457,6 +1478,7 @@ function Update(float RealDelta)
             else if (Abs(((GunPos - BodyRackAnchor) dot vector(GunRot)) / Units) >= 0.065)
             {
                 bBodyRackLatched = False;
+                PlayFoley(SndBoltBack, 1.10);
                 CompleteRack();
             }
         }

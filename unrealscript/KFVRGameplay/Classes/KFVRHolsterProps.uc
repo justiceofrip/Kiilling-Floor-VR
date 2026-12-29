@@ -34,6 +34,9 @@ var KFVRHoloFrame EditSpheres[8];
 var ConstantColor EditNormalColor, EditFragColor, EditAmmoColor, EditHoverColor, EditGrabColor;
 var ConstantColor EditSphereNormalCol, EditSphereFragCol, EditSphereAmmoCol, EditSphereHoverCol, EditSphereGrabCol;
 var FinalBlend EditSphereNormalMat, EditSphereFragMat, EditSphereAmmoMat, EditSphereHoverMat, EditSphereGrabMat;
+var ConstantColor LiveSphereNormalCol, LiveSphereFragCol, LiveSphereAmmoCol, LiveSphereHoverCol;
+var FinalBlend LiveSphereNormalMat, LiveSphereFragMat, LiveSphereAmmoMat, LiveSphereHoverMat;
+var int LastLiveOpacityPct;
 var int EditHoverSlot, EditGrabSlot, LastNotifiedCm, LastToastSlot;
 var bool bEditGrabLeft, bEditHoverLeft, bEditTrigPrev, bEditTrigArmed;
 var Sound EditClickSound;
@@ -303,6 +306,46 @@ function EnsureEditMarkers(optional vector SpawnLoc)
         EditSphereGrabMat.ZTest = True;
         EditSphereGrabMat.ZWrite = False;
         EditSphereGrabMat.TwoSided = False;
+    }
+    if (LiveSphereNormalCol == None)
+    {
+        LiveSphereNormalCol = new(None) class'ConstantColor';
+        LiveSphereNormalMat = new(None) class'FinalBlend';
+        LiveSphereNormalMat.Material = LiveSphereNormalCol;
+        LiveSphereNormalMat.FrameBufferBlending = FB_Translucent;
+        LiveSphereNormalMat.ZTest = True;
+        LiveSphereNormalMat.ZWrite = False;
+        LiveSphereNormalMat.TwoSided = False;
+    }
+    if (LiveSphereFragCol == None)
+    {
+        LiveSphereFragCol = new(None) class'ConstantColor';
+        LiveSphereFragMat = new(None) class'FinalBlend';
+        LiveSphereFragMat.Material = LiveSphereFragCol;
+        LiveSphereFragMat.FrameBufferBlending = FB_Translucent;
+        LiveSphereFragMat.ZTest = True;
+        LiveSphereFragMat.ZWrite = False;
+        LiveSphereFragMat.TwoSided = False;
+    }
+    if (LiveSphereAmmoCol == None)
+    {
+        LiveSphereAmmoCol = new(None) class'ConstantColor';
+        LiveSphereAmmoMat = new(None) class'FinalBlend';
+        LiveSphereAmmoMat.Material = LiveSphereAmmoCol;
+        LiveSphereAmmoMat.FrameBufferBlending = FB_Translucent;
+        LiveSphereAmmoMat.ZTest = True;
+        LiveSphereAmmoMat.ZWrite = False;
+        LiveSphereAmmoMat.TwoSided = False;
+    }
+    if (LiveSphereHoverCol == None)
+    {
+        LiveSphereHoverCol = new(None) class'ConstantColor';
+        LiveSphereHoverMat = new(None) class'FinalBlend';
+        LiveSphereHoverMat.Material = LiveSphereHoverCol;
+        LiveSphereHoverMat.FrameBufferBlending = FB_Translucent;
+        LiveSphereHoverMat.ZTest = True;
+        LiveSphereHoverMat.ZWrite = False;
+        LiveSphereHoverMat.TwoSided = False;
     }
     if (EditClickSound == None)
         EditClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
@@ -681,6 +724,69 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
     }
 }
 
+function UpdateLiveSlotVisibility(KFVRWeaponRig R, rotator BodyRot, float Units, int Profile, int HoverIdx, int OffHoverIdx)
+{
+    local int S, OpPct, HoverSlotA, HoverSlotB;
+    local float ScaleOp;
+    local vector DockPos;
+    OpPct = Clamp(R.CfgRigSlotOpacity, 0, 100);
+    if (OpPct <= 0)
+    {
+        for (S = 0; S < 8; S++)
+        {
+            if (EditMarkers[S] != None) EditMarkers[S].bHidden = True;
+            if (EditSpheres[S] != None) EditSpheres[S].bHidden = True;
+        }
+        return;
+    }
+    EnsureEditMarkers(R.PC.Pawn.Location);
+    if (LastLiveOpacityPct != OpPct)
+    {
+        LastLiveOpacityPct = OpPct;
+        ScaleOp = float(OpPct) / 100.0;
+        LiveSphereNormalCol.Color.R = Clamp(int(8.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereNormalCol.Color.G = Clamp(int(28.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereNormalCol.Color.B = Clamp(int(44.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereNormalCol.Color.A = 255;
+        LiveSphereFragCol.Color.R = Clamp(int(10.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereFragCol.Color.G = Clamp(int(44.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereFragCol.Color.B = Clamp(int(16.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereFragCol.Color.A = 255;
+        LiveSphereAmmoCol.Color.R = Clamp(int(46.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereAmmoCol.Color.G = Clamp(int(26.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereAmmoCol.Color.B = Clamp(int(8.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereAmmoCol.Color.A = 255;
+        LiveSphereHoverCol.Color.R = Clamp(int(56.0 * ScaleOp + 0.5), 2, 255);
+        LiveSphereHoverCol.Color.G = Clamp(int(44.0 * ScaleOp + 0.5), 2, 255);
+        LiveSphereHoverCol.Color.B = Clamp(int(10.0 * ScaleOp + 0.5), 1, 255);
+        LiveSphereHoverCol.Color.A = 255;
+    }
+    HoverSlotA = -1; HoverSlotB = -1;
+    if (HoverIdx >= 0 && HoverIdx < R.InventoryCount) HoverSlotA = R.InventorySlots[HoverIdx];
+    if (OffHoverIdx >= 0 && OffHoverIdx < R.InventoryCount) HoverSlotB = R.InventorySlots[OffHoverIdx];
+
+    for (S = 0; S < 8; S++)
+    {
+        if (EditMarkers[S] != None) EditMarkers[S].bHidden = True;
+        if (EditSpheres[S] == None) continue;
+        if (!SlotVisibleInProfile(S, Profile))
+        {
+            EditSpheres[S].bHidden = True;
+            continue;
+        }
+        DockPos = R.DockPosition(S);
+        EditSpheres[S].SetLocation(DockPos);
+        EditSpheres[S].SetRotation(BodyRot);
+        if (S == HoverSlotA || S == HoverSlotB) EditSpheres[S].Skins[0] = LiveSphereHoverMat;
+        else if (S == 6) EditSpheres[S].Skins[0] = LiveSphereFragMat;
+        else if (S == 7) EditSpheres[S].Skins[0] = LiveSphereAmmoMat;
+        else EditSpheres[S].Skins[0] = LiveSphereNormalMat;
+        EditSpheres[S].SetDrawScale(R.GetSlotRadius(S) * Units / 100.0);
+        EditSpheres[S].SetDrawScale3D(vect(1.0, 1.0, 1.0));
+        EditSpheres[S].bHidden = False;
+    }
+}
+
 function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
 {
     local int I, Slot, HoverIdx, OffHoverIdx, Profile;
@@ -776,6 +882,10 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         else R.PulseLeft(0.12, 10);
     }
     LastOffhandHoverIndex = OffHoverIdx;
+
+    // Optional live holster slot bubble visibility (controlled by Rig Editor Profiles opacity slider 0%..100%)
+    if (!R.bRigEditMode)
+        UpdateLiveSlotVisibility(R, RefBodyRot, Units, Profile, HoverIdx, OffHoverIdx);
 
     for (I = 0; I < 16; I++)
     {
@@ -911,8 +1021,13 @@ function Destroyed()
     if (EditSphereAmmoMat != None) { EditSphereAmmoMat.Material = None; EditSphereAmmoMat = None; }
     if (EditSphereHoverMat != None) { EditSphereHoverMat.Material = None; EditSphereHoverMat = None; }
     if (EditSphereGrabMat != None) { EditSphereGrabMat.Material = None; EditSphereGrabMat = None; }
+    if (LiveSphereNormalMat != None) { LiveSphereNormalMat.Material = None; LiveSphereNormalMat = None; }
+    if (LiveSphereFragMat != None) { LiveSphereFragMat.Material = None; LiveSphereFragMat = None; }
+    if (LiveSphereAmmoMat != None) { LiveSphereAmmoMat.Material = None; LiveSphereAmmoMat = None; }
+    if (LiveSphereHoverMat != None) { LiveSphereHoverMat.Material = None; LiveSphereHoverMat = None; }
     EditNormalColor = None; EditFragColor = None; EditAmmoColor = None; EditHoverColor = None; EditGrabColor = None;
     EditSphereNormalCol = None; EditSphereFragCol = None; EditSphereAmmoCol = None; EditSphereHoverCol = None; EditSphereGrabCol = None;
+    LiveSphereNormalCol = None; LiveSphereFragCol = None; LiveSphereAmmoCol = None; LiveSphereHoverCol = None;
     Super.Destroyed();
 }
 

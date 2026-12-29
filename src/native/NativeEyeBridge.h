@@ -11,6 +11,7 @@ using EyeRenderer=EyeRenderResult(*)(void*,void*,const runtime::PresentationRequ
 using DeviceReleaseHook=void(*)() noexcept;
 
 bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true,bool blitDesktopMirror=false);
+void InstallVaReserveDiagHook() noexcept;
 void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept;
 bool EyeBridgeSkipDesktopRender() noexcept;
 bool EyeBridgeDesktopReady() noexcept;

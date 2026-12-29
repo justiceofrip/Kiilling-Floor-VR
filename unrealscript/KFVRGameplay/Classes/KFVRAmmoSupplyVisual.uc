@@ -5,6 +5,10 @@ class KFVRAmmoSupplyVisual extends Actor;
 #exec TEXTURE IMPORT NAME=KFVRAmmoPouchTex FILE=Textures\KFVRAmmoPouchTex.tga GROUP=Pouch MIPS=ON
 #exec STATICMESH IMPORT NAME=KFVRAmmoPouch FILE=Models\KFVRAmmoPouch.lwo
 var string NativeAssetPath;
+var Material OpaqueSkin;
+var ColorModifier PullColorMod;
+var FinalBlend TranslucentSkin;
+var bool bPullTranslucent;
 var vector LocalCenter,SupplyCenter,MeasuredCenter,ExpectedLocation;
 var rotator LocalDisplayRotation,ExpectedRotation;
 var float LocalRadius,DisplayDiameterMetres,DisplayRadiusMetres,PositionError;
@@ -37,8 +41,21 @@ simulated function bool Initialize(optional float DiameterMetres)
         PouchTex=Texture'KFVRGameplay.Pouch.KFVRAmmoPouchTex';
         if (PouchTex!=None)
         {
+            OpaqueSkin=PouchTex;
+            PullColorMod=new(None) class'ColorModifier';
+            PullColorMod.Material=PouchTex;
+            PullColorMod.Color.R=255; PullColorMod.Color.G=255; PullColorMod.Color.B=255; PullColorMod.Color.A=128;
+            PullColorMod.AlphaBlend=True;
+            PullColorMod.RenderTwoSided=False;
+            TranslucentSkin=new(None) class'FinalBlend';
+            TranslucentSkin.Material=PullColorMod;
+            TranslucentSkin.FrameBufferBlending=FB_AlphaBlend;
+            TranslucentSkin.ZTest=True;
+            TranslucentSkin.ZWrite=False;
+            TranslucentSkin.TwoSided=False;
             Skins.Length=1;
-            Skins[0]=PouchTex;
+            Skins[0]=OpaqueSkin;
+            bPullTranslucent=False;
         }
     }
     else
@@ -87,9 +104,30 @@ simulated function PoseAt(vector Center,rotator BodyRotation,float Units)
     MeasuredCenter.X=Bounds.X; MeasuredCenter.Y=Bounds.Y; MeasuredCenter.Z=Bounds.Z;
     PositionError=VSize(MeasuredCenter-SupplyCenter); PoseCalls++; bHidden=False;
 }
+// Switch pouch to 50% translucent while actively pulling a magazine out so the
+// magazine stays clearly visible without making the pouch abruptly disappear!
+simulated function SetPullTranslucent(bool bTranslucent)
+{
+    if (bPullTranslucent == bTranslucent) return;
+    bPullTranslucent = bTranslucent;
+    if (bTranslucent && TranslucentSkin != None)
+    {
+        Skins.Length = 1;
+        Skins[0] = TranslucentSkin;
+    }
+    else if (OpaqueSkin != None)
+    {
+        Skins.Length = 1;
+        Skins[0] = OpaqueSkin;
+    }
+}
 simulated function Destroyed()
 {
     bHidden=True; bInitialized=False;
+    Skins.Length=0;
+    if (TranslucentSkin!=None) { TranslucentSkin.Material=None; TranslucentSkin=None; }
+    if (PullColorMod!=None) { PullColorMod.Material=None; PullColorMod=None; }
+    OpaqueSkin=None;
     SetStaticMesh(None);
     Super.Destroyed();
 }

@@ -1,15 +1,96 @@
-// Interactive 3D static-mesh prop displayed on the physical VR Trader gun rack
-// or body holster docks (actual KF1 weapon pickup meshes, ammo crate, vest, medkit).
+// Interactive 3D static-mesh prop displayed in the VR Trader TV-Static Showcase
+// Window or on body holster docks (actual KF1 weapon pickup meshes, ammo crate, vest, medkit).
+// Automatically centers every mesh via GetRenderBoundingSphere(), levels every weapon
+// pickup in horizontal side-profile orientation, and fits strictly inside the preview window!
 class KFVRTraderProp extends Actor;
 
-var float BaseScale, SpinYaw, LastUpdateTime;
-var bool bHighlighted, bEnabledItem, bStandUpright;
+var float BaseScale, SpinYaw, LastUpdateTime, LocalRadius, LevelAngleDeg;
+var vector LocalCenter;
+var bool bHighlighted, bEnabledItem, bStandUpright, bHasBounds;
+
+// Arsenal-wide audited XY barrel angle (degrees) for every buyable KF1 pickup StaticMesh.
+// Brings every weapon pickup (horizontal, vertical-Y, 45-deg diagonal, or flipped) into a
+// crisp, level, right-side-up broadside profile inside the Trader TV-Static Preview Window!
+static function float PickupLevelAngleDeg(name MeshName)
+{
+    // Exact +180-flipped vertical/angled pickups (banana mag was pointing UP without flip)
+    if (MeshName == 'Mp5_Pickup' || MeshName == 'MP5_CAMO_Pickup') return 107.9;
+    if (MeshName == 'MKB42_Pickup') return 114.2;
+
+    // Vertical-Y pickups (~+/-80..90 deg)
+    if (MeshName == 'AA12_Pickup' || MeshName == 'AA12Gold_Pickup') return 85.5;
+    if (MeshName == 'SCAR_Pickup') return 86.9;
+    if (MeshName == 'M32_MGL_Pickup' || MeshName == 'M32_MGL_CAMO_Pickup') return 88.3;
+    if (MeshName == 'M79_Pickup') return 85.1;
+    if (MeshName == 'MAC10_Pickup') return 87.5;
+    if (MeshName == 'Kriss_Pickup') return 85.9;
+    if (MeshName == 'scythe_pickup') return 86.7;
+    if (MeshName == 'MP7_Pickup') return -83.3;
+
+    // Steep diagonal pickups (~60..72 deg)
+    if (MeshName == 'KSG_Pickup') return -70.2;
+    if (MeshName == 'M4M203_Pickup') return -63.2;
+    if (MeshName == 'M99_Sniper_Pickup') return -62.7;
+    if (MeshName == 'flaregun_pickup') return -62.4;
+    if (MeshName == 'Fal_Acog_Pickup') return 61.6;
+
+    // 45-deg diagonal pickups (~32..50 deg)
+    if (MeshName == 'TrenchGun_Pickup') return 48.6;
+    if (MeshName == 'Benelli_Pickup') return 48.5;
+    if (MeshName == 'M4_Pickup' || MeshName == 'M4_CAMO_Pickup') return 47.7;
+    if (MeshName == 'Flamethrower_pickup' || MeshName == 'FlamethrowerGold_Pickup') return 47.2;
+    if (MeshName == 'Jackhammer') return 47.1;
+    if (MeshName == 'Vlad9000_Pickup') return 42.8;
+    if (MeshName == 'M7A3_Pickup') return 40.1;
+    if (MeshName == 'Grenade') return 40.0;
+    if (MeshName == 'boomstick_pickup') return 38.9;
+    if (MeshName == 'crossbow_pickup') return 33.5;
+    if (MeshName == 'Pipebomb_Pickup') return 32.3;
+    if (MeshName == 'Thompson_Drum') return -45.7;
+    if (MeshName == 'BlowerThrower_pickup') return -43.1;
+    if (MeshName == 'Dwarven_Axe_Pickup') return -41.0;
+    if (MeshName == 'Steampunk_Thompson') return -35.2;
+    if (MeshName == 'revolver_Pickup') return -32.3;
+
+    // Mildly angled pickups (~13..30 deg)
+    if (MeshName == 'deagle_pickup') return 28.9;
+    if (MeshName == 'SniperRifle') return 22.8;
+    if (MeshName == 'double9mm_pickup') return 17.1;
+    if (MeshName == 'LeverAction_pickup') return 16.3;
+    if (MeshName == 'LAW_Pickup') return 15.7;
+    if (MeshName == 'MK23_Pickup') return -26.3;
+    if (MeshName == 'HuskGun_Pickup') return -22.0;
+    if (MeshName == 'machette_pickup') return -21.5;
+    if (MeshName == 'AK47_pickup') return -20.9;
+    if (MeshName == 'Katana_Pickup') return -20.5;
+    if (MeshName == 'Axe_Pickup') return -17.5;
+    if (MeshName == 'thompson_pickup') return -17.2;
+    if (MeshName == 'SealSqueal_Pickup') return -16.8;
+    if (MeshName == 'Claymore_Pickup') return -15.9;
+    if (MeshName == 'SeekerSix_Pickup') return -14.7;
+    if (MeshName == 'ZEDV2_Pickup') return -14.4;
+    if (MeshName == 'Bullpup_Pickup') return -14.2;
+    if (MeshName == 'cheetah_pickup') return -13.0;
+    if (MeshName == 'Chainsaw_Pickup' || MeshName == 'ChainsawGold_Pickup') return -9.6;
+
+    // Near-zero horizontal pickups (M14_EBR_Pickup, shotgun_pickup, HandcannonGold_Pickup, ZED_Pickup, etc.)
+    return 0.0;
+}
+
+static function float ComputeFitScale(float InLocalRadius, float TargetRadiusUU, float FallbackScale)
+{
+    if (InLocalRadius > 0.5 && InLocalRadius < 5000.0 && TargetRadiusUU > 0.5)
+        return FClamp(TargetRadiusUU / InLocalRadius, 0.04, 2.20);
+    return FClamp(FallbackScale, 0.05, 2.20);
+}
 
 simulated function SetupMesh(StaticMesh SM, float DesiredScale, optional bool bKeepFlat)
 {
+    local plane Bounds;
     if (SM == None)
     {
         SetStaticMesh(None);
+        bHasBounds = False;
         bHidden = True;
         return;
     }
@@ -18,9 +99,24 @@ simulated function SetupMesh(StaticMesh SM, float DesiredScale, optional bool bK
     Skins.Length = 0;
     BaseScale = FClamp(DesiredScale, 0.05, 2.5);
     bStandUpright = !bKeepFlat;
+    LevelAngleDeg = PickupLevelAngleDeg(SM.Name);
+
+    // Measure exact mesh center & bounding radius at identity so showcase weapons spin dead-center
+    // and never clip outside the Trader TV-static preview bounding box!
+    SetLocation(vect(0, 0, 0));
+    SetRotation(rot(0, 0, 0));
+    SetDrawScale(1.0);
+    SetDrawScale3D(vect(1.0, 1.0, 1.0));
+    Bounds = GetRenderBoundingSphere();
+    LocalCenter.X = Bounds.X;
+    LocalCenter.Y = Bounds.Y;
+    LocalCenter.Z = Bounds.Z;
+    LocalRadius = Bounds.W;
+    bHasBounds = (LocalRadius > 0.5 && LocalRadius < 5000.0);
+
     SetDrawScale(BaseScale);
     bUnlit = False;
-    AmbientGlow = 40;
+    AmbientGlow = 85;
     bHidden = False;
 }
 
@@ -29,45 +125,80 @@ simulated function ApplySkins(array<Material> InSkins)
     Skins = InSkins;
 }
 
-simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, bool bHover, bool bAvailable)
+simulated function ResetSpin()
 {
-    local rotator R;
-    local float RealDt;
+    SpinYaw = 0.0;
+    LastUpdateTime = Level.TimeSeconds;
+}
+
+// Showcase update inside the framed Trader TV-Static Preview Window:
+// Centers the bounding sphere strictly at WindowCenter and scales to FitRadiusUU so NO
+// part of any weapon can ever clip into the menu or escape the inner bezel at any spin angle!
+simulated function UpdateShowcase(vector WindowCenter, rotator MonitorRot, float FitRadiusUU, float Delta, bool bAvailable)
+{
+    local vector TF, TR, TU, AX, AY, AZ, CenteredPos;
+    local rotator SpinRot, FinalRot;
+    local float RealDt, Rad, C, S, Sc;
     if (StaticMesh == None) { bHidden = True; return; }
     bHidden = False;
-    bHighlighted = bHover;
+    bHighlighted = True;
     bEnabledItem = bAvailable;
     if (LastUpdateTime > 0.0 && Level.TimeSeconds >= LastUpdateTime)
         RealDt = FClamp((Level.TimeSeconds - LastUpdateTime) / FMax(Level.TimeDilation, 0.1), 0.001, 0.05);
     else
         RealDt = FClamp(Delta, 0.001, 0.03);
     LastUpdateTime = Level.TimeSeconds;
-    // Calm showroom turntable rotation (~32 deg/sec instead of a high-speed blender!)
-    SpinYaw += RealDt * 5800.0;
+
+    // Smooth calm showroom turntable (~30 deg/sec starting in broadside profile!)
+    SpinYaw += RealDt * 5460.0;
     if (SpinYaw >= 65536.0) SpinYaw -= 65536.0;
-    R = BaseRot;
-    R.Yaw = (BaseRot.Yaw + int(SpinYaw)) & 65535;
-    R.Pitch = 0;
-    // KF1 weapon pickup meshes lie flat with barrel/sights on +Y; Roll=-16384 rotates +Y -> +Z (upright!).
-    if (bStandUpright) R.Roll = -16384;
-    else R.Roll = 0;
-    SetLocation(WorldPos);
-    SetRotation(R);
-    if (bHover)
+
+    SpinRot.Yaw = (MonitorRot.Yaw + int(SpinYaw)) & 65535;
+    SpinRot.Pitch = 0;
+    SpinRot.Roll = 0;
+    GetAxes(SpinRot, TF, TR, TU);
+
+    if (bStandUpright)
     {
-        SetDrawScale(BaseScale * 1.45);
-        AmbientGlow = 120;
-    }
-    else if (bAvailable)
-    {
-        SetDrawScale(BaseScale);
-        AmbientGlow = 48;
+        // Map local horizontal barrel vector U=(cos A, sin A, 0) -> TR (broadside across TV screen!)
+        // and local top/sights vector V=(-sin A, cos A, 0) -> TU (+Z upright!).
+        Rad = LevelAngleDeg * (3.14159265 / 180.0);
+        C = Cos(Rad);
+        S = Sin(Rad);
+        AX = Normal(TR * C - TU * S);
+        AY = Normal(TR * S + TU * C);
+        AZ = Normal(AX cross AY);
+        FinalRot = OrthoRotation(AX, AY, AZ);
     }
     else
     {
-        SetDrawScale(BaseScale * 0.88);
-        AmbientGlow = 18;
+        FinalRot = OrthoRotation(TF, TR, TU);
     }
+
+    if (bHasBounds)
+        Sc = ComputeFitScale(LocalRadius, FitRadiusUU, BaseScale);
+    else
+        Sc = BaseScale;
+
+    if (bHasBounds)
+        CenteredPos = WindowCenter - ((LocalCenter * Sc) >> FinalRot);
+    else
+        CenteredPos = WindowCenter;
+
+    SetDrawScale(Sc);
+    SetDrawScale3D(vect(1.0, 1.0, 1.0));
+    SetRotation(FinalRot);
+    SetLocation(CenteredPos);
+    if (bAvailable) AmbientGlow = 108;
+    else AmbientGlow = 42;
+}
+
+simulated function UpdateProp(vector WorldPos, rotator BaseRot, float Delta, bool bHover, bool bAvailable)
+{
+    local float TargetR;
+    TargetR = 10.0;
+    if (bHover) TargetR = 10.2;
+    UpdateShowcase(WorldPos, BaseRot, TargetR, Delta, bAvailable);
 }
 
 defaultproperties

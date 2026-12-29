@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.37-preview'
+$script:KfvrVersion = 'v0.2.38-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -683,7 +683,7 @@ function Test-KfvrLocalHandsStatus {
 function Test-KfvrLocalWeaponsStatus {
     param([string]$GameDir)
     $installed = $false
-    $hasRev0236 = $false
+    $hasRev0238 = $false
     if ($GameDir) {
         $weapPath = Join-Path $GameDir 'System\KFVRLocalWeapons.u'
         $installed = Test-Path -LiteralPath $weapPath
@@ -691,15 +691,15 @@ function Test-KfvrLocalWeaponsStatus {
             try {
                 $rawBytes = [IO.File]::ReadAllBytes($weapPath)
                 $ascii = [Text.Encoding]::ASCII.GetString($rawBytes)
-                $hasRev0236 = $ascii.Contains('KFVRWeaponsRev0236')
+                $hasRev0238 = $ascii.Contains('KFVRWeaponsRev0238')
             } catch {}
         }
     }
     return [pscustomobject]@{
         Installed  = $installed
-        HasRev0236 = $hasRev0236
-        Label      = if ($installed -and $hasRev0236) { 'Solid 360-deg VR weapons installed (KFVRLocalWeapons.u - 9 repaired meshes, v0.2.36)' }
-                     elseif ($installed) { 'Solid 360-deg VR weapons installed (will auto-upgrade AK47/furniture repairs on launch)' }
+        HasRev0238 = $hasRev0238
+        Label      = if ($installed -and $hasRev0238) { 'Solid 360-deg VR weapons installed (KFVRLocalWeapons.u - 9 repaired meshes, v0.2.38)' }
+                     elseif ($installed) { 'Solid 360-deg VR weapons installed (will auto-upgrade FAL recessed port & furniture repairs on launch)' }
                      else { 'Stock viewmodels (two-sided fallback active; build local assets for solid 360-deg meshes)' }
     }
 }
@@ -1034,7 +1034,7 @@ function Invoke-KfvrLaunch {
     # automatically rebuild it once in ~5 seconds so they get authentic KF1 sleeves seamlessly!
     $handsStat = Test-KfvrLocalHandsStatus -GameDir $kfGame
     $weapStat  = Test-KfvrLocalWeaponsStatus -GameDir $kfGame
-    if (($handsStat.Installed -and !$handsStat.HasArms) -or ($weapStat.Installed -and !$weapStat.HasRev0236)) {
+    if (($handsStat.Installed -and !$handsStat.HasArms) -or ($weapStat.Installed -and !$weapStat.HasRev0238)) {
         $handsPrereqs = Get-KfvrHandsPrereqs -Layout $Layout -Settings $Settings
         if ($handsPrereqs.AllReady) {
             if ($handsStat.Installed -and !$handsStat.HasArms) {
@@ -1045,9 +1045,9 @@ function Invoke-KfvrLaunch {
                     Write-Host "Optional KFVRLocalHands forearm upgrade skipped: $($_.Exception.Message)"
                 }
             }
-            if ($weapStat.Installed -and !$weapStat.HasRev0236) {
+            if ($weapStat.Installed -and !$weapStat.HasRev0238) {
                 try {
-                    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Upgrading local KFVRLocalWeapons.u with sealed AK-47 wood-furniture repairs...'
+                    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Upgrading local KFVRLocalWeapons.u with recessed FAL ejection port & repairs...'
                     Build-KfvrLocalWeapons -Layout $Layout -Settings $Settings | Out-Null
                 } catch {
                     Write-Host "Optional KFVRLocalWeapons upgrade skipped: $($_.Exception.Message)"

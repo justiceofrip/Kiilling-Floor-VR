@@ -26,7 +26,7 @@ var bool bInsertionApproached;
 var bool bLeftArmed,bLeftPrevious,bSlideHeld,bRecoveryPending,bFeedArmedNotified,bBodyRackLatched;
 var float PeakSlideProgress;
 var vector BodyRackAnchor;
-var Sound SlideRackSound, MagOutSound, MagInSound;
+var Sound SlideRackSound, SlideBackSound, MagOutSound, MagInSound;
 var KFVRHeldMagActor FlickMagActor;
 var bool bFlickMagInit;
 var float MagFlickCooldown;
@@ -269,32 +269,39 @@ function EnsureReloadSounds()
     if (MagOutSound==None)
     {
         if (KFVRTrackedSCAR(Gun)!=None)
-            MagOutSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_011",class'Sound',True));
+            MagOutSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_014",class'Sound',True));
         else if (KFVRTrackedBullpup(Gun)!=None)
             MagOutSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_012",class'Sound',True));
         else if (KFVRTrackedMK23(Gun)!=None)
             MagOutSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipRelease",class'Sound',True));
         else if (KFVRTrackedDeagle(Gun)!=None)
-            MagOutSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50cal_Reload_010",class'Sound',True));
+            MagOutSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_011",class'Sound',True));
         if (MagOutSound==None)
-            MagOutSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_000",class'Sound',True));
+            MagOutSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_026",class'Sound',True));
         if (MagOutSound==None)
             MagOutSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Mag_Eject",class'Sound',True));
     }
     if (MagInSound==None)
     {
         if (KFVRTrackedSCAR(Gun)!=None)
-            MagInSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_047",class'Sound',True));
+            MagInSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_059",class'Sound',True));
         else if (KFVRTrackedBullpup(Gun)!=None)
             MagInSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_048",class'Sound',True));
         else if (KFVRTrackedMK23(Gun)!=None)
             MagInSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipInsert",class'Sound',True));
         else if (KFVRTrackedDeagle(Gun)!=None)
-            MagInSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50cal_Reload_041",class'Sound',True));
+            MagInSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_043",class'Sound',True));
         if (MagInSound==None)
             MagInSound=Sound(DynamicLoadObject("KF_9MMSnd.9mm_Single_Reload_036",class'Sound',True));
         if (MagInSound==None)
             MagInSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Mag_Insert",class'Sound',True));
+    }
+    if (SlideBackSound==None)
+    {
+        if (KFVRTrackedMK23(Gun)!=None || KFVRTrackedSingle(Gun)!=None)
+            SlideBackSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberBack",class'Sound',True));
+        if (SlideBackSound==None)
+            SlideBackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Back",class'Sound',True));
     }
     if (SlideRackSound==None)
     {
@@ -304,6 +311,8 @@ function EnsureReloadSounds()
             SlideRackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Forward",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedBullpup(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_072",class'Sound',True));
+        if (SlideRackSound==None && KFVRTrackedDeagle(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_055",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedMK23(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ChamberForward",class'Sound',True));
         if (SlideRackSound==None)
@@ -325,11 +334,19 @@ function PlaySlideRackAudio()
     if (Gun==None) return;
     EnsureReloadSounds();
     if (Rig!=None && SlideRackSound!=None)
-        Rig.PlayReloadAudio(SlideRackSound,0.98);
+        Rig.PlayReloadAudio(SlideRackSound,1.15);
     else if (SlideRackSound!=None)
-        Gun.PlayOwnedSound(SlideRackSound,SLOT_None,2.4,,600.0,,False);
+        Gun.PlayOwnedSound(SlideRackSound,SLOT_None,3.2,,600.0,,False);
     else if (Rig!=None && Gun.SelectSound!=None)
-        Rig.PlayReloadAudio(Gun.SelectSound,0.85);
+        Rig.PlayReloadAudio(Gun.SelectSound,1.0);
+}
+function PlayBodyRackAudio()
+{
+    if (Gun==None) return;
+    EnsureReloadSounds();
+    if (Rig!=None && SlideBackSound!=None)
+        Rig.PlayReloadAudio(SlideBackSound,1.10);
+    PlaySlideRackAudio();
 }
 // Real-gun thumb slide-release: pressing Reload (B) while slide is locked back
 // on a freshly seated magazine drops the slide and chambers immediately instead
@@ -576,6 +593,8 @@ function Update(float Delta)
             else if (Abs(((Rig.DominantHandPosition()-BodyRackAnchor) dot vector(Rig.DominantHandRotation())) / Rig.Tracking.UnitsPerMetre) >= 0.065)
             {
                 bBodyRackLatched=False;
+                if (Rig!=None && SlideBackSound==None) EnsureReloadSounds();
+                if (Rig!=None && SlideBackSound!=None) Rig.PlayReloadAudio(SlideBackSound,1.10);
                 MoveAction(1.0);
                 MoveAction(0.0);
                 Rig.PulseRight(0.45,28);

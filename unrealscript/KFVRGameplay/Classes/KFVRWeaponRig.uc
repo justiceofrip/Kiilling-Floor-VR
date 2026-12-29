@@ -48,7 +48,7 @@ var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
 var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
-var config int CfgVignetteLevel, CfgVisorSize;
+var config int CfgVignetteLevel, CfgVisorSize, CfgRigSlotOpacity;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
 var config float CfgSlotRadius[8];
@@ -111,6 +111,7 @@ var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
 var float NextCheatSweepTime;
 var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
 var bool bRigEditMode, bReturnToMenuAfterRigEdit, bWasHolsteredBeforeRigEdit, bHolsterConfigDirty, bTraderTrigArmed, bTraderTrigPrev;
+var float TraderReopenCooldown;
 var Sound FlashlightClickSound;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
 var bool bPistolSupportHeld;
@@ -605,8 +606,14 @@ function PlayReloadAudio(Sound S, optional float BaseVol)
     local float Gain;
     if (S == None || PC == None || PC.Pawn == None) return;
     if (BaseVol <= 0.0) BaseVol = 0.85;
-    Gain = FClamp(BaseVol * 2.85, 2.25, 3.50);
+    Gain = FClamp(BaseVol * 3.10, 2.40, 4.00);
     PC.Pawn.PlaySound(S, SLOT_None, Gain, True, 600.0);
+}
+
+function SetRigSlotOpacity(int NewPct)
+{
+    CfgRigSlotOpacity = Clamp(NewPct, 0, 100);
+    SaveConfig();
 }
 
 function bool IsFavoriteWeaponKey(string Key)
@@ -803,6 +810,13 @@ function ShowRigToast(string InTitle, string InLine1, optional string InLine2, o
         HintTooltip.ShowToast(InTitle, InLine1, InLine2, Duration);
 }
 
+function ShowWeaponFireModeToast(string ModeText, optional float Duration)
+{
+    EnsureHintTooltip();
+    if (HintTooltip != None)
+        HintTooltip.ShowWeaponFireMode(ModeText, Duration);
+}
+
 function ToggleRigEditMode()
 {
     local bool bReopenMenu;
@@ -971,6 +985,11 @@ function rotator SupportedRotation()
             ClampedX=FClamp(AlongM,0.16,MaxBarrelM);
             GrabbedSupportLocal=LocalSupport;
             GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
+            if (Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+            {
+                GrabbedSupportLocal.Y = Visual.TipLocal.Y - Visual.PalmLocal.Y;
+                GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.032 * Visual.ModelUnitsPerMetre;
+            }
             GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
             bUseGrabbedSupport=(Abs(GrabbedBarrelSlideM)>0.015);
         }
@@ -1166,6 +1185,12 @@ function bool TryOpenTraderOnTrigger()
     local bool bWaveActive, bDomTrig, bOffTrig, bWantOpen;
     if (PC == None || PC.Pawn == None || bRigEditMode || (Trader != None && Trader.bOpen))
     { bTraderTrigPrev = False; return False; }
+    if (TraderReopenCooldown > 0.0)
+    {
+        bTraderTrigArmed = False;
+        bTraderTrigPrev = True;
+        return False;
+    }
     foreach PC.Pawn.TouchingActors(class'ShopVolume', S)
         if (S.bCurrentlyOpen && !S.bAlwaysClosed) { OpenShopVol = S; break; }
     if (OpenShopVol == None)
@@ -1960,11 +1985,12 @@ function SyncClientInventory()
 function UpdateAmmoSupply()
 {
     local vector SupplyLoc;
-    local bool bShowPouch;
+    local bool bShowPouch, bPullingMag;
     if (!bTracking || (Tracking.Flags & 3)!=3 || (Trader!=None && Trader.bOpen) || (VRMenu!=None && VRMenu.bOpen))
     { if (AmmoSupply!=None) AmmoSupply.HideDisplay(); return; }
 
     bShowPouch=False;
+    bPullingMag=False;
     SupplyLoc=ChestAmmoPosition();
 
     if (bRigEditMode)
@@ -1976,26 +2002,34 @@ function UpdateAmmoSupply()
     {
         if (ManualReload!=None && ManualReload.Gun==Gun && ManualReload.Ammo!=None)
         {
-            if (!ManualReload.bSlideHeld && ManualReload.Ammo.Held<=0 && ManualReload.Ammo.SupplyRounds()>0)
+            if (!ManualReload.bSlideHeld && (ManualReload.Ammo.SupplyRounds()>0 || ManualReload.Ammo.Held>0))
             {
                 bShowPouch=True;
+                bPullingMag=(ManualReload.Ammo.Held>0);
                 SupplyLoc=ManualReload.CurrentSupplyLocation();
             }
         }
         else if (ChamberReload!=None && ChamberReload.Gun==Gun)
         {
-            if (!ChamberReload.bHoldingRound && ChamberReload.ReserveRounds()>0)
+            if (ChamberReload.ReserveRounds()>0 || ChamberReload.bHoldingRound)
+            {
                 bShowPouch=True;
+                bPullingMag=ChamberReload.bHoldingRound;
+            }
         }
         else if (UniversalReload!=None && UniversalReload.Gun==Gun)
         {
-            if (!UniversalReload.bHoldingMag && !UniversalReload.bActionHeld && UniversalReload.ReserveRounds()>0)
+            if (!UniversalReload.bActionHeld && (UniversalReload.ReserveRounds()>0 || UniversalReload.bHoldingMag))
+            {
                 bShowPouch=True;
+                bPullingMag=UniversalReload.bHoldingMag;
+            }
         }
         else if (KFMeleeGun(Gun)==None && Gun.Class!=class'Frag' && Syringe(Gun)==None && Welder(Gun)==None
-            && Gun.MagCapacity>0 && !bHoldingGenericMag && Gun.AmmoAmount(0)>Gun.MagAmmoRemaining)
+            && Gun.MagCapacity>0 && (Gun.AmmoAmount(0)>Gun.MagAmmoRemaining || bHoldingGenericMag))
         {
             bShowPouch=True;
+            bPullingMag=bHoldingGenericMag;
         }
     }
 
@@ -2009,7 +2043,10 @@ function UpdateAmmoSupply()
         else if (!AmmoSupply.Initialize()) { AmmoSupply.Destroy(); AmmoSupply=None; bAmmoSupplyFailed=True; }
     }
     if (AmmoSupply!=None)
+    {
+        AmmoSupply.SetPullTranslucent(bPullingMag);
         AmmoSupply.PoseAt(SupplyLoc,GetTorsoRotation(),Tracking.UnitsPerMetre);
+    }
 }
 function UpdateHands()
 {
@@ -2070,21 +2107,23 @@ function UpdateHands()
         {
             if (bUseGrabbedSupport && LeftHand!=None && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
             {
-                // M4 forward barrel/handguard hold point: horizontal AK-47 style barrel cradle
-                // (palm facing upward under the round handguard, thumb along left side) instead of
-                // copying M4_Trip's vertical magwell foregrip hand orientation!
-                // Shift wrist origin ~4.8cm rearward along -GX so mid-palm + curled fingers wrap squarely around the handguard!
+                // M4 forward barrel/handguard hold: anchor directly to the M4's barrel axis
+                // (Visual.TipLocal.Y / TipLocal.Z — NOT the lower magwell SupportLocal!),
+                // using exact AK47_Trip Hands_LArmPalm under-handguard orientation & origin!
                 LeftHand.bActionAttached = True;
                 LeftHand.bBarrelCradlePose = True;
                 GetAxes(Visual.Rotation, GX, GY, GZ);
-                LeftHand.ActionPalmTarget = Visual.Location
-                    + (((Visual.PalmLocal + GrabbedSupportLocal) * Visual.DrawScale) >> Visual.Rotation)
-                    - GX * (0.048 * Tracking.UnitsPerMetre) - GY * (0.012 * Tracking.UnitsPerMetre) - GZ * (0.010 * Tracking.UnitsPerMetre);
-                // Calibrated from AK47_Trip's ergonomic under-handguard Hands_LArmPalm axes!
-                SX = Normal(GX * 0.90 + GY * 0.38 + GZ * 0.22);
-                SY = Normal(-GX * 0.14 + GY * 0.28 + GZ * 0.95);
+                SX = Normal(GX * 0.915 + GY * 0.357 + GZ * 0.188);
+                SY = Normal(-GX * 0.215 + GY * 0.038 + GZ * 0.976);
                 SY = Normal(SY - SX * (SY dot SX));
                 SZ = Normal(SX cross SY);
+                LeftHand.ActionPalmTarget = Visual.Location
+                    + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
+                    + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.016 * Tracking.UnitsPerMetre)
+                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.044 * Tracking.UnitsPerMetre);
+                // Native KF1 hands have wrist at X=0 (5.2cm behind mid-palm); standalone gloves have origin at mid-palm.
+                if (LeftHand.bNativeHandMesh)
+                    LeftHand.ActionPalmTarget -= SX * (0.052 * Tracking.UnitsPerMetre);
                 LeftHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
             }
             else
@@ -2100,17 +2139,20 @@ function UpdateHands()
             && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3
             && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
         {
-            // Left-handed mirrored M4 horizontal barrel cradle on RightHand
+            // Left-handed mirrored M4 horizontal barrel cradle on RightHand (anchored to barrel axis)
             RightHand.bActionAttached = True;
             RightHand.bBarrelCradlePose = True;
             GetAxes(Visual.Rotation, GX, GY, GZ);
-            RightHand.ActionPalmTarget = Visual.Location
-                + (((Visual.PalmLocal + GrabbedSupportLocal) * Visual.DrawScale) >> Visual.Rotation)
-                - GX * (0.048 * Tracking.UnitsPerMetre) + GY * (0.012 * Tracking.UnitsPerMetre) - GZ * (0.010 * Tracking.UnitsPerMetre);
-            SX = Normal(GX * 0.90 - GY * 0.38 + GZ * 0.22);
-            SY = Normal(GX * 0.14 + GY * 0.28 - GZ * 0.95);
+            SX = Normal(GX * 0.915 - GY * 0.357 + GZ * 0.188);
+            SY = Normal(GX * 0.215 + GY * 0.038 - GZ * 0.976);
             SY = Normal(SY - SX * (SY dot SX));
             SZ = Normal(SX cross SY);
+            RightHand.ActionPalmTarget = Visual.Location
+                + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
+                + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.016 * Tracking.UnitsPerMetre)
+                + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.044 * Tracking.UnitsPerMetre);
+            if (RightHand.bNativeHandMesh)
+                RightHand.ActionPalmTarget -= SX * (0.052 * Tracking.UnitsPerMetre);
             RightHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
@@ -2345,24 +2387,24 @@ function PollFireModeToggle()
         if (M14EBRBattleRifle(Gun) != None)
         {
             M14EBRBattleRifle(Gun).ToggleLaser();
-            if (M14EBRBattleRifle(Gun).bLaserActive) ModeLabel = "LASER SIGHT: ON";
-            else ModeLabel = "LASER SIGHT: OFF";
-            ShowRigToast("M14 EBR", ModeLabel, "Right Stick Click toggles laser", 1.6);
+            if (M14EBRBattleRifle(Gun).bLaserActive) ModeLabel = "LASER: ON";
+            else ModeLabel = "LASER: OFF";
+            ShowWeaponFireModeToast(ModeLabel, 1.0);
         }
         else if (!Gun.IsFiring())
         {
             Gun.DoToggle();
             if (KSGShotgun(Gun) != None)
             {
-                if (KSGShotgun(Gun).bWideSpread) ModeLabel = "CHOKE: WIDE SPREAD";
-                else ModeLabel = "CHOKE: TIGHT SPREAD";
-                ShowRigToast("HSG-1 CHOKE", ModeLabel, "Right Stick Click switches spread", 1.6);
+                if (KSGShotgun(Gun).bWideSpread) ModeLabel = "WIDE CHOKE";
+                else ModeLabel = "TIGHT CHOKE";
+                ShowWeaponFireModeToast(ModeLabel, 1.0);
             }
             else if (Gun.GetFireMode(0) != None)
             {
-                if (Gun.GetFireMode(0).bWaitForRelease) ModeLabel = "FIRE MODE: SEMI-AUTO";
-                else ModeLabel = "FIRE MODE: FULL-AUTO";
-                ShowRigToast("FIRE SELECTOR", ModeLabel, "Right Stick Click switches fire rate", 1.6);
+                if (Gun.GetFireMode(0).bWaitForRelease) ModeLabel = "SEMI-AUTO";
+                else ModeLabel = "FULL-AUTO";
+                ShowWeaponFireModeToast(ModeLabel, 1.0);
             }
         }
         ClickSnd = Gun.ToggleSound;
@@ -2538,6 +2580,7 @@ function UpdateRig(float Delta)
     UpdateJumpCrouchAndFlashlight();
     UpdateTempleFlashlight();
     UpdateVitalHaptics();
+    if (TraderReopenCooldown > 0.0) TraderReopenCooldown = FMax(0.0, TraderReopenCooldown - RealDelta);
     if (TryOpenTraderOnTrigger()) return;
     PruneInventory();
     if (Gun==None) { ReleaseInput(); return; }

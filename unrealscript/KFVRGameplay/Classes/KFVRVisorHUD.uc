@@ -9,9 +9,33 @@ var int VisorYaw;
 var bool bYawInit;
 var int VisorWeight, VisorMaxWeight, RenderedVisorSize;
 var bool bRenderedSimplified;
-var string VisorWaveLine;
+var string VisorWaveLine, VisorFireModeLine;
 var float NextVisorBossScanTime;
 var KFMonster CachedVisorBoss;
+
+static function string FireModeLabelFor(KFWeapon W)
+{
+    if (W == None) return "";
+    if (KFMeleeGun(W) != None || W.Class == class'Frag' || Syringe(W) != None || Welder(W) != None)
+        return "";
+    if (KSGShotgun(W) != None)
+    {
+        if (KSGShotgun(W).bWideSpread) return "WIDE CHOKE";
+        return "TIGHT CHOKE";
+    }
+    if (M14EBRBattleRifle(W) != None)
+    {
+        if (M14EBRBattleRifle(W).bLaserActive) return "SEMI  |  LASER";
+        return "SEMI-AUTO";
+    }
+    if (Dualies(W) != None) return "SEMI-AUTO";
+    if (W.GetFireMode(0) != None)
+    {
+        if (W.GetFireMode(0).bWaitForRelease) return "SEMI-AUTO";
+        return "FULL-AUTO";
+    }
+    return "";
+}
 
 static function float WidthForSize(int SizeMode)
 {
@@ -159,6 +183,7 @@ simulated function UpdateVisor(float RealDelta)
     if (DisplayedGun != None && !Rig.bHolstered)
     {
         WeaponLine = DisplayedGun.ItemName;
+        VisorFireModeLine = FireModeLabelFor(DisplayedGun);
         DisplayedLoaded = Max(0, DisplayedGun.MagAmmoRemaining);
         DisplayedSpare = Max(0, DisplayedGun.AmmoAmount(0) - DisplayedLoaded);
         D = KFVRTrackedDualies(DisplayedGun);
@@ -179,6 +204,7 @@ simulated function UpdateVisor(float RealDelta)
     {
         WeaponLine = "HOLSTERED";
         AmmoLine = "--";
+        VisorFireModeLine = "";
     }
 
     bBossActive = False;
@@ -210,8 +236,8 @@ simulated function UpdateVisor(float RealDelta)
     }
 
     Combined = DisplayedHealth $ "|" $ DisplayedArmor $ "|" $ VisorWeight $ "/" $ VisorMaxWeight
-        $ "|" $ DisplayedCashAmount $ "|" $ WeaponLine $ "|" $ AmmoLine $ "|" $ VisorWaveLine
-        $ "|" $ bRenderedSimplified $ "|" $ RenderedVisorSize;
+        $ "|" $ DisplayedCashAmount $ "|" $ WeaponLine $ "|" $ AmmoLine $ "|" $ VisorFireModeLine
+        $ "|" $ VisorWaveLine $ "|" $ bRenderedSimplified $ "|" $ RenderedVisorSize;
     if (Combined != PreviousText)
     {
         PreviousText = Combined;
@@ -284,7 +310,15 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(718, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
         Tex.DrawTile(719, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
         Tex.DrawTile(676, 162, 54, 5,  0, 0, 1, 1, White, Crimson);
-        DrawFittedText(Tex, 742, 76, 254, 112, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+        if (VisorFireModeLine != "")
+        {
+            DrawFittedText(Tex, 740, 62, 258, 92, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+            DrawFittedText(Tex, 738, 158, 262, 48, VisorFireModeLine, KFBodyFont, MakeColor(255, 224, 128), True);
+        }
+        else
+        {
+            DrawFittedText(Tex, 742, 76, 254, 112, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+        }
         return;
     }
 
@@ -332,13 +366,16 @@ simulated event RenderTexture(ScriptedTexture Tex)
     DrawFittedText(Tex, 560, 150, 150, 48, string(DisplayedCashAmount), KFBodyFont, GoldCol, True);
     DrawFittedText(Tex, 560, 202, 150, 26, "DOSH", SmallFont, GoldCol, True);
 
-    // 5. Weapon & Ammo
+    // 5. Weapon & Ammo (same 282x152 box; displays current fire rate right beneath ammo!)
     DrawHudBox(Tex, 730, 84, 282, 152, Crimson, DarkGlass);
     if (IconBullets != None)
         Tex.DrawTile(744, 102, 44, 44, 0, 0, IconBullets.USize, IconBullets.VSize, IconBullets, Crimson);
     DrawFittedText(Tex, 792, 98, 208, 52, WeaponLine, TextFont, Ink, False);
-    DrawFittedText(Tex, 744, 152, 256, 56, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
-    DrawFittedText(Tex, 744, 208, 256, 22, "AMMO", SmallFont, MakeColor(214, 150, 150), True);
+    DrawFittedText(Tex, 744, 146, 256, 52, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+    if (VisorFireModeLine != "")
+        DrawFittedText(Tex, 744, 200, 256, 30, VisorFireModeLine, TextFont, MakeColor(255, 224, 128), True);
+    else
+        DrawFittedText(Tex, 744, 208, 256, 22, "AMMO", SmallFont, MakeColor(214, 150, 150), True);
 }
 
 simulated function Destroyed()
