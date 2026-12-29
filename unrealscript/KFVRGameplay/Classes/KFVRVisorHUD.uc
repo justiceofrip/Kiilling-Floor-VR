@@ -97,7 +97,7 @@ simulated function UpdateVisor(float RealDelta)
     if (Rig != None) SizeMode = Rig.EffectiveVisorSize();
     if (Rig == None || SizeMode <= 0 || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
         || !Rig.Active() || Rig.Tracking.UnitsPerMetre < 1.0
-        || (Rig.VRMenu != None && Rig.VRMenu.bOpen)
+        || Rig.IsModalMenuOpen()
         || (Rig.Trader != None && Rig.Trader.bOpen)
         || (Rig.WeaponWheel != None && Rig.WeaponWheel.bOpen))
     {

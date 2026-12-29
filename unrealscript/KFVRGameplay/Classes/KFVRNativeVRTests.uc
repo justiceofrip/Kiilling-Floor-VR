@@ -22,6 +22,7 @@ function int Main(string Parms)
     local byte LobbyR;
     local int AddR, AddL, HStep;
     local string HTitle, HLine1, HLine2;
+    local array<string> PerkLines;
     local KFVRMagazineState MagFlickState;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -528,15 +529,15 @@ function int Main(string Parms)
         && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.70) == 1
         && class'KFVRRigEditPanel'.static.ButtonAtUV(0.50, 0.86) == 2,
         "3D Rig Editor dual-profile visibility (Full Rig vs Radial Frag+Pouch), opacity slider, and control panel buttons work cleanly");
-    Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.40, LobbyR) == 0
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.45, 0.64, LobbyR) == 2 && LobbyR != 0
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.75, LobbyR) == 3 && LobbyR == 0
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.25, LobbyR) == 5
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.74, LobbyR) == 6
+    Check(class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.56, LobbyR) == 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.42, 0.71, LobbyR) == 2 && LobbyR != 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.15, 0.78, LobbyR) == 3 && LobbyR == 0
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.25, 0.44, LobbyR) == 5
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.75, LobbyR) == 6
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.18, 0.88, LobbyR) == 7
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.50, 0.88, LobbyR) == 8
         && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.82, 0.88, LobbyR) == 9,
-        "Unified Match Lobby hit-tester maps Difficulty, Length, Character, Class, single Map Card, READY UP, and nav cleanly");
+        "Unified Match Lobby hit-tester maps Difficulty, Length, Character, Class, Map Card, READY UP, and nav cleanly");
     Check(class'KFVRMainMenu'.static.OptionsListHitAtUV(0.40, 0.25) == 0
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.24) == 10
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.72) == 11
@@ -609,9 +610,9 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.GalleryNavAtUV(0.92, 0.80) == 1
         && class'KFVRMainMenu'.static.ScrollRowFromTrackV(0.27, 27) == 0
         && class'KFVRMainMenu'.static.ScrollRowFromTrackV(0.74, 27) == 6
-        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.55, LobbyR) == 10
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.22, LobbyR) == 10
         && Abs(class'KFVRMainMenu'.static.ShortestYawDeltaRad(0.1, 6.2) - 0.183185) < 0.02,
-        "Scrollable Map & Character Portrait galleries hit-test scroll rail, track jump, survivor card, and 360-deg spin wrap");
+        "Scrollable Map & Character Portrait galleries hit-test scroll rail, track jump, survivor portrait header, and yaw delta");
     Check(class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.75, 0.86, 0.45, False, False)
         && !class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.75, 0.30, 0.45, False, False)
         && !class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.10, 0.90, 0.45, False, False)
@@ -634,6 +635,35 @@ function int Main(string Parms)
         && class'KFVRChamberReload'.static.TubeShotgunStage(1, False, False) == 3
         && class'KFVRChamberReload'.static.FeederBoneFor(None) == '',
         "Shotgun sticky pump retention and empty right-side breech -> pump forward -> bottom loading port stages work cleanly");
+
+    // 31. v0.2.40: West London Church Hub main menu, fixed Altar board, Alcove 3D Rig Editor,
+    // free Hub Trader, base-game Perk Stat Boosts, and Co-op Ready Up / Host Force Start permissions
+    Check(class'KFVRDevMutator'.static.IsWestLondonMapName("KF-WestLondon")
+        && !class'KFVRDevMutator'.static.IsWestLondonMapName("KF-Biohazard")
+        && VSize(class'KFVRDevMutator'.static.ChurchHubSpawnPosForSlot(0) - class'KFVRDevMutator'.static.ChurchHubSpawnPosForSlot(1)) > 35.0
+        && class'KFVRMainMenu'.static.ChurchAltarMenuRotation() == rot(0, 32768, 0)
+        && class'KFVRHolsterProps'.static.ChurchAlcoveMannequinYaw() == 16384,
+        "West London Church Hub map detection, Co-op nave spawns, fixed Altar rotation, and Alcove 3D Rig orientation resolve cleanly");
+    Check(InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(False, False, True), "KF-WestLondon.rom") == 0
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(False, False, True), "KFVRMenu=1") > 0
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?Listen") > 0
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "KFVRHostLobby=1") > 0,
+        "Church Hub URL builder targets KF-WestLondon exclusively and appends Listen + HostLobby for Co-op");
+    Check(class'KFVRMainMenu'.static.CanEditHostMatchSettings(NM_Standalone)
+        && class'KFVRMainMenu'.static.CanEditHostMatchSettings(NM_ListenServer)
+        && !class'KFVRMainMenu'.static.CanEditHostMatchSettings(NM_Client)
+        && !class'KFVRMainMenu'.static.CanForceStartMatch(NM_Standalone)
+        && class'KFVRMainMenu'.static.CanForceStartMatch(NM_ListenServer)
+        && !class'KFVRMainMenu'.static.CanForceStartMatch(NM_Client)
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.60, 0.75, LobbyR, True) == 6
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.85, 0.75, LobbyR, True) == 11,
+        "Co-op Lobby enforces Client read-only match settings and splits Host READY UP + FORCE START buttons cleanly");
+    Check(class'KFVRMainMenu'.static.SplitPerkEffects(class'KFVetSharpshooter'.default.LevelEffects[6], PerkLines) >= 6
+        && class'KFVRMainMenu'.static.SplitPerkEffects(class'KFVetFieldMedic'.default.LevelEffects[6], PerkLines) >= 9
+        && class'KFVRMainMenu'.static.SplitPerkEffects("A | B | C", PerkLines) == 3
+        && class'KFVRTraderPanel'.static.FormatHubPriceTag(1500, True) == "FREE"
+        && class'KFVRTraderPanel'.static.FormatHubPriceTag(1500, False) == "1500",
+        "Lobby splits live KF1 stock Perk LevelEffects cleanly and Church Hub Trader prices render FREE");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -102,6 +102,14 @@ function bool IsHandAvailable(bool bLeft)
     return Rig.bHolstered || Rig.Gun == None;
 }
 
+function bool IsHubLockedExitDoor(KFDoorMover Door)
+{
+    if (Door == None) return False;
+    if (Rig != None && Rig.bChurchHubMode && (Door.Tag == 'ChurchFrontDoors' || Door.Tag == 'ChurchSideDoors'))
+        return True;
+    return Door.bSealed || Door.bKeyLocked;
+}
+
 function ExecuteDoorToggle(KFDoorMover Door, int Gesture, float HandSpeedM)
 {
     local Pawn P;
@@ -115,7 +123,7 @@ function ExecuteDoorToggle(KFDoorMover Door, int Gesture, float HandSpeedM)
     P = Rig.PC.Pawn;
     Trig = Door.MyTrigger;
 
-    if (Door.bSealed || Door.bKeyLocked)
+    if (IsHubLockedExitDoor(Door))
     {
         RattleCount++;
         if (Door.ZombieHitSound != None)
@@ -182,7 +190,7 @@ function Update(KFVRWeaponRig R, float RealDelta)
 
     Rig = R;
     if (R == None || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
-        || !R.bTracking || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || !R.bTracking || (R.Trader != None && R.Trader.bOpen) || (!R.bChurchHubMode && R.VRMenu != None && R.VRMenu.bOpen))
     {
         ResetGrab();
         HoverDoor = None;
@@ -226,7 +234,7 @@ function Update(KFVRWeaponRig R, float RealDelta)
         LatM = VSize(TanV) / Units;
 
         // Continuous tactile creak ticks as you push/pull the handle before threshold
-        if (!bActionCommitted && !GrabbedDoor.bSealed && !GrabbedDoor.bKeyLocked)
+        if (!bActionCommitted && !IsHubLockedExitDoor(GrabbedDoor))
         {
             StepIdx = float(int(Abs(PushM) / 0.032));
             if (StepIdx > LastCreakStep && StepIdx <= 3.0)
@@ -236,7 +244,7 @@ function Update(KFVRWeaponRig R, float RealDelta)
             }
         }
 
-        Gesture = EvaluateDoorGesture(GrabbedDoor.bSealed || GrabbedDoor.bKeyLocked, PushM, LatM);
+        Gesture = EvaluateDoorGesture(IsHubLockedExitDoor(GrabbedDoor), PushM, LatM);
         if (Gesture == DOOR_ACT_Rattle)
         {
             if (!bRattleLatched)

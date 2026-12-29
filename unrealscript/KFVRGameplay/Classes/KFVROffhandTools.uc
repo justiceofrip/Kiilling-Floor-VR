@@ -468,7 +468,7 @@ function Update(KFVRWeaponRig R, float RealDelta)
     Rig = R;
     if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
         || !R.OffhandTracked() || R.bRigEditMode
-        || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
     {
         ResetTool();
         bGripArmed = False; bGripPrevious = False;

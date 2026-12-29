@@ -189,7 +189,7 @@ simulated function UpdateSight(bool bEnabled)
 
     if (!bEnabled || Rig == None || Rig.Gun == None || Rig.Visual == None || Rig.Visual.bHidden
         || Rig.bHolstered || !Rig.DominantTracked() || (Rig.Trader != None && Rig.Trader.bOpen)
-        || (Rig.VRMenu != None && Rig.VRMenu.bOpen))
+        || Rig.IsModalMenuOpen())
     {
         if (Rig != None && Rig.Visual != None)
             Rig.Visual.ApplyHoloLensGlass(False);

@@ -20,7 +20,7 @@ const GALLERY_COLS         = 3;
 
 var int ActiveScreen, OptionsReturnScreen, LobbyReturnScreen, CharReturnScreen;
 var int OptionsCategory, OptionsScroll;
-var bool bOpen, bSafeRoomMode, bSoloPaused, bNeedsRecenterOnWake;
+var bool bOpen, bSafeRoomMode, bChurchHubFixed, bLaserHoverBoard, bSoloPaused, bNeedsRecenterOnWake;
 var bool bLobbyHostMode, bLobbyReady;
 var float LobbyCountdown, SavedTimeDilation, LastUpdateRealTime;
 var int GameLengthIndex; // 0=Short (4), 1=Medium (7), 2=Long (10)
@@ -28,29 +28,85 @@ var int GameLengthIndex; // 0=Short (4), 1=Medium (7), 2=Long (10)
 var bool bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
 var bool bStickUpPrev, bStickDownPrev;
 var array<xUtil.PlayerRecord> CharRecords;
-var int CharIndex, LoadedLobbyCharIndex;
+var int CharIndex;
 var int HoverRow, LastHoverRow;
 var bool bHoverRightHalf, bLastHoverRightHalf;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var int MapGalleryPage, MapScrollRow, CharScrollRow;
 var int HoverGalleryTile, HoverGalleryNav;
-var float LobbyCharYawOffset, SpinDragStartRayYaw, SpinDragStartCharYaw;
-var bool bSpinDraggingChar, bHoverLobbyChar;
-var vector LobbyCharWorldPos;
 var Material MapThumbnails[27];
 var byte MapThumbLoaded[27];
 var Material PerkIcons[7];
+var Material PerkGoldIcons[7];
 var byte PerkIconsLoaded;
 var string JoinAddressEdit, JoinStatusNote;
 var string TitleLine, HintLine;
 var float CursorU, CursorV;
 var KFVRHoloFrame PointerBeam, PointerDot, MapPreviewScreen, MapPreviewFrame, MapPreviewHeader;
-var KFVRHoloFrame LobbyCharPreview, LobbyCharPedestal;
-var Mesh LobbyCharMesh;
-var ConstantColor BeamColor, DotColor, PreviewFrameColor, PreviewAccentColor, PreviewFallbackColor, PedestalColor;
+var ConstantColor BeamColor, DotColor, PreviewFrameColor, PreviewAccentColor, PreviewFallbackColor;
 var FinalBlend BeamMaterial, MapPreviewMat;
 var int LoadedPreviewMapIndex;
 var vector BoardAnchor;
+
+static function vector ChurchAltarMenuLocation()
+{
+    // Fixed squarely in front of the pulpit/altar on the KF-WestLondon Church stage!
+    return vect(-2335.0, 305.0, -3692.0);
+}
+
+static function rotator ChurchAltarMenuRotation()
+{
+    // Facing straight -X down the central red carpet aisle toward spawn (ZERO rotation!)
+    return rot(0, 32768, 0);
+}
+
+static function string BuildChurchHubUrl(bool bListenHost, bool bNativeHands, bool bPhysReloads)
+{
+    local string Url;
+    Url = "KF-WestLondon.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=2?KFVRMenu=1?KFVRSandbox=0";
+    if (bListenHost) Url = Url $ "?KFVRHostLobby=1?Listen";
+    if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
+    if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
+    return Url;
+}
+
+static function bool CanEditHostMatchSettings(LevelInfo.ENetMode NetMode)
+{
+    return NetMode != NM_Client;
+}
+
+static function bool CanForceStartMatch(LevelInfo.ENetMode NetMode)
+{
+    return NetMode == NM_ListenServer;
+}
+
+// Split stock KFVeterancyTypes.LevelEffects[Level] pipe-delimited string into crisp display lines.
+static function int SplitPerkEffects(string RawEffects, out array<string> OutLines)
+{
+    local string Rest, Seg;
+    local int Bar;
+    OutLines.Length = 0;
+    Rest = RawEffects;
+    while (Len(Rest) > 0)
+    {
+        Bar = InStr(Rest, "|");
+        if (Bar >= 0)
+        {
+            Seg = Left(Rest, Bar);
+            Rest = Mid(Rest, Bar + 1);
+        }
+        else
+        {
+            Seg = Rest;
+            Rest = "";
+        }
+        while (Len(Seg) > 0 && Left(Seg, 1) == " ") Seg = Mid(Seg, 1);
+        while (Len(Seg) > 0 && Right(Seg, 1) == " ") Seg = Left(Seg, Len(Seg) - 1);
+        if (Seg != "")
+            OutLines[OutLines.Length] = Seg;
+    }
+    return OutLines.Length;
+}
 
 static function int TotalMapCount()
 {
@@ -249,42 +305,54 @@ static function float ShortestYawDeltaRad(float NewYawRad, float StartYawRad)
     return D;
 }
 
-// Pure Unified Match Lobby hit-tester (single Map Select via Map Card on right, 4 clean rows on left):
+// Pure Unified Match Lobby hit-tester (expanded Portrait + Class Stat Boosts on right, Squad/Map/Setup on left):
 //  0=DIFFICULTY (< / >), 1=MATCH LENGTH, 2=CHARACTER GALLERY (>), 3=CLASS/PERK (< / >),
-//  5=MAP SELECT CARD (opens Map Gallery), 6=READY UP, 7=BACK, 8=OPTIONS, 9=3D RIG EDITOR,
-//  10=SURVIVOR PORTRAIT CARD (also opens Character Gallery)
-static function int LobbyWidgetAtUV(float U, float V, out byte RightSide)
+//  5=MAP SELECT CARD (opens Map Gallery), 6=READY UP, 7=BACK, 8=OPTIONS, 9=3D RIG EDITOR/ALCOVE,
+//  10=SURVIVOR PORTRAIT CARD (also opens Character Gallery), 11=HOST FORCE START (Listen Server only)
+static function int LobbyWidgetAtUV(float U, float V, out byte RightSide, optional bool bHasForceStart)
 {
     local float Px, Py;
     local int Row;
     RightSide = 0;
     Px = U * 1024.0;
     Py = V * 1024.0;
-    // Bottom 3 navigation buttons (Y=858..958)
-    if (Py >= 858.0 && Py <= 958.0)
+    // Bottom 3 navigation buttons (Y=860..958)
+    if (Py >= 860.0 && Py <= 958.0)
     {
         if (Px >= 36.0 && Px <= 336.0) return 7;
         if (Px >= 362.0 && Px <= 662.0) return 8;
         if (Px >= 688.0 && Px <= 988.0) return 9;
         return -1;
     }
-    // Left column: 4 clean setup rows (X=36..514, Y=374..838, pitch 116px, height 100px)
-    if (Px >= 36.0 && Px <= 514.0 && Py >= 374.0 && Py < 838.0)
+    // Left column (X=36..492): Map Select Card (Y=354..538), 4 setup rows (Y=552..846, pitch 74, height 64)
+    if (Px >= 36.0 && Px <= 492.0)
     {
-        Row = int((Py - 374.0) / 116.0);
-        if (Row >= 0 && Row <= 3 && (Py - (374.0 + float(Row) * 116.0)) <= 100.0)
+        if (Py >= 354.0 && Py <= 538.0) return 5;
+        if (Py >= 552.0 && Py < 848.0)
         {
-            if (Px >= 340.0) RightSide = 1;
-            return Row;
+            Row = int((Py - 552.0) / 74.0);
+            if (Row >= 0 && Row <= 3 && (Py - (552.0 + float(Row) * 74.0)) <= 64.0)
+            {
+                if (Px >= 325.0) RightSide = 1;
+                return Row;
+            }
         }
         return -1;
     }
-    // Right column: Single Map Select card (Y=128..426), Survivor Portrait card (Y=444..682), Ready Up (Y=698..832)
-    if (Px >= 534.0 && Px <= 988.0)
+    // Right column (X=508..988): Expanded Survivor Portrait & Perk Boosts (Y=124..686), Ready / Force Start (Y=700..842)
+    if (Px >= 508.0 && Px <= 988.0)
     {
-        if (Py >= 128.0 && Py <= 426.0) return 5;
-        if (Py >= 444.0 && Py <= 682.0) return 10;
-        if (Py >= 698.0 && Py <= 832.0) return 6;
+        if (Py >= 124.0 && Py <= 340.0) return 10; // Click top header or Portrait to open Character Gallery
+        if (Py >= 700.0 && Py <= 842.0)
+        {
+            if (bHasForceStart)
+            {
+                if (Px <= 740.0) return 6;  // READY UP
+                if (Px >= 752.0) return 11; // FORCE START
+                return -1;
+            }
+            return 6;
+        }
     }
     return -1;
 }
@@ -443,15 +511,45 @@ function EnsureSingleMapThumb(int Idx)
 
 function EnsurePerkIcons()
 {
+    local int I;
+    local class<KFVeterancyTypes> Vet;
     if (PerkIconsLoaded != 0) return;
     PerkIconsLoaded = 1;
-    PerkIcons[0] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_FieldMedic", class'Material', True));
-    PerkIcons[1] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Support", class'Material', True));
-    PerkIcons[2] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Sharpshooter", class'Material', True));
-    PerkIcons[3] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Commando", class'Material', True));
-    PerkIcons[4] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Berserker", class'Material', True));
-    PerkIcons[5] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Firebug", class'Material', True));
-    PerkIcons[6] = Material(DynamicLoadObject("KillingFloorHUD.Perks.Perk_Demolition", class'Material', True));
+    for (I = 0; I < 7; I++)
+    {
+        Vet = PerkClassAt(I);
+        if (Vet != None)
+        {
+            PerkIcons[I] = Vet.default.OnHUDIcon;
+            PerkGoldIcons[I] = Vet.default.OnHUDGoldIcon;
+        }
+    }
+}
+
+function int CurrentPerkLevelFor(int PerkIdx)
+{
+    local class<KFVeterancyTypes> Vet;
+    local KFPlayerController KFPC;
+    local KFSteamStatsAndAchievements Stats;
+    local KFPlayerReplicationInfo KFPRI;
+    local int Lv;
+    Vet = PerkClassAt(PerkIdx);
+    if (Vet == None) return 0;
+    if (Rig != None && Rig.PC != None)
+    {
+        KFPC = KFPlayerController(Rig.PC);
+        if (KFPC != None)
+            Stats = KFSteamStatsAndAchievements(KFPC.SteamStatsAndAchievements);
+        if (Stats != None && Stats.bInitialized)
+        {
+            Lv = Stats.PerkHighestLevelAvailable(Vet.default.PerkIndex);
+            if (Lv >= 0) return Clamp(Lv, 0, 6);
+        }
+        KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+        if (KFPRI != None && KFPRI.ClientVeteranSkill == Vet)
+            return Clamp(KFPRI.ClientVeteranSkillLevel, 0, 6);
+    }
+    return 0;
 }
 
 simulated function bool Initialize(KFVRWeaponRig R)
@@ -483,24 +581,6 @@ simulated function bool Initialize(KFVRWeaponRig R)
         PointerDot.Skins[0] = DotColor;
         PointerDot.bHidden = True;
     }
-    PedestalColor = new(None) class'ConstantColor';
-    PedestalColor.Color = MakeColor(78, 22, 26);
-    LobbyCharPedestal = Spawn(class'KFVRHoloFrame', self);
-    if (LobbyCharPedestal != None)
-    {
-        LobbyCharPedestal.SetStaticMesh(StaticMesh'KFVRZoneSphere');
-        LobbyCharPedestal.Skins[0] = PedestalColor;
-        LobbyCharPedestal.bUnlit = True;
-        LobbyCharPedestal.bHidden = True;
-    }
-    LobbyCharPreview = Spawn(class'KFVRHoloFrame', self);
-    if (LobbyCharPreview != None)
-    {
-        LobbyCharPreview.bUnlit = False;
-        LobbyCharPreview.AmbientGlow = 56;
-        LobbyCharPreview.bHidden = True;
-    }
-    LobbyCharMesh = None;
     PreviewFrameColor = new(None) class'ConstantColor';
     PreviewFrameColor.Color = MakeColor(16, 18, 22);
     PreviewAccentColor = new(None) class'ConstantColor';
@@ -520,8 +600,6 @@ simulated function bool Initialize(KFVRWeaponRig R)
     MapPreviewScreen = Spawn(class'KFVRHoloFrame', self);
     if (MapPreviewScreen != None) { MapPreviewScreen.bUnlit = True; MapPreviewScreen.Skins[0] = MapPreviewMat; MapPreviewScreen.bHidden = True; }
     LoadedPreviewMapIndex = -1;
-    LoadedLobbyCharIndex = -1;
-    LobbyCharYawOffset = 0.0;
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; GameLengthIndex = 1; MenuPerkIndex = 0;
     MapScrollRow = 0; CharScrollRow = 0;
     HoverRow = -1; LastHoverRow = -1;
@@ -544,133 +622,14 @@ function HideMapPreview()
     if (MapPreviewHeader != None) MapPreviewHeader.bHidden = True;
 }
 
-function HideLobbyCharPreview()
-{
-    if (LobbyCharPreview != None) LobbyCharPreview.bHidden = True;
-    if (LobbyCharPedestal != None) LobbyCharPedestal.bHidden = True;
-}
-
-function RefreshLobbyCharPreview()
-{
-    local vector Front, Right, Up, CharPos, BasePos, FaceDir;
-    local rotator CharRot;
-    local float Units, PreviewScale;
-    local Pawn P;
-    local Mesh NewMesh;
-    local Material BodyMat, FaceMat;
-    local xUtil.PlayerRecord Rec;
-    local int I;
-
-    if (LobbyCharPreview == None || Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0)
-    {
-        HideLobbyCharPreview();
-        return;
-    }
-    if (!bOpen || bHidden || (ActiveScreen != SCR_LOBBY && ActiveScreen != SCR_CHAR_GALLERY))
-    {
-        HideLobbyCharPreview();
-        return;
-    }
-
-    P = Rig.PC.Pawn;
-    // Directly load the chosen character record's exact Mesh + BodySkin + FaceSkin so the 3D preview
-    // ALWAYS matches the selected survivor (SPECIES_KFMaleHuman.Setup early-outs if Pawn.bAlreadySetup!).
-    if (CharRecords.Length > 0)
-    {
-        CharIndex = Clamp(CharIndex, 0, CharRecords.Length - 1);
-        if (LoadedLobbyCharIndex != CharIndex || LobbyCharMesh == None)
-        {
-            Rec = CharRecords[CharIndex];
-            NewMesh = Mesh(DynamicLoadObject(Rec.MeshName, class'Mesh', True));
-            if (NewMesh == None && P != None) NewMesh = P.Mesh;
-            if (NewMesh != None)
-            {
-                LobbyCharPreview.SetDrawType(DT_Mesh);
-                LobbyCharPreview.LinkMesh(NewMesh);
-                LobbyCharMesh = NewMesh;
-                if (LobbyCharPreview.HasAnim('Idle_Rest')) LobbyCharPreview.LoopAnim('Idle_Rest', 0.35, 0.0);
-                else if (LobbyCharPreview.HasAnim('Idle_Knife')) LobbyCharPreview.LoopAnim('Idle_Knife', 0.35, 0.0);
-                BodyMat = Material(DynamicLoadObject(Rec.BodySkinName, class'Material', True));
-                FaceMat = Material(DynamicLoadObject(Rec.FaceSkinName, class'Material', True));
-                LobbyCharPreview.Skins.Length = 2;
-                LobbyCharPreview.Skins[0] = BodyMat;
-                LobbyCharPreview.Skins[1] = FaceMat;
-                LoadedLobbyCharIndex = CharIndex;
-            }
-        }
-    }
-    else if (P != None && P.Mesh != None)
-    {
-        if (LobbyCharMesh != P.Mesh)
-        {
-            LobbyCharPreview.SetDrawType(DT_Mesh);
-            LobbyCharPreview.LinkMesh(P.Mesh);
-            LobbyCharMesh = P.Mesh;
-            if (LobbyCharPreview.HasAnim('Idle_Rest')) LobbyCharPreview.LoopAnim('Idle_Rest', 0.35, 0.0);
-        }
-        LobbyCharPreview.Skins.Length = P.Skins.Length;
-        for (I = 0; I < P.Skins.Length; I++) LobbyCharPreview.Skins[I] = P.Skins[I];
-    }
-
-    if (LobbyCharMesh == None) { HideLobbyCharPreview(); return; }
-
-    // Compact proportional scale (~0.56 vs previous 0.78) shifted ~1 foot (+0.32m) further right of the board,
-    // standing cleanly upright on its turntable pedestal and spinnable 360 deg via the menu laser!
-    PreviewScale = 0.56;
-    if (P != None)
-    {
-        LobbyCharPreview.PrePivot = P.PrePivot;
-        LobbyCharPreview.SetDrawScale(P.DrawScale * PreviewScale);
-        LobbyCharPreview.SetDrawScale3D(P.DrawScale3D);
-    }
-    else
-    {
-        LobbyCharPreview.SetDrawScale(PreviewScale);
-        LobbyCharPreview.SetDrawScale3D(vect(1, 1, 1));
-    }
-
-    Units = Rig.Tracking.UnitsPerMetre;
-    GetAxes(Rotation, Front, Right, Up);
-    CharPos = Location - Right * (1.26 * Units) + Front * (0.12 * Units) - Up * (0.04 * Units);
-    LobbyCharWorldPos = CharPos;
-
-    FaceDir = Normal(Front * 0.94 + Right * 0.34);
-    FaceDir.Z = 0.0;
-    if (VSize(FaceDir) < 0.1) FaceDir = vect(1, 0, 0);
-    CharRot = rotator(Normal(FaceDir));
-    CharRot.Yaw += int(LobbyCharYawOffset * 10430.378);
-    CharRot.Pitch = 0; CharRot.Roll = 0;
-
-    LobbyCharPreview.SetLocation(CharPos);
-    LobbyCharPreview.SetRotation(CharRot);
-    // Keep Lobby 3D survivor standing tall and upright (never hunched in Idle_Rest)!
-    LobbyCharPreview.SetBoneDirection('CHR_Spine1', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
-    LobbyCharPreview.SetBoneDirection('CHR_Spine2', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
-    LobbyCharPreview.SetBoneDirection('CHR_Spine3', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
-    LobbyCharPreview.SetBoneDirection('CHR_Ribcage', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
-    LobbyCharPreview.bHidden = False;
-
-    if (LobbyCharPedestal != None)
-    {
-        BasePos = CharPos;
-        BasePos.Z -= PreviewScale * 51.0;
-        LobbyCharPedestal.SetLocation(BasePos);
-        LobbyCharPedestal.SetRotation(CharRot);
-        LobbyCharPedestal.SetDrawScale(Units * 0.28 / 100.0);
-        LobbyCharPedestal.SetDrawScale3D(vect(1.0, 1.0, 0.04));
-        LobbyCharPedestal.bHidden = False;
-    }
-}
-
 function RefreshMapPreview()
 {
     local vector Front, Right, Up, PreviewPos, PFront, PRight, PUp;
     local rotator PreviewRot;
-    local float Units;
+    local float BoardH;
     local int PreviewIdx;
-    RefreshLobbyCharPreview();
     if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
-    // Show side 3D Map Preview monitor ONLY in Map Gallery (Lobby already embeds the Map Select card + 3D Character beside it!)
+    // Show side 3D Map Preview monitor ONLY in Map Gallery
     if (!bOpen || bHidden || ActiveScreen != SCR_MAP_GALLERY)
     {
         HideMapPreview();
@@ -692,9 +651,9 @@ function RefreshMapPreview()
             MapPreviewMat.Material = PreviewFallbackColor;
         MapPreviewScreen.Skins[0] = MapPreviewMat;
     }
-    Units = Rig.Tracking.UnitsPerMetre;
+    BoardH = FMax(32.0, DrawScale * 100.0);
     GetAxes(Rotation, Front, Right, Up);
-    PreviewPos = Location - Right * (0.93 * Units) + Front * (0.09 * Units) + Up * (0.16 * Units);
+    PreviewPos = Location - Right * (BoardH * 0.99) + Front * (BoardH * 0.09) + Up * (BoardH * 0.16);
     PFront = Normal(Front * 0.96 + Right * 0.28);
     PRight = Normal(Right - PFront * (Right dot PFront));
     PUp = Normal(PFront cross PRight);
@@ -702,23 +661,23 @@ function RefreshMapPreview()
 
     MapPreviewScreen.SetLocation(PreviewPos);
     MapPreviewScreen.SetRotation(PreviewRot);
-    MapPreviewScreen.SetDrawScale(Units * 0.64 / 100.0);
+    MapPreviewScreen.SetDrawScale(BoardH * 0.68 / 100.0);
     MapPreviewScreen.SetDrawScale3D(vect(1.0, 1.0, 1.25));
     MapPreviewScreen.bHidden = False;
 
     if (MapPreviewFrame != None)
     {
-        MapPreviewFrame.SetLocation(PreviewPos - PFront * (0.008 * Units));
+        MapPreviewFrame.SetLocation(PreviewPos - PFront * (BoardH * 0.009));
         MapPreviewFrame.SetRotation(PreviewRot);
-        MapPreviewFrame.SetDrawScale(Units * 0.68 / 100.0);
+        MapPreviewFrame.SetDrawScale(BoardH * 0.72 / 100.0);
         MapPreviewFrame.SetDrawScale3D(vect(1.0, 1.0, 1.32));
         MapPreviewFrame.bHidden = False;
     }
     if (MapPreviewHeader != None)
     {
-        MapPreviewHeader.SetLocation(PreviewPos + PUp * (0.215 * Units) - PFront * (0.004 * Units));
+        MapPreviewHeader.SetLocation(PreviewPos + PUp * (BoardH * 0.23) - PFront * (BoardH * 0.004));
         MapPreviewHeader.SetRotation(PreviewRot);
-        MapPreviewHeader.SetDrawScale(Units * 0.68 / 100.0);
+        MapPreviewHeader.SetDrawScale(BoardH * 0.72 / 100.0);
         MapPreviewHeader.SetDrawScale3D(vect(1.0, 1.0, 0.05));
         MapPreviewHeader.bHidden = False;
     }
@@ -765,9 +724,8 @@ function SelectCharacter(int NewIndex)
     if (CharRecords.Length <= 0) LoadCharacterList();
     if (CharRecords.Length <= 0 || Rig == None || Rig.PC == None) return;
     CharIndex = Clamp(NewIndex, 0, CharRecords.Length - 1);
-    LoadedLobbyCharIndex = -1;
     Rig.PC.ConsoleCommand("ChangeCharacter " $ CharRecords[CharIndex].DefaultName);
-    if (Level.NetMode == NM_Standalone)
+    if (Level.NetMode == NM_Standalone || Level.NetMode == NM_ListenServer)
     {
         KFP = KFHumanPawn(Rig.PC.Pawn);
         if (KFP != None)
@@ -778,7 +736,10 @@ function SelectCharacter(int NewIndex)
             if (Rig.BodyReplica != None) Rig.BodyReplica.bCalibrated = False;
         }
     }
-    RefreshLobbyCharPreview();
+    else if (Rig.BodyReplica != None)
+    {
+        Rig.BodyReplica.ServerApplyCharacterLive(CharRecords[CharIndex].DefaultName);
+    }
 }
 
 function StepCharacter(int Delta)
@@ -812,11 +773,32 @@ function SanitizeScreenState()
         CharReturnScreen = SCR_LOBBY;
 }
 
+function AnchorToChurchAltar()
+{
+    BoardAnchor = ChurchAltarMenuLocation();
+    SetLocation(BoardAnchor);
+    SetRotation(ChurchAltarMenuRotation());
+    // Large fixed stage terminal (~2.36m tall x ~2.78m wide) facing straight down the nave!
+    SetDrawScale(1.18);
+    SetDrawScale3D(vect(1.0, 1.18, 2.0));
+    bNeedsRecenterOnWake = False;
+    bPokeLatchedMenu = False;
+    bSelectArmed = False;
+    bCloseArmed = False;
+    SanitizeScreenState();
+    RefreshMapPreview();
+}
+
 function RecenterToHead()
 {
     local vector X, Y, Z;
     local rotator BaseRot, Tilt;
     local float Units;
+    if (bChurchHubFixed)
+    {
+        AnchorToChurchAltar();
+        return;
+    }
     if (Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     Units = Rig.Tracking.UnitsPerMetre;
     BaseRot = Rig.GetViewForwardRotation();
@@ -831,7 +813,6 @@ function RecenterToHead()
     bPokeLatchedMenu = False;
     bSelectArmed = False;
     bCloseArmed = False;
-    bSpinDraggingChar = False;
     SanitizeScreenState();
     RefreshMapPreview();
 }
@@ -853,10 +834,24 @@ function OpenMenu(optional bool SafeRoom)
     local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     bSafeRoomMode = SafeRoom;
-    if (SafeRoom) ActiveScreen = SCR_MAIN;
-    else ActiveScreen = SCR_PAUSE;
+    bChurchHubFixed = SafeRoom && Rig.bChurchHubMode;
+    bLobbyHostMode = (Level.NetMode == NM_ListenServer);
+    if (bChurchHubFixed && (Rig.bHostLobbyStart || Level.NetMode == NM_ListenServer || Level.NetMode == NM_Client))
+    {
+        ActiveScreen = SCR_LOBBY;
+        LobbyReturnScreen = SCR_MAIN;
+    }
+    else if (SafeRoom)
+    {
+        ActiveScreen = SCR_MAIN;
+        LobbyReturnScreen = SCR_MAIN;
+    }
+    else
+    {
+        ActiveScreen = SCR_PAUSE;
+        LobbyReturnScreen = SCR_PAUSE;
+    }
     OptionsReturnScreen = ActiveScreen;
-    LobbyReturnScreen = ActiveScreen;
     CharReturnScreen = SCR_LOBBY;
     OptionsCategory = 0;
     OptionsScroll = 0;
@@ -864,9 +859,7 @@ function OpenMenu(optional bool SafeRoom)
     CharScrollRow = 0;
     bLobbyReady = False;
     LobbyCountdown = 0.0;
-    bSpinDraggingChar = False;
-    bHoverLobbyChar = False;
-    LoadedLobbyCharIndex = -1;
+    bLaserHoverBoard = False;
     JoinStatusNote = "";
     if (Rig.CfgJoinAddress != "") JoinAddressEdit = Rig.CfgJoinAddress;
     HoverGalleryTile = -1;
@@ -878,7 +871,9 @@ function OpenMenu(optional bool SafeRoom)
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
-    RecenterToHead();
+    if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
+    if (bChurchHubFixed) AnchorToChurchAltar();
+    else RecenterToHead();
     if (!SafeRoom && Level.NetMode == NM_Standalone && !bSoloPaused)
     {
         SavedTimeDilation = FClamp(Level.TimeDilation, 0.1, 2.0);
@@ -909,14 +904,18 @@ function Material CurrentCharacterPortrait()
 
 function SuspendVisuals()
 {
+    bLaserHoverBoard = False;
+    if (bChurchHubFixed)
+    {
+        if (PointerBeam != None) PointerBeam.bHidden = True;
+        if (PointerDot != None) PointerDot.bHidden = True;
+        return;
+    }
     bHidden = True;
     bNeedsRecenterOnWake = True;
-    bSpinDraggingChar = False;
-    bHoverLobbyChar = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
     HideMapPreview();
-    HideLobbyCharPreview();
 }
 
 function ReleaseGalleryThumbnails()
@@ -941,13 +940,13 @@ function CloseMenu()
     }
     bLobbyReady = False;
     LobbyCountdown = 0.0;
+    bLaserHoverBoard = False;
     if (!bOpen) return;
     bOpen = False; bHidden = True; HoverRow = -1; LastHoverRow = -1;
     bHoverRightHalf = False; bLastHoverRightHalf = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
     HideMapPreview();
-    HideLobbyCharPreview();
     ReleaseGalleryThumbnails();
     if (Rig != None)
     {
@@ -1101,6 +1100,12 @@ function ExecuteOptionItem(int Cat, int Idx)
         else if (Idx == 2) Rig.bCfgRigDisabled = !Rig.bCfgRigDisabled;
         else if (Idx == 3)
         {
+            if (bChurchHubFixed)
+            {
+                Rig.ShowRigToast("3D RIG EDITOR ALCOVE", "Walk to the left stained-glass corridor", "Permanently open between the two pillars!", 3.2);
+                PulseDominant(0.22, 16);
+                return;
+            }
             if (bSafeRoomMode) Rig.bReturnToMenuAfterRigEdit = True;
             CloseMenu();
             if (!Rig.bRigEditMode) Rig.ToggleRigEditMode();
@@ -1139,7 +1144,6 @@ function ExecuteOptionItem(int Cat, int Idx)
             CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
             HoverGalleryTile = -1; HoverGalleryNav = -1;
             ActiveScreen = SCR_CHAR_GALLERY;
-            RefreshLobbyCharPreview();
             PulseDominant(0.24, 18);
             Snapshot();
             return;
@@ -1161,8 +1165,45 @@ function ExecuteSimpleRow(int Row)
 
     if (ActiveScreen == SCR_MAIN)
     {
+        if (Level.NetMode == NM_Client)
+        {
+            if (Row == 0)
+            {
+                bLobbyHostMode = False;
+                LobbyReturnScreen = SCR_MAIN;
+                ActiveScreen = SCR_LOBBY;
+                EnsureSingleMapThumb(MapIndex);
+            }
+            else if (Row == 1)
+            {
+                OptionsReturnScreen = SCR_MAIN;
+                ActiveScreen = SCR_OPTIONS_HUB;
+            }
+            else if (Row == 2)
+            {
+                Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+                CloseMenu();
+                Rig.PC.ConsoleCommand("FLUSH");
+                Rig.PC.ConsoleCommand("OBJ GARBAGE");
+                Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
+                return;
+            }
+            PulseDominant(0.28, 20);
+            Snapshot();
+            return;
+        }
         if (Row == 0)
         {
+            if (Level.NetMode == NM_ListenServer)
+            {
+                // Return to solo Church Hub before solo lobby
+                Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+                CloseMenu();
+                Rig.PC.ConsoleCommand("FLUSH");
+                Rig.PC.ConsoleCommand("OBJ GARBAGE");
+                Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
+                return;
+            }
             bLobbyHostMode = False;
             bLobbyReady = False; LobbyCountdown = 0.0;
             LobbyReturnScreen = SCR_MAIN;
@@ -1171,6 +1212,16 @@ function ExecuteSimpleRow(int Row)
         }
         else if (Row == 1)
         {
+            if (bChurchHubFixed && Level.NetMode == NM_Standalone)
+            {
+                // Open the live Co-op West London Church Hub Listen Server so friends can join right in the church!
+                Url = BuildChurchHubUrl(True, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+                CloseMenu();
+                Rig.PC.ConsoleCommand("FLUSH");
+                Rig.PC.ConsoleCommand("OBJ GARBAGE");
+                Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
+                return;
+            }
             bLobbyHostMode = True;
             bLobbyReady = False; LobbyCountdown = 0.0;
             LobbyReturnScreen = SCR_MAIN;
@@ -1187,12 +1238,6 @@ function ExecuteSimpleRow(int Row)
         {
             OptionsReturnScreen = SCR_MAIN;
             ActiveScreen = SCR_OPTIONS_HUB;
-        }
-        else if (Row == 4)
-        {
-            CloseMenu();
-            Rig.TeleportToFiringRange();
-            return;
         }
         PulseDominant(0.28, 20);
         Snapshot();
@@ -1221,8 +1266,7 @@ function ExecuteSimpleRow(int Row)
         }
         else if (Row == 4)
         {
-            Url = "KF-Biohazard.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=2?KFVRMenu=1?KFVRSandbox=0";
-            if (Rig.bPhysicalReloadDefault) Url = Url $ "?KFVRPhysicalReloads=1";
+            Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
             CloseMenu();
             Rig.PC.ConsoleCommand("FLUSH");
             Rig.PC.ConsoleCommand("OBJ GARBAGE");
@@ -1266,12 +1310,38 @@ function ExecuteSimpleRow(int Row)
     }
 }
 
+function PublishHostLobbySettings()
+{
+    if (Level.NetMode == NM_ListenServer && Rig != None && Rig.BodyReplica != None)
+        Rig.BodyReplica.ServerHostLobbySettings(MapIndex, DiffIndex, GameLengthIndex);
+}
+
+function SetCoopReadyState(bool bNewReady)
+{
+    bLobbyReady = bNewReady;
+    if (Level.NetMode == NM_Standalone)
+    {
+        if (bLobbyReady) LobbyCountdown = 2.4;
+        else LobbyCountdown = 0.0;
+    }
+    else if (Rig != None && Rig.BodyReplica != None)
+    {
+        Rig.BodyReplica.ServerSetLobbyReady(bLobbyReady);
+    }
+}
+
 function ExecuteLobbyWidget(int Widget, bool bRightHalf)
 {
     if (Rig == None || Rig.PC == None) return;
     if (Widget == 5)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (!CanEditHostMatchSettings(Level.NetMode))
+        {
+            Rig.ShowRigToast("HOST CONTROLS MAP", "Only the Host can change map, difficulty & length", "Select your Character, Class & click READY UP!", 2.4);
+            PulseDominant(0.12, 12);
+            return;
+        }
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         ActiveScreen = SCR_MAP_GALLERY;
         MapScrollRow = Clamp(MapIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS));
         MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
@@ -1280,24 +1350,37 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
     }
     else if (Widget == 0)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (!CanEditHostMatchSettings(Level.NetMode))
+        {
+            Rig.ShowRigToast("HOST CONTROLS DIFFICULTY", "Only the Host can change match difficulty", "Click READY UP when your loadout is ready", 2.2);
+            PulseDominant(0.12, 12);
+            return;
+        }
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         if (bRightHalf) DiffIndex = (DiffIndex + 1) % 5;
         else DiffIndex = (DiffIndex + 4) % 5;
+        PublishHostLobbySettings();
     }
     else if (Widget == 1)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (!CanEditHostMatchSettings(Level.NetMode))
+        {
+            Rig.ShowRigToast("HOST CONTROLS LENGTH", "Only the Host can change match length", "Click READY UP when your loadout is ready", 2.2);
+            PulseDominant(0.12, 12);
+            return;
+        }
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         GameLengthIndex = (GameLengthIndex + 1) % 3;
+        PublishHostLobbySettings();
     }
     else if (Widget == 2 || Widget == 10)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         if (CharRecords.Length == 0) LoadCharacterList();
         CharReturnScreen = SCR_LOBBY;
         CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
         HoverGalleryTile = -1; HoverGalleryNav = -1;
         ActiveScreen = SCR_CHAR_GALLERY;
-        RefreshLobbyCharPreview();
     }
     else if (Widget == 3)
     {
@@ -1306,24 +1389,37 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
     }
     else if (Widget == 6)
     {
-        bLobbyReady = !bLobbyReady;
-        if (bLobbyReady) LobbyCountdown = 2.4;
-        else LobbyCountdown = 0.0;
+        SetCoopReadyState(!bLobbyReady);
+    }
+    else if (Widget == 11)
+    {
+        if (CanForceStartMatch(Level.NetMode) && Rig.BodyReplica != None)
+        {
+            PulseDominant(0.36, 26);
+            Rig.BodyReplica.ServerHostForceStart(MapIndex, DiffIndex, GameLengthIndex);
+            return;
+        }
     }
     else if (Widget == 7)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         ActiveScreen = LobbyReturnScreen;
     }
     else if (Widget == 8)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
         OptionsReturnScreen = SCR_LOBBY;
         ActiveScreen = SCR_OPTIONS_HUB;
     }
     else if (Widget == 9)
     {
-        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (bChurchHubFixed)
+        {
+            Rig.ShowRigToast("3D RIG EDITOR ALCOVE", "Walk over to the left stained-glass corridor!", "Permanently open between the two pillars", 3.0);
+            PulseDominant(0.22, 16);
+            return;
+        }
+        SetCoopReadyState(False);
         if (bSafeRoomMode) Rig.bReturnToMenuAfterRigEdit = True;
         CloseMenu();
         if (!Rig.bRigEditMode) Rig.ToggleRigEditMode();
@@ -1382,6 +1478,11 @@ function ExecuteJoinKey(int Key)
 function int SimpleRowCount()
 {
     if (ActiveScreen == SCR_CHEATS) return 7;
+    if (ActiveScreen == SCR_MAIN)
+    {
+        if (Level.NetMode == NM_Client) return 3;
+        return 4;
+    }
     return 5;
 }
 
@@ -1393,6 +1494,8 @@ function int HitTestSimpleRow(float U, float V)
     Py = V * 1024.0;
     Count = SimpleRowCount();
     if (Count == 7) { StartY = 210.0; Pitch = 108.0; Height = 88.0; }
+    else if (Count == 4) { StartY = 224.0; Pitch = 180.0; Height = 152.0; }
+    else if (Count == 3) { StartY = 260.0; Pitch = 200.0; Height = 166.0; }
     else { StartY = 216.0; Pitch = 148.0; Height = 122.0; }
     if (Py < StartY || Py >= StartY + float(Count) * Pitch) return -1;
     Row = int((Py - StartY) / Pitch);
@@ -1401,20 +1504,42 @@ function int HitTestSimpleRow(float U, float V)
     return -1;
 }
 
+function string RosterSignature()
+{
+    local KFVRBodyReplica Rep;
+    local PlayerController RepPC;
+    local string Sig;
+    if (Level.NetMode == NM_Standalone) return "";
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+    {
+        RepPC = PlayerController(Rep.Owner);
+        if (RepPC != None && RepPC.PlayerReplicationInfo != None)
+            Sig = Sig $ RepPC.PlayerReplicationInfo.PlayerName $ Rep.bNetLobbyReady $ ";";
+        else
+            Sig = Sig $ Rep.bNetLobbyReady $ ";";
+    }
+    return Sig;
+}
+
 function Snapshot()
 {
     local string Combined;
+    local int NetCd;
     if (Surface == None) return;
     SanitizeScreenState();
     if (ActiveScreen == SCR_MAP_GALLERY) EnsureGalleryThumbsForScroll(MapScrollRow);
     else if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
 
+    NetCd = 0;
+    if (Rig != None && Rig.BodyReplica != None) NetCd = Rig.BodyReplica.NetLobbyCountdownTenths;
+
     // NOTE: Do NOT bake CursorU/CursorV into Combined! A 3D PointerDot renders the live
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
-    Combined = ActiveScreen $ "|" $ bLobbyHostMode $ "|" $ bLobbyReady $ "|" $ int(LobbyCountdown * 5.0)
-        $ "|" $ MapIndex $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex
+    Combined = ActiveScreen $ "|" $ Level.NetMode $ "|" $ bLobbyHostMode $ "|" $ bLobbyReady
+        $ "|" $ int(LobbyCountdown * 5.0) $ "|" $ NetCd $ "|" $ RosterSignature()
+        $ "|" $ MapIndex $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex $ "|" $ CurrentPerkLevelFor(MenuPerkIndex)
         $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapScrollRow $ "|" $ CharScrollRow
-        $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav $ "|" $ bHoverLobbyChar $ "|" $ bSpinDraggingChar
+        $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav
         $ "|" $ HoverRow $ "|" $ bHoverRightHalf $ "|" $ JoinAddressEdit $ "|" $ JoinStatusNote;
     if (Rig != None)
         Combined = Combined $ "|" $ Rig.bCfgLeftHanded $ "|" $ Rig.bCfgSmoothTurn $ "|" $ int(Rig.CfgSnapDegrees) $ "|" $ int(Rig.CfgSmoothSpeed)
@@ -1428,47 +1553,73 @@ function Snapshot()
 
 simulated function UpdateDisplay()
 {
-    local vector Front, Right, Up, Ray, Hit, Origin, FingerPos, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye, ToChar, ClosestPt;
-    local float Den, T, U, V, BestD, D, Units, RealDelta, RayProj, RayDistXY, RayYawRad, DeltaYawRad;
-    local bool Down, CloseDown, Poked, bStickUp, bStickDown, bCharHit;
+    local vector Front, Right, Up, Ray, Hit, Origin, FingerPos, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
+    local float Den, T, U, V, BestD, D, Units, RealDelta, PanelW, PanelH, MaxReach;
+    local bool Down, CloseDown, Poked, bStickUp, bStickDown, bHasForceStart, bCanInput;
     local byte CandRight;
     local int PokeHit, CandHit, MaxScr, PickIdx;
 
-    if (!bOpen) { bHidden = True; bSpinDraggingChar = False; bHoverLobbyChar = False; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideMapPreview(); HideLobbyCharPreview(); return; }
+    if (!bOpen) { bHidden = True; bLaserHoverBoard = False; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideMapPreview(); return; }
     if (Rig == None || Rig.PC == None || Surface == None || (!Rig.bTracking && (Rig.Tracking.Flags & 64) == 0) || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { SuspendVisuals(); return; }
 
     Units = Rig.Tracking.UnitsPerMetre;
     if (Units < 1.0) return;
 
-    // Anti-softlock wake recenter: whenever returning from headset sleep / tracking pause,
-    // immediately bring the menu squarely in front of the player's current gaze!
+    // Anti-softlock wake recenter (or keep firmly bolted to Altar stage in Church Hub!)
     if (bHidden || bNeedsRecenterOnWake)
     {
         bHidden = False;
-        RecenterToHead();
+        if (bChurchHubFixed) AnchorToChurchAltar();
+        else RecenterToHead();
         PreviousText = "";
     }
+    if (bChurchHubFixed)
+    {
+        // Permanently lock world position, zero rotation, and stage scale every frame!
+        if (VSize(Location - ChurchAltarMenuLocation()) > 1.0 || Rotation != ChurchAltarMenuRotation())
+            AnchorToChurchAltar();
+    }
     SanitizeScreenState();
+
+    // Sync Co-op Client lobby settings & ready state live from server replica
+    if (Level.NetMode == NM_Client && Rig.BodyReplica != None)
+    {
+        MapIndex = Clamp(Rig.BodyReplica.NetLobbyMapIndex, 0, TotalMapCount() - 1);
+        DiffIndex = Clamp(Rig.BodyReplica.NetLobbyDiffIndex, 0, 4);
+        GameLengthIndex = Clamp(Rig.BodyReplica.NetLobbyLengthIndex, 0, 2);
+        bLobbyReady = Rig.BodyReplica.bNetLobbyReady;
+        LobbyCountdown = float(Rig.BodyReplica.NetLobbyCountdownTenths) / 10.0;
+    }
+    else if (Level.NetMode == NM_ListenServer && Rig.BodyReplica != None)
+    {
+        bLobbyHostMode = True;
+        bLobbyReady = Rig.BodyReplica.bNetLobbyReady;
+        LobbyCountdown = float(Rig.BodyReplica.NetLobbyCountdownTenths) / 10.0;
+    }
 
     RealDelta = FClamp((Level.TimeSeconds - LastUpdateRealTime) / FMax(Level.TimeDilation, 0.0005), 0.001, 0.1);
     LastUpdateRealTime = Level.TimeSeconds;
 
-    if (bSafeRoomMode && VSize(Rig.Tracking.HeadPosition - Location) > 3.2 * Units)
+    if (!bChurchHubFixed)
     {
-        RecenterToHead();
-    }
-    else if (ShouldAutoCloseWalkAway(VSize(Rig.Tracking.HeadPosition - Location) / Units, bSafeRoomMode))
-    {
-        CloseMenu();
-        return;
+        if (bSafeRoomMode && VSize(Rig.Tracking.HeadPosition - Location) > 3.2 * Units)
+        {
+            RecenterToHead();
+        }
+        else if (ShouldAutoCloseWalkAway(VSize(Rig.Tracking.HeadPosition - Location) / Units, bSafeRoomMode))
+        {
+            CloseMenu();
+            return;
+        }
     }
 
     if (bSoloPaused && Level.NetMode == NM_Standalone && !bSafeRoomMode)
         Level.TimeDilation = 0.001;
 
-    // Advance Match Lobby Ready-Up countdown smoothly!
-    if (ActiveScreen == SCR_LOBBY && bLobbyReady)
+    // Advance Solo Match Lobby Ready-Up countdown smoothly!
+    // (In Co-op Listen Server, KFVRDevMutator advances the authoritative all-ready countdown & ServerTravels everyone!)
+    if (Level.NetMode == NM_Standalone && ActiveScreen == SCR_LOBBY && bLobbyReady)
     {
         LobbyCountdown -= RealDelta;
         if (LobbyCountdown <= 0.0)
@@ -1478,67 +1629,27 @@ simulated function UpdateDisplay()
         }
     }
 
-    // Thumbstick scrolling across ALL scrollable lists & galleries (Options, Map Select, Character Select)!
-    bStickUp = (Rig.Tracking.Flags & 256) != 0;
-    bStickDown = (Rig.Tracking.Flags & 512) != 0;
-    if (ActiveScreen == SCR_OPTIONS_LIST)
-    {
-        MaxScr = Max(0, CategoryItemCount(OptionsCategory) - OPTIONS_VISIBLE_ROWS);
-        if (bStickUp && !bStickUpPrev && OptionsScroll > 0)
-        {
-            OptionsScroll = ClampScrollOffset(OptionsScroll - 1, CategoryItemCount(OptionsCategory), OPTIONS_VISIBLE_ROWS);
-            PulseDominant(0.14, 10);
-        }
-        else if (bStickDown && !bStickDownPrev && OptionsScroll < MaxScr)
-        {
-            OptionsScroll = ClampScrollOffset(OptionsScroll + 1, CategoryItemCount(OptionsCategory), OPTIONS_VISIBLE_ROWS);
-            PulseDominant(0.14, 10);
-        }
-    }
-    else if (ActiveScreen == SCR_MAP_GALLERY)
-    {
-        MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
-        if (bStickUp && !bStickUpPrev && MapScrollRow > 0)
-        {
-            MapScrollRow = Clamp(MapScrollRow - 1, 0, MaxScr);
-            MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
-            EnsureGalleryThumbsForScroll(MapScrollRow);
-            PulseDominant(0.14, 10);
-        }
-        else if (bStickDown && !bStickDownPrev && MapScrollRow < MaxScr)
-        {
-            MapScrollRow = Clamp(MapScrollRow + 1, 0, MaxScr);
-            MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
-            EnsureGalleryThumbsForScroll(MapScrollRow);
-            PulseDominant(0.14, 10);
-        }
-    }
-    else if (ActiveScreen == SCR_CHAR_GALLERY)
-    {
-        MaxScr = Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS);
-        if (bStickUp && !bStickUpPrev && CharScrollRow > 0)
-        {
-            CharScrollRow = Clamp(CharScrollRow - 1, 0, MaxScr);
-            PulseDominant(0.14, 10);
-        }
-        else if (bStickDown && !bStickDownPrev && CharScrollRow < MaxScr)
-        {
-            CharScrollRow = Clamp(CharScrollRow + 1, 0, MaxScr);
-            PulseDominant(0.14, 10);
-        }
-    }
-    bStickUpPrev = bStickUp; bStickDownPrev = bStickDown;
-
     GetAxes(Rotation, Front, Right, Up);
+    PanelH = FMax(32.0, DrawScale * 100.0);
+    PanelW = PanelH * 1.18;
+    MaxReach = 3.5 * Units;
+    if (bChurchHubFixed) MaxReach = 14.0 * Units;
+    bHasForceStart = CanForceStartMatch(Level.NetMode);
+
     HoverRow = -1; bHoverRightHalf = False; HoverGalleryTile = -1; HoverGalleryNav = -1; CursorU = -1; CursorV = -1;
-    bHoverLobbyChar = False;
+    bLaserHoverBoard = False;
     PokeHit = -1; Poked = False; BestD = 0.095 * Units;
 
-    if (Rig.StatusDisplay != None && Rig.StatusDisplay.bLaserHoverPad)
+    if (PointerBeam != None) PointerBeam.bHidden = True;
+    if (PointerDot != None) PointerDot.bHidden = True;
+
+    bCanInput = (Rig.Trader == None || !Rig.Trader.bOpen)
+        && (Rig.StatusDisplay == None || !Rig.StatusDisplay.bLaserHoverPad)
+        && (Rig.WeaponWheel == None || !Rig.WeaponWheel.bOpen)
+        && (Rig.HolsterProps == None || !Rig.HolsterProps.IsHubRigEditorBlockingFire());
+
+    if (!bCanInput)
     {
-        bSpinDraggingChar = False;
-        if (PointerBeam != None) PointerBeam.bHidden = True;
-        if (PointerDot != None) PointerDot.bHidden = True;
         RefreshMapPreview();
         Snapshot();
         return;
@@ -1553,8 +1664,8 @@ simulated function UpdateDisplay()
             D = Abs((FingerPos - Location) dot Front);
             if (D < BestD)
             {
-                U = 0.5 - ((FingerPos - Location) dot Right) / (1.109 * Units);
-                V = 0.5 - ((FingerPos - Location) dot Up) / (0.94 * Units);
+                U = 0.5 - ((FingerPos - Location) dot Right) / PanelW;
+                V = 0.5 - ((FingerPos - Location) dot Up) / PanelH;
                 CandHit = HitTestSimpleRow(U, V);
                 if (CandHit >= 0) { BestD = D; PokeHit = CandHit; }
             }
@@ -1565,8 +1676,8 @@ simulated function UpdateDisplay()
             D = Abs((FingerPos - Location) dot Front);
             if (D < BestD)
             {
-                U = 0.5 - ((FingerPos - Location) dot Right) / (1.109 * Units);
-                V = 0.5 - ((FingerPos - Location) dot Up) / (0.94 * Units);
+                U = 0.5 - ((FingerPos - Location) dot Right) / PanelW;
+                V = 0.5 - ((FingerPos - Location) dot Up) / PanelH;
                 CandHit = HitTestSimpleRow(U, V);
                 if (CandHit >= 0) { BestD = D; PokeHit = CandHit; }
             }
@@ -1574,164 +1685,139 @@ simulated function UpdateDisplay()
         if (PokeHit >= 0)
         {
             HoverRow = PokeHit;
+            bLaserHoverBoard = True;
             if (BestD < 0.055 * Units) Poked = True;
         }
         else bPokeLatchedMenu = False;
     }
     else bPokeLatchedMenu = False;
 
-    // 2. Dominant-hand Horzine laser pointer (boards + 3D Lobby Character 360-degree spin!)
-    if (PointerBeam != None) PointerBeam.bHidden = True;
-    if (PointerDot != None) PointerDot.bHidden = True;
-    Down = Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75;
-    if (!Down) bSpinDraggingChar = False;
+    // 2. Dominant-hand Horzine laser pointer (in Church Hub, ONLY Trigger clicks so Grip never conflicts with weapons!)
+    if (bChurchHubFixed) Down = (Rig.DominantTrigger() > 0.75);
+    else Down = (Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75);
 
     if (HoverRow < 0 && Rig.DominantTracked())
     {
         Origin = Rig.DominantHandPosition();
         Ray = vector(Rig.DominantHandRotation());
-
-        // Active 3D character spin drag takes priority while Trigger/Grip stays held!
-        if (bSpinDraggingChar && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY) && LobbyCharPreview != None && !LobbyCharPreview.bHidden)
+        Den = Ray dot Front;
+        if (Den < -0.01)
         {
-            RayYawRad = float(Rig.DominantHandRotation().Yaw & 65535) * (6.2831853 / 65536.0);
-            DeltaYawRad = ShortestYawDeltaRad(RayYawRad, SpinDragStartRayYaw);
-            LobbyCharYawOffset = SpinDragStartCharYaw + DeltaYawRad * 3.2;
-            bHoverLobbyChar = True;
-            Hit = LobbyCharWorldPos;
-            T = VSize(Hit - Origin);
-            if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+            T = ((Location - Origin) dot Front) / Den;
+            if (T > 0.0 && T < MaxReach)
             {
-                BeamFwd = Normal(Hit - Origin);
-                ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
-                BeamUp = Normal(ToEye cross BeamFwd);
-                if (VSize(BeamUp) < 0.1) BeamUp = Up;
-                BeamNormal = Normal(BeamFwd cross BeamUp);
-                PointerBeam.SetLocation((Origin + Hit) * 0.5);
-                PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
-                PointerBeam.SetDrawScale(1.0);
-                BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
-                PointerBeam.SetDrawScale3D(BeamScale);
-                PointerBeam.bHidden = False;
-            }
-            if (PointerDot != None && !PointerDot.bDeleteMe)
-            {
-                PointerDot.SetLocation(Hit);
-                PointerDot.SetRotation(Rotation);
-                PointerDot.SetDrawScale(Units * 0.015 / 100.0);
-                PointerDot.SetDrawScale3D(vect(1.0, 1.0, 1.0));
-                PointerDot.bHidden = False;
-            }
-        }
-        else
-        {
-            bSpinDraggingChar = False;
-            Den = Ray dot Front;
-            if (Den < -0.01)
-            {
-                T = ((Location - Origin) dot Front) / Den;
-                if (T > 0 && T < 3.5 * Units)
+                Hit = Origin + Ray * T;
+                U = 0.5 - ((Hit - Location) dot Right) / PanelW;
+                V = 0.5 - ((Hit - Location) dot Up) / PanelH;
+                if (U >= 0.0 && U <= 1.0 && V >= 0.0 && V <= 1.0)
                 {
-                    Hit = Origin + Ray * T;
-                    U = 0.5 - ((Hit - Location) dot Right) / (1.109 * Units);
-                    V = 0.5 - ((Hit - Location) dot Up) / (0.94 * Units);
-                    if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
+                    CursorU = U; CursorV = V;
+                    bLaserHoverBoard = True;
+                    if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_CHAR_GALLERY)
                     {
-                        CursorU = U; CursorV = V;
-                        if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_CHAR_GALLERY)
-                        {
-                            HoverGalleryTile = GalleryTileAtUV(U, V);
-                            HoverGalleryNav = GalleryNavAtUV(U, V);
-                            if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
-                            else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
-                        }
-                        else if (ActiveScreen == SCR_LOBBY)
-                        {
-                            HoverRow = LobbyWidgetAtUV(U, V, CandRight);
-                            bHoverRightHalf = (CandRight != 0);
-                        }
-                        else if (ActiveScreen == SCR_OPTIONS_LIST)
-                        {
-                            HoverRow = OptionsListHitAtUV(U, V);
-                        }
-                        else if (ActiveScreen == SCR_JOIN)
-                        {
-                            HoverRow = JoinKeyAtUV(U, V);
-                        }
-                        else
-                        {
-                            HoverRow = HitTestSimpleRow(U, V);
-                        }
-
-                        if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
-                        {
-                            BeamFwd = Normal(Hit - Origin);
-                            ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
-                            BeamUp = Normal(ToEye cross BeamFwd);
-                            if (VSize(BeamUp) < 0.1) BeamUp = Up;
-                            BeamNormal = Normal(BeamFwd cross BeamUp);
-                            PointerBeam.SetLocation((Origin + Hit) * 0.5);
-                            PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
-                            PointerBeam.SetDrawScale(1.0);
-                            BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
-                            PointerBeam.SetDrawScale3D(BeamScale);
-                            PointerBeam.bHidden = False;
-                        }
-                        if (PointerDot != None && !PointerDot.bDeleteMe)
-                        {
-                            PointerDot.SetLocation(Hit + Front * (0.006 * Units));
-                            PointerDot.SetRotation(Rotation);
-                            PointerDot.SetDrawScale(Units * 0.011 / 100.0);
-                            PointerDot.SetDrawScale3D(vect(0.35, 1.0, 1.0));
-                            PointerDot.bHidden = False;
-                        }
+                        HoverGalleryTile = GalleryTileAtUV(U, V);
+                        HoverGalleryNav = GalleryNavAtUV(U, V);
+                        if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
+                        else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
                     }
-                }
-            }
-
-            // If laser is off the board, raycast against the 3D Lobby Character cylinder to allow 360-deg spin!
-            if (CursorU < 0.0 && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY) && LobbyCharPreview != None && !LobbyCharPreview.bHidden)
-            {
-                ToChar = LobbyCharWorldPos - Origin;
-                RayProj = ToChar dot Ray;
-                bCharHit = False;
-                if (RayProj > 0.25 * Units && RayProj < 3.8 * Units)
-                {
-                    ClosestPt = Origin + Ray * RayProj;
-                    RayDistXY = Sqrt(Square(ClosestPt.X - LobbyCharWorldPos.X) + Square(ClosestPt.Y - LobbyCharWorldPos.Y));
-                    if (RayDistXY <= 0.30 * Units && Abs(ClosestPt.Z - LobbyCharWorldPos.Z) <= 0.62 * Units)
+                    else if (ActiveScreen == SCR_LOBBY)
                     {
-                        bCharHit = True;
-                        bHoverLobbyChar = True;
-                        Hit = ClosestPt;
-                        T = RayProj;
-                        if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
-                        {
-                            BeamFwd = Normal(Hit - Origin);
-                            ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
-                            BeamUp = Normal(ToEye cross BeamFwd);
-                            if (VSize(BeamUp) < 0.1) BeamUp = Up;
-                            BeamNormal = Normal(BeamFwd cross BeamUp);
-                            PointerBeam.SetLocation((Origin + Hit) * 0.5);
-                            PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
-                            PointerBeam.SetDrawScale(1.0);
-                            BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
-                            PointerBeam.SetDrawScale3D(BeamScale);
-                            PointerBeam.bHidden = False;
-                        }
-                        if (PointerDot != None && !PointerDot.bDeleteMe)
-                        {
-                            PointerDot.SetLocation(Hit);
-                            PointerDot.SetRotation(Rotation);
-                            PointerDot.SetDrawScale(Units * 0.014 / 100.0);
-                            PointerDot.SetDrawScale3D(vect(1.0, 1.0, 1.0));
-                            PointerDot.bHidden = False;
-                        }
+                        HoverRow = LobbyWidgetAtUV(U, V, CandRight, bHasForceStart);
+                        bHoverRightHalf = (CandRight != 0);
+                    }
+                    else if (ActiveScreen == SCR_OPTIONS_LIST)
+                    {
+                        HoverRow = OptionsListHitAtUV(U, V);
+                    }
+                    else if (ActiveScreen == SCR_JOIN)
+                    {
+                        HoverRow = JoinKeyAtUV(U, V);
+                    }
+                    else
+                    {
+                        HoverRow = HitTestSimpleRow(U, V);
+                    }
+
+                    if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+                    {
+                        BeamFwd = Normal(Hit - Origin);
+                        ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+                        BeamUp = Normal(ToEye cross BeamFwd);
+                        if (VSize(BeamUp) < 0.1) BeamUp = Up;
+                        BeamNormal = Normal(BeamFwd cross BeamUp);
+                        PointerBeam.SetLocation((Origin + Hit) * 0.5);
+                        PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+                        PointerBeam.SetDrawScale(1.0);
+                        BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
+                        PointerBeam.SetDrawScale3D(BeamScale);
+                        PointerBeam.bHidden = False;
+                    }
+                    if (PointerDot != None && !PointerDot.bDeleteMe)
+                    {
+                        PointerDot.SetLocation(Hit + Front * (0.008 * Units));
+                        PointerDot.SetRotation(Rotation);
+                        PointerDot.SetDrawScale(PanelH * 0.012 / 100.0);
+                        PointerDot.SetDrawScale3D(vect(0.35, 1.0, 1.0));
+                        PointerDot.bHidden = False;
                     }
                 }
             }
         }
     }
+
+    // Thumbstick scrolling (in Church Hub, only scroll when actively aiming at the Altar board!)
+    bStickUp = (Rig.Tracking.Flags & 256) != 0;
+    bStickDown = (Rig.Tracking.Flags & 512) != 0;
+    if (!bChurchHubFixed || bLaserHoverBoard)
+    {
+        if (ActiveScreen == SCR_OPTIONS_LIST)
+        {
+            MaxScr = Max(0, CategoryItemCount(OptionsCategory) - OPTIONS_VISIBLE_ROWS);
+            if (bStickUp && !bStickUpPrev && OptionsScroll > 0)
+            {
+                OptionsScroll = ClampScrollOffset(OptionsScroll - 1, CategoryItemCount(OptionsCategory), OPTIONS_VISIBLE_ROWS);
+                PulseDominant(0.14, 10);
+            }
+            else if (bStickDown && !bStickDownPrev && OptionsScroll < MaxScr)
+            {
+                OptionsScroll = ClampScrollOffset(OptionsScroll + 1, CategoryItemCount(OptionsCategory), OPTIONS_VISIBLE_ROWS);
+                PulseDominant(0.14, 10);
+            }
+        }
+        else if (ActiveScreen == SCR_MAP_GALLERY)
+        {
+            MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+            if (bStickUp && !bStickUpPrev && MapScrollRow > 0)
+            {
+                MapScrollRow = Clamp(MapScrollRow - 1, 0, MaxScr);
+                MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                PulseDominant(0.14, 10);
+            }
+            else if (bStickDown && !bStickDownPrev && MapScrollRow < MaxScr)
+            {
+                MapScrollRow = Clamp(MapScrollRow + 1, 0, MaxScr);
+                MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                PulseDominant(0.14, 10);
+            }
+        }
+        else if (ActiveScreen == SCR_CHAR_GALLERY)
+        {
+            MaxScr = Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS);
+            if (bStickUp && !bStickUpPrev && CharScrollRow > 0)
+            {
+                CharScrollRow = Clamp(CharScrollRow - 1, 0, MaxScr);
+                PulseDominant(0.14, 10);
+            }
+            else if (bStickDown && !bStickDownPrev && CharScrollRow < MaxScr)
+            {
+                CharScrollRow = Clamp(CharScrollRow + 1, 0, MaxScr);
+                PulseDominant(0.14, 10);
+            }
+        }
+    }
+    bStickUpPrev = bStickUp; bStickDownPrev = bStickDown;
 
     if ((HoverRow != LastHoverRow || bHoverRightHalf != bLastHoverRightHalf) && HoverRow >= 0) PulseDominant(0.12, 10);
     LastHoverRow = HoverRow;
@@ -1751,44 +1837,34 @@ simulated function UpdateDisplay()
     if (!Down) bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
 
-    if (bCloseArmed && CloseDown && !bClosePrevious)
+    if ((!bChurchHubFixed || bLaserHoverBoard) && bCloseArmed && CloseDown && !bClosePrevious)
     {
         bCloseArmed = False;
-        bSpinDraggingChar = False;
         if (ActiveScreen == SCR_MAP_GALLERY) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CHAR_GALLERY) { ActiveScreen = CharReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_LIST) { ActiveScreen = SCR_OPTIONS_HUB; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_HUB) { ActiveScreen = OptionsReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
-        else if (ActiveScreen == SCR_LOBBY) { bLobbyReady = False; LobbyCountdown = 0.0; ActiveScreen = LobbyReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
+        else if (ActiveScreen == SCR_LOBBY) { if (Level.NetMode == NM_Standalone) SetCoopReadyState(False); ActiveScreen = LobbyReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_JOIN) { ActiveScreen = SCR_MAIN; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CHEATS) { ActiveScreen = SCR_PAUSE; PulseDominant(0.20, 14); Snapshot(); }
         else if (bSafeRoomMode)
         {
-            // NEVER allow B to close/remove the Safe Room main menu (prevents menu softlock!);
-            // pressing B at root cleanly recenters the board in front of your current view.
-            RecenterToHead();
+            if (!bChurchHubFixed) RecenterToHead();
             PulseDominant(0.16, 12);
             Snapshot();
         }
         else CloseMenu();
     }
-    else if (bSelectArmed && Down && !bSelectPrevious)
+    else if (bLaserHoverBoard && bSelectArmed && Down && !bSelectPrevious)
     {
-        if (bHoverLobbyChar && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY))
-        {
-            bSpinDraggingChar = True;
-            SpinDragStartRayYaw = float(Rig.DominantHandRotation().Yaw & 65535) * (6.2831853 / 65536.0);
-            SpinDragStartCharYaw = LobbyCharYawOffset;
-            bSelectArmed = False;
-            PulseDominant(0.16, 12);
-        }
-        else if (ActiveScreen == SCR_MAP_GALLERY)
+        if (ActiveScreen == SCR_MAP_GALLERY)
         {
             MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
             PickIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
             if (HoverGalleryTile >= 0 && PickIdx < TotalMapCount())
             {
                 MapIndex = PickIdx;
+                PublishHostLobbySettings();
                 ActiveScreen = SCR_LOBBY;
                 bSelectArmed = False;
                 PulseDominant(0.28, 22);
@@ -1829,17 +1905,11 @@ simulated function UpdateDisplay()
             if (HoverGalleryTile >= 0 && PickIdx >= 0 && PickIdx < CharRecords.Length)
             {
                 if (PickIdx == CharIndex)
-                {
-                    // Clicking the already-selected survivor confirms & returns cleanly
                     ActiveScreen = CharReturnScreen;
-                }
                 else
-                {
                     SelectCharacter(PickIdx);
-                }
                 bSelectArmed = False;
                 PulseDominant(0.28, 22);
-                RefreshLobbyCharPreview();
                 Snapshot();
             }
             else if (HoverGalleryNav == 0)
@@ -1915,200 +1985,326 @@ simulated function DrawCrosshair(ScriptedTexture Tex, color GoldCol)
 
 simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
 {
-    local int I, YPos, SecsLeft, RosterCount;
-    local color BorderRed, BrightRed, GreenEdge, GreenFill, Fill, Edge, Accent, Ink, ValInk;
-    local string Labels[4], Vals[4], PlayerName, ReadyLabel, ModeTag;
+    local int I, YPos, SecsLeft, RosterCount, PerkLv, LineH, MaxLines;
+    local color BorderRed, BrightRed, GreenEdge, GreenFill, AmberEdge, AmberFill, Fill, Edge, Accent, Ink, ValInk;
+    local string Labels[4], Vals[4], PlayerName, ReadyLabel, ModeTag, EffectsRaw, OtherPerk;
+    local array<string> EffectLines;
     local Material Thumb, PIcon, Portrait;
     local PlayerReplicationInfo PRI;
+    local KFPlayerReplicationInfo OtherKFPRI;
+    local KFVRBodyReplica Rep;
+    local class<KFVeterancyTypes> SelVet;
+    local bool bCanHostEdit, bHasForceStart, bOtherReady;
 
     BorderRed = MakeColor(148, 24, 28);
     BrightRed = MakeColor(244, 54, 54);
     GreenEdge = MakeColor(62, 218, 132);
     GreenFill = MakeColor(18, 62, 36);
+    AmberEdge = MakeColor(246, 178, 56);
+    AmberFill = MakeColor(86, 44, 14);
+    bCanHostEdit = CanEditHostMatchSettings(Level.NetMode);
+    bHasForceStart = CanForceStartMatch(Level.NetMode);
 
-    DrawClassicKFPanel(Tex, 1024, 1024, 114);
-    DrawFittedText(Tex, 38, 14, 580, 26, "KILLING FLOOR 1  //  MATCH LOBBY", SmallFont, MakeColor(196, 152, 152));
-    if (bLobbyHostMode)
-        DrawFittedText(Tex, 38, 44, 620, 56, "HOST MULTIPLAYER LOBBY", TitleFont, BrightRed);
+    DrawClassicKFPanel(Tex, 1024, 1024, 112);
+    DrawFittedText(Tex, 38, 12, 600, 26, "KILLING FLOOR 1  //  WEST LONDON CHURCH HUB", SmallFont, MakeColor(196, 152, 152));
+    if (Level.NetMode == NM_ListenServer)
+        DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP HOST LOBBY", TitleFont, BrightRed);
+    else if (Level.NetMode == NM_Client)
+        DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP MATCH LOBBY", TitleFont, BrightRed);
     else
-        DrawFittedText(Tex, 38, 44, 620, 56, "SOLO MATCH LOBBY", TitleFont, BrightRed);
+        DrawFittedText(Tex, 38, 42, 620, 56, "SOLO MATCH LOBBY", TitleFont, BrightRed);
 
-    // Top-right Ready Status Badge
-    if (bLobbyReady)
+    // Top-right Ready / Countdown Status Badge
+    if (LobbyCountdown > 0.05)
     {
         SecsLeft = Max(1, int(LobbyCountdown + 0.99));
-        Tex.DrawTile(680, 26, 308, 64, 0, 0, 1, 1, White, GreenEdge);
-        Tex.DrawTile(684, 30, 300, 56, 0, 0, 1, 1, White, GreenFill);
-        DrawFittedText(Tex, 692, 32, 284, 52, "READY  (" $ SecsLeft $ "s)", KFBodyFont, MakeColor(235, 255, 240), True);
+        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, GreenEdge);
+        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, GreenFill);
+        DrawFittedText(Tex, 692, 30, 284, 52, "DEPLOYING (" $ SecsLeft $ "s)", KFBodyFont, MakeColor(235, 255, 240), True);
+    }
+    else if (bLobbyReady)
+    {
+        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, GreenEdge);
+        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, GreenFill);
+        DrawFittedText(Tex, 692, 30, 284, 52, "READY  (WAITING)", KFBodyFont, MakeColor(235, 255, 240), True);
     }
     else
     {
-        Tex.DrawTile(680, 26, 308, 64, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(684, 30, 300, 56, 0, 0, 1, 1, White, MakeColor(34, 14, 16));
-        DrawFittedText(Tex, 692, 32, 284, 52, "WAITING TO READY", KFBodyFont, GoldCol, True);
+        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, BorderRed);
+        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, MakeColor(34, 14, 16));
+        DrawFittedText(Tex, 692, 30, 284, 52, "WAITING TO READY", KFBodyFont, GoldCol, True);
     }
 
-    // LEFT TOP: Squad Roster Box (X=36..514, Y=128..356)
-    Tex.DrawTile(36, 128, 478, 228, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(39, 131, 472, 222, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
-    Tex.DrawTile(39, 131, 472, 36, 0, 0, 1, 1, White, MakeColor(48, 16, 18));
+    // LEFT TOP: Squad Roster Box (X=36..492, Y=124..340)
+    Tex.DrawTile(36, 124, 456, 216, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(39, 127, 450, 210, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
+    Tex.DrawTile(39, 127, 450, 34, 0, 0, 1, 1, White, MakeColor(48, 16, 18));
 
     RosterCount = 1;
     PlayerName = "SURVIVOR";
     if (Rig != None && Rig.PC != None && Rig.PC.PlayerReplicationInfo != None && Rig.PC.PlayerReplicationInfo.PlayerName != "")
         PlayerName = Caps(Rig.PC.PlayerReplicationInfo.PlayerName);
-    if (bLobbyHostMode) ModeTag = "SQUAD ROSTER  (HOST CO-OP)";
+    if (Level.NetMode == NM_ListenServer) ModeTag = "SQUAD ROSTER  (HOSTING CO-OP)";
+    else if (Level.NetMode == NM_Client) ModeTag = "SQUAD ROSTER  (CO-OP CLIENT)";
     else ModeTag = "SQUAD ROSTER  (SOLO 1/1)";
-    DrawFittedText(Tex, 50, 133, 450, 32, ModeTag, SmallFont, GoldCol);
+    DrawFittedText(Tex, 50, 128, 430, 32, ModeTag, SmallFont, GoldCol);
 
     // Row 0: Local VR Player
-    Tex.DrawTile(46, 174, 458, 48, 0, 0, 1, 1, White, MakeColor(28, 20, 22));
-    DrawFittedText(Tex, 56, 178, 200, 40, PlayerName, SmallFont, MakeColor(246, 246, 250));
-    DrawFittedText(Tex, 258, 178, 132, 40, ShortPerkNameAt(MenuPerkIndex), SmallFont, GoldCol, True);
+    Tex.DrawTile(46, 168, 436, 38, 0, 0, 1, 1, White, MakeColor(28, 20, 22));
+    DrawFittedText(Tex, 54, 170, 192, 34, PlayerName, SmallFont, MakeColor(246, 246, 250));
+    DrawFittedText(Tex, 248, 170, 124, 34, ShortPerkNameAt(MenuPerkIndex), TinyFont, GoldCol, True);
     if (bLobbyReady) { ReadyLabel = "READY"; Ink = GreenEdge; }
     else { ReadyLabel = "NOT READY"; Ink = MakeColor(225, 92, 86); }
-    DrawFittedText(Tex, 392, 178, 106, 40, ReadyLabel, TinyFont, Ink, False, True);
+    DrawFittedText(Tex, 374, 170, 102, 34, ReadyLabel, TinyFont, Ink, False, True);
 
-    // Additional connected players (when hosting MP)
+    // Connected Co-op Teammates (live Ready status from replicated KFVRBodyReplica / PRI!)
     if (Level.GRI != None)
     {
         for (I = 0; I < Level.GRI.PRIArray.Length && RosterCount < 4; I++)
         {
             PRI = Level.GRI.PRIArray[I];
             if (PRI == None || (Rig != None && Rig.PC != None && PRI == Rig.PC.PlayerReplicationInfo)) continue;
-            YPos = 174 + RosterCount * 48;
-            Tex.DrawTile(46, YPos, 458, 42, 0, 0, 1, 1, White, MakeColor(22, 18, 20));
-            DrawFittedText(Tex, 56, YPos + 4, 290, 34, Caps(PRI.PlayerName), SmallFont, MakeColor(218, 222, 230));
-            if (PRI.bReadyToPlay) DrawFittedText(Tex, 360, YPos + 4, 138, 34, "READY", TinyFont, GreenEdge, False, True);
-            else DrawFittedText(Tex, 360, YPos + 4, 138, 34, "JOINED", TinyFont, MakeColor(175, 180, 190), False, True);
+            bOtherReady = PRI.bReadyToPlay;
+            foreach DynamicActors(class'KFVRBodyReplica', Rep)
+            {
+                if (Rep.BoundPawn != None && Rep.BoundPawn.PlayerReplicationInfo == PRI)
+                {
+                    bOtherReady = Rep.bNetLobbyReady;
+                    break;
+                }
+            }
+            OtherPerk = "";
+            OtherKFPRI = KFPlayerReplicationInfo(PRI);
+            if (OtherKFPRI != None && OtherKFPRI.ClientVeteranSkill != None)
+                OtherPerk = ShortPerkNameAt(PerkIndexOf(OtherKFPRI.ClientVeteranSkill));
+            YPos = 168 + RosterCount * 40;
+            Tex.DrawTile(46, YPos, 436, 36, 0, 0, 1, 1, White, MakeColor(22, 18, 20));
+            DrawFittedText(Tex, 54, YPos + 2, 192, 32, Caps(PRI.PlayerName), SmallFont, MakeColor(218, 222, 230));
+            if (OtherPerk != "") DrawFittedText(Tex, 248, YPos + 2, 124, 32, OtherPerk, TinyFont, MakeColor(200, 186, 140), True);
+            if (bOtherReady) DrawFittedText(Tex, 374, YPos + 2, 102, 32, "READY", TinyFont, GreenEdge, False, True);
+            else DrawFittedText(Tex, 374, YPos + 2, 102, 32, "NOT READY", TinyFont, MakeColor(210, 118, 112), False, True);
             RosterCount++;
         }
     }
     if (RosterCount == 1)
     {
-        if (bLobbyHostMode)
-            DrawFittedText(Tex, 56, 244, 440, 88, "FRIENDS CAN JOIN VIA IP OR LAUNCHER CODE ONCE MATCH STARTS", TinyFont, MakeColor(166, 172, 184), True);
+        if (Level.NetMode == NM_ListenServer)
+            DrawFittedText(Tex, 54, 232, 420, 88, "CO-OP LOBBY LIVE! FRIENDS CAN JOIN THIS CHURCH HUB NOW VIA IP OR LAUNCHER", TinyFont, MakeColor(148, 226, 182), True);
         else
-            DrawFittedText(Tex, 56, 244, 440, 88, "CLICK MAP CARD TO CHANGE MAP  |  ADJUST SETTINGS BELOW + READY UP", TinyFont, MakeColor(166, 172, 184), True);
+            DrawFittedText(Tex, 54, 232, 420, 88, "FREE TRADER BEHIND YOU  |  3D RIG ALCOVE LEFT  |  FIRING RANGE RIGHT", TinyFont, MakeColor(178, 184, 196), True);
     }
 
-    // LEFT BOTTOM: 4 Clean Match Setup Rows (single Map Select lives on the right Map Card!)
-    Labels[0] = "DIFFICULTY"; Vals[0] = "< " $ DifficultyNameAt(DiffIndex) $ " >";
-    Labels[1] = "LENGTH";     Vals[1] = GameLengthNameAt(GameLengthIndex);
-    Labels[2] = "CHARACTER";  Vals[2] = CurrentCharacterLabel() $ "  >";
-    Labels[3] = "CLASS";      Vals[3] = "< " $ PerkNameAt(MenuPerkIndex) $ " >";
-
-    for (I = 0; I < 4; I++)
-    {
-        YPos = 374 + I * 116;
-        Fill = MakeColor(22, 16, 18); Edge = MakeColor(118, 22, 26); Accent = MakeColor(176, 28, 32);
-        Ink = MakeColor(216, 214, 218); ValInk = MakeColor(255, 242, 224);
-        if (HoverRow == I)
-        {
-            Fill = MakeColor(148, 24, 28); Edge = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
-        }
-        Tex.DrawTile(36, YPos, 478, 100, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(39, YPos + 3, 472, 94, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(39, YPos + 3, 12, 94, 0, 0, 1, 1, White, Accent);
-        DrawFittedText(Tex, 60, YPos + 6, 152, 88, Labels[I], KFBodyFont, Ink);
-        DrawFittedText(Tex, 214, YPos + 6, 288, 88, Vals[I], TextFont, ValInk, False, True);
-    }
-
-    // RIGHT TOP: Single Unified Clickable Map Select Card (X=534..988, Y=128..426)
+    // LEFT MIDDLE: Compact Clickable Map Select Card (X=36..492, Y=354..538)
     Edge = BorderRed; Fill = MakeColor(20, 14, 16);
-    if (HoverRow == 5) { Edge = GoldCol; Fill = MakeColor(116, 20, 24); }
-    Tex.DrawTile(534, 128, 454, 298, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(538, 132, 446, 290, 0, 0, 1, 1, White, Fill);
+    if (HoverRow == 5 && bCanHostEdit) { Edge = GoldCol; Fill = MakeColor(116, 20, 24); }
+    Tex.DrawTile(36, 354, 456, 184, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(39, 357, 450, 178, 0, 0, 1, 1, White, Fill);
     Thumb = MapThumbnails[MapIndex];
     if (Thumb == None) { EnsureSingleMapThumb(MapIndex); Thumb = MapThumbnails[MapIndex]; }
     if (Thumb != None)
     {
         if (Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
-            Tex.DrawTile(542, 136, 438, 232, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
+            Tex.DrawTile(46, 366, 248, 160, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
         else
-            Tex.DrawTile(542, 136, 438, 232, 0, 0, 512, 256, Thumb, MakeColor(255, 255, 255));
+            Tex.DrawTile(46, 366, 248, 160, 0, 0, 512, 256, Thumb, MakeColor(255, 255, 255));
     }
     else
     {
-        Tex.DrawTile(542, 136, 438, 232, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
-        DrawFittedText(Tex, 558, 214, 406, 68, MapAt(MapIndex), TitleFont, MakeColor(180, 128, 128), True);
+        Tex.DrawTile(46, 366, 248, 160, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
+        DrawFittedText(Tex, 54, 420, 232, 48, MapAt(MapIndex), SmallFont, MakeColor(180, 128, 128), True);
     }
-    DrawFittedText(Tex, 548, 374, 236, 42, MapAt(MapIndex), SmallFont, MakeColor(255, 255, 255));
-    DrawFittedText(Tex, 788, 374, 190, 42, "SELECT MAP >", TinyFont, GoldCol, False, True);
+    DrawFittedText(Tex, 304, 372, 176, 26, "SELECTED MAP", TinyFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 304, 404, 176, 56, MapAt(MapIndex), KFBodyFont, MakeColor(255, 255, 255));
+    if (bCanHostEdit)
+        DrawFittedText(Tex, 304, 482, 176, 38, "CHANGE MAP >", SmallFont, GoldCol);
+    else
+        DrawFittedText(Tex, 304, 482, 176, 38, "[HOST SELECTS]", TinyFont, MakeColor(148, 142, 146));
 
-    // RIGHT MIDDLE: Clickable Official KF1 Character Portrait + Selected Class Summary (X=534..988, Y=444..682)
+    // LEFT BOTTOM: 4 Crisp Setup Rows (X=36..492, Y=552..846, pitch 74, height 64)
+    Labels[0] = "DIFFICULTY";
+    Labels[1] = "LENGTH";
+    Labels[2] = "CHARACTER";
+    Labels[3] = "CLASS";
+    if (bCanHostEdit)
+    {
+        Vals[0] = "< " $ DifficultyNameAt(DiffIndex) $ " >";
+        Vals[1] = GameLengthNameAt(GameLengthIndex);
+    }
+    else
+    {
+        Vals[0] = DifficultyNameAt(DiffIndex);
+        Vals[1] = GameLengthNameAt(GameLengthIndex);
+    }
+    Vals[2] = CurrentCharacterLabel() $ "  >";
+    Vals[3] = "< " $ PerkNameAt(MenuPerkIndex) $ " >";
+
+    for (I = 0; I < 4; I++)
+    {
+        YPos = 552 + I * 74;
+        Fill = MakeColor(22, 16, 18); Edge = MakeColor(118, 22, 26); Accent = MakeColor(176, 28, 32);
+        Ink = MakeColor(216, 214, 218); ValInk = MakeColor(255, 242, 224);
+        if (!bCanHostEdit && I < 2)
+        {
+            Fill = MakeColor(16, 14, 16); Edge = MakeColor(66, 28, 30); Accent = MakeColor(74, 34, 36);
+            Ink = MakeColor(146, 142, 148); ValInk = MakeColor(168, 164, 170);
+        }
+        else if (HoverRow == I)
+        {
+            Fill = MakeColor(148, 24, 28); Edge = GoldCol; Accent = GoldCol;
+            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
+        }
+        Tex.DrawTile(36, YPos, 456, 64, 0, 0, 1, 1, White, Edge);
+        Tex.DrawTile(39, YPos + 3, 450, 58, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(39, YPos + 3, 10, 58, 0, 0, 1, 1, White, Accent);
+        DrawFittedText(Tex, 56, YPos + 4, 142, 56, Labels[I], SmallFont, Ink);
+        DrawFittedText(Tex, 200, YPos + 4, 278, 56, Vals[I], SmallFont, ValInk, False, True);
+    }
+
+    // RIGHT TOP + MIDDLE: EXPANDED SURVIVOR PORTRAIT + BASE-GAME CLASS STAT BOOSTS PANEL (X=508..988, Y=124..686)
     Edge = BorderRed; Fill = MakeColor(18, 14, 16);
-    if (HoverRow == 10) { Edge = GoldCol; Fill = MakeColor(66, 18, 22); }
-    Tex.DrawTile(534, 444, 454, 238, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(538, 448, 446, 230, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(538, 448, 446, 36, 0, 0, 1, 1, White, MakeColor(44, 16, 18));
-    DrawFittedText(Tex, 550, 450, 260, 32, "SURVIVOR + CLASS", SmallFont, GoldCol);
-    DrawFittedText(Tex, 810, 450, 166, 32, "GALLERY >", TinyFont, GoldCol, False, True);
+    if (HoverRow == 10) { Edge = GoldCol; }
+    Tex.DrawTile(508, 124, 480, 562, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(511, 127, 474, 556, 0, 0, 1, 1, White, Fill);
 
-    // Framed Official KF1 Character Portrait (KFPortraits.utx)
-    Tex.DrawTile(548, 494, 132, 174, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(551, 497, 126, 168, 0, 0, 1, 1, White, MakeColor(14, 12, 14));
+    // Portrait & Survivor Header Bar (clickable -> Character Gallery)
+    if (HoverRow == 10) Tex.DrawTile(511, 127, 474, 36, 0, 0, 1, 1, White, MakeColor(136, 22, 26));
+    else Tex.DrawTile(511, 127, 474, 36, 0, 0, 1, 1, White, MakeColor(48, 16, 18));
+    DrawFittedText(Tex, 524, 129, 286, 32, "SURVIVOR & PERK BONUSES", SmallFont, GoldCol);
+    DrawFittedText(Tex, 814, 129, 160, 32, "GALLERY >", TinyFont, GoldCol, False, True);
+
+    // Framed Official KF1 Character Portrait (native 256x512 aspect -> 126x162)
+    Tex.DrawTile(522, 172, 132, 166, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(525, 175, 126, 160, 0, 0, 1, 1, White, MakeColor(14, 12, 14));
     Portrait = CurrentCharacterPortrait();
     if (Portrait != None && Portrait.MaterialUSize() > 0 && Portrait.MaterialVSize() > 0)
-        Tex.DrawTile(551, 497, 126, 168, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
+        Tex.DrawTile(525, 175, 126, 160, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
     else
-        DrawFittedText(Tex, 555, 552, 118, 56, CurrentCharacterLabel(), TinyFont, MakeColor(180, 140, 140), True);
+        DrawFittedText(Tex, 529, 228, 118, 52, CurrentCharacterLabel(), TinyFont, MakeColor(180, 140, 140), True);
 
-    // Survivor name, Perk icon + name, Difficulty/Length, 3D Spin hint
-    DrawFittedText(Tex, 692, 494, 284, 38, CurrentCharacterLabel(), KFBodyFont, GoldCol);
+    // Survivor Name + Perk Icon + Class Name + Level Badge
+    PerkLv = CurrentPerkLevelFor(MenuPerkIndex);
+    SelVet = PerkClassAt(MenuPerkIndex);
+    DrawFittedText(Tex, 666, 172, 306, 38, CurrentCharacterLabel(), KFBodyFont, GoldCol);
+
     PIcon = PerkIcons[Clamp(MenuPerkIndex, 0, 6)];
+    if (PerkLv >= 6 && PerkGoldIcons[Clamp(MenuPerkIndex, 0, 6)] != None)
+        PIcon = PerkGoldIcons[Clamp(MenuPerkIndex, 0, 6)];
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
-        Tex.DrawTile(692, 540, 52, 52, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 238, 238));
-    DrawFittedText(Tex, 754, 544, 222, 44, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(255, 255, 255));
-    DrawFittedText(Tex, 692, 600, 284, 30, DifficultyNameAt(DiffIndex) $ "  /  " $ GameLengthNameAt(GameLengthIndex), TinyFont, MakeColor(204, 210, 220));
-    if (bSpinDraggingChar)
-        DrawFittedText(Tex, 692, 636, 284, 30, "SPINNING 3D SURVIVOR...", TinyFont, GoldCol);
-    else if (bHoverLobbyChar)
-        DrawFittedText(Tex, 692, 636, 284, 30, "HOLD TRIGGER + DRAG TO SPIN 360", TinyFont, GoldCol);
-    else
-        DrawFittedText(Tex, 692, 636, 284, 30, "POINT + DRAG 3D MODEL RIGHT TO SPIN", TinyFont, MakeColor(148, 222, 186));
+        Tex.DrawTile(666, 218, 56, 56, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 242, 242));
+    DrawFittedText(Tex, 730, 216, 242, 34, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(255, 255, 255));
+    DrawFittedText(Tex, 730, 252, 242, 26, "PERK LEVEL " $ PerkLv, SmallFont, GoldCol);
 
-    // RIGHT BOTTOM: BIG READY UP BUTTON (X=534..988, Y=698..832)
-    if (bLobbyReady)
+    Tex.DrawTile(666, 286, 306, 46, 0, 0, 1, 1, White, MakeColor(32, 16, 18));
+    DrawFittedText(Tex, 676, 290, 286, 38, "CLICK PORTRAIT TO CHANGE SKIN", TinyFont, MakeColor(208, 198, 200), True);
+
+    // Base-Game Class Stat Boosts Box (X=520..976, Y=348..674)
+    Tex.DrawTile(520, 346, 456, 2, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(520, 354, 456, 30, 0, 0, 1, 1, White, MakeColor(36, 14, 16));
+    DrawFittedText(Tex, 530, 355, 436, 28, "CLASS STAT BOOSTS  (LV " $ PerkLv $ ")", TinyFont, GoldCol);
+
+    EffectsRaw = "";
+    if (SelVet != None) EffectsRaw = SelVet.default.LevelEffects[Clamp(PerkLv, 0, 6)];
+    SplitPerkEffects(EffectsRaw, EffectLines);
+    MaxLines = Min(EffectLines.Length, 10);
+    if (MaxLines > 0)
     {
-        SecsLeft = Max(1, int(LobbyCountdown + 0.99));
-        Fill = MakeColor(24, 112, 66); Edge = GoldCol; Ink = MakeColor(255, 255, 255);
-        if (HoverRow == 6) { Fill = MakeColor(156, 36, 36); }
-        Tex.DrawTile(534, 698, 454, 134, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(538, 702, 446, 126, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 548, 712, 426, 62, "STARTING IN " $ SecsLeft $ "...", TitleFont, Ink, True);
-        DrawFittedText(Tex, 548, 778, 426, 38, "CLICK AGAIN TO UNREADY", SmallFont, GoldCol, True);
+        LineH = Clamp(286 / MaxLines, 26, 36);
+        for (I = 0; I < MaxLines; I++)
+        {
+            YPos = 390 + I * LineH;
+            Tex.DrawTile(526, YPos + (LineH / 2) - 4, 8, 8, 0, 0, 1, 1, White, BrightRed);
+            if (MaxLines <= 7) DrawFittedText(Tex, 542, YPos, 430, LineH - 2, EffectLines[I], SmallFont, MakeColor(242, 244, 248));
+            else DrawFittedText(Tex, 542, YPos, 430, LineH - 2, EffectLines[I], TinyFont, MakeColor(242, 244, 248));
+        }
     }
     else
     {
-        Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(240, 255, 244);
-        if (HoverRow == 6) { Fill = MakeColor(32, 142, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(534, 698, 454, 134, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(538, 702, 446, 126, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 548, 712, 426, 64, "READY UP", TitleFont, Ink, True);
-        DrawFittedText(Tex, 548, 778, 426, 38, "LOCK IN LOADOUT + DEPLOY", SmallFont, MakeColor(192, 245, 212), True);
+        DrawFittedText(Tex, 532, 420, 432, 40, "SELECT A CLASS TO VIEW PERK BONUSES", SmallFont, MakeColor(178, 178, 184), True);
     }
 
-    // BOTTOM 3 NAVIGATION BUTTONS (Y=858..958)
+    // RIGHT BOTTOM: READY UP (+ HOST FORCE START ON LISTEN SERVER!) (X=508..988, Y=700..842)
+    if (bHasForceStart)
+    {
+        // Left half: Host READY UP / UNREADY (X=508..740, width 232)
+        if (bLobbyReady)
+        {
+            Fill = MakeColor(24, 112, 66); Edge = GoldCol; Ink = MakeColor(255, 255, 255);
+            if (HoverRow == 6) Fill = MakeColor(156, 36, 36);
+            Tex.DrawTile(508, 700, 232, 142, 0, 0, 1, 1, White, Edge);
+            Tex.DrawTile(512, 704, 224, 134, 0, 0, 1, 1, White, Fill);
+            if (LobbyCountdown > 0.05)
+                DrawFittedText(Tex, 518, 718, 212, 54, "START IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "s", KFBodyFont, Ink, True);
+            else
+                DrawFittedText(Tex, 518, 718, 212, 54, "READY!", TitleFont, Ink, True);
+            DrawFittedText(Tex, 518, 780, 212, 40, "CLICK TO UNREADY", TinyFont, GoldCol, True);
+        }
+        else
+        {
+            Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(240, 255, 244);
+            if (HoverRow == 6) { Fill = MakeColor(32, 142, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+            Tex.DrawTile(508, 700, 232, 142, 0, 0, 1, 1, White, Edge);
+            Tex.DrawTile(512, 704, 224, 134, 0, 0, 1, 1, White, Fill);
+            DrawFittedText(Tex, 518, 718, 212, 56, "READY UP", TitleFont, Ink, True);
+            DrawFittedText(Tex, 518, 780, 212, 40, "WAIT FOR SQUAD", TinyFont, MakeColor(192, 245, 212), True);
+        }
+
+        // Right half: Host FORCE START (X=752..988, width 236)
+        Fill = AmberFill; Edge = AmberEdge; Ink = MakeColor(255, 244, 216);
+        if (HoverRow == 11) { Fill = MakeColor(178, 34, 34); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(752, 700, 236, 142, 0, 0, 1, 1, White, Edge);
+        Tex.DrawTile(756, 704, 228, 134, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 762, 718, 216, 56, "FORCE START", KFBodyFont, Ink, True);
+        DrawFittedText(Tex, 762, 780, 216, 40, "START IMMEDIATELY", TinyFont, GoldCol, True);
+    }
+    else
+    {
+        // Full-width READY UP / UNREADY (Solo or Co-op Client)
+        if (bLobbyReady)
+        {
+            Fill = MakeColor(24, 112, 66); Edge = GoldCol; Ink = MakeColor(255, 255, 255);
+            if (HoverRow == 6) Fill = MakeColor(156, 36, 36);
+            Tex.DrawTile(508, 700, 480, 142, 0, 0, 1, 1, White, Edge);
+            Tex.DrawTile(512, 704, 472, 134, 0, 0, 1, 1, White, Fill);
+            if (LobbyCountdown > 0.05)
+                DrawFittedText(Tex, 522, 716, 452, 62, "STARTING IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "...", TitleFont, Ink, True);
+            else
+                DrawFittedText(Tex, 522, 716, 452, 62, "READY  (WAITING)", TitleFont, Ink, True);
+            DrawFittedText(Tex, 522, 784, 452, 38, "CLICK AGAIN TO UNREADY", SmallFont, GoldCol, True);
+        }
+        else
+        {
+            Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(240, 255, 244);
+            if (HoverRow == 6) { Fill = MakeColor(32, 142, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+            Tex.DrawTile(508, 700, 480, 142, 0, 0, 1, 1, White, Edge);
+            Tex.DrawTile(512, 704, 472, 134, 0, 0, 1, 1, White, Fill);
+            DrawFittedText(Tex, 522, 716, 452, 62, "READY UP", TitleFont, Ink, True);
+            if (Level.NetMode == NM_Client)
+                DrawFittedText(Tex, 522, 784, 452, 38, "MARK READY FOR HOST TO LAUNCH", SmallFont, MakeColor(192, 245, 212), True);
+            else
+                DrawFittedText(Tex, 522, 784, 452, 38, "LOCK IN LOADOUT + DEPLOY", SmallFont, MakeColor(192, 245, 212), True);
+        }
+    }
+
+    // BOTTOM 3 NAVIGATION BUTTONS (Y=860..958)
     Fill = MakeColor(38, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 224, 224);
     if (HoverRow == 7) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(36, 858, 300, 100, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(39, 861, 294, 94, 0, 0, 1, 1, White, Fill);
-    if (LobbyReturnScreen == SCR_PAUSE) DrawFittedText(Tex, 48, 864, 276, 88, "< PAUSE MENU", KFBodyFont, Ink, True);
-    else DrawFittedText(Tex, 48, 864, 276, 88, "< MAIN MENU", KFBodyFont, Ink, True);
+    Tex.DrawTile(36, 860, 300, 98, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(39, 863, 294, 92, 0, 0, 1, 1, White, Fill);
+    if (LobbyReturnScreen == SCR_PAUSE) DrawFittedText(Tex, 48, 866, 276, 86, "< PAUSE MENU", KFBodyFont, Ink, True);
+    else DrawFittedText(Tex, 48, 866, 276, 86, "< MAIN MENU", KFBodyFont, Ink, True);
 
     Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(232, 236, 242);
     if (HoverRow == 8) { Fill = MakeColor(148, 24, 28); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(362, 858, 300, 100, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(365, 861, 294, 94, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 374, 864, 276, 88, "OPTIONS  >", KFBodyFont, Ink, True);
+    Tex.DrawTile(362, 860, 300, 98, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(365, 863, 294, 92, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 374, 866, 276, 86, "OPTIONS  >", KFBodyFont, Ink, True);
 
     Fill = MakeColor(14, 36, 48); Edge = MakeColor(48, 184, 232); Ink = MakeColor(222, 248, 255);
     if (HoverRow == 9) { Fill = MakeColor(22, 78, 106); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(688, 858, 300, 100, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(691, 861, 294, 94, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 700, 864, 276, 88, "3D RIG EDITOR", KFBodyFont, Ink, True);
+    Tex.DrawTile(688, 860, 300, 98, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(691, 863, 294, 92, 0, 0, 1, 1, White, Fill);
+    if (bChurchHubFixed) DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG ALCOVE", KFBodyFont, Ink, True);
+    else DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG EDITOR", KFBodyFont, Ink, True);
 
     DrawCrosshair(Tex, GoldCol);
 }
@@ -2312,7 +2508,7 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
     if (HoverGalleryTile >= 0 && (CharScrollRow * GALLERY_COLS + HoverGalleryTile) < TotalChars)
     {
         HoverName = FormatCharacterName(CharRecords[CharScrollRow * GALLERY_COLS + HoverGalleryTile].DefaultName);
-        DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO EQUIP:  " $ HoverName $ "  |  DRAG 3D MODEL RIGHT TO SPIN", TextFont, GoldCol);
+        DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO EQUIP:  " $ HoverName, TextFont, GoldCol);
     }
     else
     {
@@ -2454,20 +2650,31 @@ simulated event RenderTexture(ScriptedTexture Tex)
         return;
     }
 
-    // Simple 5-row (Main / Pause / Options Hub) or 7-row (Cheats) classic KF1 panel
+    // Simple 3/4/5-row (Main / Pause / Options Hub) or 7-row (Cheats) classic KF1 panel
     Count = SimpleRowCount();
     if (Count == 7) { StartY = 210; Pitch = 108; Height = 88; }
+    else if (Count == 4) { StartY = 224; Pitch = 180; Height = 152; }
+    else if (Count == 3) { StartY = 260; Pitch = 200; Height = 166; }
     else { StartY = 216; Pitch = 148; Height = 122; }
 
     if (ActiveScreen == SCR_MAIN)
     {
         TitleLine = "MAIN MENU";
-        HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  POINT + TRIGGER OR POKE ANY BUTTON";
-        SimpleLabels[0] = "SOLO";                    SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
-        SimpleLabels[1] = "HOST MULTIPLAYER";        SimpleSubs[1] = "OPEN CO-OP LISTEN LOBBY FOR FRIENDS";
-        SimpleLabels[2] = "JOIN MULTIPLAYER";        SimpleSubs[2] = "CONNECT TO A SERVER IP:PORT";
-        SimpleLabels[3] = "OPTIONS  >";              SimpleSubs[3] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
-        SimpleLabels[4] = "FIRING RANGE (SANDBOX)";  SimpleSubs[4] = "INSTANT TRADER + 50,000 DOSH + RANGE TARGETS";
+        if (Level.NetMode == NM_Client)
+        {
+            HintLine = "CO-OP CHURCH HUB  |  READY UP IN MATCH LOBBY  |  FREE TRADER + RANGE ACTIVE";
+            SimpleLabels[0] = "CO-OP MATCH LOBBY  >";    SimpleSubs[0] = "CHOOSE CHARACTER, CLASS + READY UP FOR HOST";
+            SimpleLabels[1] = "OPTIONS  >";              SimpleSubs[1] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
+            SimpleLabels[2] = "DISCONNECT TO SOLO HUB";  SimpleSubs[2] = "LEAVE CO-OP SESSION + RETURN TO SOLO CHURCH HUB";
+        }
+        else
+        {
+            HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  CHURCH HUB: FREE TRADER, 3D RIG ALCOVE & FIRING RANGE";
+            SimpleLabels[0] = "SOLO";                    SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
+            SimpleLabels[1] = "HOST MULTIPLAYER";        SimpleSubs[1] = "OPEN LIVE CO-OP CHURCH LOBBY FOR FRIENDS TO JOIN";
+            SimpleLabels[2] = "JOIN MULTIPLAYER";        SimpleSubs[2] = "CONNECT TO A SERVER IP:PORT";
+            SimpleLabels[3] = "OPTIONS  >";              SimpleSubs[3] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
+        }
     }
     else if (ActiveScreen == SCR_PAUSE)
     {
@@ -2478,7 +2685,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
         SimpleLabels[1] = "MATCH LOBBY / NEW MATCH  >"; SimpleSubs[1] = "CHANGE MAP, DIFFICULTY, CHARACTER OR CLASS";
         SimpleLabels[2] = "OPTIONS  >";                 SimpleSubs[2] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
         SimpleLabels[3] = "TESTING CHEATS / RANGE  >";  SimpleSubs[3] = "SOLO GOD MODE, INF AMMO, TRADER + TARGETS";
-        SimpleLabels[4] = "RETURN TO MAIN MENU";        SimpleSubs[4] = "LEAVE MATCH + OPEN SAFE ROOM MAIN MENU";
+        SimpleLabels[4] = "RETURN TO MAIN MENU";        SimpleSubs[4] = "LEAVE MATCH + RETURN TO WEST LONDON CHURCH HUB";
     }
     else if (ActiveScreen == SCR_OPTIONS_HUB)
     {
@@ -2555,10 +2762,10 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(41, YPos + 1, 942, Height - 2, 0, 0, 1, 1, White, Fill);
         Tex.DrawTile(41, YPos + 1, 14, Height - 2, 0, 0, 1, 1, White, Accent);
 
-        if (Count == 5 && SimpleSubs[I] != "")
+        if (Count <= 5 && SimpleSubs[I] != "")
         {
-            DrawFittedText(Tex, 76, YPos + 10, 884, 58, SimpleLabels[I], TitleFont, Ink, True);
-            DrawFittedText(Tex, 76, YPos + 70, 884, 38, SimpleSubs[I], TextFont, MakeColor(204, 208, 218), True);
+            DrawFittedText(Tex, 76, YPos + 14, 884, 62, SimpleLabels[I], TitleFont, Ink, True);
+            DrawFittedText(Tex, 76, YPos + 82, 884, 40, SimpleSubs[I], TextFont, MakeColor(204, 208, 218), True);
         }
         else
         {
@@ -2583,17 +2790,14 @@ simulated function Destroyed()
     local int I;
     CloseMenu();
     for (I = 0; I < 27; I++) MapThumbnails[I] = None;
-    for (I = 0; I < 7; I++) PerkIcons[I] = None;
+    for (I = 0; I < 7; I++) { PerkIcons[I] = None; PerkGoldIcons[I] = None; }
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (PointerDot != None) { PointerDot.Skins[0] = None; PointerDot.Destroy(); PointerDot = None; }
-    if (LobbyCharPreview != None) { LobbyCharPreview.Destroy(); LobbyCharPreview = None; }
-    if (LobbyCharPedestal != None) { LobbyCharPedestal.Skins[0] = None; LobbyCharPedestal.Destroy(); LobbyCharPedestal = None; }
-    LobbyCharMesh = None;
     if (MapPreviewScreen != None) { MapPreviewScreen.Skins[0] = None; MapPreviewScreen.Destroy(); MapPreviewScreen = None; }
     if (MapPreviewFrame != None) { MapPreviewFrame.Skins[0] = None; MapPreviewFrame.Destroy(); MapPreviewFrame = None; }
     if (MapPreviewHeader != None) { MapPreviewHeader.Skins[0] = None; MapPreviewHeader.Destroy(); MapPreviewHeader = None; }
     if (BeamMaterial != None) { BeamMaterial.Material = None; BeamMaterial = None; }
     if (MapPreviewMat != None) { MapPreviewMat.Material = None; MapPreviewMat = None; }
-    BeamColor = None; DotColor = None; PedestalColor = None; PreviewFrameColor = None; PreviewAccentColor = None; PreviewFallbackColor = None;
+    BeamColor = None; DotColor = None; PreviewFrameColor = None; PreviewAccentColor = None; PreviewFallbackColor = None;
     Super.Destroyed();
 }

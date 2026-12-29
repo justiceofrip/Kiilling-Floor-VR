@@ -11,11 +11,17 @@ var Font TitleFont, BodyFont, SmallFont;
 var KFVRHoloFrame StandPost;
 var Sound HitSound, HeadshotSound, DownSound, UpSound;
 
-var int MaxHP, CurHP, LastDamage, TotalHits, HeadshotHits;
+var int MaxHP, CurHP, LastDamage, TotalHits, HeadshotHits, HitSeq, LastSeenHitSeq;
 var float RangeMetres, HitFlashUntil, KnockdownUntil, KickAngle, CurrentTilt;
-var bool bLastHeadshot, bKnockedDown;
+var bool bLastHeadshot, bKnockedDown, bVisualsInit;
 var rotator UprightRot;
 var string PrevState;
+
+replication
+{
+    reliable if (bNetDirty && Role == ROLE_Authority)
+        MaxHP, CurHP, LastDamage, bLastHeadshot, bKnockedDown, RangeMetres, UprightRot, HitSeq;
+}
 
 static function bool IsHeadshotHit(float HitZ, float TargetZ, float TargetHalfHeight)
 {
@@ -30,14 +36,12 @@ simulated function color MakeColor(byte R, byte G, byte B)
     return C;
 }
 
-function InitializeTarget(float DistM, rotator FacingRot)
+simulated function EnsureTargetVisuals()
 {
     local vector FX, FY, FZ;
-    RangeMetres = FMax(1.0, DistM);
-    UprightRot = FacingRot;
-    UprightRot.Pitch = 0;
-    UprightRot.Roll = 0;
-    SetRotation(UprightRot);
+    if (bVisualsInit || Level.NetMode == NM_DedicatedServer) return;
+    if (Level.ObjectPool == None) return;
+    bVisualsInit = True;
 
     TitleFont = Font(DynamicLoadObject("ROFontsTwo.ROArial24DS", class'Font', True));
     BodyFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr18", class'Font', True));
@@ -52,7 +56,7 @@ function InitializeTarget(float DistM, rotator FacingRot)
     DownSound = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Reload_074", class'Sound', True));
     UpSound = Sound(DynamicLoadObject("KF_9MMSnd.9mm_Select", class'Sound', True));
 
-    if (Level.NetMode != NM_DedicatedServer && Level.ObjectPool != None)
+    if (Level.ObjectPool != None && Surface == None)
     {
         Surface = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
         if (Surface != None)
@@ -69,6 +73,9 @@ function InitializeTarget(float DistM, rotator FacingRot)
             PanelMaterial.TwoSided = True;
             Skins[0] = PanelMaterial;
         }
+    }
+    if (StandPost == None || StandPost.bDeleteMe)
+    {
         StandColor = new(None) class'ConstantColor';
         StandColor.Color = MakeColor(36, 40, 46);
         StandPost = Spawn(class'KFVRHoloFrame', self);
@@ -85,6 +92,25 @@ function InitializeTarget(float DistM, rotator FacingRot)
             StandPost.bHidden = False;
         }
     }
+    bHidden = False;
+    RefreshTexture();
+}
+
+simulated function PostNetBeginPlay()
+{
+    Super.PostNetBeginPlay();
+    if (RangeMetres < 1.0) RangeMetres = 12.0;
+    LastSeenHitSeq = HitSeq;
+    EnsureTargetVisuals();
+}
+
+function InitializeTarget(float DistM, rotator FacingRot)
+{
+    RangeMetres = FMax(1.0, DistM);
+    UprightRot = FacingRot;
+    UprightRot.Pitch = 0;
+    UprightRot.Roll = 0;
+    SetRotation(UprightRot);
 
     CurHP = MaxHP;
     LastDamage = 0;
@@ -92,11 +118,15 @@ function InitializeTarget(float DistM, rotator FacingRot)
     bKnockedDown = False;
     KickAngle = 0.0;
     CurrentTilt = 0.0;
+    HitSeq = 0;
+    LastSeenHitSeq = 0;
     bHidden = False;
+    EnsureTargetVisuals();
+    NetUpdateTime = Level.TimeSeconds - 1.0;
     RefreshTexture();
 }
 
-function RefreshTexture()
+simulated function RefreshTexture()
 {
     local string S;
     if (Surface == None) return;
@@ -112,7 +142,7 @@ event TakeDamage(int Damage, Pawn EventInstigator, vector HitLocation, vector Mo
 {
     local bool bHead;
     local int Applied;
-    if (bKnockedDown || Damage <= 0) return;
+    if (Role < ROLE_Authority || bKnockedDown || Damage <= 0) return;
 
     bHead = IsHeadshotHit(HitLocation.Z, Location.Z, CollisionHeight);
     if (bHead)
@@ -131,6 +161,7 @@ event TakeDamage(int Damage, Pawn EventInstigator, vector HitLocation, vector Mo
     HitFlashUntil = Level.TimeSeconds + 0.45;
     CurHP = Max(0, CurHP - Applied);
     KickAngle = FMin(KickAngle + 3400.0, 6200.0);
+    HitSeq++;
 
     if (CurHP <= 0)
     {
@@ -147,24 +178,57 @@ event TakeDamage(int Damage, Pawn EventInstigator, vector HitLocation, vector Mo
         PlaySound(HitSound, SLOT_Interact, 1.0, , 450.0);
     }
 
+    NetUpdateTime = Level.TimeSeconds - 1.0;
     RefreshTexture();
 }
 
-function Tick(float Delta)
+simulated function Tick(float Delta)
 {
     local float TargetTilt;
     local rotator R;
-    if (bKnockedDown && Level.TimeSeconds >= KnockdownUntil)
+
+    if (Level.NetMode != NM_DedicatedServer && !bVisualsInit)
+        EnsureTargetVisuals();
+
+    if (Role == ROLE_Authority)
     {
-        bKnockedDown = False;
-        CurHP = MaxHP;
-        LastDamage = 0;
-        bLastHeadshot = False;
-        KickAngle = 0.0;
-        if (UpSound != None) PlaySound(UpSound, SLOT_Interact, 0.9, , 400.0);
+        if (bKnockedDown && Level.TimeSeconds >= KnockdownUntil)
+        {
+            bKnockedDown = False;
+            CurHP = MaxHP;
+            LastDamage = 0;
+            bLastHeadshot = False;
+            KickAngle = 0.0;
+            HitSeq++;
+            if (UpSound != None) PlaySound(UpSound, SLOT_Interact, 0.9, , 400.0);
+            NetUpdateTime = Level.TimeSeconds - 1.0;
+            RefreshTexture();
+        }
+    }
+    else if (HitSeq != LastSeenHitSeq)
+    {
+        LastSeenHitSeq = HitSeq;
+        if (bKnockedDown)
+        {
+            HitFlashUntil = Level.TimeSeconds + 0.45;
+            if (DownSound != None) PlaySound(DownSound, SLOT_Interact, 1.1, , 450.0);
+        }
+        else if (LastDamage > 0)
+        {
+            HitFlashUntil = Level.TimeSeconds + 0.45;
+            KickAngle = FMin(KickAngle + 3400.0, 6200.0);
+            if (bLastHeadshot && HeadshotSound != None) PlaySound(HeadshotSound, SLOT_Interact, 1.2, , 450.0);
+            else if (HitSound != None) PlaySound(HitSound, SLOT_Interact, 1.0, , 450.0);
+        }
+        else
+        {
+            KickAngle = 0.0;
+            if (UpSound != None) PlaySound(UpSound, SLOT_Interact, 0.9, , 400.0);
+        }
         RefreshTexture();
     }
-    else if (HitFlashUntil > 0.0 && Level.TimeSeconds >= HitFlashUntil)
+
+    if (HitFlashUntil > 0.0 && Level.TimeSeconds >= HitFlashUntil)
     {
         HitFlashUntil = 0.0;
         RefreshTexture();
@@ -184,7 +248,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
 {
     local color Bg, Accent, Ink, HeadCol, RingCol, HpCol;
     local float HpFrac;
-    local string Tag;
+    local string StatusTag;
     if (Tex != Surface || White == None || BodyFont == None) return;
 
     Bg = MakeColor(18, 21, 26);
@@ -227,11 +291,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     // Live damage readout footer
     Tex.DrawTile(12, 430, 232, 68, 0, 0, 1, 1, White, MakeColor(12, 14, 18));
-    if (bKnockedDown) Tag = "DOWN! RESETTING";
-    else if (LastDamage > 0 && bLastHeadshot) Tag = "HEAD -" $ LastDamage $ "!";
-    else if (LastDamage > 0) Tag = "HIT -" $ LastDamage;
-    else Tag = "SHOOT TARGET";
-    Tex.DrawText(22, 452, Tag, BodyFont, Ink);
+    if (bKnockedDown) StatusTag = "DOWN! RESETTING";
+    else if (LastDamage > 0 && bLastHeadshot) StatusTag = "HEAD -" $ LastDamage $ "!";
+    else if (LastDamage > 0) StatusTag = "HIT -" $ LastDamage;
+    else StatusTag = "SHOOT TARGET";
+    Tex.DrawText(22, 452, StatusTag, BodyFont, Ink);
 }
 
 simulated function Destroyed()
@@ -256,7 +320,10 @@ defaultproperties
     DrawScale3D=(X=1.0,Y=0.76,Z=1.55)
     Style=STY_Normal
     Physics=PHYS_None
-    RemoteRole=ROLE_None
+    RemoteRole=ROLE_SimulatedProxy
+    bAlwaysRelevant=True
+    bReplicateMovement=False
+    NetUpdateFrequency=15.0
     bUnlit=True
     bCollideActors=True
     bCollideWorld=False

@@ -429,14 +429,50 @@ function vector PropSlotPosition(int Slot)
     return WeapC;
 }
 
+function bool IsFreeHubMode()
+{
+    return Rig != None && Rig.bChurchHubMode;
+}
+
+static function string FormatHubPriceTag(int Price, bool bFreeHub)
+{
+    if (bFreeHub) return "FREE";
+    return string(Price);
+}
+
+function bool NeedsAnyAmmo()
+{
+    local Inventory I;
+    local KFWeapon W;
+    if (Customer == None) return False;
+    for (I = Customer.Inventory; I != None; I = I.Inventory)
+    {
+        W = KFWeapon(I);
+        if (W != None && W.AmmoClass[0] != None && W.AmmoAmount(0) < W.MaxAmmo(0))
+            return True;
+    }
+    return False;
+}
+
 function bool Eligible()
 {
     local ShopVolume S;
+    local KFGameReplicationInfo KFGRI;
     if (Rig == None || Rig.PC == None || Customer == None || Rig.PC.Pawn != Customer || Customer.Health <= 0 || Level.NetMode == NM_DedicatedServer)
         return False;
     if (bCheatAnyShop && Level.NetMode == NM_Standalone)
         return True;
-    if (Shop == None || !Shop.bCurrentlyOpen || Shop.bAlwaysClosed || !Customer.CanBuyNow()) return False;
+    if (Shop == None || Shop.bAlwaysClosed) return False;
+    if (!IsFreeHubMode() && !Shop.bCurrentlyOpen) return False;
+    if (Level.NetMode == NM_Client)
+    {
+        KFGRI = KFGameReplicationInfo(Level.GRI);
+        if (!IsFreeHubMode() && (KFGRI == None || KFGRI.bWaveInProgress)) return False;
+    }
+    else if (!Customer.CanBuyNow())
+    {
+        return False;
+    }
     foreach Customer.TouchingActors(class'ShopVolume', S) if (S == Shop) return True;
     return False;
 }
@@ -680,12 +716,17 @@ function Snapshot()
     local class<KFWeapon> Kind;
     local class<KFWeaponPickup> P;
     local float Price;
+    local bool bFree;
     local string Combined;
     if (Customer == None || Customer.PlayerReplicationInfo == None || Surface == None) return;
+    bFree = IsFreeHubMode();
     DisplayedCash = Customer.PlayerReplicationInfo.Score; DisplayedWeight = Customer.CurrentWeight; DisplayedMaxWeight = Customer.MaxCarryWeight;
     Pages = TotalPages();
     PageIndex = Clamp(PageIndex, 0, Pages - 1);
-    HeaderLine = "CASH " $ int(DisplayedCash) $ "   LOAD " $ int(DisplayedWeight) $ "/" $ int(DisplayedMaxWeight) $ "   " $ TabTitleAt(ActiveTab) $ " (" $ (PageIndex + 1) $ "/" $ Pages $ ")";
+    if (bFree)
+        HeaderLine = "FREE TESTING   LOAD " $ int(DisplayedWeight) $ "/" $ int(DisplayedMaxWeight) $ "   " $ TabTitleAt(ActiveTab) $ " (" $ (PageIndex + 1) $ "/" $ Pages $ ")";
+    else
+        HeaderLine = "CASH " $ int(DisplayedCash) $ "   LOAD " $ int(DisplayedWeight) $ "/" $ int(DisplayedMaxWeight) $ "   " $ TabTitleAt(ActiveTab) $ " (" $ (PageIndex + 1) $ "/" $ Pages $ ")";
 
     for (I = 0; I < 5; I++)
     {
@@ -714,11 +755,13 @@ function Snapshot()
             {
                 RowHasSellBoth[I] = 1;
                 RowBothPrice[I] = int(SalePrice(W)) * 2;
-                Rows[I] = "SELL 1 " $ W.ItemName $ "   +" $ int(SalePrice(W));
+                if (bFree) Rows[I] = "REMOVE 1 " $ W.ItemName $ "   FREE";
+                else Rows[I] = "SELL 1 " $ W.ItemName $ "   +" $ int(SalePrice(W));
             }
             else
             {
-                Rows[I] = "SELL " $ W.ItemName $ "   +" $ int(SalePrice(W));
+                if (bFree) Rows[I] = "REMOVE " $ W.ItemName $ "   FREE";
+                else Rows[I] = "SELL " $ W.ItemName $ "   +" $ int(SalePrice(W));
             }
             StateRows[I].Enabled = !W.bKFNeverThrow;
         }
@@ -732,20 +775,34 @@ function Snapshot()
             }
             else
             {
-                Price = WeaponPrice(Kind); Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
+                Price = WeaponPrice(Kind);
+                if (bFree) Rows[I] = "EQUIP " $ Kind.default.ItemName $ "   FREE";
+                else Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
                 P = class<KFWeaponPickup>(Kind.default.PickupClass);
-                StateRows[I].Enabled = P != None && DisplayedCash >= Price && Customer.CanCarry(P.default.Weight);
+                StateRows[I].Enabled = P != None && (bFree || DisplayedCash >= Price) && Customer.CanCarry(P.default.Weight);
             }
         }
     }
     Price = TotalAmmoPrice();
-    Rows[5] = "AMMO CRATE (FILL ALL)   " $ int(Price);
-    StateRows[5].Enabled = Price > 0 && DisplayedCash > 0;
-    Price = ArmorPrice();
-    Rows[6] = "KEVLAR VEST " $ int(Customer.ShieldStrength) $ "%   " $ int(Price);
-    StateRows[6].Enabled = Customer.ShieldStrength < 100 && DisplayedCash > 0;
-    Rows[7] = "FIRST AID KIT " $ Customer.Health $ "%   " $ class'FirstAidKit'.default.ItemCost;
-    StateRows[7].Enabled = Customer.Health + Customer.healthToGive < 100 && DisplayedCash >= class'FirstAidKit'.default.ItemCost;
+    if (bFree)
+    {
+        Rows[5] = "AMMO CRATE (FILL ALL)   FREE";
+        StateRows[5].Enabled = NeedsAnyAmmo() || Price > 0;
+        Rows[6] = "KEVLAR VEST " $ int(Customer.ShieldStrength) $ "%   FREE";
+        StateRows[6].Enabled = Customer.ShieldStrength < 100;
+        Rows[7] = "FIRST AID KIT " $ Customer.Health $ "%   FREE";
+        StateRows[7].Enabled = Customer.Health + Customer.healthToGive < 100;
+    }
+    else
+    {
+        Rows[5] = "AMMO CRATE (FILL ALL)   " $ int(Price);
+        StateRows[5].Enabled = Price > 0 && DisplayedCash > 0;
+        Price = ArmorPrice();
+        Rows[6] = "KEVLAR VEST " $ int(Customer.ShieldStrength) $ "%   " $ int(Price);
+        StateRows[6].Enabled = Customer.ShieldStrength < 100 && DisplayedCash > 0;
+        Rows[7] = "FIRST AID KIT " $ Customer.Health $ "%   " $ class'FirstAidKit'.default.ItemCost;
+        StateRows[7].Enabled = Customer.Health + Customer.healthToGive < 100 && DisplayedCash >= class'FirstAidKit'.default.ItemCost;
+    }
     if (Customer.healthToGive > 0) Rows[7] = "HEALING   " $ Customer.Health $ "%";
     Rows[8] = "< PREV  |  PAGE " $ (PageIndex + 1) $ "/" $ Pages $ " >  |  CLOSE";
     StateRows[8].Enabled = True;
@@ -846,7 +903,8 @@ function FillAllAmmo()
         W = KFWeapon(I);
         if (W == None || W.AmmoClass[0] == None) continue;
         Cost = FillPrice(W);
-        if (Cost <= 0) continue;
+        if (!IsFreeHubMode() && Cost <= 0) continue;
+        if (IsFreeHubMode() && W.AmmoAmount(0) >= W.MaxAmmo(0)) continue;
         if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
         {
             if (Customer.PlayerReplicationInfo != None && Customer.PlayerReplicationInfo.Score >= Cost)
@@ -1045,6 +1103,13 @@ function ExecuteRow(int Row)
         else PageIndex = (PageIndex + 1) % Pages;
         RefreshRackMeshes();
         if (ClickSound != None) Customer.PlaySound(ClickSound, SLOT_Interact, 0.7, , 80.0);
+    }
+    if (IsFreeHubMode())
+    {
+        if (Level.NetMode != NM_Client && Customer.PlayerReplicationInfo != None)
+            Customer.PlayerReplicationInfo.Score = 99999.0;
+        if (Rig != None && Rig.BodyReplica != None)
+            Rig.BodyReplica.ServerHubFreeTopUp();
     }
     CashAfter = Customer.PlayerReplicationInfo.Score; ActionCount++;
     if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.28, 22);
@@ -1409,7 +1474,8 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
                 Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
                 Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+                if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE BOTH", TextFont, Ink, True);
+                else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
             }
             else
             {

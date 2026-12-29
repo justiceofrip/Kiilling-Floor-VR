@@ -142,7 +142,7 @@ function UpdateScope(KFVRWeaponRig R, optional float RealDelta)
     Rig = R;
     if (R == None || R.PC == None || R.PC.Pawn == None || R.Gun == None || R.Visual == None
         || R.Visual.bHidden || R.bHolstered || !R.bTracking || !R.DominantTracked()
-        || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
     {
         bPortalActive = False;
         bSmoothRotInit = False;

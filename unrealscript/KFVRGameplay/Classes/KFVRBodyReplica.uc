@@ -8,11 +8,15 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.39-preview";
+const KFVR_NET_VERSION = "v0.2.40-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
 var bool bVersionChecked;
+// Replicated West London Church Hub & Co-op Lobby state
+var bool bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive, bClientHubInit;
+var int NetLobbyMapIndex, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
+var KFVRDevMutator ServerMutator;
 var int PoseSeq;
 var byte PoseFlags;
 var int NetBodyYaw;
@@ -71,13 +75,16 @@ replication
 {
     reliable if (bNetDirty && Role == ROLE_Authority)
         BoundPawn, ServerModVersion, PoseSeq, PoseFlags, NetBodyYaw,
-        NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot;
+        NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot,
+        bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive,
+        NetLobbyMapIndex, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
 
     unreliable if (Role < ROLE_Authority)
         ServerSendVRPose;
 
     reliable if (Role < ROLE_Authority)
-        ServerClearVRPose;
+        ServerClearVRPose, ServerSetLobbyReady, ServerHubFreeTopUp,
+        ServerHostLobbySettings, ServerHostForceStart, ServerSpawnPdaWisp, ServerApplyCharacterLive;
 }
 
 static function string GetModVersion()
@@ -120,6 +127,94 @@ function ServerClearVRPose()
     PoseFlags = 0;
     PoseSeq++;
     NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerSetLobbyReady(bool bReady)
+{
+    if (!bNetChurchHub) return;
+    bNetLobbyReady = bReady;
+    NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerHubFreeTopUp()
+{
+    local PlayerController PC;
+    if (!bNetChurchHub) return;
+    PC = PlayerController(Owner);
+    if (PC == None) return;
+    PC.bGodMode = True;
+    if (PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score < 99999.0)
+        PC.PlayerReplicationInfo.Score = 99999.0;
+}
+
+function ServerHostLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
+{
+    local PlayerController PC;
+    PC = PlayerController(Owner);
+    if (!bNetChurchHub || PC == None) return;
+    // Only the Listen Server host (local viewport owner) or admin can change Co-op Lobby settings!
+    if (Level.NetMode == NM_ListenServer && Viewport(PC.Player) == None && (PC.PlayerReplicationInfo == None || !PC.PlayerReplicationInfo.bAdmin))
+        return;
+    if (ServerMutator != None)
+        ServerMutator.SetHubLobbySettings(MapIdx, DiffIdx, LengthIdx);
+}
+
+function ServerHostForceStart(int MapIdx, int DiffIdx, int LengthIdx)
+{
+    local PlayerController PC;
+    PC = PlayerController(Owner);
+    if (!bNetChurchHub || PC == None) return;
+    if (Level.NetMode == NM_ListenServer && Viewport(PC.Player) == None && (PC.PlayerReplicationInfo == None || !PC.PlayerReplicationInfo.bAdmin))
+        return;
+    if (ServerMutator != None)
+        ServerMutator.ForceStartCoopMatch(MapIdx, DiffIdx, LengthIdx);
+}
+
+function ServerSpawnPdaWisp()
+{
+    local PlayerController PC;
+    local ShopVolume TargetShop, S;
+    local Actor PathHit;
+    local RedWhisp W;
+    local KFGameReplicationInfo KFGRI;
+    PC = PlayerController(Owner);
+    if (PC == None || PC.Pawn == None) return;
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    if (KFGRI != None) TargetShop = KFGRI.CurrentShop;
+    if (TargetShop == None)
+    {
+        foreach DynamicActors(class'ShopVolume', S)
+        {
+            if (S.bCurrentlyOpen && !S.bAlwaysClosed) { TargetShop = S; break; }
+        }
+    }
+    if (TargetShop == None) return;
+    TargetShop.InitTeleports();
+    if (TargetShop.TelList.Length > 0 && TargetShop.TelList[0] != None)
+        PathHit = PC.FindPathToward(TargetShop.TelList[0], False);
+    if (PathHit == None)
+        PathHit = PC.FindPathToward(TargetShop, False);
+    if (PathHit != None)
+    {
+        W = Spawn(class'RedWhisp', PC, , PC.Pawn.Location + vect(0, 0, 16));
+        if (W != None) W.Tag = 'KFVRPdaWisp';
+    }
+}
+
+function ServerApplyCharacterLive(string CharName)
+{
+    local PlayerController PC;
+    local KFHumanPawn KFP;
+    local xUtil.PlayerRecord Rec;
+    PC = PlayerController(Owner);
+    if (!bNetChurchHub || PC == None || CharName == "") return;
+    KFP = KFHumanPawn(PC.Pawn);
+    if (KFP == None) return;
+    Rec = class'xUtil'.static.FindPlayerRecord(CharName);
+    if (Rec.DefaultName == "") return;
+    KFP.bAlreadySetup = False;
+    KFP.Setup(Rec, True);
+    bCalibrated = False;
 }
 
 // Called by local KFVRWeaponRig on the owning VR client (throttled to 20 Hz).
@@ -803,6 +898,41 @@ simulated function CheckServerVersionMatch()
     }
 }
 
+simulated function ApplyClientChurchHubScene()
+{
+    local KFDoorMover DM;
+    local KFUseTrigger Trig;
+    local ShopVolume S;
+    if (bClientHubInit || !bNetChurchHub) return;
+    bClientHubInit = True;
+    foreach AllActors(class'KFDoorMover', DM)
+    {
+        if (DM.Tag == 'ChurchFrontDoors' || DM.Tag == 'ChurchSideDoors')
+        {
+            DM.bSealed = True;
+            DM.bKeyLocked = True;
+            DM.bDisallowWeld = True;
+            DM.bBlockDamagingOfWeld = True;
+            DM.WeldStrength = 0.0;
+            DM.MyTrigger = None;
+        }
+    }
+    foreach AllActors(class'KFUseTrigger', Trig)
+    {
+        if (Trig.Event == 'ChurchFrontDoors' || Trig.Event == 'ChurchSideDoors')
+        {
+            Trig.DoorOwners.Length = 0;
+            Trig.bAlwaysShowMessage = False;
+            Trig.SetCollision(False, False, False);
+        }
+    }
+    foreach AllActors(class'ShopVolume', S)
+    {
+        if (S.Event == 'TraderChurch')
+            S.bCurrentlyOpen = True;
+    }
+}
+
 // On remote multiplayer clients, ensure the owning local PlayerController has a
 // local KFVRWeaponRig wired to this replica (dormant on flat clients, active on VR clients).
 simulated function EnsureClientLocalRig()
@@ -810,6 +940,7 @@ simulated function EnsureClientLocalRig()
     local PlayerController LocalPC;
     if (Level.NetMode != NM_Client) return;
     CheckServerVersionMatch();
+    if (bNetChurchHub) ApplyClientChurchHubScene();
     if (class'KFVRDevMutator'.static.UrlFlagEnabled(Level.GetLocalURL(), "KFVRDesktop")) return;
     LocalPC = Level.GetLocalPlayerController();
     if (LocalPC == None || LocalPC != PlayerController(Owner) || LocalPC.Pawn == None || LocalPC.Pawn.Health <= 0)
@@ -822,6 +953,11 @@ simulated function EnsureClientLocalRig()
     {
         LocalRig.PC = LocalPC;
         LocalRig.BodyReplica = self;
+        if (bNetChurchHub)
+        {
+            LocalRig.bChurchHubMode = True;
+            LocalRig.bSafeRoomAutoMenu = True;
+        }
     }
 }
 

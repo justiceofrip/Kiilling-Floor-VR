@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.39-preview'
+$script:KfvrVersion = 'v0.2.40-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -981,11 +981,13 @@ function Invoke-KfvrLaunch {
     $mode = [string]$Settings.start_mode
     $diff = [int]$Settings.difficulty
     if ($mode -eq 'menu') {
-        # Dedicated Horzine indoor lab backdrop for the 3D Safe-Room Menu so deploying KF-Offices
-        # is always a fresh cross-map transition (falls back cleanly if a map is missing).
-        $map = 'KF-Offices'
-        foreach ($cand in @('KF-Biohazard', 'KF-Stronghold', 'KF-Aperture', 'KF-Offices')) {
-            if (Test-Path -LiteralPath (Join-Path $kfGame "Maps\$cand.rom")) { $map = $cand; break }
+        # Exclusive West London Church Hub Main Menu (fixed Altar board, permanently open free Trader,
+        # permanent 3D Rig Editor alcove, permanent corridor Firing Range, and Co-op Lobby).
+        $map = 'KF-WestLondon'
+        if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$map.rom"))) {
+            foreach ($cand in @('KF-Biohazard', 'KF-Stronghold', 'KF-Aperture', 'KF-Offices')) {
+                if (Test-Path -LiteralPath (Join-Path $kfGame "Maps\$cand.rom")) { $map = $cand; break }
+            }
         }
     } else {
         $map = [string]$Settings.map
@@ -1023,7 +1025,7 @@ function Invoke-KfvrLaunch {
             if ($mode -eq 'sandbox') { $url += '?KFVRSandbox=1' }
             if ($Settings.physical_reloads) { $url += '?KFVRPhysicalReloads=1' }
         }
-        $modeShort = switch ($mode) { 'menu' { 'Safe Room' } 'listen' { "Host $map" } 'sandbox' { "Sandbox $map" } default { "Solo $map" } }
+        $modeShort = switch ($mode) { 'menu' { 'Church Hub' } 'listen' { "Host $map" } 'sandbox' { "Sandbox $map" } default { "Solo $map" } }
         $summaryLabel = if ($Settings.desktop_mode) { "$modeShort (Desktop)" } else { $modeShort }
     }
 

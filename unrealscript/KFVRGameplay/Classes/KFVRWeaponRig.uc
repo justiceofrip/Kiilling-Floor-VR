@@ -105,7 +105,7 @@ var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
 var float GenericReloadElapsed, GenericReloadDur;
 var bool bHoldingGenericMag, bGenericMagGripPrev;
 var Sound SndGenMagOut, SndGenMagIn, SndGenBolt, SndKsgOut, SndKsgIn, SndRevOpen, SndRevIn, SndRevClose, SndShellLoad;
-var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bDualHipDipLatched;
+var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bChurchHubMode, bHostLobbyStart, bDualHipDipLatched;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
 var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
@@ -330,13 +330,15 @@ function UseTracked()
     Door=KFDoorMover(PC.Pawn.Trace(HitLocation,HitNormal,End,Tracking.RightPosition,True));
     if (Door!=None && Door.MyTrigger!=None)
     {
+        if (bChurchHubMode && (Door.Tag == 'ChurchFrontDoors' || Door.Tag == 'ChurchSideDoors'))
+            return;
         // Retain stock proximity eligibility and the trigger's lock/refire rules.
         foreach PC.Pawn.TouchingActors(class'Actor',T)
             if (T==Door.MyTrigger) { Door.MyTrigger.UsedBy(PC.Pawn); DoorUseCount++; return; }
         return;
     }
     foreach PC.Pawn.TouchingActors(class'ShopVolume',S)
-        if (S.bCurrentlyOpen && !S.bAlwaysClosed && TraderReopenCooldown <= 0.0)
+        if ((S.bCurrentlyOpen || (bChurchHubMode && S.Event == 'TraderChurch')) && !S.bAlwaysClosed && TraderReopenCooldown <= 0.0)
         {
             if (Trader==None)
             { Trader=Spawn(class'KFVRTraderPanel',self); if (Trader!=None && !Trader.Initialize(self)) { Trader.Destroy(); Trader=None; } }
@@ -780,8 +782,19 @@ function ResetHolsterPositions(optional bool bOnlyActiveProfile)
 function SwapRigEditProfile()
 {
     FlushHolsterConfig();
-    if (RigEditProfile == 0) RigEditProfile = 1;
-    else RigEditProfile = 0;
+    if (!bRigEditMode && bChurchHubMode)
+    {
+        bCfgRigDisabled = !bCfgRigDisabled;
+        if (bCfgRigDisabled) RigEditProfile = 1;
+        else RigEditProfile = 0;
+        PublishLiveSettings();
+        SaveConfig();
+    }
+    else
+    {
+        if (RigEditProfile == 0) RigEditProfile = 1;
+        else RigEditProfile = 0;
+    }
     if (HolsterProps != None) HolsterProps.ResetEditorSelection();
     if (FlashlightClickSound == None)
         FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
@@ -1051,10 +1064,16 @@ function bool Active()
     return bTracking && PC!=None && PC.Pawn!=None && PC.Pawn.Health>0
         && PC.Pawn.Weapon==Gun && Level.TimeSeconds-LastInputTime<=0.1;
 }
+function bool IsModalMenuOpen()
+{
+    return !bChurchHubMode && VRMenu != None && VRMenu.bOpen;
+}
 function bool IsUiPointerBlockingFire()
 {
     return (StatusDisplay != None && StatusDisplay.bLaserHoverPad)
-        || (WeaponWheel != None && WeaponWheel.bOpen);
+        || (WeaponWheel != None && WeaponWheel.bOpen)
+        || (bChurchHubMode && VRMenu != None && VRMenu.bOpen && VRMenu.bLaserHoverBoard)
+        || (HolsterProps != None && HolsterProps.IsHubRigEditorBlockingFire());
 }
 function bool WantsFire()
 {
@@ -1217,7 +1236,7 @@ function bool TryOpenTraderOnTrigger()
         return False;
     }
     foreach PC.Pawn.TouchingActors(class'ShopVolume', S)
-        if (S.bCurrentlyOpen && !S.bAlwaysClosed) { OpenShopVol = S; break; }
+        if ((S.bCurrentlyOpen || (bChurchHubMode && S.Event == 'TraderChurch')) && !S.bAlwaysClosed) { OpenShopVol = S; break; }
     if (OpenShopVol == None)
     {
         bTraderTrigArmed = (DominantTrigger() < 0.2 && OffhandTrigger() < 0.2);
@@ -1653,6 +1672,29 @@ function ToggleVRMenu()
         if (VRMenu != None && !VRMenu.Initialize(self)) { VRMenu.Destroy(); VRMenu = None; }
     }
     if (VRMenu == None) return;
+    if (bChurchHubMode)
+    {
+        if (Trader != None && Trader.bOpen) { Trader.CloseShop(); return; }
+        if (!VRMenu.bOpen)
+        {
+            VRMenu.OpenMenu(True);
+        }
+        else
+        {
+            // Keep the fixed Altar Main Menu permanently anchored on the stage!
+            // Tapping Left Menu while in Church Hub toggles quick access to Options on the Altar board.
+            if (VRMenu.ActiveScreen == 3 || VRMenu.ActiveScreen == 4)
+                VRMenu.ActiveScreen = VRMenu.OptionsReturnScreen;
+            else
+            {
+                VRMenu.OptionsReturnScreen = VRMenu.ActiveScreen;
+                VRMenu.ActiveScreen = 3;
+            }
+            VRMenu.Snapshot();
+            ShowRigToast("ALTAR MAIN MENU", "Menu is permanently mounted on the altar stage", "Walk up or point from nave to interact", 2.2);
+        }
+        return;
+    }
     if (VRMenu.bOpen)
     {
         // In Safe Room main menu, never allow Left Menu to strand the player with no UI;
@@ -2031,7 +2073,7 @@ function UpdateAmmoSupply()
 {
     local vector SupplyLoc;
     local bool bShowPouch, bPullingMag;
-    if (!bTracking || (Tracking.Flags & 3)!=3 || (Trader!=None && Trader.bOpen) || (VRMenu!=None && VRMenu.bOpen))
+    if (!bTracking || (Tracking.Flags & 3)!=3 || (Trader!=None && Trader.bOpen) || IsModalMenuOpen())
     { if (AmmoSupply!=None) AmmoSupply.HideDisplay(); return; }
 
     bShowPouch=False;
@@ -2104,7 +2146,7 @@ function UpdateHands()
     LeftPosition=Tracking.LeftPosition; LeftRotation=Tracking.LeftRotation;
     RightPosition=Tracking.RightPosition; RightRotation=Tracking.RightRotation;
     bOffhandHoldingTool=(OffhandTools!=None && OffhandTools.IsHolding());
-    if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && (VRMenu==None || !VRMenu.bOpen))
+    if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && !IsModalMenuOpen())
     {
         if (!bCfgLeftHanded || Dualies(Gun)!=None)
         {
@@ -2544,20 +2586,29 @@ function UpdateRig(float Delta)
             if (!bSafeRoomMenuShown || VRMenu==None || !VRMenu.bOpen) { bSafeRoomMenuShown=True; ToggleVRMenu(); }
             if (VRMenu!=None && VRMenu.bOpen)
             {
-                if (Flashlight!=None) Flashlight.SetLightActive(False);
-                if (WeaponEffects!=None) WeaponEffects.ClearLight();
-                RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
-                if (HoloSight!=None) HoloSight.HideAll();
-    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
-                if (HolsterProps!=None) HolsterProps.HideAll();
-                if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
-                if (VisorHUD!=None) VisorHUD.HideDisplay();
-                if (HintTooltip!=None) HintTooltip.HideDisplay();
-                if (StatusDisplay!=None) StatusDisplay.HideDisplay();
-                if (DamageIndicator!=None) DamageIndicator.HideDisplay();
-                if (GenericDual!=None) GenericDual.HideVisual();
-                for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
-                ResetSupport(); VRMenu.UpdateDisplay();
+                if (!bChurchHubMode)
+                {
+                    if (Flashlight!=None) Flashlight.SetLightActive(False);
+                    if (WeaponEffects!=None) WeaponEffects.ClearLight();
+                    RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
+                    if (HoloSight!=None) HoloSight.HideAll();
+                    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
+                    if (HolsterProps!=None) HolsterProps.HideAll();
+                    if (WeaponWheel!=None) WeaponWheel.CloseWheel(False);
+                    if (VisorHUD!=None) VisorHUD.HideDisplay();
+                    if (HintTooltip!=None) HintTooltip.HideDisplay();
+                    if (StatusDisplay!=None) StatusDisplay.HideDisplay();
+                    if (DamageIndicator!=None) DamageIndicator.HideDisplay();
+                    if (GenericDual!=None) GenericDual.HideVisual();
+                    for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
+                    ResetSupport();
+                }
+                else
+                {
+                    if (HolsterProps==None) HolsterProps=Spawn(class'KFVRHolsterProps',self);
+                    if (HolsterProps!=None) HolsterProps.UpdatePermanentChurchRigEditor(self, RealDelta);
+                }
+                VRMenu.UpdateDisplay();
                 return;
             }
         }
@@ -2596,7 +2647,15 @@ function UpdateRig(float Delta)
         bSafeRoomMenuShown=True;
         ToggleVRMenu();
     }
-    if (VRMenu!=None && VRMenu.bOpen)
+    if (bChurchHubMode && VRMenu!=None && VRMenu.bOpen)
+    {
+        // West London Church Hub: keep the fixed Altar Main Menu open & interactive on stage
+        // while ALL weapons, holsters, Wrist PDA, Visor HUD, free Trader, Range Target, and
+        // permanent Alcove 3D Rig Editor stay 100% live!
+        VRMenu.UpdateDisplay();
+        if (VRMenu == None || !VRMenu.bOpen) return;
+    }
+    else if (VRMenu!=None && VRMenu.bOpen)
     {
         if (Flashlight!=None) Flashlight.SetLightActive(False);
         if (WeaponEffects!=None) WeaponEffects.ClearLight();
@@ -2751,7 +2810,8 @@ function UpdateRig(float Delta)
     HolsterLocation=DockPosition(InventorySlots[ActiveIndex]);
     GripDown=DominantGrip()>0.7;
     if (!GripDown) bGripArmed=True;
-    if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && GripDown && !bGripPrevious)
+    if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && GripDown && !bGripPrevious
+        && (HolsterProps == None || !HolsterProps.IsHubRigEditorCapturingHand(bCfgLeftHanded)))
     {
         BestHolsterIdx=-1;
         BestHolsterDist=0.50*Tracking.UnitsPerMetre;
@@ -2765,6 +2825,7 @@ function UpdateRig(float Delta)
         if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
     }
     else if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
+        && (HolsterProps == None || !HolsterProps.IsHubRigEditorCapturingHand(bCfgLeftHanded))
         && VSize(DominantHandPosition()-HolsterLocation)<GetSlotRadius(InventorySlots[ActiveIndex])*Tracking.UnitsPerMetre)
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;

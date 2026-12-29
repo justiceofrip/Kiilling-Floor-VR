@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.39-preview',
+    [string]$Version = 'v0.2.40-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -182,7 +182,7 @@ CONTROLS
 - Trader Armory: Stand inside the open Trader room and pull Trigger (or press Right A) to open; click any Perk Class tab (SHARP/COMM/SUPP/MEDIC/ZERK/FIRE/DEMO/OFF/EQUIP) and pull Trigger with the crimson 3D laser pointer to buy/sell/sell both/close!
 - Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
 - Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Menu: Open / Close 3D Pause & Testing Cheats Menu (God Mode, Infinite Ammo, Infinite Dosh, Enemies Ignore You, Open Trader Anywhere, Spawn Shooting Targets) | Left Temple + Left Grip (or Wrist PDA LITE): Toggle flashlight / headlamp
-- Firing Range: Click FIRING RANGE (TRADER + 50K) in the Safe Room or Pause Menu to warp right beside an open Trader with 50,000 Dosh, unlimited reserve ammo, and 4 interactive shooting-range targets!
+- West London Church Hub: Default Main Menu spawns you inside the KF-WestLondon Church facing the fixed Altar Menu with locked exit doors, a permanently open FREE Trader for zero-stakes weapon testing, a permanent 3D Rig Editor alcove in the left stained-glass corridor, a Firing Range target in the right corridor, and full Co-op Hub Lobby Ready-Up + Host Force Start!
 - Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; holster your gun and extend your right index finger to poke MENU, PERK, DOSH, LITE, or RIG!
 
 UNINSTALL

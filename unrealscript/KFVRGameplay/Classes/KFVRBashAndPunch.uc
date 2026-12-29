@@ -219,7 +219,7 @@ function Update(KFVRWeaponRig R, float RealDelta)
 
     Rig = R;
     if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
-        || R.bRigEditMode || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || R.bRigEditMode || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
     {
         ResetMotion();
         return;

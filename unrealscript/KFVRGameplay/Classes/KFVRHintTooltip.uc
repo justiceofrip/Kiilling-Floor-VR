@@ -150,7 +150,7 @@ simulated function UpdateHint(float RealDelta)
         || !Rig.bTracking || Level.TimeSeconds - Rig.LastInputTime > 0.1
         || (!Rig.bRigEditMode && (!Rig.Active() || Rig.bHolstered || Rig.Gun == None))
         || Rig.Tracking.UnitsPerMetre < 1.0
-        || (Rig.VRMenu != None && Rig.VRMenu.bOpen)
+        || Rig.IsModalMenuOpen()
         || (Rig.Trader != None && Rig.Trader.bOpen)
         || (Rig.WeaponWheel != None && Rig.WeaponWheel.bOpen))
     {

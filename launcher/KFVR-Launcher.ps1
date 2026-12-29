@@ -463,7 +463,7 @@ $c.BuildLabel.Text = "$modeLabel  •  $($layout.Version)  •  OpenXR Loading P
 $c.ProfileHint.Text = "Profile: $($layout.ProfileDir)"
 
 $modes = @(
-    @{ Id = 'menu';    Label = '3D Safe-Room Menu (Default)' },
+    @{ Id = 'menu';    Label = 'West London Church Hub Menu (Default)' },
     @{ Id = 'direct';  Label = 'Direct Solo Match' },
     @{ Id = 'listen';  Label = 'Host Co-op Server (Listen)' },
     @{ Id = 'join';    Label = 'Join Friend (Co-op)' },

@@ -396,17 +396,26 @@ simulated function SpawnWispTrailPulse()
 {
     local ShopVolume TargetShop;
     local Actor PathHit;
+    local RedWhisp W;
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return;
+    if (Level.NetMode == NM_Client && Rig.BodyReplica != None)
+    {
+        Rig.BodyReplica.ServerSpawnPdaWisp();
+        return;
+    }
     TargetShop = LastTraderShop;
     if (TargetShop == None) return;
     TargetShop.InitTeleports();
     PathHit = None;
-    if (TargetShop.TelList[0] != None)
+    if (TargetShop.TelList.Length > 0 && TargetShop.TelList[0] != None)
         PathHit = Rig.PC.FindPathToward(TargetShop.TelList[0], False);
     if (PathHit == None)
         PathHit = Rig.PC.FindPathToward(TargetShop, False);
     if (PathHit != None)
-        Spawn(class'RedWhisp', Rig.PC, , Rig.PC.Pawn.Location + vect(0, 0, 16));
+    {
+        W = Spawn(class'RedWhisp', Rig.PC, , Rig.PC.Pawn.Location + vect(0, 0, 16));
+        if (W != None) W.Tag = 'KFVRPdaWisp';
+    }
 }
 
 simulated function TriggerTraderWispPreview(bool bFromPhysicalButton)

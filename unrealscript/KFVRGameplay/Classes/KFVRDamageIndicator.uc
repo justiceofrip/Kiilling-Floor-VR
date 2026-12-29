@@ -90,7 +90,7 @@ simulated function UpdateDisplay(float RealDelta)
 
     if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Surface == None
         || !Rig.bTracking || Rig.Tracking.UnitsPerMetre < 1.0
-        || (Rig.Trader != None && Rig.Trader.bOpen) || (Rig.VRMenu != None && Rig.VRMenu.bOpen))
+        || (Rig.Trader != None && Rig.Trader.bOpen) || Rig.IsModalMenuOpen())
     {
         bHidden = True;
         return;

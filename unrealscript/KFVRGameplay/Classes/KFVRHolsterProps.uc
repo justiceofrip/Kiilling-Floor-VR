@@ -28,9 +28,10 @@ var float PreviewScales[7];
 var vector MannequinHead;
 var int MannequinYaw;
 var rotator MannequinBaseViewRot;
-var bool bMannequinInit, bIntroToastShown;
+var bool bMannequinInit, bIntroToastShown, bPermanentHubActive;
 var KFVRHoloFrame EditMarkers[8];
 var KFVRHoloFrame EditSpheres[8];
+var KFVRHoloFrame LiveSpheres[8];
 var ConstantColor EditNormalColor, EditFragColor, EditAmmoColor, EditHoverColor, EditGrabColor;
 var ConstantColor EditSphereNormalCol, EditSphereFragCol, EditSphereAmmoCol, EditSphereHoverCol, EditSphereGrabCol;
 var FinalBlend EditSphereNormalMat, EditSphereFragMat, EditSphereAmmoMat, EditSphereHoverMat, EditSphereGrabMat;
@@ -40,6 +41,35 @@ var int LastLiveOpacityPct;
 var int EditHoverSlot, EditGrabSlot, LastNotifiedCm, LastToastSlot;
 var bool bEditGrabLeft, bEditHoverLeft, bEditTrigPrev, bEditTrigArmed;
 var Sound EditClickSound;
+
+static function vector ChurchAlcoveMannequinHead()
+{
+    // West London Church left stained-glass side corridor (Bay 3, centered between
+    // pillars X=-2890 and X=-2653, beneath middle stained-glass window, floor Z=-3833.5).
+    return vect(-2772.0, -195.0, -3752.5);
+}
+
+static function int ChurchAlcoveMannequinYaw()
+{
+    // Facing +Y directly across the church toward the opposite wall!
+    return 16384;
+}
+
+function bool IsHubRigEditorBlockingFire()
+{
+    if (!bPermanentHubActive) return False;
+    if (EditGrabSlot >= 0 || EditHoverSlot >= 0) return True;
+    if (EditControlPanel != None && !EditControlPanel.bHidden && EditControlPanel.bLaserHoverPanel) return True;
+    return False;
+}
+
+function bool IsHubRigEditorCapturingHand(bool bLeft)
+{
+    if (!bPermanentHubActive) return False;
+    if (EditGrabSlot >= 0 && bEditGrabLeft == bLeft) return True;
+    if (EditHoverSlot >= 0 && bEditHoverLeft == bLeft) return True;
+    return False;
+}
 
 static function bool SlotVisibleInProfile(int Slot, int Profile)
 {
@@ -198,6 +228,7 @@ function HideMannequin()
     local int I;
     bMannequinInit = False;
     bIntroToastShown = False;
+    bPermanentHubActive = False;
     if (RigMannequin != None) RigMannequin.bHidden = True;
     if (MannequinBase != None) MannequinBase.bHidden = True;
     if (MannequinAmmoProp != None) MannequinAmmoProp.HideDisplay();
@@ -215,6 +246,7 @@ function HideAll()
     {
         if (EditMarkers[I] != None) EditMarkers[I].bHidden = True;
         if (EditSpheres[I] != None) EditSpheres[I].bHidden = True;
+        if (LiveSpheres[I] != None) LiveSpheres[I].bHidden = True;
     }
     HideMannequin();
     LastHoverIndex = -1;
@@ -368,6 +400,16 @@ function EnsureEditMarkers(optional vector SpawnLoc)
                 EditSpheres[I].SetStaticMesh(StaticMesh'KFVRZoneSphere');
                 EditSpheres[I].bUnlit = True;
                 EditSpheres[I].bHidden = True;
+            }
+        }
+        if (LiveSpheres[I] == None || LiveSpheres[I].bDeleteMe)
+        {
+            LiveSpheres[I] = Spawn(class'KFVRHoloFrame', self, , SpawnLoc);
+            if (LiveSpheres[I] != None)
+            {
+                LiveSpheres[I].SetStaticMesh(StaticMesh'KFVRZoneSphere');
+                LiveSpheres[I].bUnlit = True;
+                LiveSpheres[I].bHidden = True;
             }
         }
     }
@@ -724,6 +766,320 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
     }
 }
 
+// Permanent world-anchored 3D Rig Editor standing in the West London Church left side corridor
+// between the two pillars facing across the church toward the opposite wall (+Y).
+// Every Co-op player sees & edits ONLY their own personal local KFVRWeaponRig config!
+function UpdatePermanentChurchRigEditor(KFVRWeaponRig R, float RealDelta)
+{
+    local int S, HoverSlot, ActiveSlot, CurCm, Profile, Slot;
+    local float Units, RefUnits, BestD, D, GrabGrip, PickRad, CurRad, NewRad, TrigVal;
+    local vector LPos, RPos, ActivePos, DockPos, BodyOff, BasePos;
+    local rotator MannequinRot, DockRot;
+    local bool bLeftTracked, bRightTracked, bHoverLeft, bGrow, bShrink, bSpinLeft, bSpinRight, bTrigDown, bActiveLeft, bResized, bNear;
+
+    EnsureEditMarkers(ChurchAlcoveMannequinHead());
+    EnsureMannequin(R);
+    Units = FMax(1.0, R.Tracking.UnitsPerMetre);
+    RefUnits = 50.0;
+    Profile = R.ActiveRigProfile();
+    bPermanentHubActive = True;
+
+    if (!bMannequinInit)
+    {
+        MannequinHead = ChurchAlcoveMannequinHead();
+        MannequinYaw = ChurchAlcoveMannequinYaw();
+        MannequinBaseViewRot = rot(0, 49152, 0); // Looking into the alcove (-Y) -> control board cleanly beside mannequin!
+        bMannequinInit = True;
+    }
+
+    bNear = (VSize(R.Tracking.HeadPosition - MannequinHead) <= 2.5 * Units) && (R.Trader == None || !R.Trader.bOpen);
+
+    // Only allow thumbstick spin when actively hovering/grabbing a slot on the alcove mannequin
+    if (bNear && (EditGrabSlot >= 0 || EditHoverSlot >= 0))
+    {
+        bSpinLeft = (R.Tracking.Flags & 8192) != 0;
+        bSpinRight = (R.Tracking.Flags & 16384) != 0;
+        if (bSpinLeft && !bSpinRight)
+            MannequinYaw = (MannequinYaw - int(RealDelta * 25486.0)) & 65535;
+        else if (bSpinRight && !bSpinLeft)
+            MannequinYaw = (MannequinYaw + int(RealDelta * 25486.0)) & 65535;
+    }
+
+    MannequinRot.Yaw = MannequinYaw;
+    MannequinRot.Pitch = 0;
+    MannequinRot.Roll = 0;
+
+    if (RigMannequin != None)
+    {
+        RigMannequin.bHidden = False;
+        RigMannequin.AmbientGlow = 84;
+        RigMannequin.SetLocation(MannequinHead);
+        RigMannequin.SetRotation(MannequinRot);
+        RigMannequin.SetDrawScale(1.0);
+        RigMannequin.SetDrawScale3D(vect(1.0, 1.0, 1.0));
+    }
+    if (MannequinBase != None)
+    {
+        BasePos = MannequinHead;
+        BasePos.Z -= 1.62 * RefUnits;
+        MannequinBase.SetLocation(BasePos);
+        MannequinBase.SetRotation(MannequinRot);
+        MannequinBase.SetDrawScale(RefUnits * 0.42 / 100.0);
+        MannequinBase.SetDrawScale3D(vect(1.0, 1.0, 0.04));
+        MannequinBase.bHidden = False;
+    }
+    if (MannequinAmmoProp != None)
+    {
+        DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(7), RefUnits);
+        MannequinAmmoProp.AmbientGlow = 72;
+        MannequinAmmoProp.PoseAt(DockPos, MannequinRot, RefUnits);
+        if (EditHoverSlot == 7 || EditGrabSlot == 7)
+        {
+            MannequinAmmoProp.SetDrawScale(MannequinAmmoProp.DrawScale * 1.15);
+            MannequinAmmoProp.AmbientGlow = 128;
+        }
+    }
+
+    if (bNear)
+    {
+        bLeftTracked = (R.Tracking.Flags & 1) != 0;
+        bRightTracked = (R.Tracking.Flags & 2) != 0;
+        LPos = R.Tracking.LeftPosition;
+        RPos = R.Tracking.RightPosition;
+
+        if (EditGrabSlot >= 0 && (!SlotVisibleInProfile(EditGrabSlot, Profile) || EditGrabSlot >= 8))
+        {
+            R.FlushHolsterConfig();
+            EditGrabSlot = -1;
+        }
+
+        if (EditGrabSlot >= 0 && EditGrabSlot < 8)
+        {
+            if (bEditGrabLeft) { ActivePos = LPos; GrabGrip = R.Tracking.LeftGrip; }
+            else { ActivePos = RPos; GrabGrip = R.Tracking.RightGrip; }
+
+            if ((bEditGrabLeft && !bLeftTracked) || (!bEditGrabLeft && !bRightTracked) || GrabGrip < 0.30)
+            {
+                R.FlushHolsterConfig();
+                if (EditClickSound != None && R.PC != None && R.PC.Pawn != None)
+                    R.PC.Pawn.PlaySound(EditClickSound, SLOT_Interact, 0.85, , 80.0);
+                if (bEditGrabLeft) R.PulseLeft(0.28, 18);
+                else R.PulseRight(0.28, 18);
+                EditGrabSlot = -1;
+            }
+            else
+            {
+                BodyOff = WorldToMannequinOffsetM(ActivePos, MannequinHead, MannequinYaw, RefUnits);
+                R.SetSlotOffset(EditGrabSlot, BodyOff, True);
+            }
+        }
+
+        HoverSlot = -1;
+        bHoverLeft = False;
+        if (EditGrabSlot < 0)
+        {
+            BestD = 0.48 * RefUnits;
+            for (S = 0; S < 8; S++)
+            {
+                if (!SlotVisibleInProfile(S, Profile)) continue;
+                DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(S), RefUnits);
+                PickRad = FClamp(R.GetSlotRadius(S), 0.16, 0.45) * RefUnits;
+                if (bLeftTracked)
+                {
+                    D = VSize(LPos - DockPos);
+                    if (D < PickRad && D < BestD) { BestD = D; HoverSlot = S; bHoverLeft = True; }
+                }
+                if (bRightTracked)
+                {
+                    D = VSize(RPos - DockPos);
+                    if (D < PickRad && D < BestD) { BestD = D; HoverSlot = S; bHoverLeft = False; }
+                }
+            }
+            if (HoverSlot != EditHoverSlot && HoverSlot >= 0)
+            {
+                if (bHoverLeft) R.PulseLeft(0.14, 10);
+                else R.PulseRight(0.14, 10);
+            }
+            EditHoverSlot = HoverSlot;
+            bEditHoverLeft = bHoverLeft;
+
+            if (HoverSlot >= 0)
+            {
+                if (bHoverLeft && R.Tracking.LeftGrip > 0.65)
+                {
+                    EditGrabSlot = HoverSlot;
+                    bEditGrabLeft = True;
+                    R.PulseLeft(0.32, 20);
+                }
+                else if (!bHoverLeft && R.Tracking.RightGrip > 0.65)
+                {
+                    EditGrabSlot = HoverSlot;
+                    bEditGrabLeft = False;
+                    R.PulseRight(0.32, 20);
+                }
+            }
+        }
+
+        ActiveSlot = EditGrabSlot;
+        bActiveLeft = bEditGrabLeft;
+        if (ActiveSlot < 0) { ActiveSlot = EditHoverSlot; bActiveLeft = bEditHoverLeft; }
+
+        R.RigEditActiveSlot = ActiveSlot;
+        if (ActiveSlot >= 0 && ActiveSlot < 8)
+        {
+            CurRad = R.GetSlotRadius(ActiveSlot);
+            NewRad = CurRad;
+            bResized = False;
+            bGrow = (R.Tracking.Flags & 256) != 0;
+            bShrink = (R.Tracking.Flags & 512) != 0;
+            if (bGrow && !bShrink)
+            {
+                NewRad = FClamp(CurRad + RealDelta * 0.24, 0.10, 0.45);
+                bResized = (Abs(NewRad - CurRad) > 0.0005);
+            }
+            else if (bShrink && !bGrow)
+            {
+                NewRad = FClamp(CurRad - RealDelta * 0.24, 0.10, 0.45);
+                bResized = (Abs(NewRad - CurRad) > 0.0005);
+            }
+
+            if (bActiveLeft) TrigVal = R.Tracking.LeftTrigger;
+            else TrigVal = R.Tracking.RightTrigger;
+            bTrigDown = TrigVal > 0.72;
+            if (TrigVal < 0.25) bEditTrigArmed = True;
+            if (bEditTrigArmed && bTrigDown && !bEditTrigPrev)
+            {
+                bEditTrigArmed = False;
+                NewRad = StepSlotRadius(CurRad);
+                bResized = True;
+            }
+            bEditTrigPrev = bTrigDown;
+
+            if (bResized)
+            {
+                R.SetSlotRadius(ActiveSlot, NewRad, True);
+                CurCm = int(R.GetSlotRadius(ActiveSlot) * 100.0 + 0.5);
+                if (Abs(CurCm - LastNotifiedCm) >= 2 || LastToastSlot != ActiveSlot)
+                {
+                    LastNotifiedCm = CurCm;
+                    if (EditClickSound != None && R.PC != None && R.PC.Pawn != None)
+                        R.PC.Pawn.PlaySound(EditClickSound, SLOT_Interact, 0.55, , 80.0);
+                    if (bActiveLeft) R.PulseLeft(0.14, 10);
+                    else R.PulseRight(0.14, 10);
+                }
+            }
+            CurCm = int(R.GetSlotRadius(ActiveSlot) * 100.0 + 0.5);
+            R.RigEditActiveRadiusCm = CurCm;
+            if (LastToastSlot != ActiveSlot || bResized)
+            {
+                LastToastSlot = ActiveSlot;
+                R.ShowRigToast("3D RIG ALCOVE: " $ R.SlotDisplayName(ActiveSlot),
+                    "GRAB RADIUS: " $ CurCm $ " cm  (10-45 cm)",
+                    "GRIP: MOVE  |  STICK U/D or TRIG: RESIZE  |  L/R: SPIN", 2.4);
+            }
+            if (!bGrow && !bShrink && !bResized && EditGrabSlot < 0)
+                R.FlushHolsterConfig();
+        }
+        else
+        {
+            R.FlushHolsterConfig();
+            R.RigEditActiveRadiusCm = 0;
+            bEditTrigPrev = False;
+            LastToastSlot = -1;
+        }
+    }
+    else
+    {
+        if (EditGrabSlot >= 0) R.FlushHolsterConfig();
+        ResetEditorSelection();
+        R.RigEditActiveSlot = -1;
+        R.RigEditActiveRadiusCm = 0;
+        bEditTrigPrev = False;
+    }
+
+    if (EditControlPanel != None)
+    {
+        EditControlPanel.UpdateControlPanel(MannequinHead, MannequinBaseViewRot, RefUnits, EditGrabSlot >= 0, True, bNear);
+        Profile = R.ActiveRigProfile();
+    }
+
+    // Render translucent 1:1 grab-zone spheres & anchors on the permanent alcove mannequin
+    for (S = 0; S < 8; S++)
+    {
+        if (!SlotVisibleInProfile(S, Profile))
+        {
+            if (EditMarkers[S] != None) EditMarkers[S].bHidden = True;
+            if (EditSpheres[S] != None) EditSpheres[S].bHidden = True;
+            continue;
+        }
+        DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(S), RefUnits);
+        if (EditMarkers[S] != None)
+        {
+            EditMarkers[S].SetLocation(DockPos);
+            EditMarkers[S].SetRotation(MannequinRot);
+            if (S == EditGrabSlot) { EditMarkers[S].Skins[0] = EditGrabColor; EditMarkers[S].SetDrawScale(RefUnits * 0.055 / 100.0); }
+            else if (S == EditHoverSlot) { EditMarkers[S].Skins[0] = EditHoverColor; EditMarkers[S].SetDrawScale(RefUnits * 0.052 / 100.0); }
+            else
+            {
+                if (S == 6) EditMarkers[S].Skins[0] = EditFragColor;
+                else if (S == 7) EditMarkers[S].Skins[0] = EditAmmoColor;
+                else EditMarkers[S].Skins[0] = EditNormalColor;
+                EditMarkers[S].SetDrawScale(RefUnits * 0.046 / 100.0);
+            }
+            EditMarkers[S].SetDrawScale3D(vect(1.0, 1.0, 1.4));
+            EditMarkers[S].bHidden = False;
+        }
+        if (EditSpheres[S] != None)
+        {
+            EditSpheres[S].SetLocation(DockPos);
+            EditSpheres[S].SetRotation(MannequinRot);
+            if (S == EditGrabSlot) EditSpheres[S].Skins[0] = EditSphereGrabMat;
+            else if (S == EditHoverSlot) EditSpheres[S].Skins[0] = EditSphereHoverMat;
+            else if (S == 6) EditSpheres[S].Skins[0] = EditSphereFragMat;
+            else if (S == 7) EditSpheres[S].Skins[0] = EditSphereAmmoMat;
+            else EditSpheres[S].Skins[0] = EditSphereNormalMat;
+            EditSpheres[S].SetDrawScale(R.GetSlotRadius(S) * RefUnits / 100.0);
+            EditSpheres[S].SetDrawScale3D(vect(1.0, 1.0, 1.0));
+            EditSpheres[S].bHidden = False;
+        }
+    }
+
+    // Show clean preview weapon models on every visible slot of the permanent alcove mannequin
+    for (Slot = 0; Slot < 7; Slot++)
+    {
+        if (!SlotVisibleInProfile(Slot, Profile))
+        {
+            if (PreviewProps[Slot] != None) PreviewProps[Slot].bHidden = True;
+            continue;
+        }
+        if (PreviewMeshes[Slot] == None)
+            PreviewMeshes[Slot] = PreviewMeshForSlot(Slot, PreviewScales[Slot]);
+        if (PreviewMeshes[Slot] == None) continue;
+        if (PreviewProps[Slot] == None)
+        {
+            PreviewProps[Slot] = Spawn(class'KFVRTraderProp', self, , MannequinHead);
+            if (PreviewProps[Slot] != None)
+                PreviewProps[Slot].SetupMesh(PreviewMeshes[Slot], PreviewScales[Slot]);
+        }
+        if (PreviewProps[Slot] == None) continue;
+        DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(Slot), RefUnits);
+        DockRot = HolsterRotationFor(Slot, MannequinRot, R.bCfgLeftHanded);
+        PreviewProps[Slot].SetLocation(DockPos);
+        PreviewProps[Slot].SetRotation(DockRot);
+        if (Slot == EditHoverSlot || Slot == EditGrabSlot)
+        {
+            PreviewProps[Slot].SetDrawScale(PreviewScales[Slot] * 1.15);
+            PreviewProps[Slot].AmbientGlow = 110;
+        }
+        else
+        {
+            PreviewProps[Slot].SetDrawScale(PreviewScales[Slot]);
+            PreviewProps[Slot].AmbientGlow = 36;
+        }
+        PreviewProps[Slot].bHidden = False;
+    }
+}
+
 function UpdateLiveSlotVisibility(KFVRWeaponRig R, rotator BodyRot, float Units, int Profile, int HoverIdx, int OffHoverIdx)
 {
     local int S, OpPct, HoverSlotA, HoverSlotB;
@@ -734,8 +1090,7 @@ function UpdateLiveSlotVisibility(KFVRWeaponRig R, rotator BodyRot, float Units,
     {
         for (S = 0; S < 8; S++)
         {
-            if (EditMarkers[S] != None) EditMarkers[S].bHidden = True;
-            if (EditSpheres[S] != None) EditSpheres[S].bHidden = True;
+            if (LiveSpheres[S] != None) LiveSpheres[S].bHidden = True;
         }
         return;
     }
@@ -767,23 +1122,22 @@ function UpdateLiveSlotVisibility(KFVRWeaponRig R, rotator BodyRot, float Units,
 
     for (S = 0; S < 8; S++)
     {
-        if (EditMarkers[S] != None) EditMarkers[S].bHidden = True;
-        if (EditSpheres[S] == None) continue;
+        if (LiveSpheres[S] == None) continue;
         if (!SlotVisibleInProfile(S, Profile))
         {
-            EditSpheres[S].bHidden = True;
+            LiveSpheres[S].bHidden = True;
             continue;
         }
         DockPos = R.DockPosition(S);
-        EditSpheres[S].SetLocation(DockPos);
-        EditSpheres[S].SetRotation(BodyRot);
-        if (S == HoverSlotA || S == HoverSlotB) EditSpheres[S].Skins[0] = LiveSphereHoverMat;
-        else if (S == 6) EditSpheres[S].Skins[0] = LiveSphereFragMat;
-        else if (S == 7) EditSpheres[S].Skins[0] = LiveSphereAmmoMat;
-        else EditSpheres[S].Skins[0] = LiveSphereNormalMat;
-        EditSpheres[S].SetDrawScale(R.GetSlotRadius(S) * Units / 100.0);
-        EditSpheres[S].SetDrawScale3D(vect(1.0, 1.0, 1.0));
-        EditSpheres[S].bHidden = False;
+        LiveSpheres[S].SetLocation(DockPos);
+        LiveSpheres[S].SetRotation(BodyRot);
+        if (S == HoverSlotA || S == HoverSlotB) LiveSpheres[S].Skins[0] = LiveSphereHoverMat;
+        else if (S == 6) LiveSpheres[S].Skins[0] = LiveSphereFragMat;
+        else if (S == 7) LiveSpheres[S].Skins[0] = LiveSphereAmmoMat;
+        else LiveSpheres[S].Skins[0] = LiveSphereNormalMat;
+        LiveSpheres[S].SetDrawScale(R.GetSlotRadius(S) * Units / 100.0);
+        LiveSpheres[S].SetDrawScale3D(vect(1.0, 1.0, 1.0));
+        LiveSpheres[S].bHidden = False;
     }
 }
 
@@ -801,7 +1155,7 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
     Rig = R;
     if (RealDelta <= 0.0) RealDelta = 0.016;
     if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
-        || (R.Trader != None && R.Trader.bOpen) || (R.VRMenu != None && R.VRMenu.bOpen))
+        || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
     {
         HideAll();
         return;
@@ -816,11 +1170,18 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
 
     if (R.bRigEditMode)
     {
+        bPermanentHubActive = False;
+        for (I = 0; I < 8; I++)
+            if (LiveSpheres[I] != None) LiveSpheres[I].bHidden = True;
         UpdateRigEditor(R, RealDelta);
         if (!R.bRigEditMode) { HideAll(); return; }
         RefBodyRot.Yaw = MannequinYaw;
         RefBodyRot.Pitch = 0;
         RefBodyRot.Roll = 0;
+    }
+    else if (R.bChurchHubMode)
+    {
+        UpdatePermanentChurchRigEditor(R, RealDelta);
     }
     else
     {
@@ -962,7 +1323,10 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         Props[I].bHidden = False;
     }
 
-    // In 3D Rig Edit Mode, show preview weapon/frag models ONLY for empty slots visible in the active profile!
+    // In modal 3D Rig Edit Mode, show preview weapon/frag models ONLY for empty slots visible in the active profile!
+    // (In permanent Church Hub mode, UpdatePermanentChurchRigEditor manages PreviewProps[0..6] independently.)
+    if (!bPermanentHubActive)
+    {
     for (Slot = 0; Slot < 7; Slot++)
     {
         if (!R.bRigEditMode || SlotUsed[Slot] > 0 || !SlotVisibleInProfile(Slot, Profile))
@@ -996,6 +1360,7 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         }
         PreviewProps[Slot].bHidden = False;
     }
+    }
 }
 
 function Destroyed()
@@ -1015,6 +1380,7 @@ function Destroyed()
     {
         if (EditMarkers[I] != None) { EditMarkers[I].Skins[0] = None; EditMarkers[I].Destroy(); EditMarkers[I] = None; }
         if (EditSpheres[I] != None) { EditSpheres[I].Skins[0] = None; EditSpheres[I].Destroy(); EditSpheres[I] = None; }
+        if (LiveSpheres[I] != None) { LiveSpheres[I].Skins[0] = None; LiveSpheres[I].Destroy(); LiveSpheres[I] = None; }
     }
     if (EditSphereNormalMat != None) { EditSphereNormalMat.Material = None; EditSphereNormalMat = None; }
     if (EditSphereFragMat != None) { EditSphereFragMat.Material = None; EditSphereFragMat = None; }

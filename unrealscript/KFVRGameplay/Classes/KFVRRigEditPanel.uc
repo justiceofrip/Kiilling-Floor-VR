@@ -7,7 +7,7 @@ class KFVRRigEditPanel extends KFVRStatusDisplay;
 
 var int HoverBtn, LastHoverBtn;
 var float HoverU;
-var bool bTrigArmed, bTrigPrev, bPokeLatch;
+var bool bTrigArmed, bTrigPrev, bPokeLatch, bPermanentHubMode, bLaserHoverPanel;
 var KFVRHoloFrame PointerBeam, PointerDot;
 var ConstantColor BeamCol, DotCol;
 var FinalBlend BeamMat;
@@ -76,6 +76,7 @@ simulated function bool Initialize(KFVRWeaponRig R)
 function HidePanel()
 {
     bHidden = True;
+    bLaserHoverPanel = False;
     HoverBtn = -1; LastHoverBtn = -1;
     bPokeLatch = False; bTrigArmed = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
@@ -117,23 +118,38 @@ function ExecuteButton(int Btn, optional float ClickU)
     }
     else if (Btn == 2)
     {
-        HidePanel();
-        Rig.ToggleRigEditMode();
-        return;
+        if (bPermanentHubMode)
+        {
+            Rig.FlushHolsterConfig();
+            Rig.SaveConfig();
+            Rig.ShowRigToast("LOCAL RIG PROFILE SAVED", "Saved strictly to your own local config", "Other co-op players are unaffected", 2.4);
+            if (ClickSnd != None && Rig.PC != None && Rig.PC.Pawn != None)
+                Rig.PC.Pawn.PlaySound(ClickSnd, SLOT_Interact, 0.85, , 80.0);
+            if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.28, 20);
+            else Rig.PulseRight(0.28, 20);
+        }
+        else
+        {
+            HidePanel();
+            Rig.ToggleRigEditMode();
+            return;
+        }
     }
     PreviousText = "";
 }
 
-function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, bool bSlotGrabbed)
+function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, bool bSlotGrabbed, optional bool bPermanentHub, optional bool bAllowInput)
 {
     local vector VFwd, VRight, VUp, PPos, PFront, PRight, PUp, Origin, Ray, Hit, FingerPos;
     local vector BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
     local float Den, T, U, V, PanelW, PanelH, D, BestD, PokeU;
-    local bool bDown, bPoked;
+    local bool bDown, bPoked, bCanInteract;
     local int PokeHit, Cand;
     local string Key;
 
     if (Rig == None || Surface == None || Units < 1.0) { HidePanel(); return; }
+    bPermanentHubMode = bPermanentHub;
+    bCanInteract = (!bPermanentHub || bAllowInput);
 
     ViewRot.Pitch = 0; ViewRot.Roll = 0;
     GetAxes(ViewRot, VFwd, VRight, VUp);
@@ -152,6 +168,7 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
     PanelW = 0.46 * Units;
     PanelH = 0.46 * Units;
     HoverBtn = -1;
+    bLaserHoverPanel = False;
     PokeHit = -1;
     PokeU = 0.5;
     bPoked = False;
@@ -159,8 +176,8 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
 
-    // Skip panel hits while actively dragging a holster node on the mannequin!
-    if (!bSlotGrabbed)
+    // Skip panel hits while actively dragging a holster node on the mannequin or out of alcove range!
+    if (bCanInteract && !bSlotGrabbed)
     {
         if ((Rig.Tracking.Flags & 2) != 0)
         {
@@ -190,6 +207,7 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
         {
             HoverBtn = PokeHit;
             HoverU = PokeU;
+            bLaserHoverPanel = True;
             if (BestD < 0.045 * Units) bPoked = True;
         }
         else bPokeLatch = False;
@@ -209,6 +227,7 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
                     V = 0.5 - ((Hit - PPos) dot PUp) / PanelH;
                     if (U >= 0.0 && U <= 1.0 && V >= 0.0 && V <= 1.0)
                     {
+                        bLaserHoverPanel = True;
                         HoverBtn = ButtonAtUV(U, V);
                         HoverU = U;
                         if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
@@ -247,8 +266,10 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
     }
     LastHoverBtn = HoverBtn;
 
-    Key = Rig.ActiveRigProfile() $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.CfgRigSlotOpacity $ "|" $ Rig.RigEditActiveSlot $ "|" $ Rig.RigEditActiveRadiusCm $ "|" $ HoverBtn;
+    Key = bPermanentHubMode $ "|" $ Rig.ActiveRigProfile() $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.CfgRigSlotOpacity $ "|" $ Rig.RigEditActiveSlot $ "|" $ Rig.RigEditActiveRadiusCm $ "|" $ HoverBtn;
     if (Key != PreviousText) { PreviousText = Key; Surface.Revision++; TextureUpdates++; }
+
+    if (!bCanInteract) { bTrigArmed = False; bTrigPrev = False; return; }
 
     if (bPoked && !bPokeLatch)
     {
@@ -352,13 +373,21 @@ simulated event RenderTexture(ScriptedTexture Tex)
     Tex.DrawTile(27, 329, 458, 62, 0, 0, 1, 1, White, Fill);
     DrawFittedText(Tex, 36, 333, 440, 54, "RESET THIS PROFILE", KFBodyFont, Ink, True);
 
-    // Button 2: Done (Save + Exit)
+    // Button 2: Done (Save + Exit) or Save Local Profile (permanent Church Hub alcove)
     Fill = MakeColor(18, 62, 36); Edge = MakeColor(62, 218, 132); Ink = MakeColor(240, 255, 244);
     if (HoverBtn == 2) { Fill = MakeColor(32, 144, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
     Tex.DrawTile(24, 404, 464, 84, 0, 0, 1, 1, White, Edge);
     Tex.DrawTile(27, 407, 458, 78, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 36, 412, 440, 42, "DONE  (SAVE + EXIT)", TitleFont, Ink, True);
-    DrawFittedText(Tex, 36, 456, 440, 24, "OR PRESS B TO FINISH", TinyFont, MakeColor(192, 245, 212), True);
+    if (bPermanentHubMode)
+    {
+        DrawFittedText(Tex, 36, 412, 440, 42, "SAVE LOCAL PROFILE", TitleFont, Ink, True);
+        DrawFittedText(Tex, 36, 456, 440, 24, "SAVES ONLY YOUR OWN RIG FILE", TinyFont, MakeColor(192, 245, 212), True);
+    }
+    else
+    {
+        DrawFittedText(Tex, 36, 412, 440, 42, "DONE  (SAVE + EXIT)", TitleFont, Ink, True);
+        DrawFittedText(Tex, 36, 456, 440, 24, "OR PRESS B TO FINISH", TinyFont, MakeColor(192, 245, 212), True);
+    }
 }
 
 simulated function Destroyed()

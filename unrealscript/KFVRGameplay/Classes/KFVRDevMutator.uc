@@ -3,8 +3,31 @@
 // (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
-var bool bSandbox, bSafeRoomMenu, bDesktopCompanion, bUnattended;
+var bool bSandbox, bSafeRoomMenu, bChurchHub, bHostLobbyStart, bDesktopCompanion, bUnattended, bChurchSetupDone, bHubLaunching;
 var Pawn SandboxPawn, InitializedPawn;
+var ShopVolume ChurchShop;
+var KFVRRangeTarget ChurchTarget;
+var array<Pawn> HubPositionedPawns;
+var int HubMapIndex, HubDiffIndex, HubLengthIndex;
+var float HubCountdown;
+
+static function bool IsWestLondonMapName(string MapName)
+{
+    return InStr(Caps(MapName), "WESTLONDON") >= 0;
+}
+
+static function vector ChurchHubSpawnPosForSlot(int SlotIdx)
+{
+    SlotIdx = SlotIdx % 6;
+    if (SlotIdx < 0) SlotIdx += 6;
+    // Central red carpet nave facing straight +X toward the Altar Stage Main Menu!
+    if (SlotIdx == 0) return vect(-2620.0, 305.0, -3784.0);
+    if (SlotIdx == 1) return vect(-2675.0, 262.0, -3784.0);
+    if (SlotIdx == 2) return vect(-2675.0, 348.0, -3784.0);
+    if (SlotIdx == 3) return vect(-2740.0, 262.0, -3784.0);
+    if (SlotIdx == 4) return vect(-2740.0, 348.0, -3784.0);
+    return vect(-2800.0, 305.0, -3784.0);
+}
 
 // Parse the LAST ?Key=Val occurrence so explicit overrides (e.g. ?KFVRMenu=0)
 // always win if UE2 carried over older URL flags across map travel.
@@ -40,11 +63,187 @@ function PostBeginPlay()
     Url = Level.GetLocalURL();
     bDesktopCompanion = UrlFlagEnabled(Url, "KFVRDesktop");
     bUnattended = UrlFlagEnabled(Url, "KFVRUnattended");
-    bSafeRoomMenu = !bDesktopCompanion && (Level.NetMode == NM_Standalone) && UrlFlagEnabled(Url, "KFVRMenu");
+    bSafeRoomMenu = !bDesktopCompanion && UrlFlagEnabled(Url, "KFVRMenu");
+    bChurchHub = UrlFlagEnabled(Url, "KFVRMenu") && (IsWestLondonMapName(string(Level.Outer.Name)) || IsWestLondonMapName(Url));
+    bHostLobbyStart = UrlFlagEnabled(Url, "KFVRHostLobby") || (bChurchHub && Level.NetMode == NM_ListenServer);
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || bUnattended);
+    HubMapIndex = 0; HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
+    // Defer SetupChurchHub() to Timer() so all map KFDoorMovers, KFUseTriggers, KFTraderDoors,
+    // and ShopVolumes have completed their own PostBeginPlay() and InitialState setup first!
     SetTimer(0.25, True);
+}
+
+function SetHubLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
+{
+    local KFVRBodyReplica Rep;
+    HubMapIndex = Clamp(MapIdx, 0, class'KFVRMainMenu'.static.TotalMapCount() - 1);
+    HubDiffIndex = Clamp(DiffIdx, 0, 4);
+    HubLengthIndex = Clamp(LengthIdx, 0, 2);
+    HubCountdown = 0.0;
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+    {
+        Rep.NetLobbyMapIndex = HubMapIndex;
+        Rep.NetLobbyDiffIndex = HubDiffIndex;
+        Rep.NetLobbyLengthIndex = HubLengthIndex;
+        Rep.NetLobbyCountdownTenths = 0;
+        Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+    }
+}
+
+function ForceStartCoopMatch(int MapIdx, int DiffIdx, int LengthIdx)
+{
+    local string Url;
+    local bool bNativeH, bPhysR;
+    if (bHubLaunching) return;
+    bHubLaunching = True;
+    HubMapIndex = Clamp(MapIdx, 0, class'KFVRMainMenu'.static.TotalMapCount() - 1);
+    HubDiffIndex = Clamp(DiffIdx, 0, 4);
+    HubLengthIndex = Clamp(LengthIdx, 0, 2);
+    if (Rig != None) { bNativeH = Rig.bNativeHandTest; bPhysR = Rig.bPhysicalReloadDefault; }
+    Url = class'KFVRMainMenu'.static.BuildDeployUrl(HubMapIndex, HubDiffIndex, 1, bNativeH, bPhysR, HubLengthIndex);
+    Level.ServerTravel(Url, False);
+}
+
+function EnforceChurchHubDoorsAndTrader()
+{
+    local KFDoorMover DM;
+    local KFUseTrigger Trig;
+    local KFTraderDoor TD;
+    local ShopVolume S;
+    local KFGameType KFG;
+    local KFGameReplicationInfo KFGRI;
+    if (!bChurchHub) return;
+
+    // 1. Permanently lock & seal Church exit doors (DOOR 1 = ChurchFrontDoors, DOOR 2 = ChurchSideDoors)
+    foreach AllActors(class'KFDoorMover', DM)
+    {
+        if (DM.Tag == 'ChurchFrontDoors' || DM.Tag == 'ChurchSideDoors')
+        {
+            if (DM.KeyNum != 0 || !DM.bClosed)
+            {
+                DM.bSealed = False;
+                DM.InterpolateTo(0, 0.001);
+                DM.bClosed = True;
+            }
+            DM.bSealed = True;
+            DM.bKeyLocked = True;
+            DM.bDisallowWeld = True;
+            DM.bBlockDamagingOfWeld = True;
+            DM.bDamageTriggered = False;
+            DM.bSmallArmsDamage = False;
+            DM.Health = 999999.0;
+            DM.MaxWeld = 999999.0;
+            DM.WeldStrength = 0.0;
+            DM.DamageThreshold = 999999;
+            DM.MyTrigger = None;
+            DM.Disable('Trigger');
+            if (DM.GetStateName() != '') DM.GotoState('');
+        }
+    }
+    foreach AllActors(class'KFUseTrigger', Trig)
+    {
+        if (Trig.Event == 'ChurchFrontDoors' || Trig.Event == 'ChurchSideDoors')
+        {
+            Trig.DoorOwners.Length = 0;
+            Trig.bAlwaysShowMessage = False;
+            Trig.SetCollision(False, False, False);
+            Trig.Disable('Touch');
+            Trig.Disable('UsedBy');
+        }
+    }
+
+    // 2. Permanently open the West London Church Trader (ShopVolume1 + KFTraderDoor1)
+    if (ChurchShop == None)
+    {
+        foreach AllActors(class'ShopVolume', S)
+        {
+            if (S.Event == 'TraderChurch') { ChurchShop = S; break; }
+        }
+    }
+    foreach AllActors(class'ShopVolume', S)
+    {
+        if (S != ChurchShop && S.bCurrentlyOpen)
+            S.CloseShop();
+    }
+    if (ChurchShop != None)
+    {
+        ChurchShop.bAlwaysEnabled = True;
+        if (!ChurchShop.bCurrentlyOpen)
+            ChurchShop.OpenShop();
+        if (ChurchShop.MyTrader != None)
+            ChurchShop.MyTrader.SetOpen(True);
+    }
+    foreach AllActors(class'KFTraderDoor', TD)
+    {
+        if (TD.Tag == 'TraderChurch')
+        {
+            if (TD.KeyNum == 0 && !TD.bOpening)
+                TD.Trigger(ChurchShop, None);
+        }
+    }
+
+    KFG = KFGameType(Level.Game);
+    if (KFG != None)
+    {
+        KFG.bWaveInProgress = False;
+        KFG.bTradingDoorsOpen = True;
+        KFG.WaveCountDown = 60;
+        KFG.NextMonsterTime = Level.TimeSeconds + 3600.0;
+        KFGRI = KFGameReplicationInfo(KFG.GameReplicationInfo);
+        if (KFGRI != None)
+        {
+            KFGRI.bWaveInProgress = False;
+            KFGRI.TimeToNextWave = 60;
+            if (ChurchShop != None) KFGRI.CurrentShop = ChurchShop;
+        }
+    }
+}
+
+function SetupChurchHub()
+{
+    local rotator TargetRot;
+    if (!bChurchHub) return;
+
+    EnforceChurchHubDoorsAndTrader();
+
+    // 3. Spawn permanent replicated Training Target at altar-end of opposite (right) church corridor
+    //    (clear in front of the far wall cabinet at X=-2310, facing straight -X down the hallway!)
+    if (ChurchTarget == None || ChurchTarget.bDeleteMe)
+    {
+        TargetRot = rot(0, 32768, 0);
+        ChurchTarget = Spawn(class'KFVRRangeTarget', , , vect(-2310.0, 790.0, -3779.5), TargetRot);
+        if (ChurchTarget != None)
+            ChurchTarget.InitializeTarget(12.0, TargetRot);
+    }
+
+    bChurchSetupDone = True;
+}
+
+function bool HasPositionedHubPawn(Pawn P)
+{
+    local int I;
+    for (I = 0; I < HubPositionedPawns.Length; I++)
+        if (HubPositionedPawns[I] == P) return True;
+    return False;
+}
+
+function PositionHubPawn(PlayerController PC, int SlotIdx)
+{
+    local vector Dest;
+    local rotator FaceAltar;
+    if (PC == None || PC.Pawn == None || HasPositionedHubPawn(PC.Pawn)) return;
+    Dest = ChurchHubSpawnPosForSlot(SlotIdx);
+    FaceAltar = rot(0, 0, 0); // +X straight down the red carpet toward the Altar stage!
+    if (PC.Pawn.SetLocation(Dest))
+    {
+        PC.Pawn.Velocity = vect(0, 0, 0);
+        PC.Pawn.SetRotation(FaceAltar);
+        PC.SetRotation(FaceAltar);
+        PC.ClientSetRotation(FaceAltar);
+        HubPositionedPawns[HubPositionedPawns.Length] = PC.Pawn;
+    }
 }
 
 // Neutralize UE2 level effects that break stereoscopic VR comfort across eyes:
@@ -192,7 +391,16 @@ function KFVRBodyReplica EnsureReplica(PlayerController PC)
         if (Rep.Owner==PC) return Rep;
     }
     Rep=Spawn(class'KFVRBodyReplica',PC);
-    if (Rep!=None) Rep.BoundPawn=PC.Pawn;
+    if (Rep!=None)
+    {
+        Rep.BoundPawn=PC.Pawn;
+        Rep.ServerMutator=self;
+        Rep.bNetChurchHub=bChurchHub;
+        Rep.bNetLobbyHostActive=(bChurchHub && Level.NetMode==NM_ListenServer);
+        Rep.NetLobbyMapIndex=HubMapIndex;
+        Rep.NetLobbyDiffIndex=HubDiffIndex;
+        Rep.NetLobbyLengthIndex=HubLengthIndex;
+    }
     return Rep;
 }
 
@@ -209,19 +417,98 @@ function Timer()
     local bool bNewPawn, bReplacedAny, bWasTarget;
     local Sound SavedSelect;
     local KFMonster Enemy;
+    local RedWhisp Wisp;
+    local KFGameType KFG;
+    local KFGameReplicationInfo KFGRI;
+    local int PlayerSlot, HumanCount, ReadyCount;
     local string Url;
 
-    if (bSandbox || bSafeRoomMenu)
+    if (bSandbox || bSafeRoomMenu || bChurchHub)
     {
-        if (KFGameType(Level.Game)!=None) KFGameType(Level.Game).NextMonsterTime=Level.TimeSeconds+30.0;
-        foreach DynamicActors(class'KFMonster',Enemy) Enemy.Destroy();
+        KFG = KFGameType(Level.Game);
+        if (KFG != None)
+        {
+            KFG.NextMonsterTime = Level.TimeSeconds + 3600.0;
+            if (bChurchHub)
+            {
+                KFG.bWaveInProgress = False;
+                KFG.bTradingDoorsOpen = True;
+                KFG.WaveCountDown = 60;
+                KFGRI = KFGameReplicationInfo(KFG.GameReplicationInfo);
+                if (KFGRI != None)
+                {
+                    KFGRI.bWaveInProgress = False;
+                    KFGRI.TimeToNextWave = 60;
+                    if (ChurchShop != None) KFGRI.CurrentShop = ChurchShop;
+                }
+            }
+        }
+        foreach DynamicActors(class'KFMonster', Enemy) Enemy.Destroy();
+    }
+    if (bChurchHub)
+    {
+        if (!bChurchSetupDone || ChurchTarget == None || ChurchTarget.bDeleteMe)
+            SetupChurchHub();
+        else
+            EnforceChurchHubDoorsAndTrader();
+        // Suppress automatic RedWhisps in Church Hub; ONLY allow wisps explicitly triggered by the Wrist PDA!
+        foreach DynamicActors(class'RedWhisp', Wisp)
+        {
+            if (Wisp.Tag != 'KFVRPdaWisp')
+                Wisp.Destroy();
+        }
     }
     Url=Level.GetLocalURL();
 
+    PlayerSlot = 0;
+    HumanCount = 0;
+    ReadyCount = 0;
     foreach DynamicActors(class'PlayerController',PC)
     {
         // Maintain one replicated VR IK channel for every human PlayerController on the server.
         Rep=EnsureReplica(PC);
+        if (Rep!=None)
+        {
+            Rep.ServerMutator=self;
+            if (Rep.bNetChurchHub != bChurchHub) { Rep.bNetChurchHub = bChurchHub; Rep.NetUpdateTime = Level.TimeSeconds - 1.0; }
+            if (Rep.bNetLobbyHostActive != (bChurchHub && Level.NetMode == NM_ListenServer))
+            {
+                Rep.bNetLobbyHostActive = (bChurchHub && Level.NetMode == NM_ListenServer);
+                Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+            }
+            if (Rep.NetLobbyMapIndex != HubMapIndex || Rep.NetLobbyDiffIndex != HubDiffIndex || Rep.NetLobbyLengthIndex != HubLengthIndex)
+            {
+                Rep.NetLobbyMapIndex = HubMapIndex;
+                Rep.NetLobbyDiffIndex = HubDiffIndex;
+                Rep.NetLobbyLengthIndex = HubLengthIndex;
+                Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+            }
+        }
+
+        if (bChurchHub)
+        {
+            HumanCount++;
+            if (Rep != None && Rep.bNetLobbyReady) ReadyCount++;
+            // Suppress automatic KF1 Trader path wisp timer on EVERY player in Church Hub!
+            if (KFPlayerController(PC) != None && KFPlayerController(PC).bShowTraderPath)
+                KFPlayerController(PC).SetShowPathToTrader(False);
+            // Zero-stakes free testing for ALL players (Host & Co-op Clients) in Church Hub!
+            PC.bGodMode = True;
+            if (PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.Score < 99999.0)
+                PC.PlayerReplicationInfo.Score = 99999.0;
+            // Spawn joining Co-op clients immediately into the Church (bypassing stock flat 2D LobbyMenu)
+            if (PC.Pawn == None && Level.Game != None && Level.Game.bWaitingToStartMatch)
+                PC.ServerRestartPlayer();
+            if (PC.Pawn != None && PC.Pawn.Health > 0)
+            {
+                PositionHubPawn(PC, PlayerSlot);
+                // Keep PRI.bReadyToPlay=True so KF1 never stalls in PendingMatch ("Click Ready to start!");
+                // Hub Lobby ready status is replicated cleanly via Rep.bNetLobbyReady!
+                if (PC.PlayerReplicationInfo != None && !PC.PlayerReplicationInfo.bReadyToPlay)
+                    PC.PlayerReplicationInfo.bReadyToPlay = True;
+            }
+            PlayerSlot++;
+        }
 
         // Local player setup (Standalone or ListenServer host)
         if (Viewport(PC.Player)==None) continue;
@@ -229,7 +516,7 @@ function Timer()
         // hosting/viewing replicated KFVRBodyReplica arms & heads for VR teammates.
         if (bDesktopCompanion) continue;
 
-        if (bSandbox || bSafeRoomMenu)
+        if (bSandbox || bSafeRoomMenu || bChurchHub)
         {
             PC.bGodMode=True;
             if (KFPlayerController(PC)!=None && KFPlayerController(PC).SteamStatsAndAchievements!=None)
@@ -251,6 +538,8 @@ function Timer()
             if (Rig!=None)
             {
                 Rig.bSafeRoomAutoMenu=bSafeRoomMenu;
+                Rig.bChurchHubMode=bChurchHub;
+                Rig.bHostLobbyStart=bHostLobbyStart;
                 Rig.bNativeHandTest=UrlFlagEnabled(Url,"KFVRNativeHands");
                 Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && UrlFlagEnabled(Url,"KFVRPhysicalReloads");
             }
@@ -258,6 +547,7 @@ function Timer()
         if (Rig==None) continue;
         Rig.PC=PC;
         Rig.BodyReplica=Rep;
+        Rig.bChurchHubMode=bChurchHub;
 
         bNewPawn=(InitializedPawn!=PC.Pawn);
 
@@ -364,6 +654,32 @@ function Timer()
         }
 
         if (bNewPawn && Rig.InventoryCount>0) InitializedPawn=PC.Pawn;
+    }
+
+    // Co-op Listen Server Church Hub: when ALL connected players are Ready, run a 3s countdown then ServerTravel!
+    if (bChurchHub && Level.NetMode == NM_ListenServer && !bHubLaunching)
+    {
+        if (HumanCount > 0 && ReadyCount == HumanCount)
+        {
+            if (HubCountdown <= 0.0) HubCountdown = 3.0;
+            else HubCountdown = FMax(0.0, HubCountdown - 0.25);
+            foreach DynamicActors(class'KFVRBodyReplica', Rep)
+            {
+                Rep.NetLobbyCountdownTenths = int(HubCountdown * 10.0 + 0.5);
+                Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+            }
+            if (HubCountdown <= 0.0)
+                ForceStartCoopMatch(HubMapIndex, HubDiffIndex, HubLengthIndex);
+        }
+        else if (HubCountdown > 0.0)
+        {
+            HubCountdown = 0.0;
+            foreach DynamicActors(class'KFVRBodyReplica', Rep)
+            {
+                Rep.NetLobbyCountdownTenths = 0;
+                Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+            }
+        }
     }
 }
 
