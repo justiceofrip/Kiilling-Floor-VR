@@ -39,7 +39,7 @@ simulated function bool InitializeFromVisual(KFVRWeaponVisual SourceVis, optiona
 
 simulated function bool InitializeFromMesh(Mesh SourceMesh, name MagBone, float ModelUPM, vector MagLocal, array<Material> SourceSkins, byte Glow)
 {
-    local coords MagC;
+    local coords MagC, RootC;
     local float AxisLen;
     local name CollapseRoot;
     if (SourceMesh == None || MagBone == '' || ModelUPM < 1.0) return False;
@@ -67,6 +67,16 @@ simulated function bool InitializeFromMesh(Mesh SourceMesh, name MagBone, float 
     else
         CollapseRoot = 'RootBone';
 
+    RootC = GetBoneCoords(CollapseRoot);
+    MagC = GetBoneCoords(MagBone);
+    AxisLen = VSize(MagC.XAxis);
+    if (AxisLen < 0.85 || AxisLen > 1.15)
+    {
+        bMagIsolated = False;
+        bHidden = True;
+        return False;
+    }
+
     // Hide arms & any parked spare magazines, collapse entire firearm on CollapseRoot to 0.001,
     // and restore ONLY MagBone back to 1:1 (0.001 * 1000.0 == 1.0)!
     SetBoneScale(0, 0.0, 'Hands_LArmCollarbone');
@@ -79,16 +89,12 @@ simulated function bool InitializeFromMesh(Mesh SourceMesh, name MagBone, float 
     if (MagBone != 'M203_Round') SetBoneScale(7, 0.0, 'M203_Round');
     BoneRefresh();
 
-    MagC = GetBoneCoords(MagBone);
-    AxisLen = VSize(MagC.XAxis);
-    if (AxisLen < 0.85 || AxisLen > 1.15)
-    {
-        bMagIsolated = False;
-        bHidden = True;
-        return False;
-    }
-    // RootBone & 'Mag in Tact Vest Position' sit at (0,0,0), so collapsed mag origin is 0.001 * MagLocal!
-    MagCollapsedOrigin = MagLocal * 0.001;
+    // Compute exact post-collapse bone origin analytically on frame 0 (UE2 defers SetBoneScale
+    // readback until the next render tick!). Scaling CollapseRoot by 0.001 pulls every child
+    // bone 99.9% toward RootC.Origin:
+    //   - RootBone weapons (RootC.Origin == 0,0,0): collapses to MagC.Origin * 0.001
+    //   - M4_Trip / MP5_Trip ('Mag in Tact Vest Position'): collapses to RootC.Origin!
+    MagCollapsedOrigin = RootC.Origin + (MagC.Origin - RootC.Origin) * 0.001;
     bMagIsolated = True;
     bHidden = True;
     return True;

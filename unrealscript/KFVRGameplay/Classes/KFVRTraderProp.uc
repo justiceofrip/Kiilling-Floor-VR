@@ -6,7 +6,17 @@ class KFVRTraderProp extends Actor;
 
 var float BaseScale, SpinYaw, LastUpdateTime, LocalRadius, LevelAngleDeg;
 var vector LocalCenter;
-var bool bHighlighted, bEnabledItem, bStandUpright, bHasBounds;
+var bool bHighlighted, bEnabledItem, bStandUpright, bZUpShowcase, bHasBounds;
+
+// Pickups already authored standing upright with +Z as UP in their .usx (rolling them -90 deg
+// would lay them flat top-down!). Keep +Z upright while aligning their XY barrel broadside.
+static function bool PickupIsZUp(name MeshName)
+{
+    if (MeshName == 'Chainsaw_Pickup' || MeshName == 'ChainsawGold_Pickup') return True;
+    if (MeshName == 'crossbow_pickup' || MeshName == 'cheetah_pickup') return True;
+    if (MeshName == 'ZED_Pickup') return True;
+    return False;
+}
 
 // Arsenal-wide audited XY barrel angle (degrees) for every buyable KF1 pickup StaticMesh.
 // Brings every weapon pickup (horizontal, vertical-Y, 45-deg diagonal, or flipped) into a
@@ -29,7 +39,7 @@ static function float PickupLevelAngleDeg(name MeshName)
 
     // Steep diagonal pickups (~60..72 deg)
     if (MeshName == 'KSG_Pickup') return -70.2;
-    if (MeshName == 'M4M203_Pickup') return -63.2;
+    if (MeshName == 'M4M203_Pickup') return 116.8;
     if (MeshName == 'M99_Sniper_Pickup') return -62.7;
     if (MeshName == 'flaregun_pickup') return -62.4;
     if (MeshName == 'Fal_Acog_Pickup') return 61.6;
@@ -72,8 +82,12 @@ static function float PickupLevelAngleDeg(name MeshName)
     if (MeshName == 'Bullpup_Pickup') return -14.2;
     if (MeshName == 'cheetah_pickup') return -13.0;
     if (MeshName == 'Chainsaw_Pickup' || MeshName == 'ChainsawGold_Pickup') return -9.6;
+    if (MeshName == 'shotgun_pickup' || MeshName == 'shotgun_CAMO_Pickup') return 6.7;
+    if (MeshName == 'ZED_Pickup') return 6.6;
+    if (MeshName == 'HandcannonGold_Pickup') return 5.8;
+    if (MeshName == 'M14_EBR_Pickup') return -2.5;
 
-    // Near-zero horizontal pickups (M14_EBR_Pickup, shotgun_pickup, HandcannonGold_Pickup, ZED_Pickup, etc.)
+    // Near-zero horizontal pickups
     return 0.0;
 }
 
@@ -99,6 +113,7 @@ simulated function SetupMesh(StaticMesh SM, float DesiredScale, optional bool bK
     Skins.Length = 0;
     BaseScale = FClamp(DesiredScale, 0.05, 2.5);
     bStandUpright = !bKeepFlat;
+    bZUpShowcase = PickupIsZUp(SM.Name);
     LevelAngleDeg = PickupLevelAngleDeg(SM.Name);
 
     // Measure exact mesh center & bounding radius at identity so showcase weapons spin dead-center
@@ -158,10 +173,22 @@ simulated function UpdateShowcase(vector WindowCenter, rotator MonitorRot, float
     SpinRot.Roll = 0;
     GetAxes(SpinRot, TF, TR, TU);
 
-    if (bStandUpright)
+    if (bStandUpright && bZUpShowcase)
     {
-        // Map local horizontal barrel vector U=(cos A, sin A, 0) -> TR (broadside across TV screen!)
-        // and local top/sights vector V=(-sin A, cos A, 0) -> TU (+Z upright!).
+        // Already Z-up in .usx (Chainsaw, Crossbow, Buzzsaw, ZED Gun): keep local +Z straight UP (TU)
+        // while aligning local horizontal barrel (cos A, sin A, 0) broadside along TR!
+        Rad = LevelAngleDeg * (3.14159265 / 180.0);
+        C = Cos(Rad);
+        S = Sin(Rad);
+        AX = Normal(TR * C + TF * S);
+        AY = Normal(TR * S - TF * C);
+        AZ = Normal(AX cross AY);
+        FinalRot = OrthoRotation(AX, AY, AZ);
+    }
+    else if (bStandUpright)
+    {
+        // Flat in XY in .usx: map local barrel (cos A, sin A, 0) -> TR (broadside across TV screen!)
+        // and local top/sights vector (-sin A, cos A, 0) -> TU (+Z upright!).
         Rad = LevelAngleDeg * (3.14159265 / 180.0);
         C = Cos(Rad);
         S = Sin(Rad);

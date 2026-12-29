@@ -232,13 +232,14 @@ function TopUpFreshDualMag(class<KFWeapon> DualCls, bool bHadSingleBefore)
 
 static function int TabIndexForVeteran(class<KFVeterancyTypes> Vet)
 {
-    if (Vet == class'KFVetSharpshooter') return 0;
-    if (Vet == class'KFVetCommando') return 1;
-    if (Vet == class'KFVetSupportSpec') return 2;
-    if (Vet == class'KFVetFieldMedic') return 3;
-    if (Vet == class'KFVetBerserker') return 4;
-    if (Vet == class'KFVetFirebug') return 5;
-    if (Vet == class'KFVetDemolitions') return 6;
+    if (Vet == None) return 0;
+    if (ClassIsChildOf(Vet, class'KFVetSharpshooter')) return 0;
+    if (ClassIsChildOf(Vet, class'KFVetCommando')) return 1;
+    if (ClassIsChildOf(Vet, class'KFVetSupportSpec')) return 2;
+    if (ClassIsChildOf(Vet, class'KFVetFieldMedic')) return 3;
+    if (ClassIsChildOf(Vet, class'KFVetBerserker')) return 4;
+    if (ClassIsChildOf(Vet, class'KFVetFirebug')) return 5;
+    if (ClassIsChildOf(Vet, class'KFVetDemolitions')) return 6;
     return 0;
 }
 
@@ -452,17 +453,21 @@ function bool OpenShop(ShopVolume S)
 {
     local vector X, Y, Z;
     local rotator Tilt;
+    local class<KFVeterancyTypes> CurVet;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return False;
     Customer = KFHumanPawn(Rig.PC.Pawn); Shop = S;
     if (S != None) bCheatAnyShop = False;
     if (!Eligible()) { bCheatAnyShop = False; return False; }
-    // Automatically reopen to the last tab the player visited instead of always resetting to Sharpshooter!
-    if (Rig.LastTraderTab >= 0 && Rig.LastTraderTab <= 9)
+    // Default to the player's active perk class on the first Trader open in a match
+    // (or after changing perks); on subsequent opens remember the last navigated tab!
+    CurVet = Veteran();
+    if (Rig.LastTraderTab >= 0 && Rig.LastTraderTab <= 9 && (CurVet == None || CurVet == Rig.LastTraderVet))
         BuildCatalogForTab(Rig.LastTraderTab);
     else
     {
-        BuildCatalogForTab(TabIndexForVeteran(Veteran()));
+        BuildCatalogForTab(TabIndexForVeteran(CurVet));
         Rig.LastTraderTab = ActiveTab;
+        Rig.LastTraderVet = CurVet;
     }
     PreviousGun = Rig.Gun; bWasHolstered = Rig.bHolstered; Rig.ParkForTrader();
     RackRot = Rig.GetViewForwardRotation();
@@ -499,13 +504,17 @@ function CloseShop()
         Rig.bHolstered = bWasHolstered;
         Rig.bTriggerArmed = False;
         Rig.bAltTriggerArmed = False;
-        // CRITICAL: Disarm TryOpenTraderOnTrigger + enforce 0.45s reopen cooldown so clicking
-        // CLOSE with Trigger NEVER immediately re-opens the Trader on the very next tick!
+        // CRITICAL: Disarm TryOpenTraderOnTrigger AND clear bUsePrevious=False!
+        // Because UseTracked() fires on the A-button RELEASE edge (bUsePrevious && !UseDown),
+        // setting bUsePrevious=True previously faked an A-button release on the very next frame
+        // and immediately reopened the Trader 11ms after clicking CLOSE!
         Rig.bTraderTrigArmed = False;
         Rig.bTraderTrigPrev = True;
-        Rig.TraderReopenCooldown = 0.45;
+        Rig.TraderReopenCooldown = 0.75;
         Rig.bUseArmed = False;
-        Rig.bUsePrevious = True;
+        Rig.bUsePrevious = False;
+        Rig.CycleHoldTime = 0.0;
+        Rig.bCycleWheelOpened = False;
         Rig.bGripArmed = False;
         Rig.bGripPrevious = True;
         Rig.bReloadArmed = False;
@@ -524,8 +533,21 @@ function KFWeapon Owned(class<KFWeapon> Kind)
 
 function class<KFVeterancyTypes> Veteran()
 {
-    if (Customer == None) return None;
-    return Customer.GetVeteran();
+    local class<KFVeterancyTypes> Vet;
+    local KFPlayerController KFPC;
+    if (Customer != None)
+    {
+        Vet = Customer.GetVeteran();
+        if (Vet != None && Vet != class'KFVeterancyTypes')
+            return Vet;
+    }
+    if (Rig != None && Rig.PC != None)
+    {
+        KFPC = KFPlayerController(Rig.PC);
+        if (KFPC != None && KFPC.SelectedVeterancy != None && KFPC.SelectedVeterancy != class'KFVeterancyTypes')
+            return KFPC.SelectedVeterancy;
+    }
+    return Vet;
 }
 
 function float WeaponPrice(class<KFWeapon> Kind)

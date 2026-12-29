@@ -586,6 +586,55 @@ function int Main(string Parms)
     Check(!class'KFVRAmmoSupplyVisual'.default.bPullTranslucent,
         "Ammo pouch defaults opaque until pulled translucent at 50% opacity");
 
+    // 30. v0.2.39: Z-up Trader pickups, Trader perk tab routing, scrollable Map + Character galleries,
+    // PDA facing+gaze visibility gate, relaxed empty hands, proportional Full Body IK, sticky shotgun pump & empty breech reload
+    Check(class'KFVRTraderProp'.static.PickupIsZUp('Chainsaw_Pickup')
+        && class'KFVRTraderProp'.static.PickupIsZUp('ChainsawGold_Pickup')
+        && class'KFVRTraderProp'.static.PickupIsZUp('crossbow_pickup')
+        && class'KFVRTraderProp'.static.PickupIsZUp('cheetah_pickup')
+        && class'KFVRTraderProp'.static.PickupIsZUp('ZED_Pickup')
+        && !class'KFVRTraderProp'.static.PickupIsZUp('SCAR_Pickup')
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('M4M203_Pickup') - 116.8) < 0.2,
+        "Trader preview detects Z-up pickups (Chainsaw/Crossbow/Buzzsaw/ZED) and corrects M4M203 orientation");
+    Check(class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetSharpshooter') == 0
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetCommando') == 1
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetSupportSpec') == 2
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetFieldMedic') == 3
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetBerserker') == 4
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetFirebug') == 5
+        && class'KFVRTraderPanel'.static.TabIndexForVeteran(class'KFVetDemolitions') == 6,
+        "Trader perk tab resolver maps player active perk cleanly to its category tab");
+    Check(class'KFVRMainMenu'.static.GalleryNavAtUV(0.92, 0.20) == 0
+        && class'KFVRMainMenu'.static.GalleryNavAtUV(0.92, 0.50) == 3
+        && class'KFVRMainMenu'.static.GalleryNavAtUV(0.92, 0.80) == 1
+        && class'KFVRMainMenu'.static.ScrollRowFromTrackV(0.27, 27) == 0
+        && class'KFVRMainMenu'.static.ScrollRowFromTrackV(0.74, 27) == 6
+        && class'KFVRMainMenu'.static.LobbyWidgetAtUV(0.75, 0.55, LobbyR) == 10
+        && Abs(class'KFVRMainMenu'.static.ShortestYawDeltaRad(0.1, 6.2) - 0.183185) < 0.02,
+        "Scrollable Map & Character Portrait galleries hit-test scroll rail, track jump, survivor card, and 360-deg spin wrap");
+    Check(class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.75, 0.86, 0.45, False, False)
+        && !class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.75, 0.30, 0.45, False, False)
+        && !class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.10, 0.90, 0.45, False, False)
+        && class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.30, 0.62, 0.50, True, False)
+        && !class'KFVRStatusDisplay'.static.ShouldWakePdaDisplay(0.10, 0.40, 0.50, True, False),
+        "Wrist PDA screen wakes ONLY when BOTH facing player and inside gaze cone with smooth hysteresis");
+    Check(class'KFVRHandVisual'.static.RelaxedEmptyFingerCurl(1, 0.0) > 0.12
+        && class'KFVRHandVisual'.static.RelaxedEmptyFingerCurl(4, 0.0) > class'KFVRHandVisual'.static.RelaxedEmptyFingerCurl(1, 0.0)
+        && Abs(class'KFVRHandVisual'.static.RelaxedEmptyFingerCurl(2, 1.0) - 1.0) < 0.01,
+        "Empty hands rest with a natural progressive finger curl cascade instead of flat karate chop");
+    Check(Abs(class'KFVRBodyReplica'.static.ComputeHandMatchedScale(4.40, 6.105) - 0.7207) < 0.01
+        && class'KFVRBodyReplica'.static.ComputeHandMatchedScale(1.0, 10.0) >= 0.64
+        && class'KFVRBodyReplica'.static.ComputeHandMatchedScale(10.0, 1.0) <= 0.86
+        && Abs(vector(class'KFVRBodyReplica'.static.UprightSpineRotation(0)).Z - 1.0) < 0.01,
+        "Full Body IK proportional hand-matched scale and upright spine rotation resolve cleanly");
+    Check(class'KFVRChamberReload'.static.ShouldKeepPumpLatched(True, False, 0.22, 0.28, 0.05)
+        && !class'KFVRChamberReload'.static.ShouldKeepPumpLatched(True, False, 0.05, 0.10, 0.25)
+        && class'KFVRChamberReload'.static.TubeShotgunStage(0, True, False) == 1
+        && class'KFVRChamberReload'.static.TubeShotgunStage(1, True, True) == 2
+        && class'KFVRChamberReload'.static.TubeShotgunStage(1, False, False) == 3
+        && class'KFVRChamberReload'.static.FeederBoneFor(None) == '',
+        "Shotgun sticky pump retention and empty right-side breech -> pump forward -> bottom loading port stages work cleanly");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

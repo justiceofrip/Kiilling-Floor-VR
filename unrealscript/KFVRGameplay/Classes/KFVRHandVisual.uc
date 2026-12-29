@@ -258,6 +258,20 @@ simulated function SyncNativeArmVariant()
     Skins[1] = PadMaterial;
 }
 
+// Natural relaxed resting finger curl cascade for empty hands (eliminates stiff flat "karate chop"):
+// progressively curls Index -> Middle -> Ring -> Little while keeping pointer & grip responsive!
+static function float RelaxedEmptyFingerCurl(int Finger, float RawCurl)
+{
+    local float Base;
+    RawCurl = FClamp(RawCurl, 0.0, 1.0);
+    if (Finger == 0) Base = 0.18;
+    else if (Finger == 1) Base = 0.13;
+    else if (Finger == 2) Base = 0.18;
+    else if (Finger == 3) Base = 0.23;
+    else Base = 0.28;
+    return Base + (1.0 - Base) * RawCurl;
+}
+
 simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
 {
     local int Finger,Joint,GripBase,Index;
@@ -306,6 +320,8 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
         if (Finger==0) Curl=ThumbPoseBlend;
         else if (Finger==1) Curl=IndexCurl;
         else Curl=GripCurl;
+        if (GripRole==0 && !bActionAttached && !bPalmSnap)
+            Curl = RelaxedEmptyFingerCurl(Finger, Curl);
         for (Joint=0;Joint<3;Joint++)
         {
             if (bGripPose && (Finger==0 || (Finger==1 && GripRole==1))) Curl=0;
@@ -347,8 +363,8 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
             {
                 if (bActionAttached && bBarrelCradlePose)
                 {
-                    // Rest thumb naturally forward along the side of the barrel handguard!
-                    DesiredX=Normal(X*(0.84-float(Joint)*0.05)-Y*(Sign*(0.16+float(Joint)*0.08))+Z*(0.46-float(Joint)*0.16));
+                    // Rest thumb naturally forward along the upper-left edge of the handguard rail!
+                    DesiredX=Normal(X*(0.78-float(Joint)*0.04)-Y*(Sign*(0.10+float(Joint)*0.06))+Z*(0.58-float(Joint)*0.12));
                 }
                 else if (GripRole>0 && (bPalmSnap || bGripPose))
                 {
@@ -357,9 +373,9 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
                 }
                 else
                 {
-                    // Separate joint arcs: released thumb rises above the grasp when hand is open.
-                    Angle=0.95-float(Joint)*0.23;
-                    DesiredX=Normal(X*Cos(Angle)+Z*Sin(Angle)-Y*Sign*0.10);
+                    // Relaxed natural thumb arch on empty open hands (instead of stiff 54-deg vertical hitchhiker)
+                    Angle=0.62-float(Joint)*0.18;
+                    DesiredX=Normal(X*Cos(Angle)+Z*Sin(Angle)-Y*Sign*0.24);
                     if (!bNativeHandMesh) DesiredX=Normal(DesiredX*(1-Curl)+(X*0.55-Y*Sign*0.7-Z*(float(Joint)*0.15))*Curl);
                 }
                 DesiredY=Normal(Y-DesiredX*(Y dot DesiredX));
@@ -588,11 +604,11 @@ simulated function PoseHand(vector Position, rotator HandRotation, float Units, 
     if (GripRole==3) IndexCurl=FMax(IndexCurl,0.45);
     if (bActionAttached && bBarrelCradlePose)
     {
-        // Horizontal AK-style barrel cradle wrap: fingers curve snugly around the round
-        // handguard instead of clenching into a closed vertical fist or bolt-pinch!
-        ThumbCurl = 0.30;
-        IndexCurl = 0.66;
-        GripCurl = 0.72;
+        // Carbine handguard C-cradle wrap: fingers curl snugly up & around the ribbed
+        // handguard with thumb riding cleanly along the upper-left side!
+        ThumbCurl = 0.18;
+        IndexCurl = 0.72;
+        GripCurl = 0.78;
     }
     else if (bActionAttached) { IndexCurl=FMax(IndexCurl,0.9); GripCurl=FMax(GripCurl,0.9); }
     if (bStandaloneGlove) { PoseGlove(Position,HandRotation,Units); return; }

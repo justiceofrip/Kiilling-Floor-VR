@@ -12,12 +12,15 @@ const SCR_OPTIONS_LIST = 4;
 const SCR_MAP_GALLERY  = 5;
 const SCR_PAUSE        = 6;
 const SCR_CHEATS       = 7;
+const SCR_CHAR_GALLERY = 8;
 
 const OPTIONS_VISIBLE_ROWS = 5;
+const GALLERY_VISIBLE_ROWS = 3;
+const GALLERY_COLS         = 3;
 
-var int ActiveScreen, OptionsReturnScreen, LobbyReturnScreen;
+var int ActiveScreen, OptionsReturnScreen, LobbyReturnScreen, CharReturnScreen;
 var int OptionsCategory, OptionsScroll;
-var bool bOpen, bSafeRoomMode, bSoloPaused;
+var bool bOpen, bSafeRoomMode, bSoloPaused, bNeedsRecenterOnWake;
 var bool bLobbyHostMode, bLobbyReady;
 var float LobbyCountdown, SavedTimeDilation, LastUpdateRealTime;
 var int GameLengthIndex; // 0=Short (4), 1=Medium (7), 2=Long (10)
@@ -25,10 +28,15 @@ var int GameLengthIndex; // 0=Short (4), 1=Medium (7), 2=Long (10)
 var bool bPokeLatchedMenu, bSelectArmed, bSelectPrevious, bCloseArmed, bClosePrevious;
 var bool bStickUpPrev, bStickDownPrev;
 var array<xUtil.PlayerRecord> CharRecords;
-var int CharIndex;
+var int CharIndex, LoadedLobbyCharIndex;
 var int HoverRow, LastHoverRow;
 var bool bHoverRightHalf, bLastHoverRightHalf;
-var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex, MapGalleryPage, HoverGalleryTile, HoverGalleryNav;
+var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
+var int MapGalleryPage, MapScrollRow, CharScrollRow;
+var int HoverGalleryTile, HoverGalleryNav;
+var float LobbyCharYawOffset, SpinDragStartRayYaw, SpinDragStartCharYaw;
+var bool bSpinDraggingChar, bHoverLobbyChar;
+var vector LobbyCharWorldPos;
 var Material MapThumbnails[27];
 var byte MapThumbLoaded[27];
 var Material PerkIcons[7];
@@ -175,37 +183,76 @@ static function int ClampScrollOffset(int Offset, int TotalItems, int VisibleRow
     return Clamp(Offset, 0, MaxOff);
 }
 
-// Pure 3x3 map thumbnail gallery hit-tester on the 1024x1024 menu board.
+// Pure 3x3 scrollable gallery (Map Gallery & Character Portrait Gallery) hit-tester on the 1024x1024 board.
+// Left grid occupies X=36..876 (3 columns x 266px, pitch 282px), Y=162..874 (3 rows x 226px, pitch 240px).
 static function int GalleryTileAtUV(float U, float V)
 {
     local float Px, Py;
     local int Col, Row;
     Px = U * 1024.0;
     Py = V * 1024.0;
-    if (Px < 36.0 || Px >= 988.0 || Py < 162.0 || Py >= 874.0) return -1;
-    Col = int((Px - 36.0) / 326.0);
-    Row = int((Py - 162.0) / 242.0);
+    if (Px < 36.0 || Px >= 876.0 || Py < 162.0 || Py >= 874.0) return -1;
+    Col = int((Px - 36.0) / 282.0);
+    Row = int((Py - 162.0) / 240.0);
     if (Col < 0 || Col > 2 || Row < 0 || Row > 2) return -1;
-    if ((Px - (36.0 + float(Col) * 326.0)) > 300.0) return -1;
-    if ((Py - (162.0 + float(Row) * 242.0)) > 228.0) return -1;
+    if ((Px - (36.0 + float(Col) * 282.0)) > 266.0) return -1;
+    if ((Py - (162.0 + float(Row) * 240.0)) > 226.0) return -1;
     return Row * 3 + Col;
 }
 
+// Pure scrollable gallery navigation & right-edge scroll rail hit-tester:
+//  0 = SCROLL UP (^), 1 = SCROLL DOWN (v), 2 = BACK/DONE, 3 = SCROLL TRACK JUMP
 static function int GalleryNavAtUV(float U, float V)
 {
     local float Px, Py;
     Px = U * 1024.0;
     Py = V * 1024.0;
+    // Right-edge scroll rail (X=892..986, Y=162..868)
+    if (Px >= 892.0 && Px <= 986.0)
+    {
+        if (Py >= 162.0 && Py <= 258.0) return 0; // UP ^
+        if (Py >= 272.0 && Py <= 758.0) return 3; // TRACK JUMP
+        if (Py >= 772.0 && Py <= 868.0) return 1; // DOWN v
+        return -1;
+    }
+    // Bottom navigation bar (Y=894..982)
     if (Py < 894.0 || Py > 982.0 || Px < 36.0 || Px > 988.0) return -1;
-    if (Px <= 336.0) return 0; // PREV PAGE
-    if (Px >= 362.0 && Px <= 662.0) return 1; // NEXT PAGE
-    if (Px >= 688.0) return 2; // BACK
+    if (Px <= 336.0) return 0;                // SCROLL UP / PREV
+    if (Px >= 362.0 && Px <= 662.0) return 1; // SCROLL DOWN / NEXT
+    if (Px >= 688.0) return 2;                // BACK / DONE
     return -1;
 }
 
+static function int TotalGridRows(int TotalItems)
+{
+    if (TotalItems <= 0) return 0;
+    return (TotalItems + GALLERY_COLS - 1) / GALLERY_COLS;
+}
+
+static function int ScrollRowFromTrackV(float V, int TotalItems)
+{
+    local float Py, Frac;
+    local int MaxRow;
+    MaxRow = Max(0, TotalGridRows(TotalItems) - GALLERY_VISIBLE_ROWS);
+    if (MaxRow <= 0) return 0;
+    Py = V * 1024.0;
+    Frac = FClamp((Py - 272.0) / 486.0, 0.0, 1.0);
+    return Clamp(int(Frac * float(MaxRow) + 0.5), 0, MaxRow);
+}
+
+static function float ShortestYawDeltaRad(float NewYawRad, float StartYawRad)
+{
+    local float D;
+    D = NewYawRad - StartYawRad;
+    while (D > 3.14159265) D -= 6.2831853;
+    while (D < -3.14159265) D += 6.2831853;
+    return D;
+}
+
 // Pure Unified Match Lobby hit-tester (single Map Select via Map Card on right, 4 clean rows on left):
-//  0=DIFFICULTY (< / >), 1=MATCH LENGTH, 2=CHARACTER (< / >), 3=CLASS/PERK (< / >),
-//  5=MAP SELECT CARD (opens Map Gallery), 6=READY UP, 7=BACK, 8=OPTIONS, 9=3D RIG EDITOR
+//  0=DIFFICULTY (< / >), 1=MATCH LENGTH, 2=CHARACTER GALLERY (>), 3=CLASS/PERK (< / >),
+//  5=MAP SELECT CARD (opens Map Gallery), 6=READY UP, 7=BACK, 8=OPTIONS, 9=3D RIG EDITOR,
+//  10=SURVIVOR PORTRAIT CARD (also opens Character Gallery)
 static function int LobbyWidgetAtUV(float U, float V, out byte RightSide)
 {
     local float Px, Py;
@@ -232,10 +279,11 @@ static function int LobbyWidgetAtUV(float U, float V, out byte RightSide)
         }
         return -1;
     }
-    // Right column: Single Map Select card (Y=128..426) & Big Ready Up button (Y=698..832)
+    // Right column: Single Map Select card (Y=128..426), Survivor Portrait card (Y=444..682), Ready Up (Y=698..832)
     if (Px >= 534.0 && Px <= 988.0)
     {
         if (Py >= 128.0 && Py <= 426.0) return 5;
+        if (Py >= 444.0 && Py <= 682.0) return 10;
         if (Py >= 698.0 && Py <= 832.0) return 6;
     }
     return -1;
@@ -339,17 +387,18 @@ static function Material ResolveDrawableThumb(Material M)
     return M;
 }
 
-function EnsureGalleryThumbsForPage(int Page)
+function EnsureGalleryThumbsForScroll(int ScrollRow)
 {
-    local int I, Idx, PageStart, PageEnd;
+    local int I, Idx, StartIdx, EndIdx, MaxRow;
     local LevelSummary LS;
-    Page = Clamp(Page, 0, (TotalMapCount() - 1) / 9);
-    PageStart = Page * 9;
-    PageEnd = PageStart + 8;
-    // Release off-page thumbnails immediately to minimize 32-bit VA & UObject pressure
+    MaxRow = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+    ScrollRow = Clamp(ScrollRow, 0, MaxRow);
+    StartIdx = ScrollRow * GALLERY_COLS;
+    EndIdx = StartIdx + 8;
+    // Release off-screen thumbnails immediately to minimize 32-bit VA & UObject pressure
     for (I = 0; I < 27; I++)
     {
-        if (I != MapIndex && (I < PageStart || I > PageEnd))
+        if (I != MapIndex && (I < StartIdx || I > EndIdx))
         {
             MapThumbnails[I] = None;
             MapThumbLoaded[I] = 0;
@@ -357,13 +406,18 @@ function EnsureGalleryThumbsForPage(int Page)
     }
     for (I = 0; I < 9; I++)
     {
-        Idx = PageStart + I;
+        Idx = StartIdx + I;
         if (Idx >= TotalMapCount() || MapThumbLoaded[Idx] != 0) continue;
         MapThumbLoaded[Idx] = 1;
         LS = LevelSummary(DynamicLoadObject(MapAt(Idx) $ ".LevelSummary", class'LevelSummary', True));
         if (LS != None && LS.Screenshot != None)
             MapThumbnails[Idx] = ResolveDrawableThumb(LS.Screenshot);
     }
+}
+
+function EnsureGalleryThumbsForPage(int Page)
+{
+    EnsureGalleryThumbsForScroll(Page * GALLERY_VISIBLE_ROWS);
 }
 
 function EnsureSingleMapThumb(int Idx)
@@ -466,7 +520,10 @@ simulated function bool Initialize(KFVRWeaponRig R)
     MapPreviewScreen = Spawn(class'KFVRHoloFrame', self);
     if (MapPreviewScreen != None) { MapPreviewScreen.bUnlit = True; MapPreviewScreen.Skins[0] = MapPreviewMat; MapPreviewScreen.bHidden = True; }
     LoadedPreviewMapIndex = -1;
+    LoadedLobbyCharIndex = -1;
+    LobbyCharYawOffset = 0.0;
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; GameLengthIndex = 1; MenuPerkIndex = 0;
+    MapScrollRow = 0; CharScrollRow = 0;
     HoverRow = -1; LastHoverRow = -1;
     JoinAddressEdit = "127.0.0.1:7777";
     if (R != None && R.CfgJoinAddress != "") JoinAddressEdit = R.CfgJoinAddress;
@@ -497,60 +554,109 @@ function RefreshLobbyCharPreview()
 {
     local vector Front, Right, Up, CharPos, BasePos, FaceDir;
     local rotator CharRot;
-    local float Units;
+    local float Units, PreviewScale;
     local Pawn P;
+    local Mesh NewMesh;
+    local Material BodyMat, FaceMat;
+    local xUtil.PlayerRecord Rec;
     local int I;
 
-    if (LobbyCharPreview == None || Rig == None || Rig.PC == None || Rig.PC.Pawn == None || Rig.Tracking.UnitsPerMetre < 1.0)
+    if (LobbyCharPreview == None || Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0)
     {
         HideLobbyCharPreview();
         return;
     }
-    if (!bOpen || bHidden || ActiveScreen != SCR_LOBBY)
+    if (!bOpen || bHidden || (ActiveScreen != SCR_LOBBY && ActiveScreen != SCR_CHAR_GALLERY))
     {
         HideLobbyCharPreview();
         return;
     }
-    P = Rig.PC.Pawn;
-    if (P.Mesh == None) { HideLobbyCharPreview(); return; }
 
-    // Reuse the player's ALREADY-LOADED survivor mesh & skins (0 MB extra RAM!) as a live
-    // standing 3D showcase right beside the Match Lobby board (updates immediately on < CHARACTER >).
-    if (LobbyCharMesh != P.Mesh)
+    P = Rig.PC.Pawn;
+    // Directly load the chosen character record's exact Mesh + BodySkin + FaceSkin so the 3D preview
+    // ALWAYS matches the selected survivor (SPECIES_KFMaleHuman.Setup early-outs if Pawn.bAlreadySetup!).
+    if (CharRecords.Length > 0)
     {
-        LobbyCharPreview.SetDrawType(DT_Mesh);
-        LobbyCharPreview.LinkMesh(P.Mesh);
-        LobbyCharMesh = P.Mesh;
-        if (LobbyCharPreview.HasAnim('Idle_Rest')) LobbyCharPreview.LoopAnim('Idle_Rest', 0.35, 0.0);
-        else if (LobbyCharPreview.HasAnim('Idle_Knife')) LobbyCharPreview.LoopAnim('Idle_Knife', 0.35, 0.0);
+        CharIndex = Clamp(CharIndex, 0, CharRecords.Length - 1);
+        if (LoadedLobbyCharIndex != CharIndex || LobbyCharMesh == None)
+        {
+            Rec = CharRecords[CharIndex];
+            NewMesh = Mesh(DynamicLoadObject(Rec.MeshName, class'Mesh', True));
+            if (NewMesh == None && P != None) NewMesh = P.Mesh;
+            if (NewMesh != None)
+            {
+                LobbyCharPreview.SetDrawType(DT_Mesh);
+                LobbyCharPreview.LinkMesh(NewMesh);
+                LobbyCharMesh = NewMesh;
+                if (LobbyCharPreview.HasAnim('Idle_Rest')) LobbyCharPreview.LoopAnim('Idle_Rest', 0.35, 0.0);
+                else if (LobbyCharPreview.HasAnim('Idle_Knife')) LobbyCharPreview.LoopAnim('Idle_Knife', 0.35, 0.0);
+                BodyMat = Material(DynamicLoadObject(Rec.BodySkinName, class'Material', True));
+                FaceMat = Material(DynamicLoadObject(Rec.FaceSkinName, class'Material', True));
+                LobbyCharPreview.Skins.Length = 2;
+                LobbyCharPreview.Skins[0] = BodyMat;
+                LobbyCharPreview.Skins[1] = FaceMat;
+                LoadedLobbyCharIndex = CharIndex;
+            }
+        }
     }
-    LobbyCharPreview.Skins.Length = P.Skins.Length;
-    for (I = 0; I < P.Skins.Length; I++)
-        LobbyCharPreview.Skins[I] = P.Skins[I];
-    LobbyCharPreview.PrePivot = P.PrePivot;
-    LobbyCharPreview.SetDrawScale(P.DrawScale * 0.78);
-    LobbyCharPreview.SetDrawScale3D(P.DrawScale3D);
+    else if (P != None && P.Mesh != None)
+    {
+        if (LobbyCharMesh != P.Mesh)
+        {
+            LobbyCharPreview.SetDrawType(DT_Mesh);
+            LobbyCharPreview.LinkMesh(P.Mesh);
+            LobbyCharMesh = P.Mesh;
+            if (LobbyCharPreview.HasAnim('Idle_Rest')) LobbyCharPreview.LoopAnim('Idle_Rest', 0.35, 0.0);
+        }
+        LobbyCharPreview.Skins.Length = P.Skins.Length;
+        for (I = 0; I < P.Skins.Length; I++) LobbyCharPreview.Skins[I] = P.Skins[I];
+    }
+
+    if (LobbyCharMesh == None) { HideLobbyCharPreview(); return; }
+
+    // Compact proportional scale (~0.56 vs previous 0.78) shifted ~1 foot (+0.32m) further right of the board,
+    // standing cleanly upright on its turntable pedestal and spinnable 360 deg via the menu laser!
+    PreviewScale = 0.56;
+    if (P != None)
+    {
+        LobbyCharPreview.PrePivot = P.PrePivot;
+        LobbyCharPreview.SetDrawScale(P.DrawScale * PreviewScale);
+        LobbyCharPreview.SetDrawScale3D(P.DrawScale3D);
+    }
+    else
+    {
+        LobbyCharPreview.SetDrawScale(PreviewScale);
+        LobbyCharPreview.SetDrawScale3D(vect(1, 1, 1));
+    }
 
     Units = Rig.Tracking.UnitsPerMetre;
     GetAxes(Rotation, Front, Right, Up);
-    CharPos = Location - Right * (0.94 * Units) + Front * (0.14 * Units) - Up * (0.12 * Units);
+    CharPos = Location - Right * (1.26 * Units) + Front * (0.12 * Units) - Up * (0.04 * Units);
+    LobbyCharWorldPos = CharPos;
+
     FaceDir = Normal(Front * 0.94 + Right * 0.34);
     FaceDir.Z = 0.0;
     if (VSize(FaceDir) < 0.1) FaceDir = vect(1, 0, 0);
     CharRot = rotator(Normal(FaceDir));
+    CharRot.Yaw += int(LobbyCharYawOffset * 10430.378);
     CharRot.Pitch = 0; CharRot.Roll = 0;
 
     LobbyCharPreview.SetLocation(CharPos);
     LobbyCharPreview.SetRotation(CharRot);
+    // Keep Lobby 3D survivor standing tall and upright (never hunched in Idle_Rest)!
+    LobbyCharPreview.SetBoneDirection('CHR_Spine1', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
+    LobbyCharPreview.SetBoneDirection('CHR_Spine2', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
+    LobbyCharPreview.SetBoneDirection('CHR_Spine3', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
+    LobbyCharPreview.SetBoneDirection('CHR_Ribcage', class'KFVRBodyReplica'.static.UprightSpineRotation(CharRot.Yaw), , 1.0, 1);
     LobbyCharPreview.bHidden = False;
 
     if (LobbyCharPedestal != None)
     {
         BasePos = CharPos;
-        BasePos.Z -= 0.78 * FClamp(P.CollisionHeight, 36.0, 48.0);
+        BasePos.Z -= PreviewScale * 51.0;
         LobbyCharPedestal.SetLocation(BasePos);
         LobbyCharPedestal.SetRotation(CharRot);
-        LobbyCharPedestal.SetDrawScale(Units * 0.34 / 100.0);
+        LobbyCharPedestal.SetDrawScale(Units * 0.28 / 100.0);
         LobbyCharPedestal.SetDrawScale3D(vect(1.0, 1.0, 0.04));
         LobbyCharPedestal.bHidden = False;
     }
@@ -573,7 +679,7 @@ function RefreshMapPreview()
     PreviewIdx = MapIndex;
     if (ActiveScreen == SCR_MAP_GALLERY && HoverGalleryTile >= 0)
     {
-        PreviewIdx = MapGalleryPage * 9 + HoverGalleryTile;
+        PreviewIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
         if (PreviewIdx >= TotalMapCount()) PreviewIdx = MapIndex;
     }
     EnsureSingleMapThumb(PreviewIdx);
@@ -653,23 +759,81 @@ function string CurrentCharacterLabel()
     return FormatCharacterName(CharRecords[CharIndex].DefaultName);
 }
 
-function StepCharacter(int Delta)
+function SelectCharacter(int NewIndex)
 {
     local KFHumanPawn KFP;
     if (CharRecords.Length <= 0) LoadCharacterList();
     if (CharRecords.Length <= 0 || Rig == None || Rig.PC == None) return;
-    CharIndex = (CharIndex + Delta) % CharRecords.Length;
-    if (CharIndex < 0) CharIndex += CharRecords.Length;
+    CharIndex = Clamp(NewIndex, 0, CharRecords.Length - 1);
+    LoadedLobbyCharIndex = -1;
     Rig.PC.ConsoleCommand("ChangeCharacter " $ CharRecords[CharIndex].DefaultName);
     if (Level.NetMode == NM_Standalone)
     {
         KFP = KFHumanPawn(Rig.PC.Pawn);
         if (KFP != None)
         {
+            // Clear bAlreadySetup so SPECIES_KFMaleHuman.Setup actually swaps the pawn's Mesh & Skins live!
+            KFP.bAlreadySetup = False;
             KFP.Setup(CharRecords[CharIndex], True);
             if (Rig.BodyReplica != None) Rig.BodyReplica.bCalibrated = False;
         }
     }
+    RefreshLobbyCharPreview();
+}
+
+function StepCharacter(int Delta)
+{
+    local int NextIdx;
+    if (CharRecords.Length <= 0) LoadCharacterList();
+    if (CharRecords.Length <= 0) return;
+    NextIdx = (CharIndex + Delta) % CharRecords.Length;
+    if (NextIdx < 0) NextIdx += CharRecords.Length;
+    SelectCharacter(NextIdx);
+}
+
+function SanitizeScreenState()
+{
+    if (ActiveScreen < SCR_MAIN || ActiveScreen > SCR_CHAR_GALLERY)
+    {
+        if (bSafeRoomMode) ActiveScreen = SCR_MAIN;
+        else ActiveScreen = SCR_PAUSE;
+    }
+    if (OptionsReturnScreen != SCR_MAIN && OptionsReturnScreen != SCR_PAUSE && OptionsReturnScreen != SCR_LOBBY)
+    {
+        if (bSafeRoomMode) OptionsReturnScreen = SCR_MAIN;
+        else OptionsReturnScreen = SCR_PAUSE;
+    }
+    if (LobbyReturnScreen != SCR_MAIN && LobbyReturnScreen != SCR_PAUSE)
+    {
+        if (bSafeRoomMode) LobbyReturnScreen = SCR_MAIN;
+        else LobbyReturnScreen = SCR_PAUSE;
+    }
+    if (CharReturnScreen != SCR_LOBBY && CharReturnScreen != SCR_OPTIONS_LIST)
+        CharReturnScreen = SCR_LOBBY;
+}
+
+function RecenterToHead()
+{
+    local vector X, Y, Z;
+    local rotator BaseRot, Tilt;
+    local float Units;
+    if (Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
+    Units = Rig.Tracking.UnitsPerMetre;
+    BaseRot = Rig.GetViewForwardRotation();
+    GetAxes(BaseRot, X, Y, Z);
+    BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Units;
+    Tilt = OrthoRotation(-X, -Y, Z);
+    Tilt.Pitch += 1100;
+    SetLocation(BoardAnchor);
+    SetRotation(Tilt);
+    SetDrawScale(Units * 0.94 / 100.0);
+    bNeedsRecenterOnWake = False;
+    bPokeLatchedMenu = False;
+    bSelectArmed = False;
+    bCloseArmed = False;
+    bSpinDraggingChar = False;
+    SanitizeScreenState();
+    RefreshMapPreview();
 }
 
 function StepPerk(int Delta)
@@ -686,8 +850,6 @@ function StepPerk(int Delta)
 
 function OpenMenu(optional bool SafeRoom)
 {
-    local vector X, Y, Z;
-    local rotator Tilt;
     local KFPlayerReplicationInfo KFPRI;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     bSafeRoomMode = SafeRoom;
@@ -695,39 +857,47 @@ function OpenMenu(optional bool SafeRoom)
     else ActiveScreen = SCR_PAUSE;
     OptionsReturnScreen = ActiveScreen;
     LobbyReturnScreen = ActiveScreen;
+    CharReturnScreen = SCR_LOBBY;
     OptionsCategory = 0;
     OptionsScroll = 0;
+    MapScrollRow = Clamp(MapIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS));
+    CharScrollRow = 0;
     bLobbyReady = False;
     LobbyCountdown = 0.0;
+    bSpinDraggingChar = False;
+    bHoverLobbyChar = False;
+    LoadedLobbyCharIndex = -1;
     JoinStatusNote = "";
     if (Rig.CfgJoinAddress != "") JoinAddressEdit = Rig.CfgJoinAddress;
     HoverGalleryTile = -1;
     HoverGalleryNav = -1;
     if (CharRecords.Length == 0) LoadCharacterList();
+    if (CharRecords.Length > 0)
+        CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
     EnsurePerkIcons();
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
-    GetAxes(Rig.GetViewForwardRotation(), X, Y, Z);
-    BoardAnchor = Rig.Tracking.HeadPosition + (X * 1.38 - Z * 0.08) * Rig.Tracking.UnitsPerMetre;
-    Tilt = OrthoRotation(-X, -Y, Z);
-    Tilt.Pitch += 1100;
-    SetLocation(BoardAnchor);
-    SetRotation(Tilt);
-    SetDrawScale(Rig.Tracking.UnitsPerMetre * 0.94 / 100.0);
+    RecenterToHead();
     if (!SafeRoom && Level.NetMode == NM_Standalone && !bSoloPaused)
     {
         SavedTimeDilation = FClamp(Level.TimeDilation, 0.1, 2.0);
         bSoloPaused = True;
         Level.TimeDilation = 0.001;
     }
-    bOpen = True; bHidden = False;
+    bOpen = True; bHidden = False; bNeedsRecenterOnWake = False;
     bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
     bStickUpPrev = False; bStickDownPrev = False;
     LastUpdateRealTime = Level.TimeSeconds;
     HoverRow = -1; LastHoverRow = -1; bHoverRightHalf = False; bLastHoverRightHalf = False; PreviousText = "";
     RefreshMapPreview();
     PulseDominant(0.2, 18);
+}
+
+function Material CharacterPortraitAt(int Idx)
+{
+    if (Idx < 0 || Idx >= CharRecords.Length) return None;
+    return ResolveDrawableThumb(CharRecords[Idx].Portrait);
 }
 
 function Material CurrentCharacterPortrait()
@@ -740,6 +910,9 @@ function Material CurrentCharacterPortrait()
 function SuspendVisuals()
 {
     bHidden = True;
+    bNeedsRecenterOnWake = True;
+    bSpinDraggingChar = False;
+    bHoverLobbyChar = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
     HideMapPreview();
@@ -959,7 +1132,18 @@ function ExecuteOptionItem(int Cat, int Idx)
             else if (Rig.bCfgShowForearms) Rig.bCfgFullBodyIK = True;
             else { Rig.bCfgFullBodyIK = False; Rig.bCfgShowForearms = True; }
         }
-        else if (Idx == 1) StepCharacter(1);
+        else if (Idx == 1)
+        {
+            if (CharRecords.Length == 0) LoadCharacterList();
+            CharReturnScreen = SCR_OPTIONS_LIST;
+            CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
+            HoverGalleryTile = -1; HoverGalleryNav = -1;
+            ActiveScreen = SCR_CHAR_GALLERY;
+            RefreshLobbyCharPreview();
+            PulseDominant(0.24, 18);
+            Snapshot();
+            return;
+        }
         else if (Idx == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
         else if (Idx == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
         else if (Idx == 4) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
@@ -1089,9 +1273,10 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
     {
         bLobbyReady = False; LobbyCountdown = 0.0;
         ActiveScreen = SCR_MAP_GALLERY;
-        MapGalleryPage = Clamp(MapIndex / 9, 0, (TotalMapCount() - 1) / 9);
+        MapScrollRow = Clamp(MapIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS));
+        MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
         HoverGalleryTile = -1; HoverGalleryNav = -1;
-        EnsureGalleryThumbsForPage(MapGalleryPage);
+        EnsureGalleryThumbsForScroll(MapScrollRow);
     }
     else if (Widget == 0)
     {
@@ -1104,10 +1289,14 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
         bLobbyReady = False; LobbyCountdown = 0.0;
         GameLengthIndex = (GameLengthIndex + 1) % 3;
     }
-    else if (Widget == 2)
+    else if (Widget == 2 || Widget == 10)
     {
-        if (bRightHalf) StepCharacter(1);
-        else StepCharacter(-1);
+        bLobbyReady = False; LobbyCountdown = 0.0;
+        if (CharRecords.Length == 0) LoadCharacterList();
+        CharReturnScreen = SCR_LOBBY;
+        CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
+        HoverGalleryTile = -1; HoverGalleryNav = -1;
+        ActiveScreen = SCR_CHAR_GALLERY;
         RefreshLobbyCharPreview();
     }
     else if (Widget == 3)
@@ -1216,14 +1405,16 @@ function Snapshot()
 {
     local string Combined;
     if (Surface == None) return;
-    if (ActiveScreen == SCR_MAP_GALLERY) EnsureGalleryThumbsForPage(MapGalleryPage);
+    SanitizeScreenState();
+    if (ActiveScreen == SCR_MAP_GALLERY) EnsureGalleryThumbsForScroll(MapScrollRow);
     else if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
 
     // NOTE: Do NOT bake CursorU/CursorV into Combined! A 3D PointerDot renders the live
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
     Combined = ActiveScreen $ "|" $ bLobbyHostMode $ "|" $ bLobbyReady $ "|" $ int(LobbyCountdown * 5.0)
         $ "|" $ MapIndex $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex
-        $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapGalleryPage $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav
+        $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapScrollRow $ "|" $ CharScrollRow
+        $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav $ "|" $ bHoverLobbyChar $ "|" $ bSpinDraggingChar
         $ "|" $ HoverRow $ "|" $ bHoverRightHalf $ "|" $ JoinAddressEdit $ "|" $ JoinStatusNote;
     if (Rig != None)
         Combined = Combined $ "|" $ Rig.bCfgLeftHanded $ "|" $ Rig.bCfgSmoothTurn $ "|" $ int(Rig.CfgSnapDegrees) $ "|" $ int(Rig.CfgSmoothSpeed)
@@ -1237,24 +1428,37 @@ function Snapshot()
 
 simulated function UpdateDisplay()
 {
-    local vector Front, Right, Up, Ray, Hit, Origin, FingerPos, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye;
-    local float Den, T, U, V, BestD, D, Units, RealDelta;
-    local bool Down, CloseDown, Poked, bStickUp, bStickDown;
+    local vector Front, Right, Up, Ray, Hit, Origin, FingerPos, BeamFwd, BeamUp, BeamNormal, BeamScale, ToEye, ToChar, ClosestPt;
+    local float Den, T, U, V, BestD, D, Units, RealDelta, RayProj, RayDistXY, RayYawRad, DeltaYawRad;
+    local bool Down, CloseDown, Poked, bStickUp, bStickDown, bCharHit;
     local byte CandRight;
-    local int PokeHit, CandHit, MaxScr;
+    local int PokeHit, CandHit, MaxScr, PickIdx;
 
-    if (!bOpen) { bHidden = True; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideMapPreview(); HideLobbyCharPreview(); return; }
+    if (!bOpen) { bHidden = True; bSpinDraggingChar = False; bHoverLobbyChar = False; if (PointerBeam != None) PointerBeam.bHidden = True; if (PointerDot != None) PointerDot.bHidden = True; HideMapPreview(); HideLobbyCharPreview(); return; }
     if (Rig == None || Rig.PC == None || Surface == None || (!Rig.bTracking && (Rig.Tracking.Flags & 64) == 0) || Level.TimeSeconds - Rig.LastInputTime > 0.1)
     { SuspendVisuals(); return; }
-    if (bHidden) { bHidden = False; bPokeLatchedMenu = False; bSelectArmed = False; }
 
     Units = Rig.Tracking.UnitsPerMetre;
     if (Units < 1.0) return;
 
+    // Anti-softlock wake recenter: whenever returning from headset sleep / tracking pause,
+    // immediately bring the menu squarely in front of the player's current gaze!
+    if (bHidden || bNeedsRecenterOnWake)
+    {
+        bHidden = False;
+        RecenterToHead();
+        PreviousText = "";
+    }
+    SanitizeScreenState();
+
     RealDelta = FClamp((Level.TimeSeconds - LastUpdateRealTime) / FMax(Level.TimeDilation, 0.0005), 0.001, 0.1);
     LastUpdateRealTime = Level.TimeSeconds;
 
-    if (ShouldAutoCloseWalkAway(VSize(Rig.Tracking.HeadPosition - Location) / Units, bSafeRoomMode))
+    if (bSafeRoomMode && VSize(Rig.Tracking.HeadPosition - Location) > 3.2 * Units)
+    {
+        RecenterToHead();
+    }
+    else if (ShouldAutoCloseWalkAway(VSize(Rig.Tracking.HeadPosition - Location) / Units, bSafeRoomMode))
     {
         CloseMenu();
         return;
@@ -1274,11 +1478,11 @@ simulated function UpdateDisplay()
         }
     }
 
-    // Thumbstick scrolling inside SCR_OPTIONS_LIST!
+    // Thumbstick scrolling across ALL scrollable lists & galleries (Options, Map Select, Character Select)!
+    bStickUp = (Rig.Tracking.Flags & 256) != 0;
+    bStickDown = (Rig.Tracking.Flags & 512) != 0;
     if (ActiveScreen == SCR_OPTIONS_LIST)
     {
-        bStickUp = (Rig.Tracking.Flags & 256) != 0;
-        bStickDown = (Rig.Tracking.Flags & 512) != 0;
         MaxScr = Max(0, CategoryItemCount(OptionsCategory) - OPTIONS_VISIBLE_ROWS);
         if (bStickUp && !bStickUpPrev && OptionsScroll > 0)
         {
@@ -1290,19 +1494,49 @@ simulated function UpdateDisplay()
             OptionsScroll = ClampScrollOffset(OptionsScroll + 1, CategoryItemCount(OptionsCategory), OPTIONS_VISIBLE_ROWS);
             PulseDominant(0.14, 10);
         }
-        bStickUpPrev = bStickUp; bStickDownPrev = bStickDown;
     }
-    else
+    else if (ActiveScreen == SCR_MAP_GALLERY)
     {
-        bStickUpPrev = False; bStickDownPrev = False;
+        MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+        if (bStickUp && !bStickUpPrev && MapScrollRow > 0)
+        {
+            MapScrollRow = Clamp(MapScrollRow - 1, 0, MaxScr);
+            MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+            EnsureGalleryThumbsForScroll(MapScrollRow);
+            PulseDominant(0.14, 10);
+        }
+        else if (bStickDown && !bStickDownPrev && MapScrollRow < MaxScr)
+        {
+            MapScrollRow = Clamp(MapScrollRow + 1, 0, MaxScr);
+            MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+            EnsureGalleryThumbsForScroll(MapScrollRow);
+            PulseDominant(0.14, 10);
+        }
     }
+    else if (ActiveScreen == SCR_CHAR_GALLERY)
+    {
+        MaxScr = Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS);
+        if (bStickUp && !bStickUpPrev && CharScrollRow > 0)
+        {
+            CharScrollRow = Clamp(CharScrollRow - 1, 0, MaxScr);
+            PulseDominant(0.14, 10);
+        }
+        else if (bStickDown && !bStickDownPrev && CharScrollRow < MaxScr)
+        {
+            CharScrollRow = Clamp(CharScrollRow + 1, 0, MaxScr);
+            PulseDominant(0.14, 10);
+        }
+    }
+    bStickUpPrev = bStickUp; bStickDownPrev = bStickDown;
 
     GetAxes(Rotation, Front, Right, Up);
     HoverRow = -1; bHoverRightHalf = False; HoverGalleryTile = -1; HoverGalleryNav = -1; CursorU = -1; CursorV = -1;
+    bHoverLobbyChar = False;
     PokeHit = -1; Poked = False; BestD = 0.095 * Units;
 
     if (Rig.StatusDisplay != None && Rig.StatusDisplay.bLaserHoverPad)
     {
+        bSpinDraggingChar = False;
         if (PointerBeam != None) PointerBeam.bHidden = True;
         if (PointerDot != None) PointerDot.bHidden = True;
         RefreshMapPreview();
@@ -1346,71 +1580,153 @@ simulated function UpdateDisplay()
     }
     else bPokeLatchedMenu = False;
 
-    // 2. Dominant-hand Horzine laser pointer (works cleanly across ALL screens!)
+    // 2. Dominant-hand Horzine laser pointer (boards + 3D Lobby Character 360-degree spin!)
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
+    Down = Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75;
+    if (!Down) bSpinDraggingChar = False;
+
     if (HoverRow < 0 && Rig.DominantTracked())
     {
         Origin = Rig.DominantHandPosition();
         Ray = vector(Rig.DominantHandRotation());
-        Den = Ray dot Front;
-        if (Den < -0.01)
-        {
-            T = ((Location - Origin) dot Front) / Den;
-            if (T > 0 && T < 3.5 * Units)
-            {
-                Hit = Origin + Ray * T;
-                U = 0.5 - ((Hit - Location) dot Right) / (1.109 * Units);
-                V = 0.5 - ((Hit - Location) dot Up) / (0.94 * Units);
-                if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
-                {
-                    CursorU = U; CursorV = V;
-                    if (ActiveScreen == SCR_MAP_GALLERY)
-                    {
-                        HoverGalleryTile = GalleryTileAtUV(U, V);
-                        HoverGalleryNav = GalleryNavAtUV(U, V);
-                        if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
-                        else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
-                    }
-                    else if (ActiveScreen == SCR_LOBBY)
-                    {
-                        HoverRow = LobbyWidgetAtUV(U, V, CandRight);
-                        bHoverRightHalf = (CandRight != 0);
-                    }
-                    else if (ActiveScreen == SCR_OPTIONS_LIST)
-                    {
-                        HoverRow = OptionsListHitAtUV(U, V);
-                    }
-                    else if (ActiveScreen == SCR_JOIN)
-                    {
-                        HoverRow = JoinKeyAtUV(U, V);
-                    }
-                    else
-                    {
-                        HoverRow = HitTestSimpleRow(U, V);
-                    }
 
-                    if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+        // Active 3D character spin drag takes priority while Trigger/Grip stays held!
+        if (bSpinDraggingChar && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY) && LobbyCharPreview != None && !LobbyCharPreview.bHidden)
+        {
+            RayYawRad = float(Rig.DominantHandRotation().Yaw & 65535) * (6.2831853 / 65536.0);
+            DeltaYawRad = ShortestYawDeltaRad(RayYawRad, SpinDragStartRayYaw);
+            LobbyCharYawOffset = SpinDragStartCharYaw + DeltaYawRad * 3.2;
+            bHoverLobbyChar = True;
+            Hit = LobbyCharWorldPos;
+            T = VSize(Hit - Origin);
+            if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+            {
+                BeamFwd = Normal(Hit - Origin);
+                ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+                BeamUp = Normal(ToEye cross BeamFwd);
+                if (VSize(BeamUp) < 0.1) BeamUp = Up;
+                BeamNormal = Normal(BeamFwd cross BeamUp);
+                PointerBeam.SetLocation((Origin + Hit) * 0.5);
+                PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+                PointerBeam.SetDrawScale(1.0);
+                BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
+                PointerBeam.SetDrawScale3D(BeamScale);
+                PointerBeam.bHidden = False;
+            }
+            if (PointerDot != None && !PointerDot.bDeleteMe)
+            {
+                PointerDot.SetLocation(Hit);
+                PointerDot.SetRotation(Rotation);
+                PointerDot.SetDrawScale(Units * 0.015 / 100.0);
+                PointerDot.SetDrawScale3D(vect(1.0, 1.0, 1.0));
+                PointerDot.bHidden = False;
+            }
+        }
+        else
+        {
+            bSpinDraggingChar = False;
+            Den = Ray dot Front;
+            if (Den < -0.01)
+            {
+                T = ((Location - Origin) dot Front) / Den;
+                if (T > 0 && T < 3.5 * Units)
+                {
+                    Hit = Origin + Ray * T;
+                    U = 0.5 - ((Hit - Location) dot Right) / (1.109 * Units);
+                    V = 0.5 - ((Hit - Location) dot Up) / (0.94 * Units);
+                    if (U >= 0 && U <= 1 && V >= 0 && V <= 1)
                     {
-                        BeamFwd = Normal(Hit - Origin);
-                        ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
-                        BeamUp = Normal(ToEye cross BeamFwd);
-                        if (VSize(BeamUp) < 0.1) BeamUp = Up;
-                        BeamNormal = Normal(BeamFwd cross BeamUp);
-                        PointerBeam.SetLocation((Origin + Hit) * 0.5);
-                        PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
-                        PointerBeam.SetDrawScale(1.0);
-                        BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
-                        PointerBeam.SetDrawScale3D(BeamScale);
-                        PointerBeam.bHidden = False;
+                        CursorU = U; CursorV = V;
+                        if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_CHAR_GALLERY)
+                        {
+                            HoverGalleryTile = GalleryTileAtUV(U, V);
+                            HoverGalleryNav = GalleryNavAtUV(U, V);
+                            if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
+                            else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
+                        }
+                        else if (ActiveScreen == SCR_LOBBY)
+                        {
+                            HoverRow = LobbyWidgetAtUV(U, V, CandRight);
+                            bHoverRightHalf = (CandRight != 0);
+                        }
+                        else if (ActiveScreen == SCR_OPTIONS_LIST)
+                        {
+                            HoverRow = OptionsListHitAtUV(U, V);
+                        }
+                        else if (ActiveScreen == SCR_JOIN)
+                        {
+                            HoverRow = JoinKeyAtUV(U, V);
+                        }
+                        else
+                        {
+                            HoverRow = HitTestSimpleRow(U, V);
+                        }
+
+                        if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+                        {
+                            BeamFwd = Normal(Hit - Origin);
+                            ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+                            BeamUp = Normal(ToEye cross BeamFwd);
+                            if (VSize(BeamUp) < 0.1) BeamUp = Up;
+                            BeamNormal = Normal(BeamFwd cross BeamUp);
+                            PointerBeam.SetLocation((Origin + Hit) * 0.5);
+                            PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+                            PointerBeam.SetDrawScale(1.0);
+                            BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
+                            PointerBeam.SetDrawScale3D(BeamScale);
+                            PointerBeam.bHidden = False;
+                        }
+                        if (PointerDot != None && !PointerDot.bDeleteMe)
+                        {
+                            PointerDot.SetLocation(Hit + Front * (0.006 * Units));
+                            PointerDot.SetRotation(Rotation);
+                            PointerDot.SetDrawScale(Units * 0.011 / 100.0);
+                            PointerDot.SetDrawScale3D(vect(0.35, 1.0, 1.0));
+                            PointerDot.bHidden = False;
+                        }
                     }
-                    if (PointerDot != None && !PointerDot.bDeleteMe)
+                }
+            }
+
+            // If laser is off the board, raycast against the 3D Lobby Character cylinder to allow 360-deg spin!
+            if (CursorU < 0.0 && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY) && LobbyCharPreview != None && !LobbyCharPreview.bHidden)
+            {
+                ToChar = LobbyCharWorldPos - Origin;
+                RayProj = ToChar dot Ray;
+                bCharHit = False;
+                if (RayProj > 0.25 * Units && RayProj < 3.8 * Units)
+                {
+                    ClosestPt = Origin + Ray * RayProj;
+                    RayDistXY = Sqrt(Square(ClosestPt.X - LobbyCharWorldPos.X) + Square(ClosestPt.Y - LobbyCharWorldPos.Y));
+                    if (RayDistXY <= 0.30 * Units && Abs(ClosestPt.Z - LobbyCharWorldPos.Z) <= 0.62 * Units)
                     {
-                        PointerDot.SetLocation(Hit + Front * (0.006 * Units));
-                        PointerDot.SetRotation(Rotation);
-                        PointerDot.SetDrawScale(Units * 0.011 / 100.0);
-                        PointerDot.SetDrawScale3D(vect(0.35, 1.0, 1.0));
-                        PointerDot.bHidden = False;
+                        bCharHit = True;
+                        bHoverLobbyChar = True;
+                        Hit = ClosestPt;
+                        T = RayProj;
+                        if (PointerBeam != None && !PointerBeam.bDeleteMe && T > 1.0)
+                        {
+                            BeamFwd = Normal(Hit - Origin);
+                            ToEye = Normal(Rig.Tracking.HeadPosition - (Origin + Hit) * 0.5);
+                            BeamUp = Normal(ToEye cross BeamFwd);
+                            if (VSize(BeamUp) < 0.1) BeamUp = Up;
+                            BeamNormal = Normal(BeamFwd cross BeamUp);
+                            PointerBeam.SetLocation((Origin + Hit) * 0.5);
+                            PointerBeam.SetRotation(OrthoRotation(BeamNormal, BeamFwd, BeamUp));
+                            PointerBeam.SetDrawScale(1.0);
+                            BeamScale.X = 0.0025; BeamScale.Y = T / 100.0; BeamScale.Z = (0.004 * Units) / 50.0;
+                            PointerBeam.SetDrawScale3D(BeamScale);
+                            PointerBeam.bHidden = False;
+                        }
+                        if (PointerDot != None && !PointerDot.bDeleteMe)
+                        {
+                            PointerDot.SetLocation(Hit);
+                            PointerDot.SetRotation(Rotation);
+                            PointerDot.SetDrawScale(Units * 0.014 / 100.0);
+                            PointerDot.SetDrawScale3D(vect(1.0, 1.0, 1.0));
+                            PointerDot.bHidden = False;
+                        }
                     }
                 }
             }
@@ -1431,7 +1747,6 @@ simulated function UpdateDisplay()
         return;
     }
 
-    Down = Rig.DominantTrigger() > 0.75 || Rig.DominantGrip() > 0.75;
     CloseDown = (Rig.Tracking.Flags & 32) != 0;
     if (!Down) bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
@@ -1439,21 +1754,41 @@ simulated function UpdateDisplay()
     if (bCloseArmed && CloseDown && !bClosePrevious)
     {
         bCloseArmed = False;
+        bSpinDraggingChar = False;
         if (ActiveScreen == SCR_MAP_GALLERY) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
+        else if (ActiveScreen == SCR_CHAR_GALLERY) { ActiveScreen = CharReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_LIST) { ActiveScreen = SCR_OPTIONS_HUB; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_HUB) { ActiveScreen = OptionsReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_LOBBY) { bLobbyReady = False; LobbyCountdown = 0.0; ActiveScreen = LobbyReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_JOIN) { ActiveScreen = SCR_MAIN; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CHEATS) { ActiveScreen = SCR_PAUSE; PulseDominant(0.20, 14); Snapshot(); }
+        else if (bSafeRoomMode)
+        {
+            // NEVER allow B to close/remove the Safe Room main menu (prevents menu softlock!);
+            // pressing B at root cleanly recenters the board in front of your current view.
+            RecenterToHead();
+            PulseDominant(0.16, 12);
+            Snapshot();
+        }
         else CloseMenu();
     }
     else if (bSelectArmed && Down && !bSelectPrevious)
     {
-        if (ActiveScreen == SCR_MAP_GALLERY)
+        if (bHoverLobbyChar && (ActiveScreen == SCR_LOBBY || ActiveScreen == SCR_CHAR_GALLERY))
         {
-            if (HoverGalleryTile >= 0 && (MapGalleryPage * 9 + HoverGalleryTile) < TotalMapCount())
+            bSpinDraggingChar = True;
+            SpinDragStartRayYaw = float(Rig.DominantHandRotation().Yaw & 65535) * (6.2831853 / 65536.0);
+            SpinDragStartCharYaw = LobbyCharYawOffset;
+            bSelectArmed = False;
+            PulseDominant(0.16, 12);
+        }
+        else if (ActiveScreen == SCR_MAP_GALLERY)
+        {
+            MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+            PickIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
+            if (HoverGalleryTile >= 0 && PickIdx < TotalMapCount())
             {
-                MapIndex = MapGalleryPage * 9 + HoverGalleryTile;
+                MapIndex = PickIdx;
                 ActiveScreen = SCR_LOBBY;
                 bSelectArmed = False;
                 PulseDominant(0.28, 22);
@@ -1462,19 +1797,69 @@ simulated function UpdateDisplay()
             }
             else if (HoverGalleryNav == 0)
             {
-                MapGalleryPage = (MapGalleryPage + ((TotalMapCount() + 8) / 9) - 1) % ((TotalMapCount() + 8) / 9);
-                EnsureGalleryThumbsForPage(MapGalleryPage);
-                bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
+                MapScrollRow = Clamp(MapScrollRow - 1, 0, MaxScr);
+                MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
             }
             else if (HoverGalleryNav == 1)
             {
-                MapGalleryPage = (MapGalleryPage + 1) % ((TotalMapCount() + 8) / 9);
-                EnsureGalleryThumbsForPage(MapGalleryPage);
-                bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
+                MapScrollRow = Clamp(MapScrollRow + 1, 0, MaxScr);
+                MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
+            }
+            else if (HoverGalleryNav == 3)
+            {
+                MapScrollRow = ScrollRowFromTrackV(CursorV, TotalMapCount());
+                MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
             }
             else if (HoverGalleryNav == 2)
             {
                 ActiveScreen = SCR_LOBBY;
+                bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
+            }
+        }
+        else if (ActiveScreen == SCR_CHAR_GALLERY)
+        {
+            MaxScr = Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS);
+            PickIdx = CharScrollRow * GALLERY_COLS + HoverGalleryTile;
+            if (HoverGalleryTile >= 0 && PickIdx >= 0 && PickIdx < CharRecords.Length)
+            {
+                if (PickIdx == CharIndex)
+                {
+                    // Clicking the already-selected survivor confirms & returns cleanly
+                    ActiveScreen = CharReturnScreen;
+                }
+                else
+                {
+                    SelectCharacter(PickIdx);
+                }
+                bSelectArmed = False;
+                PulseDominant(0.28, 22);
+                RefreshLobbyCharPreview();
+                Snapshot();
+            }
+            else if (HoverGalleryNav == 0)
+            {
+                CharScrollRow = Clamp(CharScrollRow - 1, 0, MaxScr);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
+            }
+            else if (HoverGalleryNav == 1)
+            {
+                CharScrollRow = Clamp(CharScrollRow + 1, 0, MaxScr);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
+            }
+            else if (HoverGalleryNav == 3)
+            {
+                CharScrollRow = ScrollRowFromTrackV(CursorV, CharRecords.Length);
+                bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
+            }
+            else if (HoverGalleryNav == 2)
+            {
+                ActiveScreen = CharReturnScreen;
                 bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
             }
         }
@@ -1610,7 +1995,7 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     // LEFT BOTTOM: 4 Clean Match Setup Rows (single Map Select lives on the right Map Card!)
     Labels[0] = "DIFFICULTY"; Vals[0] = "< " $ DifficultyNameAt(DiffIndex) $ " >";
     Labels[1] = "LENGTH";     Vals[1] = GameLengthNameAt(GameLengthIndex);
-    Labels[2] = "CHARACTER";  Vals[2] = "< " $ CurrentCharacterLabel() $ " >";
+    Labels[2] = "CHARACTER";  Vals[2] = CurrentCharacterLabel() $ "  >";
     Labels[3] = "CLASS";      Vals[3] = "< " $ PerkNameAt(MenuPerkIndex) $ " >";
 
     for (I = 0; I < 4; I++)
@@ -1652,14 +2037,17 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     DrawFittedText(Tex, 548, 374, 236, 42, MapAt(MapIndex), SmallFont, MakeColor(255, 255, 255));
     DrawFittedText(Tex, 788, 374, 190, 42, "SELECT MAP >", TinyFont, GoldCol, False, True);
 
-    // RIGHT MIDDLE: Official KF1 Character Portrait + Selected Class Summary (X=534..988, Y=444..682)
-    Tex.DrawTile(534, 444, 454, 238, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(538, 448, 446, 230, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
+    // RIGHT MIDDLE: Clickable Official KF1 Character Portrait + Selected Class Summary (X=534..988, Y=444..682)
+    Edge = BorderRed; Fill = MakeColor(18, 14, 16);
+    if (HoverRow == 10) { Edge = GoldCol; Fill = MakeColor(66, 18, 22); }
+    Tex.DrawTile(534, 444, 454, 238, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(538, 448, 446, 230, 0, 0, 1, 1, White, Fill);
     Tex.DrawTile(538, 448, 446, 36, 0, 0, 1, 1, White, MakeColor(44, 16, 18));
-    DrawFittedText(Tex, 550, 450, 422, 32, "SURVIVOR + CLASS LOADOUT", SmallFont, GoldCol);
+    DrawFittedText(Tex, 550, 450, 260, 32, "SURVIVOR + CLASS", SmallFont, GoldCol);
+    DrawFittedText(Tex, 810, 450, 166, 32, "GALLERY >", TinyFont, GoldCol, False, True);
 
     // Framed Official KF1 Character Portrait (KFPortraits.utx)
-    Tex.DrawTile(548, 494, 132, 174, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(548, 494, 132, 174, 0, 0, 1, 1, White, Edge);
     Tex.DrawTile(551, 497, 126, 168, 0, 0, 1, 1, White, MakeColor(14, 12, 14));
     Portrait = CurrentCharacterPortrait();
     if (Portrait != None && Portrait.MaterialUSize() > 0 && Portrait.MaterialVSize() > 0)
@@ -1667,17 +2055,19 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     else
         DrawFittedText(Tex, 555, 552, 118, 56, CurrentCharacterLabel(), TinyFont, MakeColor(180, 140, 140), True);
 
-    // Survivor name, Perk icon + name, Difficulty/Length, Mode line
+    // Survivor name, Perk icon + name, Difficulty/Length, 3D Spin hint
     DrawFittedText(Tex, 692, 494, 284, 38, CurrentCharacterLabel(), KFBodyFont, GoldCol);
     PIcon = PerkIcons[Clamp(MenuPerkIndex, 0, 6)];
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
         Tex.DrawTile(692, 540, 52, 52, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 238, 238));
     DrawFittedText(Tex, 754, 544, 222, 44, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(255, 255, 255));
     DrawFittedText(Tex, 692, 600, 284, 30, DifficultyNameAt(DiffIndex) $ "  /  " $ GameLengthNameAt(GameLengthIndex), TinyFont, MakeColor(204, 210, 220));
-    if (bLobbyHostMode)
-        DrawFittedText(Tex, 692, 636, 284, 30, "LISTEN SERVER  //  PORT 7777", TinyFont, MakeColor(148, 222, 186));
+    if (bSpinDraggingChar)
+        DrawFittedText(Tex, 692, 636, 284, 30, "SPINNING 3D SURVIVOR...", TinyFont, GoldCol);
+    else if (bHoverLobbyChar)
+        DrawFittedText(Tex, 692, 636, 284, 30, "HOLD TRIGGER + DRAG TO SPIN 360", TinyFont, GoldCol);
     else
-        DrawFittedText(Tex, 692, 636, 284, 30, "SOLO  //  3D MODEL SHOWN RIGHT", TinyFont, MakeColor(148, 222, 186));
+        DrawFittedText(Tex, 692, 636, 284, 30, "POINT + DRAG 3D MODEL RIGHT TO SPIN", TinyFont, MakeColor(148, 222, 186));
 
     // RIGHT BOTTOM: BIG READY UP BUTTON (X=534..988, Y=698..832)
     if (bLobbyReady)
@@ -1859,9 +2249,132 @@ simulated function DrawJoinScreen(ScriptedTexture Tex, color GoldCol)
     DrawCrosshair(Tex, GoldCol);
 }
 
+simulated function DrawGalleryScrollRail(ScriptedTexture Tex, int CurRow, int TotalItems, color GoldCol)
+{
+    local int MaxRow, TrackH, ThumbH, ThumbY;
+    local float Frac;
+    local color BorderRed, Fill, Edge, Ink;
+
+    BorderRed = MakeColor(138, 24, 28);
+    MaxRow = Max(0, TotalGridRows(TotalItems) - GALLERY_VISIBLE_ROWS);
+
+    // Scroll UP button (X=892..986, Y=162..258)
+    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
+    if (CurRow <= 0) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+    else if (HoverGalleryNav == 0) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(892, 162, 94, 96, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(895, 165, 88, 90, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 898, 168, 82, 84, "^", TitleFont, Ink, True);
+
+    // Scroll Track & Proportional Thumb (X=922..956, Y=272..758, height 486)
+    TrackH = 486;
+    Tex.DrawTile(922, 272, 34, TrackH, 0, 0, 1, 1, White, MakeColor(28, 16, 18));
+    if (MaxRow > 0)
+    {
+        ThumbH = Max(72, int(float(TrackH) * (float(GALLERY_VISIBLE_ROWS) / float(TotalGridRows(TotalItems)))));
+        Frac = float(CurRow) / float(MaxRow);
+        ThumbY = 272 + int(Frac * float(TrackH - ThumbH));
+        Edge = MakeColor(204, 38, 42);
+        if (HoverGalleryNav == 3) Edge = GoldCol;
+        Tex.DrawTile(924, ThumbY, 30, ThumbH, 0, 0, 1, 1, White, Edge);
+        Tex.DrawTile(928, ThumbY + 4, 22, ThumbH - 8, 0, 0, 1, 1, White, GoldCol);
+    }
+    else
+    {
+        Tex.DrawTile(924, 276, 30, TrackH - 8, 0, 0, 1, 1, White, MakeColor(78, 26, 30));
+    }
+
+    // Scroll DOWN button (X=892..986, Y=772..868)
+    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
+    if (CurRow >= MaxRow) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+    else if (HoverGalleryNav == 1) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(892, 772, 94, 96, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(895, 775, 88, 90, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 898, 778, 82, 84, "v", TitleFont, Ink, True);
+}
+
+simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
+{
+    local int I, Col, Row, TileX, TileY, Idx, MaxRow, TotalChars, FirstShown, LastShown;
+    local color Ink, Fill, RowBorder;
+    local Material Portrait;
+    local string HoverName, BackLabel;
+
+    TotalChars = CharRecords.Length;
+    MaxRow = Max(0, TotalGridRows(TotalChars) - GALLERY_VISIBLE_ROWS);
+    CharScrollRow = Clamp(CharScrollRow, 0, MaxRow);
+    FirstShown = Min(TotalChars, CharScrollRow * GALLERY_COLS + 1);
+    LastShown = Min(TotalChars, CharScrollRow * GALLERY_COLS + 9);
+
+    DrawClassicKFPanel(Tex, 1024, 1024, 146);
+    DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  SURVIVOR GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ TotalChars $ ")", SmallFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 44, 50, 936, 48, "CHARACTER SELECT", TitleFont, MakeColor(244, 52, 54));
+    if (HoverGalleryTile >= 0 && (CharScrollRow * GALLERY_COLS + HoverGalleryTile) < TotalChars)
+    {
+        HoverName = FormatCharacterName(CharRecords[CharScrollRow * GALLERY_COLS + HoverGalleryTile].DefaultName);
+        DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO EQUIP:  " $ HoverName $ "  |  DRAG 3D MODEL RIGHT TO SPIN", TextFont, GoldCol);
+    }
+    else
+    {
+        DrawFittedText(Tex, 44, 102, 936, 34, "CURRENT: " $ CurrentCharacterLabel() $ "  |  SCROLL WITH ^ / v OR THUMBSTICK", TextFont, GoldCol);
+    }
+
+    for (I = 0; I < 9; I++)
+    {
+        Idx = CharScrollRow * GALLERY_COLS + I;
+        if (Idx >= TotalChars) continue;
+        Col = I % GALLERY_COLS; Row = I / GALLERY_COLS;
+        TileX = 36 + Col * 282; TileY = 162 + Row * 240;
+        RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
+        if (Idx == CharIndex) { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
+        if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
+        // Dark matte behind portrait so native 256x512 portraits frame cleanly with zero stretching!
+        Tex.DrawTile(TileX + 8, TileY + 8, 250, 168, 0, 0, 1, 1, White, MakeColor(14, 11, 13));
+        Portrait = CharacterPortraitAt(Idx);
+        if (Portrait != None && Portrait.MaterialUSize() > 0 && Portrait.MaterialVSize() > 0)
+            Tex.DrawTile(TileX + 70, TileY + 10, 126, 164, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
+        else
+            DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, MakeColor(170, 130, 130), True);
+
+        if (Idx == CharIndex)
+        {
+            Tex.DrawTile(TileX + 8, TileY + 8, 118, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
+            DrawFittedText(Tex, TileX + 12, TileY + 8, 110, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+        }
+        DrawFittedText(Tex, TileX + 10, TileY + 180, 246, 40, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, Ink, True);
+    }
+
+    DrawGalleryScrollRail(Tex, CharScrollRow, TotalChars, GoldCol);
+
+    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
+    if (CharScrollRow <= 0) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+    else if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+    Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFBodyFont, Ink, True);
+
+    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
+    if (CharScrollRow >= MaxRow) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+    else if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(362, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+    Tex.DrawTile(365, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFBodyFont, Ink, True);
+
+    if (CharReturnScreen == SCR_OPTIONS_LIST) BackLabel = "< OPTIONS";
+    else BackLabel = "< DONE / LOBBY";
+    Fill = MakeColor(20, 68, 40); RowBorder = MakeColor(62, 218, 132); Ink = MakeColor(240, 255, 244);
+    if (HoverGalleryNav == 2) { Fill = MakeColor(32, 142, 84); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(688, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+    Tex.DrawTile(691, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 700, 897, 276, 82, BackLabel, KFBodyFont, Ink, True);
+    DrawCrosshair(Tex, GoldCol);
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, Pages, Count, StartY, Pitch, Height;
+    local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, MaxRow, Count, StartY, Pitch, Height, FirstShown, LastShown;
     local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol;
     local Material Thumb;
     local string SimpleLabels[7], SimpleSubs[7];
@@ -1872,56 +2385,65 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_OPTIONS_LIST) { DrawOptionsListScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_JOIN) { DrawJoinScreen(Tex, GoldCol); return; }
+    if (ActiveScreen == SCR_CHAR_GALLERY) { DrawCharGalleryScreen(Tex, GoldCol); return; }
 
     if (ActiveScreen == SCR_MAP_GALLERY)
     {
+        MaxRow = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+        MapScrollRow = Clamp(MapScrollRow, 0, MaxRow);
+        FirstShown = Min(TotalMapCount(), MapScrollRow * GALLERY_COLS + 1);
+        LastShown = Min(TotalMapCount(), MapScrollRow * GALLERY_COLS + 9);
+
         DrawClassicKFPanel(Tex, 1024, 1024, 146);
-        DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  VISUAL MAP SELECT", SmallFont, MakeColor(196, 152, 152));
-        DrawFittedText(Tex, 44, 50, 936, 48, "MAP GALLERY  (PAGE " $ (MapGalleryPage + 1) $ "/" $ ((TotalMapCount() + 8) / 9) $ ")", TitleFont, MakeColor(244, 52, 54));
-        if (HoverGalleryTile >= 0 && (MapGalleryPage * 9 + HoverGalleryTile) < TotalMapCount())
-            DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ MapAt(MapGalleryPage * 9 + HoverGalleryTile), TextFont, GoldCol);
+        DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ TotalMapCount() $ ")", SmallFont, MakeColor(196, 152, 152));
+        DrawFittedText(Tex, 44, 50, 936, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
+        if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < TotalMapCount())
+            DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ MapAt(MapScrollRow * GALLERY_COLS + HoverGalleryTile), TextFont, GoldCol);
         else
-            DrawFittedText(Tex, 44, 102, 936, 34, "CURRENT: " $ MapAt(MapIndex) $ "  |  POINT & TRIGGER ON ANY MAP", TextFont, GoldCol);
+            DrawFittedText(Tex, 44, 102, 936, 34, "CURRENT: " $ MapAt(MapIndex) $ "  |  SCROLL WITH ^ / v OR THUMBSTICK", TextFont, GoldCol);
 
         for (I = 0; I < 9; I++)
         {
-            Idx = MapGalleryPage * 9 + I;
+            Idx = MapScrollRow * GALLERY_COLS + I;
             if (Idx >= TotalMapCount()) continue;
-            Col = I % 3; Row = I / 3;
-            TileX = 36 + Col * 326; TileY = 162 + Row * 242;
+            Col = I % GALLERY_COLS; Row = I / GALLERY_COLS;
+            TileX = 36 + Col * 282; TileY = 162 + Row * 240;
             RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
             if (Idx == MapIndex) { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
             if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
-            Tex.DrawTile(TileX, TileY, 300, 228, 0, 0, 1, 1, White, RowBorder);
-            Tex.DrawTile(TileX + 4, TileY + 4, 292, 220, 0, 0, 1, 1, White, Fill);
+            Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
+            Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
             Thumb = MapThumbnails[Idx];
             if (Thumb != None && Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
-                Tex.DrawTile(TileX + 6, TileY + 6, 288, 170, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
+                Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
             else
             {
-                Tex.DrawTile(TileX + 6, TileY + 6, 288, 170, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
-                DrawFittedText(Tex, TileX + 16, TileY + 62, 268, 56, MapAt(Idx), KFBodyFont, MakeColor(170, 130, 130), True);
+                Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
+                DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, MapAt(Idx), KFBodyFont, MakeColor(170, 130, 130), True);
             }
             if (Idx == MapIndex)
             {
-                Tex.DrawTile(TileX + 6, TileY + 6, 126, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
-                DrawFittedText(Tex, TileX + 10, TileY + 6, 118, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+                Tex.DrawTile(TileX + 6, TileY + 6, 118, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
+                DrawFittedText(Tex, TileX + 10, TileY + 6, 110, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
             }
-            DrawFittedText(Tex, TileX + 10, TileY + 180, 280, 42, MapAt(Idx), SmallFont, Ink, True);
+            DrawFittedText(Tex, TileX + 10, TileY + 178, 246, 42, MapAt(Idx), SmallFont, Ink, True);
         }
 
-        Pages = (TotalMapCount() + 8) / 9;
-        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-        if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 48, 897, 276, 82, "< PREV PAGE", KFBodyFont, Ink, True);
+        DrawGalleryScrollRail(Tex, MapScrollRow, TotalMapCount(), GoldCol);
 
         Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-        if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        if (MapScrollRow <= 0) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+        else if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFBodyFont, Ink, True);
+
+        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
+        if (MapScrollRow >= MaxRow) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
+        else if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
         Tex.DrawTile(362, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
         Tex.DrawTile(365, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 374, 897, 276, 82, "PAGE " $ (MapGalleryPage + 1) $ "/" $ Pages $ " >", KFBodyFont, Ink, True);
+        DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFBodyFont, Ink, True);
 
         Fill = MakeColor(52, 18, 20); RowBorder = MakeColor(178, 36, 40); Ink = MakeColor(255, 228, 228);
         if (HoverGalleryNav == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }

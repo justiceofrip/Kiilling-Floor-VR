@@ -26,9 +26,17 @@ var int MechType;
 var int ChamberCount;
 var byte Chambers[12]; // Up to 12 shells (KSG)
 var bool bOpen, bHoldingRound, bChainReloading, bNeedsPump, bPumpPulled, bButtonReloading, bPumpAnchorValid;
+var bool bPumpLatched, bEmptyBreechOpen, bBreechShellWaitingClose;
 var bool bGripPrevious, bPumpPrevious, bReloadBtnPrev, bFlickedWhileHoldingB;
 var float OpenAngleDeg, PumpStartX, PumpRearX, PumpSlide01, LastSampleTime, ButtonReloadTimer, ChainCooldown;
 var float LeverCycleTimer, ExtractorAnim, ReloadHoldTime, FlickCooldownUntil;
+var float BottomSlideAnim, BottomSlideDur;
+var name FeederBone;
+var vector FeederRestX, FeederRestY, FeederRestZ;
+var bool bFeederRestCaptured;
+var KFVRTraderProp BreechShellProp, SlideShellProp;
+var bool bTubeShellPropsInit;
+var float TubeShellRadius;
 var rotator PrevAimRot;
 var bool bHasPrevAim;
 var int LastKnownMag, DumpedCount, InsertedCount, ClosedCount, PumpCount;
@@ -93,6 +101,36 @@ static function bool CanAutoPickupChainRound(bool bChainActive, bool bHolding, b
 static function bool IsPumpAction(KFWeapon W)
 {
     return W != None && (Shotgun(W) != None || TrenchGun(W) != None);
+}
+
+// Shotgun bottom loading-port lifter / shell-feeder bone name (verified from stock KF1 .ukx skeletons!)
+static function name FeederBoneFor(KFWeapon W)
+{
+    if (Shotgun(W) != None) return 'Shell Feeder';
+    if (TrenchGun(W) != None) return 'Shell_Trap';
+    if (BenelliShotgun(W) != None) return 'Load_Tray';
+    return '';
+}
+
+// Pure testable shotgun empty-reload stage resolver:
+//  1 = STAGE_BREECH_LOAD (1st shell drops into open right-side breech / ejection port)
+//  2 = STAGE_PUMP_CLOSE  (1st shell seated in open breech -> pump forward to chamber before bottom loading)
+//  3 = STAGE_BOTTOM_PORT (breech closed -> remaining shells slide into animated bottom loading port)
+static function int TubeShotgunStage(int LiveCount, bool bBreechOpen, bool bWaitingClose)
+{
+    if (bWaitingClose) return 2;
+    if (LiveCount <= 0 && bBreechOpen) return 1;
+    return 3;
+}
+
+// Aggressive sticky pump-grip retention: once latched on a shotgun forend, fast/violent
+// back-and-forth strokes NEVER disengage unless the player releases grip or pulls far off-axis!
+static function bool ShouldKeepPumpLatched(bool bWasLatched, bool bSupportHeld, float GripVal, float PerpDistM, float AlongM)
+{
+    if (bSupportHeld) return True;
+    if (bWasLatched)
+        return GripVal > 0.16 && PerpDistM < 0.36 && AlongM > -0.10 && AlongM < 0.85;
+    return GripVal > 0.65 && PerpDistM < 0.16 && AlongM > 0.10 && AlongM < 0.56;
 }
 
 static function int CapacityFor(KFWeapon W, int Mech)
@@ -184,6 +222,7 @@ function bool CanFireNow()
         return True;
     }
     if ((MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && bNeedsPump) return False;
+    if (MechType == MECH_TubeShotgun && (bEmptyBreechOpen || bBreechShellWaitingClose)) return False;
     return CountState(CH_Live) > 0;
 }
 
@@ -210,7 +249,7 @@ function StartButtonReload()
             if (MechType == MECH_LeverAction) CompleteLeverCycle();
             else
             {
-                bNeedsPump = False; PumpCount++;
+                bNeedsPump = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False; bPumpPulled = False; PumpSlide01 = 0.0; PumpCount++;
                 EnsureSounds(); PlayChamberSound(SndPump, 0.85);
                 if (Rig != None) { Rig.PulseLeft(0.36, 24); Rig.PulseRight(0.32, 22); }
             }
@@ -224,7 +263,7 @@ function StartButtonReload()
             if (MechType == MECH_LeverAction) CompleteLeverCycle();
             else
             {
-                bNeedsPump = False; PumpCount++;
+                bNeedsPump = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False; bPumpPulled = False; PumpSlide01 = 0.0; PumpCount++;
                 EnsureSounds(); PlayChamberSound(SndPump, 0.85);
                 if (Rig != None) { Rig.PulseLeft(0.36, 24); Rig.PulseRight(0.32, 22); }
             }
@@ -242,7 +281,7 @@ function bool ReservesOffhand()
 {
     // Keep offhand locked out of foregrip & holsters for the entire continuous hold-grip chain
     // until the player releases Grip!
-    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun)) return bHoldingRound || bChainReloading;
+    if (MechType == MECH_TubeShotgun) return bHoldingRound || bChainReloading;
     return bHoldingRound || bChainReloading || bPumpPulled;
 }
 
@@ -269,6 +308,7 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     if (MechType == MECH_None) return False;
     ChamberCount = CapacityFor(W, MechType);
     HingeBone = HingeBoneFor(W);
+    FeederBone = FeederBoneFor(W);
     Loaded = Clamp(W.MagAmmoRemaining, 0, ChamberCount);
     if (BoomStick(W) != None) Loaded = Clamp(BoomStick(W).SingleShotCount, 0, 2);
     for (I = 0; I < 12; I++)
@@ -277,9 +317,19 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
         else Chambers[I] = CH_Empty;
     }
     bOpen = False; bHoldingRound = False; bChainReloading = False; bNeedsPump = False; bPumpPulled = False; bButtonReloading = False; bPumpAnchorValid = False;
-    bHasPrevAim = False; bHingeRestCaptured = False; bChamberRelCaptured = False; bRevRelCaptured = False;
+    bPumpLatched = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False;
+    bHasPrevAim = False; bHingeRestCaptured = False; bFeederRestCaptured = False; bChamberRelCaptured = False; bRevRelCaptured = False;
     bReloadBtnPrev = False; bFlickedWhileHoldingB = False; ReloadHoldTime = 0.0; FlickCooldownUntil = 0.0; ChainCooldown = 0.0;
     OpenAngleDeg = 0.0; PumpSlide01 = 0.0; ButtonReloadTimer = 0.0; LeverCycleTimer = 0.0; ExtractorAnim = 0.0;
+    BottomSlideAnim = 0.0; BottomSlideDur = 0.22;
+    if (MechType == MECH_TubeShotgun && Loaded == 0)
+    {
+        // Starting completely empty: breech locked open ready for 1st shell in right-side port!
+        bEmptyBreechOpen = True;
+        bNeedsPump = True;
+        bPumpPulled = True;
+        PumpSlide01 = 1.0;
+    }
     if (HeldShellProp != None) { HeldShellProp.Destroy(); HeldShellProp = None; }
     bHeldShellInit = False;
     HideChamberShellProps();
@@ -328,12 +378,24 @@ function ReconcileFiredShots()
         else if (MechType == MECH_TubeShotgun && IsPumpAction(Gun))
         {
             // Pump-action shotguns (Shotgun / TrenchGun): require manual 2H foregrip pump after EVERY shot!
+            // If that was the final shell (CurMag == 0), pulling the pump back will lock the breech open
+            // for direct right-side ejection-port empty loading!
             bNeedsPump = True;
             bPumpPulled = False;
             bPumpAnchorValid = False;
+            bEmptyBreechOpen = False;
+            bBreechShellWaitingClose = False;
             PumpSlide01 = 0.0;
         }
-        else if (MechType == MECH_TubeShotgun && CurMag == 0) bNeedsPump = True;
+        else if (MechType == MECH_TubeShotgun && CurMag == 0)
+        {
+            // Semi-auto Benelli locks bolt open on last round for direct right-side breech loading!
+            bNeedsPump = True;
+            bEmptyBreechOpen = True;
+            bBreechShellWaitingClose = False;
+            bPumpPulled = True;
+            PumpSlide01 = 1.0;
+        }
     }
     else if (CurMag > LastKnownMag && !bOpen)
     {
@@ -586,6 +648,184 @@ function HideChamberShellProps()
         if (ChamberShellProps[I] != None) ChamberShellProps[I].bHidden = True;
     for (I = 0; I < 6; I++)
         if (RevShellProps[I] != None) RevShellProps[I].bHidden = True;
+    if (BreechShellProp != None) BreechShellProp.bHidden = True;
+    if (SlideShellProp != None) SlideShellProp.bHidden = True;
+}
+
+function EnsureTubeShellProps()
+{
+    local StaticMesh SM;
+    local plane Bounds;
+    if (bTubeShellPropsInit) return;
+    bTubeShellPropsInit = True;
+    SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.12Guage_Shell", class'StaticMesh', True));
+    if (SM == None) return;
+    BreechShellProp = Spawn(class'KFVRTraderProp', self);
+    if (BreechShellProp != None)
+    {
+        BreechShellProp.SetupMesh(SM, 1.0, True);
+        BreechShellProp.SetDrawScale(1.0);
+        Bounds = BreechShellProp.GetRenderBoundingSphere();
+        TubeShellRadius = FMax(0.1, Bounds.W);
+        BreechShellProp.bHidden = True;
+    }
+    SlideShellProp = Spawn(class'KFVRTraderProp', self);
+    if (SlideShellProp != None)
+    {
+        SlideShellProp.SetupMesh(SM, 1.0, True);
+        SlideShellProp.SetDrawScale(1.0);
+        SlideShellProp.bHidden = True;
+    }
+}
+
+function vector TubeBreechWorldPos(float Units)
+{
+    local vector GX, GY, GZ, GunPos;
+    local coords BC;
+    if (Rig == None) return vect(0, 0, 0);
+    GunPos = Rig.DominantHandPosition();
+    if (Rig.Visual != None && !Rig.Visual.bHidden)
+    {
+        GetAxes(Rig.Visual.Rotation, GX, GY, GZ);
+        if (Rig.Visual.bGenSecActionFound && Rig.Visual.GenSecActionBone != '')
+        {
+            BC = Rig.Visual.GetBoneCoords(Rig.Visual.GenSecActionBone);
+            if (VSize(BC.Origin - GunPos) > 0.02 * Units && VSize(BC.Origin - GunPos) < 0.65 * Units)
+                return BC.Origin - GX * (0.012 * Units) + GY * (0.008 * Units);
+        }
+        return Rig.Visual.Location
+            + GX * ((Rig.Visual.PalmLocal.X + 0.155 * Rig.Visual.ModelUnitsPerMetre) * Rig.Visual.DrawScale)
+            + GY * (Rig.Visual.TipLocal.Y * Rig.Visual.DrawScale + 0.018 * Units)
+            + GZ * (Rig.Visual.TipLocal.Z * Rig.Visual.DrawScale - 0.022 * Units);
+    }
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    return GunPos + GX * (0.155 * Units) + GY * (0.022 * Units) + GZ * (0.085 * Units);
+}
+
+function vector TubeBottomPortWorldPos(float Units)
+{
+    local vector GX, GY, GZ, GunPos;
+    local coords FC;
+    if (Rig == None) return vect(0, 0, 0);
+    GunPos = Rig.DominantHandPosition();
+    if (Rig.Visual != None && !Rig.Visual.bHidden)
+    {
+        GetAxes(Rig.Visual.Rotation, GX, GY, GZ);
+        if (FeederBone != '')
+        {
+            FC = Rig.Visual.GetBoneCoords(FeederBone);
+            if (VSize(FC.Origin - GunPos) > 0.02 * Units && VSize(FC.Origin - GunPos) < 0.65 * Units)
+                return FC.Origin - GZ * (0.012 * Units);
+        }
+        return Rig.Visual.Location
+            + GX * ((Rig.Visual.PalmLocal.X + 0.135 * Rig.Visual.ModelUnitsPerMetre) * Rig.Visual.DrawScale)
+            + GY * (Rig.Visual.TipLocal.Y * Rig.Visual.DrawScale)
+            + GZ * (Rig.Visual.TipLocal.Z * Rig.Visual.DrawScale - 0.072 * Units);
+    }
+    GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
+    return GunPos + GX * (0.135 * Units) + GZ * (0.032 * Units);
+}
+
+function UpdateTubeReloadVisuals(float Delta)
+{
+    local vector GX, GY, GZ, PortPos, ShellPos, SX, SY, SZ, WX, WY, WZ;
+    local rotator VisRot, ShellRot, LiftTurn;
+    local float Units, Scale, Phase, LiftDeg;
+    local coords FC;
+
+    if (MechType != MECH_TubeShotgun || Rig == None || Rig.Visual == None || Rig.Visual.bHidden)
+    {
+        if (BreechShellProp != None) BreechShellProp.bHidden = True;
+        if (SlideShellProp != None) SlideShellProp.bHidden = True;
+        return;
+    }
+
+    Units = Rig.Tracking.UnitsPerMetre;
+    VisRot = Rig.Visual.Rotation;
+    GetAxes(VisRot, GX, GY, GZ);
+    EnsureTubeShellProps();
+    Scale = FClamp((0.034 * Units) / FMax(0.1, TubeShellRadius), 0.15, 3.8);
+
+    // 1. Visible red 12-gauge shell seated directly inside the open right-side breech / ejection port!
+    if (BreechShellProp != None)
+    {
+        if (bBreechShellWaitingClose)
+        {
+            PortPos = TubeBreechWorldPos(Units);
+            // 12Guage_Shell nose is -X -> orient nose forward along barrel (+GX)
+            ShellRot = OrthoRotation(-GX, -GY, GZ);
+            BreechShellProp.SetLocation(PortPos);
+            BreechShellProp.SetRotation(ShellRot);
+            BreechShellProp.SetDrawScale(Scale);
+            BreechShellProp.AmbientGlow = 72;
+            BreechShellProp.bHidden = False;
+        }
+        else
+        {
+            BreechShellProp.bHidden = True;
+        }
+    }
+
+    // 2. Animated bottom loading port: shell smoothly slides up & forward directly across the real
+    //    shotgun lifter bone (Shell Feeder / Shell_Trap / Load_Tray) into the magazine tube!
+    if (BottomSlideAnim > 0.0)
+    {
+        BottomSlideAnim = FMax(0.0, BottomSlideAnim - Delta);
+        Phase = 1.0 - FClamp(BottomSlideAnim / FMax(0.05, BottomSlideDur), 0.0, 1.0);
+        if (SlideShellProp != None)
+        {
+            PortPos = TubeBottomPortWorldPos(Units);
+            ShellPos = PortPos - GX * (0.020 * Units) - GZ * (0.016 * Units)
+                + GX * (Phase * 0.078 * Units) + GZ * (Phase * 0.022 * Units);
+            SX = Normal(-GX * 0.94 - GZ * 0.34);
+            SY = -GY;
+            SZ = Normal(SX cross SY);
+            SlideShellProp.SetLocation(ShellPos);
+            SlideShellProp.SetRotation(OrthoRotation(SX, SY, SZ));
+            SlideShellProp.SetDrawScale(Scale);
+            SlideShellProp.AmbientGlow = 72;
+            SlideShellProp.bHidden = False;
+        }
+    }
+    else if (SlideShellProp != None)
+    {
+        SlideShellProp.bHidden = True;
+    }
+
+    // Pivot real bottom loading-port lifter flap upward into receiver during shell slide!
+    if (FeederBone != '')
+    {
+        if (!bFeederRestCaptured)
+        {
+            Rig.Visual.SetBoneDirection(FeederBone, rot(0, 0, 0), , 0.0, 1);
+            Rig.Visual.BoneRefresh();
+            FC = Rig.Visual.GetBoneCoords(FeederBone);
+            if (VSize(FC.XAxis) > 0.5 && VSize(FC.YAxis) > 0.5 && VSize(FC.ZAxis) > 0.5)
+            {
+                FeederRestX = Normal(FC.XAxis << VisRot);
+                FeederRestY = Normal(FC.YAxis << VisRot);
+                FeederRestZ = Normal(FC.ZAxis << VisRot);
+                bFeederRestCaptured = True;
+            }
+        }
+        if (bFeederRestCaptured)
+        {
+            if (BottomSlideAnim > 0.005)
+            {
+                Phase = 1.0 - FClamp(BottomSlideAnim / FMax(0.05, BottomSlideDur), 0.0, 1.0);
+                LiftDeg = Sin(Phase * 3.14159265) * 34.0;
+                LiftTurn.Pitch = int(LiftDeg * (65536.0 / 360.0));
+                WX = (FeederRestX >> LiftTurn) >> VisRot;
+                WY = (FeederRestY >> LiftTurn) >> VisRot;
+                WZ = (FeederRestZ >> LiftTurn) >> VisRot;
+                Rig.Visual.SetBoneDirection(FeederBone, OrthoRotation(WX, WY, WZ), vect(0, 0, 0), 1.0, 1);
+            }
+            else
+            {
+                Rig.Visual.SetBoneDirection(FeederBone, rot(0, 0, 0), , 0.0, 1);
+            }
+        }
+    }
 }
 
 function EnsureRevShellProps()
@@ -953,15 +1193,16 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
 
 function Update(float Delta)
 {
-    local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos, HeldShellPos, HX, HY, HZ;
+    local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos, HeldShellPos, HX, HY, HZ, GX, GY, GZ;
     local rotator CurAim, LocalTurn;
-    local float Units, Dt, Now, InsertRad, DistInsert, InwardY;
-    local bool LeftGrip, bReloadBtn;
+    local float Units, Dt, Now, InsertRad, DistInsert, InwardY, PumpPerpM;
+    local bool LeftGrip, bReloadBtn, bCanLoadTubeNow, bOnPumpNow;
+    local int TubeStage;
     local coords BarrelC;
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.bHolstered)
     {
-        bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bHasPrevAim = False; bButtonReloading = False;
+        bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpLatched = False; bHasPrevAim = False; bButtonReloading = False;
         UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
         HideChamberShellProps();
         return;
@@ -980,7 +1221,7 @@ function Update(float Delta)
                 if (MechType == MECH_LeverAction) CompleteLeverCycle();
                 else
                 {
-                    bNeedsPump = False; PumpCount++;
+                    bNeedsPump = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False; bPumpPulled = False; PumpSlide01 = 0.0; PumpCount++;
                     EnsureSounds(); PlayChamberSound(SndPump, 0.85);
                     Rig.PulseLeft(0.38, 26); Rig.PulseRight(0.32, 22);
                 }
@@ -993,6 +1234,12 @@ function Update(float Delta)
             {
                 if (InsertOneRound())
                 {
+                    if (MechType == MECH_TubeShotgun)
+                    {
+                        BottomSlideAnim = BottomSlideDur;
+                        bEmptyBreechOpen = False;
+                        bBreechShellWaitingClose = False;
+                    }
                     ButtonReloadTimer = 0.36;
                     if (Rig != None) Rig.ReloadCount++;
                 }
@@ -1116,9 +1363,14 @@ function Update(float Delta)
     }
     else if (MechType == MECH_TubeShotgun)
     {
-        // Pump/tube shotgun bottom loading gate sits under the receiver ahead of the trigger guard.
-        BreechPos = GunPos + AimDir * (0.14 * Units) - (vect(0, 0, 1) >> CurAim) * (0.025 * Units);
+        TubeStage = TubeShotgunStage(CountState(CH_Live), bEmptyBreechOpen, bBreechShellWaitingClose);
+        if (TubeStage == 1)
+            BreechPos = TubeBreechWorldPos(Units);
+        else
+            BreechPos = TubeBottomPortWorldPos(Units);
     }
+    bCanLoadTubeNow = (bOpen || MechType == MECH_LeverAction
+        || (MechType == MECH_TubeShotgun && !bBreechShellWaitingClose));
     if (Rig.OffhandTracked())
     {
         if (!LeftGrip)
@@ -1128,9 +1380,20 @@ function Update(float Delta)
         }
         else if (!bHoldingRound && !bGripPrevious)
         {
-            if ((bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction) && ReserveRounds() > 0 && CountState(CH_Empty) > 0
+            if (bCanLoadTubeNow && ReserveRounds() > 0 && CountState(CH_Empty) > 0
                 && VSize(HandPos - ChestPos) < Rig.GetSlotRadius(7) * Units)
             {
+                // If completely empty on a shotgun and player grabs a shell before pumping back,
+                // smoothly open the right-side breech so the 1st shell always drops cleanly into the breech!
+                if (MechType == MECH_TubeShotgun && CountState(CH_Live) == 0 && !bEmptyBreechOpen)
+                {
+                    bEmptyBreechOpen = True;
+                    bNeedsPump = True;
+                    bPumpPulled = True;
+                    PumpSlide01 = 1.0;
+                    EnsureSounds();
+                    PlayChamberSound(SndPumpBack, 0.80);
+                }
                 bHoldingRound = True;
                 bChainReloading = !EffectiveSpeedLoader();
                 bButtonReloading = False;
@@ -1138,7 +1401,7 @@ function Update(float Delta)
             }
         }
         else if (CanAutoPickupChainRound(bChainReloading, bHoldingRound, LeftGrip,
-            (bOpen || MechType == MECH_TubeShotgun || MechType == MECH_LeverAction),
+            bCanLoadTubeNow,
             CountState(CH_Empty), ReserveRounds(), VSize(HandPos - ChestPos) / Units, ChainCooldown, Rig.GetSlotRadius(7)))
         {
             // Continuous hold-grip chain-loading: dipping still-gripping offhand back to chest pouch
@@ -1150,7 +1413,7 @@ function Update(float Delta)
 
         if (bHoldingRound)
         {
-            if (!LeftGrip)
+            if (!LeftGrip || !bCanLoadTubeNow)
             {
                 bHoldingRound = False;
                 bChainReloading = False;
@@ -1163,6 +1426,7 @@ function Update(float Delta)
                 DistInsert = FMin(VSize(HandPos - BreechPos), VSize(HeldShellPos - BreechPos));
                 InsertRad = 0.115 * Units;
                 if (MechType == MECH_BreakAction) InsertRad = 0.165 * Units;
+                else if (MechType == MECH_TubeShotgun) InsertRad = 0.125 * Units;
                 if (DistInsert < InsertRad)
                 {
                     if (EffectiveSpeedLoader())
@@ -1177,9 +1441,25 @@ function Update(float Delta)
                     {
                         bHoldingRound = False;
                         ChainCooldown = 0.14;
-                        // Keep bChainReloading True while Grip remains held so dipping back to the
-                        // chest ammo pouch immediately picks up the next single round!
-                        bChainReloading = (CountState(CH_Empty) > 0 && ReserveRounds() > 0);
+                        if (MechType == MECH_TubeShotgun && bEmptyBreechOpen)
+                        {
+                            // 1st shell dropped directly into open right-side breech!
+                            // Pause chain-loading & require pumping forward to chamber before loading bottom port!
+                            bBreechShellWaitingClose = True;
+                            bNeedsPump = True;
+                            bPumpPulled = True;
+                            PumpSlide01 = 1.0;
+                            bChainReloading = False;
+                        }
+                        else
+                        {
+                            // Bottom loading port shell insertion: play animated shell-slide + lifter flap!
+                            if (MechType == MECH_TubeShotgun)
+                                BottomSlideAnim = BottomSlideDur;
+                            // Keep bChainReloading True while Grip remains held so dipping back to the
+                            // chest ammo pouch immediately picks up the next single round!
+                            bChainReloading = (CountState(CH_Empty) > 0 && ReserveRounds() > 0);
+                        }
                         if (Rig != None) Rig.ReloadCount++;
                     }
                 }
@@ -1203,15 +1483,21 @@ function Update(float Delta)
             }
         }
 
-        // 3b. Pump-action shotguns (Shotgun / TrenchGun): pump directly in 2-handed mode (or gripping forend)
-        // by pulling offhand rearward >= 6.8cm (pump back sound + eject) and pushing forward >= 4.5cm (chamber!).
-        // Semi-auto Benelli still supports rack-from-empty!
-        if (MechType == MECH_TubeShotgun && bNeedsPump && CountState(CH_Live) > 0 && !bHoldingRound)
+        // 3b. Aggressive Sticky Pump-Action & Semi-Auto Breech Closing:
+        //  - Normal shot cycle (Live > 0): pull rearward >= 6.0cm (eject!) -> push forward >= 4.0cm (chamber!).
+        //  - Empty shot (Live == 0): pull rearward >= 5.5cm locks breech OPEN (PumpSlide01 = 1.0) so you can
+        //    release grip to drop Shell #1 into the open right-side breech!
+        //  - Breech Shell Seated (bBreechShellWaitingClose): grip pump & slam FORWARD >= 4.0cm to chamber
+        //    Shell #1 and unlock the animated bottom loading port for remaining shells!
+        if (MechType == MECH_TubeShotgun && (bNeedsPump || bEmptyBreechOpen || bBreechShellWaitingClose) && !bHoldingRound)
         {
             RelHand = (HandPos - GunPos) << CurAim;
+            PumpPerpM = Sqrt(RelHand.Y * RelHand.Y + RelHand.Z * RelHand.Z) / Units;
             if (IsPumpAction(Gun))
             {
-                if (Rig.bSupportHeld || (LeftGrip && RelHand.X > 0.14 * Units && VSize(HandPos - (GunPos + AimDir * (0.28 * Units))) < 0.15 * Units))
+                bOnPumpNow = ShouldKeepPumpLatched(bPumpLatched, Rig.bSupportHeld, Rig.OffhandGrip(), PumpPerpM, RelHand.X / Units);
+                bPumpLatched = bOnPumpNow;
+                if (bOnPumpNow)
                 {
                     if (!bPumpAnchorValid)
                     {
@@ -1222,8 +1508,8 @@ function Update(float Delta)
                     if (!bPumpPulled)
                     {
                         if (RelHand.X > PumpStartX) PumpStartX = RelHand.X;
-                        PumpSlide01 = FClamp(((PumpStartX - RelHand.X) / Units) / 0.080, 0.0, 1.0);
-                        if ((PumpStartX - RelHand.X) >= 0.068 * Units)
+                        PumpSlide01 = FClamp(((PumpStartX - RelHand.X) / Units) / 0.072, 0.0, 1.0);
+                        if ((PumpStartX - RelHand.X) >= 0.058 * Units)
                         {
                             bPumpPulled = True;
                             PumpRearX = RelHand.X;
@@ -1232,69 +1518,93 @@ function Update(float Delta)
                             PlayChamberSound(SndPumpBack, 0.86);
                             SpawnDumpedShellEffects(1);
                             Rig.PulseLeft(0.32, 18); Rig.PulseRight(0.24, 14);
+                            if (CountState(CH_Live) == 0)
+                            {
+                                // Empty gun pumped rearward -> lock right-side breech OPEN!
+                                bEmptyBreechOpen = True;
+                            }
                         }
                     }
                     else
                     {
                         if (RelHand.X < PumpRearX) PumpRearX = RelHand.X;
-                        PumpSlide01 = FClamp(1.0 - ((RelHand.X - PumpRearX) / Units) / 0.065, 0.0, 1.0);
-                        if ((RelHand.X - PumpRearX) >= 0.045 * Units)
+                        if (bEmptyBreechOpen && !bBreechShellWaitingClose && CountState(CH_Live) == 0)
                         {
-                            bNeedsPump = False; bPumpPulled = False; bPumpAnchorValid = False; PumpSlide01 = 0.0; PumpCount++;
-                            EnsureSounds(); PlayChamberSound(SndPump, 0.88);
-                            Rig.PulseLeft(0.42, 26); Rig.PulseRight(0.34, 22);
+                            // Keep breech locked visibly open while waiting for the 1st shell in the right-side port!
+                            PumpSlide01 = 1.0;
+                        }
+                        else
+                        {
+                            PumpSlide01 = FClamp(1.0 - ((RelHand.X - PumpRearX) / Units) / 0.055, 0.0, 1.0);
+                            if ((RelHand.X - PumpRearX) >= 0.040 * Units)
+                            {
+                                bNeedsPump = False; bPumpPulled = False; bPumpAnchorValid = False;
+                                bEmptyBreechOpen = False; bBreechShellWaitingClose = False;
+                                PumpSlide01 = 0.0; PumpCount++;
+                                EnsureSounds(); PlayChamberSound(SndPump, 0.90);
+                                Rig.PulseLeft(0.44, 28); Rig.PulseRight(0.36, 24);
+                            }
                         }
                     }
                 }
                 else
                 {
-                    if (bPumpPulled)
+                    bPumpAnchorValid = False;
+                    if (bEmptyBreechOpen || bBreechShellWaitingClose)
                     {
-                        // Releasing grip after full rearward pull springs forend forward & chambers cleanly!
-                        bNeedsPump = False; bPumpPulled = False; bPumpAnchorValid = False; PumpSlide01 = 0.0; PumpCount++;
+                        // NEVER auto-close when empty breech is open waiting for Shell #1 or waiting for manual forward pump!
+                        PumpSlide01 = 1.0;
+                    }
+                    else if (bPumpPulled && CountState(CH_Live) > 0)
+                    {
+                        // Releasing grip after full rearward pull on a non-empty shotgun springs forend forward & chambers!
+                        bNeedsPump = False; bPumpPulled = False; PumpSlide01 = 0.0; PumpCount++;
                         EnsureSounds(); PlayChamberSound(SndPump, 0.88);
                         Rig.PulseLeft(0.40, 24); Rig.PulseRight(0.32, 20);
                     }
                     else
                     {
-                        bPumpAnchorValid = False;
                         PumpSlide01 = FMax(0.0, PumpSlide01 - Delta * 10.0);
                     }
                 }
             }
             else
             {
-                if (!bPumpPulled && LeftGrip && !bPumpPrevious && RelHand.X > 0.14 * Units && VSize(HandPos - (GunPos + AimDir * (0.28 * Units))) < 0.14 * Units)
+                // Semi-auto Benelli: after dropping 1st shell in open right-side breech, tap/pull bolt handle
+                // (or press B) to slam bolt forward & unlock the animated bottom loading port!
+                if (bEmptyBreechOpen || bBreechShellWaitingClose)
+                    PumpSlide01 = 1.0;
+                if (bBreechShellWaitingClose || (bNeedsPump && CountState(CH_Live) > 0))
                 {
-                    bPumpPulled = True; PumpStartX = RelHand.X;
-                    Rig.PulseLeft(0.15, 12);
-                }
-                if (bPumpPulled)
-                {
-                    if (!LeftGrip) bPumpPulled = False;
-                    else if (PumpStartX - RelHand.X > 0.07 * Units)
+                    if (LeftGrip && !bPumpPrevious && VSize(HandPos - (GunPos + AimDir * (0.16 * Units))) < 0.16 * Units)
                     {
-                        bNeedsPump = False; bPumpPulled = False; PumpCount++;
-                        EnsureSounds(); PlayChamberSound(SndPump, 0.85);
+                        bNeedsPump = False; bPumpPulled = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False;
+                        PumpSlide01 = 0.0; PumpCount++;
+                        EnsureSounds(); PlayChamberSound(SndPump, 0.88);
                         Rig.PulseLeft(0.40, 28); Rig.PulseRight(0.32, 22);
                     }
                 }
             }
         }
-        else if (PumpSlide01 > 0.0)
+        else if (PumpSlide01 > 0.0 && !bEmptyBreechOpen && !bBreechShellWaitingClose)
         {
+            bPumpLatched = False;
             PumpSlide01 = FMax(0.0, PumpSlide01 - Delta * 12.0);
         }
     }
     else
     {
-        bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpAnchorValid = False;
-        PumpSlide01 = FMax(0.0, PumpSlide01 - Delta * 12.0);
+        bHoldingRound = False; bChainReloading = False; bPumpLatched = False; bPumpAnchorValid = False;
+        if (!bEmptyBreechOpen && !bBreechShellWaitingClose)
+        {
+            bPumpPulled = False;
+            PumpSlide01 = FMax(0.0, PumpSlide01 - Delta * 12.0);
+        }
     }
     bGripPrevious = LeftGrip;
     bPumpPrevious = LeftGrip;
 
-    if (MechType == MECH_TubeShotgun && IsPumpAction(Gun) && Rig.Visual != None)
+    if (MechType == MECH_TubeShotgun && Rig.Visual != None)
     {
         if (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated)
         {
@@ -1313,21 +1623,23 @@ function Update(float Delta)
     }
 
     UpdateHeldShellVisual(bHoldingRound && Rig.OffhandTracked(), HandPos, Rig.OffhandRotation(), Units);
+    UpdateTubeReloadVisuals(Delta);
     ApplyVisualHinge(Delta);
 }
 
 function ClearPose()
 {
-    bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpAnchorValid = False; bHasPrevAim = False; bButtonReloading = False;
-    PumpSlide01 = 0.0;
+    bHoldingRound = False; bChainReloading = False; bPumpPulled = False; bPumpLatched = False; bPumpAnchorValid = False; bHasPrevAim = False; bButtonReloading = False;
+    PumpSlide01 = 0.0; BottomSlideAnim = 0.0;
     UpdateHeldShellVisual(False, vect(0,0,0), rot(0,0,0), 50.0);
     HideChamberShellProps();
     if (Rig != None && Rig.Visual != None)
     {
         if (HingeBone != '') Rig.Visual.SetBoneDirection(HingeBone, rot(0, 0, 0), , 0.0, 1);
-        if (IsPumpAction(Gun) && Rig.Visual.bGenActionFound)
+        if (FeederBone != '') Rig.Visual.SetBoneDirection(FeederBone, rot(0, 0, 0), , 0.0, 1);
+        if (MechType == MECH_TubeShotgun && Rig.Visual.bGenActionFound)
             Rig.Visual.SetBoneLocation(Rig.Visual.GenActionBone, vect(0, 0, 0), 1.0);
-        if (IsPumpAction(Gun) && Rig.Visual.bGenSecActionFound)
+        if (MechType == MECH_TubeShotgun && Rig.Visual.bGenSecActionFound)
             Rig.Visual.SetBoneLocation(Rig.Visual.GenSecActionBone, vect(0, 0, 0), 1.0);
         if (BoomStick(Gun) != None)
         {
@@ -1358,6 +1670,8 @@ function Destroyed()
         if (ChamberShellProps[I] != None) { ChamberShellProps[I].Destroy(); ChamberShellProps[I] = None; }
     for (I = 0; I < 6; I++)
         if (RevShellProps[I] != None) { RevShellProps[I].Destroy(); RevShellProps[I] = None; }
+    if (BreechShellProp != None) { BreechShellProp.Destroy(); BreechShellProp = None; }
+    if (SlideShellProp != None) { SlideShellProp.Destroy(); SlideShellProp = None; }
     if (DumpShellEmitter != None) { DumpShellEmitter.Destroy(); DumpShellEmitter = None; }
     Super.Destroyed();
 }

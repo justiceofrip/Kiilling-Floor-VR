@@ -57,6 +57,7 @@ var config float CfgRadialFragRadius, CfgRadialAmmoRadius;
 var config string CfgFavWeapons[24];
 var config string CfgJoinAddress;
 var int LastTraderTab;
+var class<KFVeterancyTypes> LastTraderVet;
 var int RigEditProfile, RigEditActiveSlot, RigEditActiveRadiusCm;
 var PlayerController PC;
 var KFWeapon Gun, HandSource, LastDroppableWeapon;
@@ -335,7 +336,7 @@ function UseTracked()
         return;
     }
     foreach PC.Pawn.TouchingActors(class'ShopVolume',S)
-        if (S.bCurrentlyOpen && !S.bAlwaysClosed)
+        if (S.bCurrentlyOpen && !S.bAlwaysClosed && TraderReopenCooldown <= 0.0)
         {
             if (Trader==None)
             { Trader=Spawn(class'KFVRTraderPanel',self); if (Trader!=None && !Trader.Initialize(self)) { Trader.Destroy(); Trader=None; } }
@@ -931,14 +932,18 @@ function ResetSupport()
 }
 function rotator SupportedRotation()
 {
-    local bool Down,ValidSupport,Reserved,WithinReach,NearSupport;
+    local bool Down,ValidSupport,Reserved,WithinReach,NearSupport,bPumpGun;
     local vector Hands,LocalSupport,BoreDir;
     local float Units,AlongM,PerpM,MaxBarrelM,ClampedX;
     local rotator Result;
     local int PreviousGrabs;
     Result=DominantHandRotation();
     Units=Tracking.UnitsPerMetre;
-    Down=(OffhandGrip()>0.70) || ((bSupportHeld || bPistolSupportHeld) && OffhandGrip()>0.28);
+    bPumpGun = (Gun != None && class'KFVRChamberReload'.static.IsPumpAction(Gun));
+    if (bPumpGun && bSupportHeld)
+        Down = (OffhandGrip() > 0.14);
+    else
+        Down = (OffhandGrip() > 0.70) || ((bSupportHeld || bPistolSupportHeld) && OffhandGrip() > 0.28);
     ValidSupport=(class'KFVRWeaponProfile'.static.SupportsOffhand(Gun) || (Visual!=None && Visual.bGenericOffhandSupport)) && !bHolstered && (Tracking.Flags & 3)==3;
     if (ManualReload!=None) Reserved=ManualReload.ReservesOffhand();
     if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) Reserved=True;
@@ -955,15 +960,26 @@ function rotator SupportedRotation()
         BoreDir=vector(Result);
         AlongM=(Hands dot BoreDir)/Units;
         PerpM=VSize(Hands-BoreDir*(Hands dot BoreDir))/Units;
-        // Tight, realistic forend/handguard cylinder (18..52cm ahead of grip, 8.5cm radius) so
-        // rifle foregrips never balloon to 1ft wide or swallow the M14/sniper charging handle,
-        // while keeping generous retained reach once held so recoil kick never drops your grip!
-        NearSupport=(VSize(OffhandPosition()-SupportPosition)<0.105*Units)
-            || (AlongM>=0.18 && AlongM<=0.52 && PerpM<=0.085);
-        if (bSupportHeld)
-            WithinReach=(VSize(Hands)>=0.08*Units && VSize(Hands)<=0.92*Units);
+        // On pump-action shotguns, use an aggressive forend grab zone & ultra-sticky retention so
+        // fast / violent back-and-forth pumping NEVER disengages or pulls the hand off the pump!
+        if (bPumpGun)
+        {
+            NearSupport = (VSize(OffhandPosition()-SupportPosition) < 0.145 * Units)
+                || (AlongM >= 0.12 && AlongM <= 0.56 && PerpM <= 0.130);
+            if (bSupportHeld)
+                WithinReach = (VSize(Hands) >= 0.015 * Units && VSize(Hands) <= 1.15 * Units);
+            else
+                WithinReach = (VSize(Hands) >= 0.06 * Units && VSize(Hands) <= 0.92 * Units);
+        }
         else
-            WithinReach=(VSize(Hands)>=0.10*Units && VSize(Hands)<=0.85*Units);
+        {
+            NearSupport=(VSize(OffhandPosition()-SupportPosition)<0.105*Units)
+                || (AlongM>=0.18 && AlongM<=0.52 && PerpM<=0.085);
+            if (bSupportHeld)
+                WithinReach=(VSize(Hands)>=0.08*Units && VSize(Hands)<=0.92*Units);
+            else
+                WithinReach=(VSize(Hands)>=0.10*Units && VSize(Hands)<=0.85*Units);
+        }
     }
     PreviousGrabs=SupportGrip.Grabs;
     SupportGrip.Update(ValidSupport,Reserved,Down,NearSupport,WithinReach);
@@ -972,7 +988,21 @@ function rotator SupportedRotation()
     if (SupportGrabs!=PreviousGrabs)
     {
         PulseLeft(0.2,15);
-        if (VSize(OffhandPosition()-SupportPosition)<0.12*Units)
+        if (Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+        {
+            // M4 / Camo M4 / M4203: ALWAYS snap 2H support grip onto the physical ribbed handguard
+            // centerline (0.25..0.38m ahead of dominant palm) instead of Tripwire's low magwell bone!
+            MaxBarrelM=FMax(0.32,(VSize(Visual.TipLocal-Visual.PalmLocal)/FMax(1.0,Visual.ModelUnitsPerMetre))-0.12);
+            ClampedX=FClamp(AlongM,0.25,FMin(0.38,MaxBarrelM));
+            if (AlongM < 0.22) ClampedX = 0.315;
+            GrabbedSupportLocal=LocalSupport;
+            GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
+            GrabbedSupportLocal.Y=Visual.TipLocal.Y-Visual.PalmLocal.Y;
+            GrabbedSupportLocal.Z=(Visual.TipLocal.Z-Visual.PalmLocal.Z)-0.022*Visual.ModelUnitsPerMetre;
+            GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
+            bUseGrabbedSupport=True;
+        }
+        else if (VSize(OffhandPosition()-SupportPosition)<0.12*Units)
         {
             bUseGrabbedSupport=False;
             GrabbedBarrelSlideM=0.0;
@@ -980,16 +1010,11 @@ function rotator SupportedRotation()
         else
         {
             // Project barrel/handguard grabs cleanly onto the rifle's forward centerline
-            // so gripping the M4 barrel/forend snaps the hand directly onto the gun (never floating!).
+            // so gripping the barrel/forend snaps the hand directly onto the gun (never floating!).
             MaxBarrelM=FMax(0.26,(VSize(Visual.TipLocal-Visual.PalmLocal)/FMax(1.0,Visual.ModelUnitsPerMetre))-0.08);
             ClampedX=FClamp(AlongM,0.16,MaxBarrelM);
             GrabbedSupportLocal=LocalSupport;
             GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
-            if (Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
-            {
-                GrabbedSupportLocal.Y = Visual.TipLocal.Y - Visual.PalmLocal.Y;
-                GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.032 * Visual.ModelUnitsPerMetre;
-            }
             GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
             bUseGrabbedSupport=(Abs(GrabbedBarrelSlideM)>0.015);
         }
@@ -1201,12 +1226,13 @@ function bool TryOpenTraderOnTrigger()
     }
     bDomTrig = DominantTracked() && DominantTrigger() > 0.72;
     bOffTrig = OffhandTracked() && OffhandTrigger() > 0.72 && (OffhandTools == None || !OffhandTools.IsHolding());
-    if (!bDomTrig && !bOffTrig) bTraderTrigArmed = True;
+    if (DominantTrigger() < 0.15 && OffhandTrigger() < 0.15) bTraderTrigArmed = True;
     KFGRI = KFGameReplicationInfo(Level.GRI);
     bWaveActive = (KFGRI != None && KFGRI.bWaveInProgress);
-    // Between waves inside the open Trader room, either Trigger opens the Trader (just like doors/triggers!).
-    // During an active wave, Offhand Trigger or holstered Dominant Trigger opens without stealing gun fire.
-    bWantOpen = bOffTrig || (bDomTrig && (!bWaveActive || bHolstered));
+    // Only allow Trigger-open inside the Trader pod when empty-handed (holstered) or via offhand Trigger
+    // so firing/testing a weapon or clicking CLOSE never slams the Trader back in your face!
+    // Right A (Use) always opens the Trader reliably whether holding a weapon or empty-handed.
+    bWantOpen = (bOffTrig && !bSupportHeld && !bPistolSupportHeld) || (bDomTrig && bHolstered);
     if (bTraderTrigArmed && bWantOpen && !bTraderTrigPrev)
     {
         bTraderTrigArmed = False;
@@ -1627,7 +1653,20 @@ function ToggleVRMenu()
         if (VRMenu != None && !VRMenu.Initialize(self)) { VRMenu.Destroy(); VRMenu = None; }
     }
     if (VRMenu == None) return;
-    if (VRMenu.bOpen) VRMenu.CloseMenu();
+    if (VRMenu.bOpen)
+    {
+        // In Safe Room main menu, never allow Left Menu to strand the player with no UI;
+        // instead cleanly recenter the board right in front of the player's current gaze!
+        if (bSafeRoomAutoMenu)
+        {
+            VRMenu.RecenterToHead();
+            VRMenu.Snapshot();
+        }
+        else
+        {
+            VRMenu.CloseMenu();
+        }
+    }
     else
     {
         if (bRigEditMode)
@@ -1927,11 +1966,17 @@ function Tick(float Delta)
     if (bTracking)
     {
         UpdateHands();
-        // Update Wrist PDA AFTER UpdateHands() so it stays locked 0-frame 1:1 onto the
-        // posed offhand glove & forearm even while holding rifle foregrips or pumping shotguns!
+        // Run Local Full-Body IK BEFORE StatusDisplay so:
+        //  1) Duplicate 1P hands + forearms are hidden cleanly on the very same frame!
+        //  2) StatusDisplay locks the SINGLE Wrist PDA 0-frame 1:1 onto the 3P character's actual wrist!
+        PublishMultiplayerBodyPose(Delta);
+        if (bCfgFullBodyIK && BodyReplica != None && BodyReplica.bLocalFullBodyActive)
+        {
+            if (LeftHand != None) { LeftHand.bHidden = True; LeftHand.HideForearm(); }
+            if (RightHand != None) { RightHand.bHidden = True; RightHand.HideForearm(); }
+        }
         if (StatusDisplay!=None && (Trader==None || !Trader.bOpen))
             StatusDisplay.UpdateDisplay();
-        PublishMultiplayerBodyPose(Delta);
     }
     PresentationSerial=Tracking.Serial;
 }
@@ -1951,7 +1996,7 @@ function PublishMultiplayerBodyPose(float Delta)
     if (RightHand!=None && !RightHand.bHidden && VSize(RightHand.PalmWorld)>1.0)
     { RightPos=RightHand.PalmWorld; RightRot=RightHand.Rotation; }
     HeadRot=Tracking.HeadRotation;
-    BodyReplica.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, GetTorsoRotation().Yaw, LeftPos, LeftRot, RightPos, RightRot);
+    BodyReplica.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, GetTorsoRotation().Yaw, LeftPos, LeftRot, RightPos, RightRot, self);
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
         Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot);
 }
@@ -2105,25 +2150,26 @@ function UpdateHands()
         }
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
-            if (bUseGrabbedSupport && LeftHand!=None && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+            if (LeftHand!=None && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
             {
-                // M4 forward barrel/handguard hold: anchor directly to the M4's barrel axis
-                // (Visual.TipLocal.Y / TipLocal.Z — NOT the lower magwell SupportLocal!),
-                // using exact AK47_Trip Hands_LArmPalm under-handguard orientation & origin!
+                // M4 / Camo M4 / M4203 physical handguard C-cradle hold (matches real carbine rail grip):
+                // Palm cradles the bottom-left underside of the ribbed handguard, fingers curl snugly
+                // UP around the right side of the handguard, thumb rests forward along upper-left rail,
+                // and forearm angles cleanly from rear-left-below completely clear of the magazine!
                 LeftHand.bActionAttached = True;
                 LeftHand.bBarrelCradlePose = True;
                 GetAxes(Visual.Rotation, GX, GY, GZ);
-                SX = Normal(GX * 0.915 + GY * 0.357 + GZ * 0.188);
-                SY = Normal(-GX * 0.215 + GY * 0.038 + GZ * 0.976);
+                SX = Normal(GX * 0.72 + GY * 0.62 + GZ * 0.31);
+                SY = Normal(-GX * 0.38 - GY * 0.10 + GZ * 0.92);
                 SY = Normal(SY - SX * (SY dot SX));
                 SZ = Normal(SX cross SY);
                 LeftHand.ActionPalmTarget = Visual.Location
                     + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
-                    + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.016 * Tracking.UnitsPerMetre)
-                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.044 * Tracking.UnitsPerMetre);
-                // Native KF1 hands have wrist at X=0 (5.2cm behind mid-palm); standalone gloves have origin at mid-palm.
+                    + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.020 * Tracking.UnitsPerMetre)
+                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.022 * Tracking.UnitsPerMetre);
+                // Native KF1 hands have wrist at X=0 (~5.0cm behind mid-palm); standalone gloves have origin at mid-palm.
                 if (LeftHand.bNativeHandMesh)
-                    LeftHand.ActionPalmTarget -= SX * (0.052 * Tracking.UnitsPerMetre);
+                    LeftHand.ActionPalmTarget -= SX * (0.050 * Tracking.UnitsPerMetre);
                 LeftHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
             }
             else
@@ -2135,24 +2181,24 @@ function UpdateHands()
                     LeftHand.PalmSlideOffset=(vect(1,0,0)>>Visual.Rotation)*(GrabbedBarrelSlideM*Tracking.UnitsPerMetre);
             }
         }
-        else if (!bOffhandHoldingTool && bCfgLeftHanded && bSupportHeld && bUseGrabbedSupport && RightHand!=None
+        else if (!bOffhandHoldingTool && bCfgLeftHanded && bSupportHeld && RightHand!=None
             && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3
             && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
         {
-            // Left-handed mirrored M4 horizontal barrel cradle on RightHand (anchored to barrel axis)
+            // Left-handed mirrored M4 physical handguard cradle on RightHand
             RightHand.bActionAttached = True;
             RightHand.bBarrelCradlePose = True;
             GetAxes(Visual.Rotation, GX, GY, GZ);
-            SX = Normal(GX * 0.915 - GY * 0.357 + GZ * 0.188);
-            SY = Normal(GX * 0.215 + GY * 0.038 - GZ * 0.976);
+            SX = Normal(GX * 0.72 - GY * 0.62 + GZ * 0.31);
+            SY = Normal(GX * 0.38 - GY * 0.10 - GZ * 0.92);
             SY = Normal(SY - SX * (SY dot SX));
             SZ = Normal(SX cross SY);
             RightHand.ActionPalmTarget = Visual.Location
                 + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
-                + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.016 * Tracking.UnitsPerMetre)
-                + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.044 * Tracking.UnitsPerMetre);
+                + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.020 * Tracking.UnitsPerMetre)
+                + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.022 * Tracking.UnitsPerMetre);
             if (RightHand.bNativeHandMesh)
-                RightHand.ActionPalmTarget -= SX * (0.052 * Tracking.UnitsPerMetre);
+                RightHand.ActionPalmTarget -= SX * (0.050 * Tracking.UnitsPerMetre);
             RightHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
@@ -2490,11 +2536,12 @@ function UpdateRig(float Delta)
     if (!bTracking || Level.TimeSeconds-LastInputTime>0.1 || Tracking.UnitsPerMetre<1 || Tracking.UnitsPerMetre>200)
     {
         // Show the 3D Safe-Room Menu as soon as HMD head tracking (bit 64) is live,
-        // even if the user hasn't woken up or picked up their motion controllers yet.
-        if (bSafeRoomAutoMenu && (Tracking.Flags & 64)!=0 && Level.TimeSeconds-LastInputTime<=0.1
+        // even if the user hasn't woken up or picked up their motion controllers yet —
+        // and guarantee it ALWAYS reopens if closed/cleared by headset sleep!
+        if (bSafeRoomAutoMenu && !bRigEditMode && (Tracking.Flags & 64)!=0 && Level.TimeSeconds-LastInputTime<=0.1
             && Tracking.UnitsPerMetre>=1 && Tracking.UnitsPerMetre<=200)
         {
-            if (!bSafeRoomMenuShown) { bSafeRoomMenuShown=True; ToggleVRMenu(); }
+            if (!bSafeRoomMenuShown || VRMenu==None || !VRMenu.bOpen) { bSafeRoomMenuShown=True; ToggleVRMenu(); }
             if (VRMenu!=None && VRMenu.bOpen)
             {
                 if (Flashlight!=None) Flashlight.SetLightActive(False);
@@ -2544,7 +2591,7 @@ function UpdateRig(float Delta)
         ResetSupport(); Trader.UpdateDisplay();
         return;
     }
-    if (bSafeRoomAutoMenu && !bSafeRoomMenuShown && (Tracking.Flags & 3)!=0)
+    if (bSafeRoomAutoMenu && !bRigEditMode && (Tracking.Flags & 67)!=0 && (!bSafeRoomMenuShown || VRMenu==None || !VRMenu.bOpen))
     {
         bSafeRoomMenuShown=True;
         ToggleVRMenu();
@@ -2916,7 +2963,7 @@ function UpdateRig(float Delta)
         Gun.EnableChannelNotify(0, 0);
     Visual.UpdateFireBlowback(RealDelta,
         (ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)))
-        || (ChamberReload!=None && ChamberReload.Gun==Gun && (ChamberReload.MechType==4 || class'KFVRChamberReload'.static.IsPumpAction(Gun)))
+        || (ChamberReload!=None && ChamberReload.Gun==Gun && (ChamberReload.MechType==4 || ChamberReload.MechType==3))
         || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01 || UniversalReload.bBoltActionSingle || UniversalReload.bBoltActionRepeater || UniversalReload.bCrossbowDraw)));
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);

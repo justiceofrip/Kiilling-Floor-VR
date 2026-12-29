@@ -19,12 +19,18 @@ Live-verified UE2 LWO2 & TGA conventions:
   - Emit LWO (ux, +uz, -uy) with unflipped (a, b, c) triangle winding -> solid outward faces.
   - Write standard bottom-left 24-bit TGA (descriptor 0x00, vertical flip before BGR).
 """
+import argparse
 import math
 import pathlib
 import struct
 import wave
-import numpy as np
-from PIL import Image, ImageDraw
+try:
+    import numpy as np
+    from PIL import Image, ImageDraw
+except ImportError:
+    np = None
+    Image = None
+    ImageDraw = None
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PDA_LWO = ROOT / 'unrealscript/KFVRGameplay/Models/KFVRWristPDA.lwo'
@@ -123,8 +129,9 @@ class MeshBuilder:
                 i1 = self.add_vert(*r0[kn], u_b, v_a)
                 i2 = self.add_vert(*r1[kn], u_b, v_b)
                 i3 = self.add_vert(*r1[k], u_a, v_b)
-                # Outward normal for ring expanding along +X: flip=True!
-                self.add_quad(i0, i1, i2, i3, flip=True)
+                # Outward normal for CCW ring advancing along +X: flip=False!
+                # (flip=True inverted all 48 beveled side walls inward, causing see-through PDA sides.)
+                self.add_quad(i0, i1, i2, i3, flip=False)
 
         # Front (+X) cap
         front = rings[-1]
@@ -187,18 +194,33 @@ class MeshBuilder:
             c = self.add_vert(ix1, +y_half, iz1, u1, vb)
             d = self.add_vert(ix1, -y_half, iz1, u0, vb)
             self.add_quad(a, b, c, d, flip=True)
-            # +Y edge
+            # +Y edge (outward normal +Y requires flip=True)
             a = self.add_vert(ix0, +y_half, iz0, u0, va)
             b = self.add_vert(ox0, +y_half, oz0, u0 + 0.08 * (u1 - u0), va)
             c = self.add_vert(ox1, +y_half, oz1, u0 + 0.08 * (u1 - u0), vb)
             d = self.add_vert(ix1, +y_half, iz1, u0, vb)
-            self.add_quad(a, b, c, d, flip=False)
-            # -Y edge
+            self.add_quad(a, b, c, d, flip=True)
+            # -Y edge (outward normal -Y requires flip=True)
             a = self.add_vert(ox0, -y_half, oz0, u0, va)
             b = self.add_vert(ix0, -y_half, iz0, u0 + 0.08 * (u1 - u0), va)
             c = self.add_vert(ix1, -y_half, iz1, u0 + 0.08 * (u1 - u0), vb)
             d = self.add_vert(ox1, -y_half, oz1, u0, vb)
-            self.add_quad(a, b, c, d, flip=False)
+            self.add_quad(a, b, c, d, flip=True)
+
+        # Closed watertight end caps at i=0 and i=n_seg
+        ox0, oz0 = outer_pts[0]; ix0, iz0 = inner_pts[0]
+        a = self.add_vert(ix0, -y_half, iz0, u0, v0)
+        b = self.add_vert(ix0, +y_half, iz0, u1, v0)
+        c = self.add_vert(ox0, +y_half, oz0, u1, v0 + 0.05 * (v1 - v0))
+        d = self.add_vert(ox0, -y_half, oz0, u0, v0 + 0.05 * (v1 - v0))
+        self.add_quad(a, b, c, d, flip=False)
+
+        ox1, oz1 = outer_pts[-1]; ix1, iz1 = inner_pts[-1]
+        a = self.add_vert(ox1, -y_half, oz1, u0, v1 - 0.05 * (v1 - v0))
+        b = self.add_vert(ox1, +y_half, oz1, u1, v1 - 0.05 * (v1 - v0))
+        c = self.add_vert(ix1, +y_half, iz1, u1, v1)
+        d = self.add_vert(ix1, -y_half, iz1, u0, v1)
+        self.add_quad(a, b, c, d, flip=False)
 
 
 def build_pda_texture(size=512):
@@ -280,6 +302,10 @@ def build_pda_mesh():
     # 1. Chunky rugged main polymer chassis behind the recessed display (X: -14.5 .. -1.2)
     #    Width Y: [-61, +61] (12.8 cm at 10.5cm screen), Height Z: [-42, +34] (8.0 cm + chin)
     mb.add_box(-14.5, -1.2, -61.0, 61.0, -42.0, 34.0, poly_uv, bevel=5.5)
+
+    # 1b. Solid dark powered-off OLED glass backing directly behind screen plane (X = -1.4 .. -0.35)
+    #     so when the display sleeps (turned away or not gazed at), the PDA shows sleek dark glass!
+    mb.add_box(-1.4, -0.35, -50.8, 50.8, -25.8, 25.8, bump_uv, bevel=0.0)
 
     # 2. Raised protective front bezel frame around screen opening (Y: [-50.5,+50.5], Z: [-25.5,+25.5])
     #    Screen itself sits cleanly recessed at X = 0.0, behind front bezel lip at X = +2.4!
@@ -560,24 +586,94 @@ def render_preview(mb, tex_img, out_png):
     canvas.save(out_png)
 
 
-def main(preview_dir=None):
-    tex = build_pda_texture(512)
-    write_tga_24(tex, PDA_TGA)
+def audit_mesh_winding(mb):
+    """Verify every closed sub-part has strictly positive signed volume (100% outward normals)."""
+    # Group triangles by spatial sub-parts via shared vertex proximity (exact vertex positions)
+    pos_to_canon = {}
+    parent = {}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for i, (x, y, z) in enumerate(mb.verts):
+        key = (round(x, 3), round(y, 3), round(z, 3))
+        if key not in pos_to_canon:
+            pos_to_canon[key] = i
+            parent[i] = i
+        else:
+            parent[i] = pos_to_canon[key]
+
+    for a, b, c in mb.tris:
+        union(a, b)
+        union(b, c)
+
+    comp_tris = {}
+    for t_idx, (a, b, c) in enumerate(mb.tris):
+        root = find(a)
+        comp_tris.setdefault(root, []).append((a, b, c))
+
+    bad_parts = []
+    part_vols = []
+    for root, tris in comp_tris.items():
+        # Compute signed volume relative to component centroid
+        cx = cy = cz = 0.0
+        for a, b, c in tris:
+            for idx in (a, b, c):
+                vx, vy, vz = mb.verts[idx]
+                cx += vx; cy += vy; cz += vz
+        denom = 3.0 * len(tris)
+        cx /= denom; cy /= denom; cz /= denom
+        vol6 = 0.0
+        for a, b, c in tris:
+            ax, ay, az = mb.verts[a][0] - cx, mb.verts[a][1] - cy, mb.verts[a][2] - cz
+            bx, by, bz = mb.verts[b][0] - cx, mb.verts[b][1] - cy, mb.verts[b][2] - cz
+            dx, dy, dz = mb.verts[c][0] - cx, mb.verts[c][1] - cy, mb.verts[c][2] - cz
+            # det([a, b, d]) = a . (b x d)
+            vol6 += ax * (by * dz - bz * dy) + ay * (bz * dx - bx * dz) + az * (bx * dy - by * dx)
+        vol = vol6 / 6.0
+        part_vols.append((len(tris), vol))
+        if vol <= 0.0:
+            bad_parts.append((root, len(tris), vol))
+    return part_vols, bad_parts
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--lwo-only', action='store_true', help='Regenerate LWO meshes only (no numpy/PIL required)')
+    ap.add_argument('preview_dir', nargs='?', default=None)
+    args = ap.parse_args(argv)
+
     pda = build_pda_mesh()
+    part_vols, bad_parts = audit_mesh_winding(pda)
+    assert not bad_parts, f'Inverted winding detected on PDA parts: {bad_parts}'
     export_lwo2(pda, PDA_LWO, 'PDAMaterial', 'WristPDA')
     sphere = build_zone_sphere_mesh(100.0, rings=8, segs=16)
     export_lwo2(sphere, SPHERE_LWO, 'ZoneMaterial', 'ZoneSphere')
-    generate_sounds()
-    print(f'Wrote {PDA_LWO.name}: {len(pda.verts)} verts, {len(pda.tris)} tris ({PDA_LWO.stat().st_size} bytes)')
-    print(f'Wrote {PDA_TGA.name}: 512x512 TGA ({PDA_TGA.stat().st_size} bytes)')
+    print(f'Wrote {PDA_LWO.name}: {len(pda.verts)} verts, {len(pda.tris)} tris ({PDA_LWO.stat().st_size} bytes) '
+          f'[winding audit PASS: {len(part_vols)}/{len(part_vols)} solid components outward!]')
     print(f'Wrote {SPHERE_LWO.name}: {len(sphere.verts)} verts, {len(sphere.tris)} tris ({SPHERE_LWO.stat().st_size} bytes)')
+    if args.lwo_only:
+        return
+    if np is None or Image is None:
+        raise RuntimeError('numpy and PIL are required for texture/audio regeneration; pass --lwo-only for LWO meshes.')
+    tex = build_pda_texture(512)
+    write_tga_24(tex, PDA_TGA)
+    generate_sounds()
+    print(f'Wrote {PDA_TGA.name}: 512x512 TGA ({PDA_TGA.stat().st_size} bytes)')
     print(f'Wrote {CLICK_WAV.name} ({CLICK_WAV.stat().st_size} B) & {BEEP_WAV.name} ({BEEP_WAV.stat().st_size} B)')
-    if preview_dir:
-        pdir = pathlib.Path(preview_dir)
+    if args.preview_dir:
+        pdir = pathlib.Path(args.preview_dir)
         render_preview(pda, tex, pdir / 'wrist_pda_preview.png')
         print(f'Saved preview: {pdir / "wrist_pda_preview.png"}')
 
 
 if __name__ == '__main__':
-    import sys
-    main(sys.argv[1] if len(sys.argv) > 1 else None)
+    main()

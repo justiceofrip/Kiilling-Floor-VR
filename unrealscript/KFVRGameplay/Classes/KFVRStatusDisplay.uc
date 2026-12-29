@@ -25,8 +25,8 @@ var Texture KFBorderTex, KFThinBorderTex;
 var bool bDual, bMelee, bBossActive, bTraderOpenNow, bHasTraderTarget;
 var float HealthFraction, ArmorFraction, BossFraction, AttachmentError;
 var vector ExpectedPosition;
-var bool bWristRequested;
-var float WristRevealTime, PalmFacing, HeadDistanceMetres, HeightFromHeadMetres;
+var bool bWristRequested, bDisplayAwake;
+var float WristRevealTime, PalmFacing, HeadGaze, HeadDistanceMetres, HeightFromHeadMetres;
 var float DisplayWidthMetres;
 var string WeaponLine, VitalLine, WaveLine, AmmoLine, ActionLine, TraderLine, PreviousText;
 
@@ -224,7 +224,8 @@ simulated function DrawFittedText(ScriptedTexture Tex, int X, int Y, int MaxW, i
 
 simulated function HideDisplay()
 {
-    bHidden = True; bWristRequested = False; WristRevealTime = -1.0;
+    bHidden = True; bWristRequested = False; bDisplayAwake = False; WristRevealTime = -1.0;
+    PalmFacing = 0.0; HeadGaze = 0.0;
     HoverPad = -1; LastHoverPad = -1; HoverTouch = -1; LastHoverTouch = -1;
     bPokeLatched = False; bLaserHoverPad = False; WristCursorU = -1.0; WristCursorV = -1.0;
     if (PdaChassis != None) PdaChassis.bHidden = True;
@@ -536,6 +537,17 @@ simulated function ActivateOptionTile(int Tile)
     }
     bOptionsPage = (PdaPage != 0);
     PlayPdaFeedback(False);
+}
+
+// Display wakes ONLY when BOTH facing the player's eyes AND inside the player's gaze cone
+// (with smooth hysteresis so it never flickers at the edge of your glance).
+static function bool ShouldWakePdaDisplay(float FacingDot, float GazeDot, float HeadDistM, bool bWasAwake, bool bInteracting)
+{
+    if (bInteracting && FacingDot > 0.16 && HeadDistM < 1.05)
+        return True;
+    if (bWasAwake)
+        return FacingDot > 0.22 && GazeDot > 0.56 && HeadDistM < 0.95;
+    return FacingDot > 0.42 && GazeDot > 0.72 && HeadDistM < 0.85;
 }
 
 static function bool CanPokeWristPDA(bool bDominantEmpty, float DominantIndexCurl, float FacingDot, float HeadDistM)
@@ -877,48 +889,71 @@ simulated function UpdateDisplay()
 
     Units = Rig.Tracking.UnitsPerMetre;
     ArmUnits = Units;
-    // Lock Wrist PDA directly to the posed offhand glove (0-frame lag even while gripping rifles
-    // or pumping shotguns!), sized & seated snugly onto the real KF1 NativeHandArm sleeve!
-    OffHand = Rig.LeftHand;
-    if (Rig.bCfgLeftHanded) OffHand = Rig.RightHand;
-    WristOutM = 0.036;
-    if (OffHand != None && !OffHand.bHidden && VSize(OffHand.PalmWorld) > 1.0)
+    // When Full Body IK is active, wrap the SINGLE Wrist PDA concentrically around the
+    // 3P character model's actual live forearm/wrist bone (zero floating, zero mesh clipping)!
+    if (Rig.bCfgFullBodyIK && Rig.BodyReplica != None && Rig.BodyReplica.bLocalFullBodyActive && Rig.BodyReplica.bLocalWristValid)
     {
-        AnchorPos = OffHand.PalmWorld;
-        AnchorRot = OffHand.Rotation;
-        if (OffHand.LiveHandUnits > 1.0)
-            ArmUnits = FClamp(OffHand.LiveHandUnits, Units * 0.78, Units * 1.32);
-        if (OffHand.bUsingNativeArmMesh)
-        {
-            // Seated flush on the real KF1 NativeHandArm sleeve surface (chassis back at 4.7 - 1.38 = 3.32 cm)
-            WristBackM = 0.064;
-            WristOutM = 0.047;
-        }
-        else if (OffHand.bNativeHandMesh)
-        {
-            WristBackM = 0.046;
-            WristOutM = 0.038;
-        }
-        else
-        {
-            WristBackM = 0.088;
-            WristOutM = 0.038;
-        }
+        ArmUnits = FClamp(Rig.BodyReplica.LocalWristUnits, Units * 0.80, Units * 1.25);
+        ComputeWristFrame(Rig.BodyReplica.LocalWristHandRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
+        // Project PDA screen normal strictly orthogonal to the actual 3P forearm cylinder axis
+        // so the curved watch strap ring is 100% concentric with every character's wrist!
+        PX = Rig.BodyReplica.LocalForeAxis;
+        Front = Front - PX * (Front dot PX);
+        if (VSize(Front) < 0.05) Front = vect(0, 0, 1) - PX * PX.Z;
+        Front = Normal(Front);
+        if (Rig.bCfgLeftHanded) Right = PX;
+        else Right = -PX;
+        Up = Normal(Front cross Right);
+        PdaRot = OrthoRotation(Front, Right, Up);
+        WristCenter = Rig.BodyReplica.LocalWristCenter;
+        WristOutM = 0.045;
+        ExpectedPosition = WristCenter + Front * (WristOutM * ArmUnits);
     }
     else
     {
-        AnchorPos = Rig.OffhandPosition();
-        AnchorRot = Rig.OffhandRotation();
-        WristBackM = 0.068;
+        // Lock Wrist PDA directly to the posed offhand glove (0-frame lag even while gripping rifles
+        // or pumping shotguns!), sized & seated snugly onto the real KF1 NativeHandArm sleeve!
+        OffHand = Rig.LeftHand;
+        if (Rig.bCfgLeftHanded) OffHand = Rig.RightHand;
+        WristOutM = 0.036;
+        if (OffHand != None && !OffHand.bHidden && VSize(OffHand.PalmWorld) > 1.0)
+        {
+            AnchorPos = OffHand.PalmWorld;
+            AnchorRot = OffHand.Rotation;
+            if (OffHand.LiveHandUnits > 1.0)
+                ArmUnits = FClamp(OffHand.LiveHandUnits, Units * 0.78, Units * 1.32);
+            if (OffHand.bUsingNativeArmMesh)
+            {
+                // Seated flush on the real KF1 NativeHandArm sleeve surface (chassis back at 4.7 - 1.38 = 3.32 cm)
+                WristBackM = 0.064;
+                WristOutM = 0.047;
+            }
+            else if (OffHand.bNativeHandMesh)
+            {
+                WristBackM = 0.046;
+                WristOutM = 0.038;
+            }
+            else
+            {
+                WristBackM = 0.088;
+                WristOutM = 0.038;
+            }
+        }
+        else
+        {
+            AnchorPos = Rig.OffhandPosition();
+            AnchorRot = Rig.OffhandRotation();
+            WristBackM = 0.068;
+        }
+
+        GetAxes(AnchorRot, PX, PY, PZ);
+        ComputeWristFrame(AnchorRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
+        PdaRot = OrthoRotation(Front, Right, Up);
+
+        // Center curved wrist strap seamlessly around the real KF1 forearm sleeve!
+        WristCenter = AnchorPos - PX * (WristBackM * ArmUnits);
+        ExpectedPosition = WristCenter + Front * (WristOutM * ArmUnits);
     }
-
-    GetAxes(AnchorRot, PX, PY, PZ);
-    ComputeWristFrame(AnchorRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
-    PdaRot = OrthoRotation(Front, Right, Up);
-
-    // Center curved wrist strap seamlessly around the real KF1 forearm sleeve!
-    WristCenter = AnchorPos - PX * (WristBackM * ArmUnits);
-    ExpectedPosition = WristCenter + Front * (WristOutM * ArmUnits);
     Scale = ArmUnits * DisplayWidthMetres / 100.0;
     SetLocation(ExpectedPosition);
     SetRotation(PdaRot);
@@ -928,20 +963,47 @@ simulated function UpdateDisplay()
     ToHead = Rig.Tracking.HeadPosition - ExpectedPosition;
     HeadDistanceMetres = VSize(ToHead) / Units;
     HeightFromHeadMetres = (-ToHead.Z) / Units;
-    if (VSize(ToHead) > 0.01) PalmFacing = Front dot Normal(ToHead);
-    else PalmFacing = 0.0;
+    if (VSize(ToHead) > 0.01)
+    {
+        PalmFacing = Front dot Normal(ToHead);
+        if ((Rig.Tracking.Flags & 64) != 0)
+            HeadGaze = vector(Rig.Tracking.HeadRotation) dot Normal(-ToHead);
+        else
+            HeadGaze = vector(Rig.GetViewForwardRotation()) dot Normal(-ToHead);
+    }
+    else
+    {
+        PalmFacing = 0.0;
+        HeadGaze = 0.0;
+    }
 
-    bWristRequested = True;
-    bHidden = False;
     if (PdaChassis != None)
     {
-        // Sculpted 3D rugged PDA housing + 5 chin buttons + curved strap share exact screen origin & scale!
+        // Sculpted 3D rugged PDA housing + 5 chin buttons + curved strap always stay physically mounted on wrist!
         PdaChassis.SetLocation(ExpectedPosition);
         PdaChassis.SetRotation(PdaRot);
         PdaChassis.SetDrawScale(Scale);
         PdaChassis.SetDrawScale3D(vect(1.0, 1.0, 1.0));
         PdaChassis.bHidden = False;
     }
+
+    bDisplayAwake = ShouldWakePdaDisplay(PalmFacing, HeadGaze, HeadDistanceMetres, bDisplayAwake,
+        bLaserHoverPad || HoverPad >= 0 || HoverTouch >= 0);
+    if (!bDisplayAwake)
+    {
+        // Powered-off OLED sleep: keep rugged watch chassis on wrist with dark glass bezel,
+        // hide glowing display & skip all redraws/pokes until facing player + gazed at!
+        bWristRequested = False;
+        bHidden = True;
+        HoverPad = -1; LastHoverPad = -1; HoverTouch = -1; LastHoverTouch = -1;
+        bPokeLatched = False; bLaserHoverPad = False; WristCursorU = -1.0; WristCursorV = -1.0;
+        if (WristPointerBeam != None) WristPointerBeam.bHidden = True;
+        UpdateWispPreview();
+        return;
+    }
+
+    bWristRequested = True;
+    bHidden = False;
 
     UpdateWaveAndTraderBeacon(vect(0, 0, 1));
     UpdateWispPreview();
