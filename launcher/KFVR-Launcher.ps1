@@ -459,7 +459,7 @@ $script:updateDownloadUrl = ''
 $script:updatePrompted = $false
 
 $modeLabel = if ($layout.IsRelease) { 'Plug-and-Play Runtime' } else { 'Dev Checkout' }
-$c.BuildLabel.Text = "$modeLabel  •  $($layout.Version)  •  OpenXR Loading Plate + AMD CAS  •  Stock KF1 untouched"
+$c.BuildLabel.Text = "$modeLabel  •  $($layout.Version)  •  OpenXR + AMD CAS  •  Special thanks: Euphoria"
 $c.ProfileHint.Text = "Profile: $($layout.ProfileDir)"
 
 $modes = @(

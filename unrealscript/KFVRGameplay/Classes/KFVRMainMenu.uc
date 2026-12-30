@@ -2782,6 +2782,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
     }
 
+    if (ActiveScreen == SCR_MAIN)
+        DrawFittedText(Tex, 48, 944, 928, 36, "SPECIAL THANKS & VR PLAYTESTING / DESIGN FEEDBACK:  EUPHORIA", SmallFont, MakeColor(186, 168, 168), True);
+
     DrawCrosshair(Tex, GoldCol);
 }
 

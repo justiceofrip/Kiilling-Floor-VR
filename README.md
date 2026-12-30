@@ -87,6 +87,10 @@ Useful launch flags:
 - [ARCHITECTURE.md](ARCHITECTURE.md) — engine boundaries, persistent runtime, D3D9On12 transport, generic weapon interception
 - [docs/HANDOFF.md](docs/HANDOFF.md) — code map and open roadmap items
 
+## Credits
+
+- **Euphoria** — Extensive VR playtesting, weapon & physical reload auditing, and Church Hub / UI design feedback.
+
 ## License
 
 Authored mod code is MIT-licensed ([LICENSE](LICENSE)); third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Killing Floor assets belong to Tripwire Interactive and are never redistributed here.
