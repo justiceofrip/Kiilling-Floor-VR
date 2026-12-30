@@ -29,7 +29,7 @@ struct ReflectedOffsets {
     BoolField rigGenericAim{},rigGenericWantsFire{},rigGenericWantsAltFire{};
     // FName IDs for hot-path event/function checks
     std::uint32_t fnPlayerTick=0,fnUpdateRotation=0,fnRigTick=0,fnPlayerCalcView=0;
-    std::uint32_t fnDestroyed=0,fnClientTravel=0;
+    std::uint32_t fnDestroyed=0,fnClientTravel=0,fnServerTravel=0;
     std::uint32_t fnRenderOverlays=0,fnClientStopFire=0;
     std::uint32_t fnSetRecoil=0,fnRecoilHandler=0,fnHandleRecoil=0,fnShakeView=0,fnWeaponShakeView=0;
     std::uint32_t fnModeDoFire=0,fnDoFireEffect=0,fnAdjustAim=0,fnGetFireStart=0,fnGetEffectStart=0,fnEyePosition=0;
@@ -65,6 +65,7 @@ private:
     bool ResolveRigOffsets() noexcept;
     bool ReadName(std::uint32_t index,wchar_t* out,std::size_t capacity) const noexcept;
     bool NameEquals(std::uint32_t index,const wchar_t* expected) const noexcept;
+    bool IsActorDeleting(std::uint32_t addr) const noexcept;
     std::uint32_t ObjectNameId(std::uint32_t obj) const noexcept;
     std::uint32_t ObjectClassNameId(std::uint32_t obj) const noexcept;
     std::uint32_t ObjectOuterNameId(std::uint32_t obj) const noexcept;

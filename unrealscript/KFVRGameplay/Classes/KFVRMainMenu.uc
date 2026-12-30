@@ -948,6 +948,7 @@ function CloseMenu()
     if (PointerDot != None) PointerDot.bHidden = True;
     HideMapPreview();
     ReleaseGalleryThumbnails();
+    CharRecords.Length = 0;
     if (Rig != None)
     {
         Rig.bTriggerArmed = False;
@@ -968,8 +969,9 @@ function LaunchLobbyMatch()
     else LaunchMode = 0;
     Url = BuildDeployUrl(MapIndex, DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex);
     CloseMenu();
-    Rig.PC.ConsoleCommand("FLUSH");
-    Rig.PC.ConsoleCommand("OBJ GARBAGE");
+    // Do NOT call FLUSH / OBJ GARBAGE mid-Tick before ClientTravel: FLUSH tears down D3D9Drv
+    // vertex buffers while VR surfaces are still bound (causing IDirect3DVertexBuffer9::Lock
+    // 80070057 crashes). LoadMap flushes and GCs cleanly right after EyeBridgeOnLevelTravel().
     Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
 }
 
@@ -2792,6 +2794,7 @@ simulated function Destroyed()
 {
     local int I;
     CloseMenu();
+    CharRecords.Length = 0;
     for (I = 0; I < 27; I++) MapThumbnails[I] = None;
     for (I = 0; I < 7; I++) { PerkIcons[I] = None; PerkGoldIcons[I] = None; }
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }

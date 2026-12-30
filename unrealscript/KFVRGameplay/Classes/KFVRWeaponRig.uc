@@ -139,8 +139,8 @@ var rotator AimRotation, TorsoRotation;
 var int LastBodyYaw;
 var bool bTorsoInit;
 var int LastSerial, AppliedFrames, TraceCount, HolsterCount, DrawCount;
-var float LastInputTime, Recoil;
-var bool bTracking, bTriggerArmed, bFiring, bHolstered, bGripPrevious, bGripArmed;
+var float LastInputTime, Recoil, SavedHandedness;
+var bool bTracking, bTriggerArmed, bFiring, bHolstered, bGripPrevious, bGripArmed, bHandednessOverridden;
 
 // Immutable shot-time data for the read-only observer. Current hand poses can
 // change after a shot; they must never be used to diagnose an older trace.
@@ -242,7 +242,7 @@ static function bool IsManualCycleWeapon(KFWeapon W)
 {
     if (W == None) return False;
     return Winchester(W) != None || SPSniperRifle(W) != None || M99SniperRifle(W) != None
-        || Shotgun(W) != None || TrenchGun(W) != None;
+        || Shotgun(W) != None || TrenchGun(W) != None || W.IsA('KSGShotgun');
 }
 function SanitizeWeaponAudio(KFWeapon W)
 {
@@ -1093,7 +1093,8 @@ function rotator SupportedRotation()
     local int PreviousGrabs;
     Result=DominantHandRotation();
     Units=Tracking.UnitsPerMetre;
-    bPumpGun = (Gun != None && class'KFVRChamberReload'.static.IsPumpAction(Gun));
+    bPumpGun = (Gun != None && (class'KFVRChamberReload'.static.IsPumpAction(Gun)
+        || class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(Gun)));
     if (bPumpGun && bSupportHeld)
         Down = (OffhandGrip() > 0.14);
     else
@@ -2020,9 +2021,30 @@ function UpdateGenericReload(float RealDelta)
         LastTotalAmmo = Gun.AmmoAmount(0);
     }
 }
+function ApplyVrHandednessSuppression()
+{
+    if (PC == None) return;
+    if (!bHandednessOverridden)
+    {
+        SavedHandedness = PC.Handedness;
+        bHandednessOverridden = True;
+    }
+    // Handedness > 1.0 causes stock Engine/KFMod Weapon.RenderOverlays() (including
+    // M14EBRBattleRifle's heavy combined-material RenderOverlays) to return on line 1,
+    // preventing phantom 2D overlays and D3D9 CreateTexture OOM spikes on big maps!
+    if (PC.Handedness <= 1.0 && PC.Handedness >= -1.0)
+        PC.Handedness = 2.0;
+}
+function RestoreVrHandedness()
+{
+    if (bHandednessOverridden && PC != None)
+        PC.Handedness = SavedHandedness;
+    bHandednessOverridden = False;
+}
 function ReleaseInput()
 {
     local int I;
+    RestoreVrHandedness();
     if (BodyReplica!=None)
     {
         BodyReplica.ApplyLocalFullBodyPose(False, 0, 0, vect(0,0,0), rot(0,0,0), vect(0,0,0), rot(0,0,0));
@@ -2360,6 +2382,8 @@ function UpdateHands()
                 LeftGrasp=Visual;
                 if (ChamberReload!=None && ChamberReload.Gun==Gun && class'KFVRChamberReload'.static.IsPumpAction(Gun) && ChamberReload.PumpSlide01>0.005 && LeftHand!=None)
                     LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(ChamberReload.PumpSlide01*0.095*Tracking.UnitsPerMetre);
+                else if (UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.bPumpActionMag && UniversalReload.ActionTravel>0.005 && LeftHand!=None)
+                    LeftHand.PalmSlideOffset=-(vect(1,0,0)>>Visual.Rotation)*(UniversalReload.ActionTravel*0.095*Tracking.UnitsPerMetre);
                 else if (bUseGrabbedSupport && Abs(GrabbedBarrelSlideM)>0.005 && LeftHand!=None)
                     LeftHand.PalmSlideOffset=(vect(1,0,0)>>Visual.Rotation)*(GrabbedBarrelSlideM*Tracking.UnitsPerMetre);
             }
@@ -2724,6 +2748,7 @@ function UpdateRig(float Delta)
         if (bSafeRoomAutoMenu && !bRigEditMode && (Tracking.Flags & 64)!=0 && Level.TimeSeconds-LastInputTime<=0.1
             && Tracking.UnitsPerMetre>=1 && Tracking.UnitsPerMetre<=200)
         {
+            ApplyVrHandednessSuppression();
             if (!bSafeRoomMenuShown || VRMenu==None || !VRMenu.bOpen) { bSafeRoomMenuShown=True; ToggleVRMenu(); }
             if (VRMenu!=None && VRMenu.bOpen)
             {
@@ -2760,6 +2785,7 @@ function UpdateRig(float Delta)
         }
         ReleaseInput(); return;
     }
+    ApplyVrHandednessSuppression();
     // Left Menu button (bit 128) toggles the 3D Pause / Cheats Menu cleanly from anywhere (open or close)!
     PollLeftMenuButton();
     UpdateTestingCheats();
@@ -3158,7 +3184,7 @@ function UpdateRig(float Delta)
     Visual.UpdateFireBlowback(RealDelta,
         (ManualReload!=None && ManualReload.Gun==Gun && (ManualReload.bSlideHeld || (ManualReload.Ammo!=None && ManualReload.Ammo.Travel>0.01)))
         || (ChamberReload!=None && ChamberReload.Gun==Gun && (ChamberReload.MechType==4 || ChamberReload.MechType==3))
-        || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01 || UniversalReload.bBoltActionSingle || UniversalReload.bBoltActionRepeater || UniversalReload.bCrossbowDraw)));
+        || (UniversalReload!=None && UniversalReload.Gun==Gun && (UniversalReload.bActionHeld || UniversalReload.ActionTravel>0.01 || UniversalReload.bBoltActionSingle || UniversalReload.bBoltActionRepeater || UniversalReload.bCrossbowDraw || UniversalReload.bPumpActionMag)));
     Visual.BoneRefresh(); Visual.SampleMagazinePose();
     if (Visual.bGenericTipFallback) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     else

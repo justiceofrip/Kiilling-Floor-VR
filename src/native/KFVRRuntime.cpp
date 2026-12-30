@@ -66,6 +66,26 @@ thread_local bool gTickReady=false,gTickOwned=false,gMoveApplied=false,gTurning=
 thread_local float gSavedAxes[2]{};
 thread_local float gTickDelta=0,gQueuedTurn=0;
 thread_local int gGenericFireDepth=0;
+thread_local std::uint32_t gDepartingLevel=0,gDepartingLevelIdx=0;
+thread_local ULONGLONG gDepartingUntilTick=0;
+
+bool IsDepartingLevel(std::uint32_t lvl,std::uint32_t lvlIdx) noexcept {
+    if(!gDepartingLevel)return false;
+    if(GetTickCount64()>=gDepartingUntilTick){gDepartingLevel=0;gDepartingLevelIdx=0;return false;}
+    return lvl==gDepartingLevel&&lvlIdx==gDepartingLevelIdx;
+}
+
+void BeginLevelTravelCleanup() noexcept {
+    if(gWorld.valid&&gWorld.level){
+        gDepartingLevel=gWorld.level;
+        gDepartingLevelIdx=gWorld.levelIndex;
+        gDepartingUntilTick=GetTickCount64()+250;
+    }
+    gWorld={};
+    EyeBridgeOnLevelTravel();
+    ResetWeaponRigState();
+    gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+}
 
 bool SafeRead(std::uint32_t at,void* data,std::size_t bytes) noexcept {
     SIZE_T got=0;return at>=0x10000u&&bytes<=4096u&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(at),data,bytes,&got)&&got==bytes;
@@ -438,9 +458,25 @@ EyeBridgeResult BridgeLevel(void* scene,void* ri,bool replaceDesktop) {
 // ---------- Engine Hooks (Zero per-call ReadProcessMemory telemetry bloat) ----------
 void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char* hit,int* size){
     const bool prevValid=gNativeDrawValid;
+    const std::uint32_t prevLvl=gWorld.valid?gWorld.level:0;
+    const std::uint32_t prevLvlIdx=gWorld.valid?gWorld.levelIndex:0;
     gNativeDrawValid=false;
-    if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid&&reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld)){
-        gNativeDrawValid=true;
+    if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid){
+        if(IsDepartingLevel(gWorld.level,gWorld.levelIndex)){
+            gWorld={};
+            ResetWeaponRigState();
+        }else{
+            if(gDepartingLevel&&(gWorld.level!=gDepartingLevel||gWorld.levelIndex!=gDepartingLevelIdx)){
+                gDepartingLevel=0;gDepartingLevelIdx=0;
+            }
+            if(prevLvl&&(gWorld.level!=prevLvl||gWorld.levelIndex!=prevLvlIdx)){
+                EyeBridgeOnLevelTravel();
+                ResetWeaponRigState();
+            }
+            if(reinterpret_cast<std::uint32_t>(viewport)==gWorld.viewport&&gRefl.IsClientOrStandalone(gWorld)){
+                gNativeDrawValid=true;
+            }
+        }
     }else if(!gWorld.valid){
         ResetWeaponRigState();
     }
@@ -526,10 +562,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
         gProcessEventOrig(self,function,params,result);
         return;
     }
-    if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
-        EyeBridgeOnLevelTravel();
-        ResetWeaponRigState();
-        gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+    if(gWorld.valid&&
+       ((o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller)||
+        (o.fnServerTravel&&fnName==o.fnServerTravel&&selfAddr==gWorld.level))){
+        BeginLevelTravelCleanup();
         gProcessEventOrig(self,function,params,result);
         return;
     }
@@ -537,7 +573,21 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     // 1. KFVRWeaponRig.Tick: auto-bind new rig (and re-anchor PC/Level across same-map ClientTravel),
     // push controller tracking + read haptics, then cache generic 6DoF aim.
     if(o.fnRigTick&&fnName==o.fnRigTick){
-        if(!gWorld.valid||gWorld.rig!=selfAddr)gRefl.TryBindRig(gWorld,selfAddr);
+        if(!gWorld.valid||gWorld.rig!=selfAddr||!gRefl.IsWorldAlive(gWorld)){
+            const std::uint32_t prevLvl=gWorld.valid?gWorld.level:0;
+            const std::uint32_t prevLvlIdx=gWorld.valid?gWorld.levelIndex:0;
+            ActiveWorld nextWorld{};
+            if(gRefl.TryBindRig(nextWorld,selfAddr)&&!IsDepartingLevel(nextWorld.level,nextWorld.levelIndex)){
+                if(gDepartingLevel&&(nextWorld.level!=gDepartingLevel||nextWorld.levelIndex!=gDepartingLevelIdx)){
+                    gDepartingLevel=0;gDepartingLevelIdx=0;
+                }
+                if(prevLvl&&(nextWorld.level!=prevLvl||nextWorld.levelIndex!=prevLvlIdx)){
+                    EyeBridgeOnLevelTravel();
+                    ResetWeaponRigState();
+                }
+                gWorld=nextWorld;
+            }
+        }
         if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig){
             const bool weaponsOn=!gRequest||gRequest->enableWeapons!=0;
             if(weaponsOn&&gRefl.IsWorldAlive(gWorld)){
@@ -706,10 +756,10 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
         gCallFunctionOrig(self,frame,result,function);
         return;
     }
-    if(gWorld.valid&&o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller){
-        EyeBridgeOnLevelTravel();
-        ResetWeaponRigState();
-        gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
+    if(gWorld.valid&&
+       ((o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller)||
+        (o.fnServerTravel&&fnName==o.fnServerTravel&&selfAddr==gWorld.level))){
+        BeginLevelTravelCleanup();
         gCallFunctionOrig(self,frame,result,function);
         return;
     }

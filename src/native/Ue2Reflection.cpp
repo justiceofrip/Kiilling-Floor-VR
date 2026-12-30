@@ -147,6 +147,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
             else if(_wcsicmp(nameBuf,L"EyePosition")==0)offsets_.fnEyePosition=nameId;
             else if(_wcsicmp(nameBuf,L"Destroyed")==0)offsets_.fnDestroyed=nameId;
             else if(_wcsicmp(nameBuf,L"ClientTravel")==0)offsets_.fnClientTravel=nameId;
+            else if(_wcsicmp(nameBuf,L"ServerTravel")==0)offsets_.fnServerTravel=nameId;
             continue;
         }
 
@@ -218,6 +219,7 @@ bool Ue2Reflection::ResolveCoreOffsets() noexcept {
     if(!offsets_.fnEyePosition)offsets_.fnEyePosition=FindNameId(L"EyePosition");
     if(!offsets_.fnDestroyed)offsets_.fnDestroyed=FindNameId(L"Destroyed");
     if(!offsets_.fnClientTravel)offsets_.fnClientTravel=FindNameId(L"ClientTravel");
+    if(!offsets_.fnServerTravel)offsets_.fnServerTravel=FindNameId(L"ServerTravel");
 
     bool inputsOk=true;
     for(auto o:offsets_.pcInput)inputsOk&=(o>=44u&&o<=8192u);
@@ -278,15 +280,23 @@ bool Ue2Reflection::ResolveRigOffsets() noexcept {
     return offsets_.rigReady;
 }
 
+bool Ue2Reflection::IsActorDeleting(std::uint32_t addr) const noexcept {
+    if(!offsets_.actorDeleteMe||addr<0x10000u)return false;
+    std::uint32_t bits=0;
+    return SafeRead(addr+offsets_.actorDeleteMe.offset,&bits,4)&&(bits&offsets_.actorDeleteMe.mask)!=0;
+}
+
 bool Ue2Reflection::IsWorldAlive(const ActiveWorld& w) const noexcept {
     if(!w.valid||!offsets_.coreReady||w.controller<0x10000u||w.level<0x10000u||w.viewport<0x10000u)return false;
     if(SafeU32(w.controller+4u)!=w.controllerIndex)return false;
     if(SafeU32(w.level+4u)!=w.levelIndex)return false;
     if(SafeU32(w.controller+offsets_.actorLevel)!=w.level)return false;
     if(SafeU32(w.controller+offsets_.pcPlayer)!=w.viewport)return false;
+    if(IsActorDeleting(w.controller)||IsActorDeleting(w.level))return false;
     if(w.rig){
         if(SafeU32(w.rig+4u)!=w.rigIndex||SafeU32(w.rig+0x28u)!=w.rigClass||
-           SafeU32(w.rig+offsets_.actorOwner)!=w.controller||SafeU32(w.rig+offsets_.actorLevel)!=w.level)
+           SafeU32(w.rig+offsets_.actorOwner)!=w.controller||SafeU32(w.rig+offsets_.actorLevel)!=w.level||
+           IsActorDeleting(w.rig))
             return false;
     }
     return true;
@@ -323,10 +333,12 @@ bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig) no
     if(!offsets_.coreReady||candidateRig<0x10000u)return false;
     if(!offsets_.rigReady&&!ResolveRigOffsets())return false;
     if(!offsets_.clsKFVRWeaponRig||ObjectClassNameId(candidateRig)!=offsets_.clsKFVRWeaponRig)return false;
+    if(IsActorDeleting(candidateRig))return false;
     const std::uint32_t ownerPc=SafeU32(candidateRig+offsets_.actorOwner);
     const std::uint32_t lvl=SafeU32(candidateRig+offsets_.actorLevel);
     if(ownerPc<0x10000u||lvl<0x10000u)return false;
     if(ObjectClassNameId(ownerPc)!=offsets_.clsKFPlayerController)return false;
+    if(IsActorDeleting(ownerPc)||IsActorDeleting(lvl))return false;
     const std::uint32_t vp=SafeU32(ownerPc+offsets_.pcPlayer);
     if(vp<0x10000u)return false;
     if(SafeU32(ownerPc+offsets_.actorLevel)!=lvl)return false;
@@ -371,6 +383,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
             if(obj<0x10000u)continue;
             if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;
             if(ObjectClassNameId(obj)!=offsets_.clsKFVRWeaponRig)continue;
+            if(IsActorDeleting(obj))continue;
             if(SafeU32(obj+offsets_.actorOwner)==world.controller&&SafeU32(obj+offsets_.actorLevel)==world.level){
                 world.rig=obj;world.rigIndex=i;world.rigClass=SafeU32(obj+0x28u);
                 break;
@@ -398,9 +411,10 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
         if(obj<0x10000u)continue;
         if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;
         if(ObjectClassNameId(obj)!=offsets_.clsKFPlayerController)continue;
+        if(IsActorDeleting(obj))continue;
         const std::uint32_t vp=SafeU32(obj+offsets_.pcPlayer);
         const std::uint32_t lvl=SafeU32(obj+offsets_.actorLevel);
-        if(vp<0x10000u||lvl<0x10000u)continue;
+        if(vp<0x10000u||lvl<0x10000u||IsActorDeleting(lvl))continue;
         unsigned char mode=255;
         if(!SafeRead(lvl+offsets_.levelNetMode,&mode,1)||(mode!=0&&mode!=2&&mode!=3))continue;
         if(!fallbackPc){
@@ -428,6 +442,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
             if(obj<0x10000u)continue;
             if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;
             if(ObjectClassNameId(obj)!=offsets_.clsKFVRWeaponRig)continue;
+            if(IsActorDeleting(obj))continue;
             if(SafeU32(obj+offsets_.actorOwner)==world.controller&&SafeU32(obj+offsets_.actorLevel)==world.level){
                 world.rig=obj;world.rigIndex=i;world.rigClass=SafeU32(obj+0x28u);
                 break;

@@ -11,11 +11,11 @@ class KFVRUniversalReload extends Info;
 
 var KFVRWeaponRig Rig;
 var KFWeapon Gun;
-var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRepeater, bCrossbowDraw, bSingleNoEject, bHasActionRack;
-var bool bBoltOpenForLoad, bStringCocked; // M99/Longmusket bolt pulled back, or Crossbow drawstring cocked
+var bool bMagInserted, bChambered, bNeedsRack, bBoltActionSingle, bBoltActionRepeater, bCrossbowDraw, bSingleNoEject, bHasActionRack, bPumpActionMag;
+var bool bBoltOpenForLoad, bStringCocked, bPumpPulled, bPumpLatched, bPumpAnchorValid, bEmptyBoltLocked; // M99/Longmusket bolt, Crossbow drawstring, or HSG-1 pump & empty bolt lock
 var bool bHoldingMag, bHeldMagFresh, bPullingSeatedMag, bActionHeld, bGripPrev, bPullSoundPlayed, bActionPalmValid, bMagPullPalmValid;
-var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount;
-var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift, MagFlickSeatCooldown;
+var int LastKnownMag, HeldMagRounds, EjectCount, SeatCount, RackCount, PumpCount;
+var float PullStartDist, ActionStartX, ActionTravel, MaxActionTravel, BoltLift, MagFlickSeatCooldown, PumpStartX, PumpRearX;
 var bool bBodyRackLatched;
 var vector BodyRackAnchor;
 var vector MagPullOrigin, ActionPalmWorld, MagPullPalmWorld;
@@ -69,6 +69,24 @@ static function bool IsSingleNoEjectWeapon(KFWeapon W)
 {
     if (W == None) return False;
     return W.IsA('Crossbuzzsaw') || W.IsA('LAW') || W.IsA('SealSquealHarpoonBomber');
+}
+
+// Magazine-fed pump-action shotguns (HSG-1 / KSGShotgun): requires physical forend pump after
+// every shot, and locks the bolt visibly open on an empty mag until B (bolt release) is pushed
+// or the pump/bolt is manually reset forward after seating a fresh magazine!
+static function bool IsPumpActionMagWeapon(KFWeapon W)
+{
+    return W != None && W.IsA('KSGShotgun');
+}
+
+static function bool ShouldHoldPumpLockOpen(bool bIsPumpMag, bool bEmptyLocked, bool bNeedsAct)
+{
+    return bIsPumpMag && bEmptyLocked && bNeedsAct;
+}
+
+static function bool CanPushPumpToCloseBolt(bool bIsPumpMag, bool bEmptyLocked, bool bInserted, int MagAmmo)
+{
+    return bIsPumpMag && bEmptyLocked && bInserted && MagAmmo > 0;
 }
 
 // Paddle-catch rock-and-lock rifles (AK-47 / Golden AK-47) have no push-button mag release:
@@ -160,8 +178,10 @@ function LoadSoundsFor(KFWeapon W)
     {
         SndMagOut = Sound(DynamicLoadObject("KF_KSGSnd.KSG_Magout", class'Sound', True));
         SndMagIn = Sound(DynamicLoadObject("KF_KSGSnd.KSG_Magin", class'Sound', True));
-        SndBoltBack = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Back", class'Sound', True));
-        SndBoltFwd = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Forward", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_KSGSnd.KSG_Pullback", class'Sound', True));
+        if (SndBoltBack == None) SndBoltBack = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Back", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_KSGSnd.KSG_Pullfwd", class'Sound', True));
+        if (SndBoltFwd == None) SndBoltFwd = Sound(DynamicLoadObject("KF_ShotgunDragonsBreathSnd.TrenchGun_Pump_Forward", class'Sound', True));
     }
     else if (W.IsA('AK47AssaultRifle'))
     {
@@ -323,13 +343,18 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     bBoltActionRepeater = IsBoltActionRepeater(W);
     bCrossbowDraw = IsCrossbowDrawWeapon(W);
     bSingleNoEject = IsSingleNoEjectWeapon(W);
+    bPumpActionMag = IsPumpActionMagWeapon(W);
     bHasAct = (R.Visual != None && R.Visual.bGenActionFound);
-    bHasActionRack = NeedsActionRackOnEmpty(W, bHasAct);
+    bHasActionRack = bPumpActionMag || NeedsActionRackOnEmpty(W, bHasAct);
     LastKnownMag = Clamp(W.MagAmmoRemaining, 0, Max(1, W.MagCapacity));
     bMagInserted = (LastKnownMag > 0) || (!bSingleNoEject && !bBoltActionSingle && !bCrossbowDraw);
     bChambered = (LastKnownMag > 0);
     bStringCocked = (LastKnownMag > 0);
-    bNeedsRack = (!bChambered && bMagInserted && bHasActionRack);
+    bEmptyBoltLocked = (bPumpActionMag && LastKnownMag <= 0);
+    bPumpPulled = bEmptyBoltLocked;
+    bPumpLatched = False;
+    bPumpAnchorValid = False;
+    bNeedsRack = bEmptyBoltLocked || (!bChambered && bMagInserted && bHasActionRack);
     bBoltOpenForLoad = False;
     bHoldingMag = False; bHeldMagFresh = False; bPullingSeatedMag = False; bActionHeld = False;
     bPullSoundPlayed = False; bActionPalmValid = False;
@@ -340,6 +365,7 @@ function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)
     if (EjectedRealMag != None) { EjectedRealMag.Destroy(); EjectedRealMag = None; }
     bHeldRealMagInit = False; bEjectedRealMagInit = False;
     if (bCrossbowDraw && bStringCocked) ActionTravel = 1.0;
+    else if (bEmptyBoltLocked) ActionTravel = 0.85;
     LoadSoundsFor(W);
     return True;
 }
@@ -657,10 +683,10 @@ function bool ReservesOffhand()
     OffPos = Rig.OffhandPosition();
     ChestPos = Rig.ChestAmmoPosition();
     if (ReserveRounds() > 0 && VSize(OffPos - ChestPos) < Rig.GetSlotRadius(7) * Units) return True;
-    bPriorityRack = bNeedsRack || (bBoltActionSingle && !bChambered)
+    bPriorityRack = (!bPumpActionMag && bNeedsRack) || (bBoltActionSingle && !bChambered)
         || (bBoltActionRepeater && !bChambered && bMagInserted)
         || (bCrossbowDraw && !bStringCocked);
-    if ((bPriorityRack || (bHasActionRack && bMagInserted)) && Rig.Visual != None)
+    if (!bPumpActionMag && (bPriorityRack || (bHasActionRack && bMagInserted)) && Rig.Visual != None)
     {
         ActRad = 0.125 * Units;
         if (!bPriorityRack) ActRad = 0.090 * Units;
@@ -704,14 +730,33 @@ function bool EjectSeatedMagazine(optional bool bFlicked)
     // Preserve +1 round in chamber on tactical reload!
     if (Gun.MagAmmoRemaining > 0)
     {
-        bChambered = True;
-        bNeedsRack = False;
-        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 1;
+        if (bPumpActionMag && bNeedsRack)
+        {
+            // Shot fired without pumping yet: spent shell is still in chamber, no live round chambered.
+            bChambered = False;
+            bNeedsRack = True;
+            if (bEmptyBoltLocked) ActionTravel = 0.85;
+            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
+        }
+        else
+        {
+            bChambered = True;
+            bNeedsRack = False;
+            bEmptyBoltLocked = False;
+            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 1;
+        }
     }
     else
     {
         bChambered = False;
         bNeedsRack = bHasActionRack;
+        if (bPumpActionMag)
+        {
+            bEmptyBoltLocked = True;
+            bPumpPulled = True;
+            bPumpAnchorValid = False;
+            ActionTravel = 0.85;
+        }
         if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
     }
     LastKnownMag = Gun.MagAmmoRemaining;
@@ -862,7 +907,9 @@ function bool EjectOrReleaseAction()
         return True;
     }
     // 1. If fresh mag is already seated and bolt just needs release, B acts as bolt catch release!
-    if (bMagInserted && bNeedsRack && Gun.MagAmmoRemaining > 0)
+    // On HSG-1 pump-action shotgun, B releases an empty-locked bolt after inserting a fresh mag
+    // (between normal shots, the player must physically pump the forend!).
+    if (bMagInserted && bNeedsRack && Gun.MagAmmoRemaining > 0 && (!bPumpActionMag || bEmptyBoltLocked))
     {
         CompleteRack();
         return True;
@@ -941,7 +988,16 @@ function SeatMagazine(bool bFresh, int PartialRounds)
     Rig.LastTotalAmmo = Gun.AmmoAmount(0);
     if (!bChambered)
     {
-        if (bHasActionRack && Gun.MagAmmoRemaining > 0)
+        if (bPumpActionMag && bEmptyBoltLocked)
+        {
+            // Keep HSG-1 bolt visibly locked open until player pushes Reload (B) or manually resets the bolt/pump forward!
+            bChambered = False;
+            bNeedsRack = True;
+            bPumpPulled = True;
+            bPumpAnchorValid = False;
+            ActionTravel = 0.85;
+        }
+        else if (bHasActionRack && Gun.MagAmmoRemaining > 0)
             bNeedsRack = True;
         else if (Gun.MagAmmoRemaining > 0)
         {
@@ -959,8 +1015,17 @@ function CompleteRack()
     if (Gun == None || Rig == None) return;
     bActionHeld = False;
     bBoltOpenForLoad = False;
-    // Keep ActionTravel pulled back on release so the bolt visibly slams forward instead of snapping invisibly!
-    if (bBoltActionSingle || bBoltActionRepeater)
+    if (bPumpActionMag)
+    {
+        bEmptyBoltLocked = False;
+        bPumpPulled = False;
+        bPumpAnchorValid = False;
+        ActionTravel = 0.0;
+        BoltLift = 0.0;
+        PumpCount++;
+    }
+    // Keep ActionTravel pulled back on release so rifle bolts visibly slam forward instead of snapping invisibly!
+    else if (bBoltActionSingle || bBoltActionRepeater)
     {
         ActionTravel = 0.0;
         BoltLift = 0.0;
@@ -1006,6 +1071,25 @@ function ReconcileShots()
             bBoltOpenForLoad = False;
             if (CurMag <= 0) bNeedsRack = True;
             else bNeedsRack = True;
+        }
+        else if (bPumpActionMag)
+        {
+            // HSG-1 Shotgun: pump-action after every shot; firing the last round locks the bolt open
+            // until a fresh magazine is seated AND either Reload (B) is pushed or the bolt/pump is manually reset!
+            bChambered = False;
+            bNeedsRack = True;
+            bPumpAnchorValid = False;
+            if (CurMag <= 0)
+            {
+                bEmptyBoltLocked = True;
+                bPumpPulled = True;
+                ActionTravel = 0.85;
+            }
+            else
+            {
+                bEmptyBoltLocked = False;
+                bPumpPulled = False;
+            }
         }
         else if (CurMag <= 0)
         {
@@ -1173,12 +1257,13 @@ function Update(float RealDelta)
 {
     local vector OffPos, GunPos, MagWell, HeldPos, ChestPos, RelHand, RenderMagPos;
     local rotator OffRot, GunRot, RenderMagRot;
-    local float Units, DistWell, DistChest, DistAct, GuideAlpha, PullM, TravelM, ActRad, SeatRad;
-    local bool bGrip, bUseBoneMag, bNeedsBoltPull;
+    local float Units, DistWell, DistChest, DistAct, GuideAlpha, PullM, TravelM, ActRad, SeatRad, PumpPerpM;
+    local bool bGrip, bUseBoneMag, bNeedsBoltPull, bOnPumpNow;
 
     if (Rig == None || Gun == None || Rig.Gun != Gun || Rig.Visual == None || Rig.bHolstered)
     {
         bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False;
+        bPumpLatched = False; bPumpAnchorValid = False;
         UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
         UpdateBreechRoundVisual(50.0);
         return;
@@ -1205,6 +1290,9 @@ function Update(float RealDelta)
     if (!Rig.OffhandTracked())
     {
         bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False;
+        bPumpLatched = False; bPumpAnchorValid = False;
+        if (ShouldHoldPumpLockOpen(bPumpActionMag, bEmptyBoltLocked, bNeedsRack))
+            ActionTravel = 0.85;
     }
     else
     {
@@ -1214,10 +1302,10 @@ function Update(float RealDelta)
             DistChest = VSize(OffPos - ChestPos);
             DistAct = DistanceToActionHandle(OffPos, Units);
             DistWell = DistanceToMagBody(OffPos, Units);
-            bNeedsBoltPull = bNeedsRack || (bBoltActionSingle && !bChambered)
+            bNeedsBoltPull = !bPumpActionMag && (bNeedsRack || (bBoltActionSingle && !bChambered)
                 || (bBoltActionRepeater && !bChambered && bMagInserted)
                 || (bCrossbowDraw && !bStringCocked)
-                || (bHasActionRack && bMagInserted);
+                || (bHasActionRack && bMagInserted));
 
             if (bNeedsBoltPull && DistAct < ActRad && (bMagInserted || bBoltActionSingle || bCrossbowDraw))
             {
@@ -1326,8 +1414,111 @@ function Update(float RealDelta)
             }
         }
 
-        // 4. Physically pulling/pushing the bolt, Crossbow drawstring, or charging handle!
-        if (bActionHeld)
+        // 4. Physically pumping HSG-1 forend (sticky 2H pump + empty bolt-lock manual reset),
+        //    OR pulling/pushing rifle bolt, Crossbow drawstring, or charging handle!
+        if (bPumpActionMag)
+        {
+            bActionHeld = False;
+            if ((bNeedsRack || bEmptyBoltLocked) && !bHoldingMag && !bPullingSeatedMag)
+            {
+                RelHand = (OffPos - GunPos) << GunRot;
+                PumpPerpM = Sqrt(RelHand.Y * RelHand.Y + RelHand.Z * RelHand.Z) / Units;
+                bOnPumpNow = class'KFVRChamberReload'.static.ShouldKeepPumpLatched(bPumpLatched, Rig.bSupportHeld, Rig.OffhandGrip(), PumpPerpM, RelHand.X / Units);
+                bPumpLatched = bOnPumpNow;
+
+                if (bEmptyBoltLocked)
+                {
+                    if (CanPushPumpToCloseBolt(bPumpActionMag, bEmptyBoltLocked, bMagInserted, Gun.MagAmmoRemaining))
+                    {
+                        if (bOnPumpNow)
+                        {
+                            if (!bPumpAnchorValid)
+                            {
+                                bPumpAnchorValid = True;
+                                PumpRearX = RelHand.X;
+                            }
+                            if (RelHand.X < PumpRearX) PumpRearX = RelHand.X;
+                            ActionTravel = FClamp(0.85 * (1.0 - ((RelHand.X - PumpRearX) / Units) / 0.050), 0.0, 0.85);
+                            if ((RelHand.X - PumpRearX) >= 0.038 * Units)
+                                CompleteRack();
+                        }
+                        else
+                        {
+                            bPumpAnchorValid = False;
+                            // NEVER auto-close empty-locked bolt: stays visibly locked open until Reload (B) or manual forward reset!
+                            ActionTravel = 0.85;
+                        }
+                    }
+                    else
+                    {
+                        bPumpAnchorValid = False;
+                        ActionTravel = 0.85;
+                    }
+                }
+                else if (bMagInserted && Gun.MagAmmoRemaining > 0)
+                {
+                    // Normal between-shot HSG-1 pump: pull rearward >= 5.8cm (KSG_Pullback) -> push forward >= 4.0cm (KSG_Pullfwd)!
+                    if (bOnPumpNow)
+                    {
+                        if (!bPumpAnchorValid)
+                        {
+                            bPumpAnchorValid = True;
+                            PumpStartX = RelHand.X;
+                            PumpRearX = RelHand.X;
+                        }
+                        if (!bPumpPulled)
+                        {
+                            if (RelHand.X > PumpStartX) PumpStartX = RelHand.X;
+                            ActionTravel = FClamp(((PumpStartX - RelHand.X) / Units) / 0.072, 0.0, 1.0);
+                            if ((PumpStartX - RelHand.X) >= 0.058 * Units)
+                            {
+                                bPumpPulled = True;
+                                PumpRearX = RelHand.X;
+                                ActionTravel = 1.0;
+                                PlayFoley(SndBoltBack, 0.92);
+                                Rig.PulseLeft(0.34, 20); Rig.PulseRight(0.26, 16);
+                            }
+                        }
+                        else
+                        {
+                            if (RelHand.X < PumpRearX) PumpRearX = RelHand.X;
+                            ActionTravel = FClamp(1.0 - ((RelHand.X - PumpRearX) / Units) / 0.055, 0.0, 1.0);
+                            if ((RelHand.X - PumpRearX) >= 0.040 * Units)
+                                CompleteRack();
+                        }
+                    }
+                    else
+                    {
+                        bPumpAnchorValid = False;
+                        if (bPumpPulled)
+                        {
+                            // Releasing grip after full rearward pull springs forend forward & chambers next shell!
+                            CompleteRack();
+                        }
+                        else
+                        {
+                            ActionTravel = FMax(0.0, ActionTravel - RealDelta * 10.0);
+                        }
+                    }
+                }
+                else
+                {
+                    bPumpAnchorValid = False;
+                    ActionTravel = FMax(0.0, ActionTravel - RealDelta * 10.0);
+                }
+            }
+            else if (ShouldHoldPumpLockOpen(bPumpActionMag, bEmptyBoltLocked, bNeedsRack))
+            {
+                bPumpLatched = False; bPumpAnchorValid = False;
+                ActionTravel = 0.85;
+            }
+            else
+            {
+                bPumpLatched = False; bPumpAnchorValid = False; bPumpPulled = False;
+                ActionTravel = FMax(0.0, ActionTravel - RealDelta * 12.0);
+            }
+        }
+        else if (bActionHeld)
         {
             RelHand = (OffPos - GunPos) << GunRot;
             TravelM = 0.075;
@@ -1516,7 +1707,10 @@ function Update(float RealDelta)
 function ClearPose()
 {
     bHoldingMag = False; bPullingSeatedMag = False; bActionHeld = False; bActionPalmValid = False; bMagPullPalmValid = False;
-    ActionTravel = 0.0; MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
+    bPumpLatched = False; bPumpAnchorValid = False;
+    if (ShouldHoldPumpLockOpen(bPumpActionMag, bEmptyBoltLocked, bNeedsRack)) ActionTravel = 0.85;
+    else ActionTravel = 0.0;
+    MagFlickSeatCooldown = 0.0; EjectedMagTimer = 0.0;
     if (Rig != None && Rig.Visual != None) Rig.Visual.ClearGenericPhysicalPose();
     UpdateHeldFallbackProp(False, vect(0,0,0), rot(0,0,0), 50.0);
     if (BreechRoundProp != None) BreechRoundProp.bHidden = True;

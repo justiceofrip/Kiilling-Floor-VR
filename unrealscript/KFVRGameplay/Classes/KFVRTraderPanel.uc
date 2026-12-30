@@ -534,6 +534,7 @@ function CloseShop()
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
     HideRackProps();
+    Catalog.Length = 0;
     if (Rig != None)
     {
         Rig.RestoreTraderWeapon(PreviousGun);
@@ -1600,6 +1601,7 @@ simulated function Destroyed()
 {
     local int I;
     CloseShop();
+    Catalog.Length = 0;
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (PointerDot != None) { PointerDot.Skins[0] = None; PointerDot.Destroy(); PointerDot = None; }
     if (PreviewScreen != None) { PreviewScreen.Skins[0] = None; PreviewScreen.Destroy(); PreviewScreen = None; }

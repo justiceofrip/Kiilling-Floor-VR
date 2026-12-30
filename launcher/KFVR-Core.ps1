@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.41-preview'
+$script:KfvrVersion = 'v0.2.42-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -496,7 +496,8 @@ function Prepare-KfvrProfile {
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'Use16bitTextures' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseTripleBuffering' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'ReduceMouseLag' 'False'
-    $engText = Set-KfvrIniValue $engText 'Engine.GameEngine' 'CacheSizeMegs' '64'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UsePrecaching' 'False'
+    $engText = Set-KfvrIniValue $engText 'Engine.GameEngine' 'CacheSizeMegs' '32'
     $engText = Set-KfvrIniValue $engText 'Engine.LevelInfo' 'MaxClientFrameRate' "$MaxFps.000000"
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'StartupFullscreen' 'False'
     # In VR mode the 64-bit KFVRXrHost spectator mirror handles desktop display, so shrink

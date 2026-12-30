@@ -276,7 +276,6 @@ function EnforceChurchHubDoorsAndTrader()
             Trig.bAlwaysShowMessage = False;
             Trig.SetCollision(False, False, False);
             Trig.Disable('Touch');
-            Trig.Disable('UsedBy');
         }
     }
 

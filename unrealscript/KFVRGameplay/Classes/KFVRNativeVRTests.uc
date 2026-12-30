@@ -683,6 +683,18 @@ function int Main(string Parms)
         && !class'KFVRChurchSpawnPoint'.default.bNoDelete,
         "Normal player-height 3D rig dummy rests flush on church floor, ChurchHub bounds separate nave vs street, and ChurchSpawnPoint is dynamic");
 
+    // 33. v0.2.42: HSG-1 pump-action & empty bolt-lock pure helpers + version bump
+    Check(class'KFVRUniversalReload'.static.ShouldHoldPumpLockOpen(True, True, True)
+        && !class'KFVRUniversalReload'.static.ShouldHoldPumpLockOpen(True, False, True)
+        && !class'KFVRUniversalReload'.static.ShouldHoldPumpLockOpen(False, True, True)
+        && class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 12)
+        && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, False, 12)
+        && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
+        && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
+        && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.42-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.42-preview version tag resolve cleanly");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

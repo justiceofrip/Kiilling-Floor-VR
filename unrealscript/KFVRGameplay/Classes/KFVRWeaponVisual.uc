@@ -1158,7 +1158,8 @@ simulated function DiscoverGenericReloadBones(Weapon Source)
     // Only prioritize 'Pump Handle' / 'Pump' ahead of 'Charging Handle' / 'Bolt' on genuine
     // pump-action shotguns (Shotgun, CamoShotgun, TrenchGun, KSG); rifles like M4AssaultRifle
     // carry a leftover 'Pump Handle' bone in their skeleton and MUST bind 'Charging Handle'!
-    if (class'KFVRChamberReload'.static.IsPumpAction(KFWeapon(Source)))
+    if (class'KFVRChamberReload'.static.IsPumpAction(KFWeapon(Source))
+        || class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(KFWeapon(Source)))
     {
         ActCands[0]='Pump Handle'; ActCands[1]='Pump'; ActCands[2]='Charging_Handle';
         ActCands[3]='ChargingHandle'; ActCands[4]='Charging Handle'; ActCands[5]='Charging_Bolt';
@@ -1425,7 +1426,8 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
     {
         T=FClamp(ActionTravel01,0.0,1.0);
         if (T<=0.001 && FireBlowback>0.001 && SourceWeapon!=None
-            && !SourceWeapon.IsA('Crossbow') && !SourceWeapon.IsA('M99SniperRifle') && !SourceWeapon.IsA('SPSniperRifle'))
+            && !SourceWeapon.IsA('Crossbow') && !SourceWeapon.IsA('M99SniperRifle') && !SourceWeapon.IsA('SPSniperRifle')
+            && !SourceWeapon.IsA('KSGShotgun'))
             T=FClamp(FireBlowback*1.15,0.0,1.0);
         if (SourceWeapon!=None && SourceWeapon.IsA('Crossbow'))
         {
@@ -1438,6 +1440,7 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
         {
             TravelM=0.082;
             if (SourceWeapon!=None && SourceWeapon.IsA('M99SniperRifle')) TravelM=0.115;
+            else if (SourceWeapon!=None && SourceWeapon.IsA('KSGShotgun')) TravelM=0.095;
             SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),True),1.0);
             if (bGenSecActionFound && bGenSecActionCalibrated)
                 SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
@@ -1535,7 +1538,8 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
             return;
         }
         // Generic auto-discovered rifle/SMG/shotgun bolt blowback on every shot!
-        if (bBlowbackActive && bGenActionFound && bGenActionCalibrated)
+        if (bBlowbackActive && bGenActionFound && bGenActionCalibrated
+            && (SourceWeapon==None || !SourceWeapon.IsA('KSGShotgun')))
         {
             if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
             Travel=FClamp(FireBlowback*1.15,0.0,1.0);
