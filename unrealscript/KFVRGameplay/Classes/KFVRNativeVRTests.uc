@@ -665,6 +665,24 @@ function int Main(string Parms)
         && class'KFVRTraderPanel'.static.FormatHubPriceTag(1500, False) == "1500",
         "Lobby splits live KF1 stock Perk LevelEffects cleanly and Church Hub Trader prices render FREE");
 
+    // 32. v0.2.41: Back-holster bounding-box backup, full player-height 3D Rig dummy (no red ring),
+    // and direct Church Hub spawn bounds / non-static ChurchSpawnPoint
+    Check(class'KFVRWeaponRig'.static.IsInBackHolsterBox(vect(-0.25, 0.28, 0.28))
+        && class'KFVRWeaponRig'.static.IsInBackHolsterBox(vect(-0.38, -0.30, -0.40))
+        && !class'KFVRWeaponRig'.static.IsInBackHolsterBox(vect(0.30, 0.10, -0.20))
+        && class'KFVRWeaponRig'.static.IsInRigBoundingBox(vect(0.10, 0.40, -0.75), True)
+        && !class'KFVRWeaponRig'.static.IsInRigBoundingBox(vect(0.26, 0.10, -0.25), False)
+        && !class'KFVRWeaponRig'.static.IsInRigBoundingBox(vect(0.45, 0.15, -0.20), True)
+        && Abs(class'KFVRWeaponRig'.static.WorldToTorsoLocalM(vect(100, 15, 20), vect(100, 0, 0), rot(0, 0, 0), 50.0).Y - 0.30) < 0.01,
+        "Back-holster & body-rig bounding-box backup catches over-shoulder/behind-back reaches while blocking forward CQB false grabs");
+    Check(Abs(class'KFVRHolsterProps'.static.ChurchAlcoveMannequinUnits() - 58.0) < 0.01
+        && Abs((class'KFVRHolsterProps'.static.ChurchAlcoveMannequinHead().Z - 1.62 * class'KFVRHolsterProps'.static.ChurchAlcoveMannequinUnits()) - (-3833.5)) < 0.1
+        && class'KFVRDevMutator'.static.IsInsideChurchHubBounds(class'KFVRDevMutator'.static.ChurchHubSpawnPosForSlot(0))
+        && !class'KFVRDevMutator'.static.IsInsideChurchHubBounds(vect(-2879.75, 1524.63, -3816.0))
+        && !class'KFVRChurchSpawnPoint'.default.bStatic
+        && !class'KFVRChurchSpawnPoint'.default.bNoDelete,
+        "Normal player-height 3D rig dummy rests flush on church floor, ChurchHub bounds separate nave vs street, and ChurchSpawnPoint is dynamic");
+
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
     return 0;

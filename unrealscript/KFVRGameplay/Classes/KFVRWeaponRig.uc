@@ -873,6 +873,147 @@ function vector DockPosition(int Slot)
     Off = GetSlotOffset(Slot);
     return Tracking.HeadPosition + (X * Off.X + Y * Off.Y + Z * Off.Z) * Tracking.UnitsPerMetre;
 }
+
+// Convert a world-space point into torso-local metres (X=forward, Y=right, Z=up from HeadPos).
+static function vector WorldToTorsoLocalM(vector WorldPos, vector HeadPos, rotator TorsoRot, float Units)
+{
+    local vector X, Y, Z, D, OutV;
+    if (Units < 1.0) return vect(0, 0, 0);
+    GetAxes(TorsoRot, X, Y, Z);
+    D = (WorldPos - HeadPos) / Units;
+    OutV.X = D dot X;
+    OutV.Y = D dot Y;
+    OutV.Z = D dot Z;
+    return OutV;
+}
+
+// Generous over-shoulder / behind-back bounding box (torso-local metres from HeadPos).
+// Eliminates finicky back grabs even when reaching high over either shoulder, deep behind
+// the back, or while looking sideways.
+static function bool IsInBackHolsterBox(vector LocalM)
+{
+    return LocalM.X <= 0.08 && LocalM.X >= -0.68
+        && Abs(LocalM.Y) <= 0.62
+        && LocalM.Z >= -0.62 && LocalM.Z <= 0.45;
+}
+
+// Full body rig bounding-box backup (torso-local metres from HeadPos).
+// Uses a tighter forward plane when already holding a weapon so close-quarters aiming never
+// triggers an accidental swap, while empty hands get generous chest/hip coverage.
+static function bool IsInRigBoundingBox(vector LocalM, bool bEmptyHanded)
+{
+    local float MaxFwd;
+    if (bEmptyHanded) MaxFwd = 0.30;
+    else MaxFwd = 0.22;
+    return LocalM.X >= -0.68 && LocalM.X <= MaxFwd
+        && Abs(LocalM.Y) <= 0.56
+        && LocalM.Z >= -0.98 && LocalM.Z <= 0.45;
+}
+
+// Shared two-stage holster grab selector (used by Grip draw AND KFVRHolsterProps hover haptics):
+//   Stage 1: Exact configured slot grab sphere (preserves custom 3D Rig Editor positions/radii).
+//   Stage 2 (Backup):
+//     - Inside over-shoulder / behind-back box -> grabs closest holstered back weapon (Slot 2/3),
+//       falling back to closest holstered weapon/equipment if back slots are empty.
+//     - Inside full body rig bounding box -> grabs closest holstered weapon/equipment.
+function int FindBestHolsterGrabIndex(vector HandPos)
+{
+    local int I, Slot, BestIdx;
+    local float Units, D, BestD, SlotRad;
+    local vector LocalM;
+    local KFWeapon W;
+    local bool bInBackBox, bInBodyBox;
+
+    if (!bTracking || Tracking.UnitsPerMetre < 1.0) return -1;
+    Units = Tracking.UnitsPerMetre;
+
+    // Stage 1: Exact configured slot spheres
+    BestIdx = -1;
+    BestD = 0.55 * Units;
+    for (I = 0; I < InventoryCount; I++)
+    {
+        W = InventoryWeapons[I];
+        if ((I == ActiveIndex && !bHolstered) || W == None || InventoryVisualFailed[I] != 0) continue;
+        if (OffhandTools != None && OffhandTools.IsHoldingWeapon(W)) continue;
+        if (W.Class == class'Frag' && W.AmmoAmount(0) <= 0) continue;
+        Slot = Clamp(InventorySlots[I], 0, 7);
+        SlotRad = GetSlotRadius(Slot) * Units;
+        D = VSize(HandPos - DockPosition(Slot));
+        if (D < SlotRad && D < BestD)
+        {
+            BestD = D;
+            BestIdx = I;
+        }
+    }
+    if (BestIdx >= 0) return BestIdx;
+
+    // Stage 2: Bounding-box closest-weapon backup
+    LocalM = WorldToTorsoLocalM(HandPos, Tracking.HeadPosition, GetTorsoRotation(), Units);
+    bInBackBox = IsInBackHolsterBox(LocalM);
+    bInBodyBox = IsInRigBoundingBox(LocalM, bHolstered);
+    if (!bInBackBox && !bInBodyBox) return -1;
+
+    // Stage 2A: Behind-back / over-shoulder zone prioritizes back weapons (Slot 2 primary, Slot 3 melee)
+    if (bInBackBox)
+    {
+        BestIdx = -1;
+        BestD = 0.90 * Units;
+        for (I = 0; I < InventoryCount; I++)
+        {
+            W = InventoryWeapons[I];
+            if ((I == ActiveIndex && !bHolstered) || W == None || InventoryVisualFailed[I] != 0) continue;
+            if (OffhandTools != None && OffhandTools.IsHoldingWeapon(W)) continue;
+            Slot = Clamp(InventorySlots[I], 0, 7);
+            if (Slot != 2 && Slot != 3) continue;
+            D = VSize(HandPos - DockPosition(Slot));
+            if (D < BestD)
+            {
+                BestD = D;
+                BestIdx = I;
+            }
+        }
+        if (BestIdx >= 0) return BestIdx;
+    }
+
+    // Stage 2B: General body rig bounding box -> closest holstered weapon/equipment
+    BestIdx = -1;
+    BestD = 0.62 * Units;
+    for (I = 0; I < InventoryCount; I++)
+    {
+        W = InventoryWeapons[I];
+        if ((I == ActiveIndex && !bHolstered) || W == None || InventoryVisualFailed[I] != 0) continue;
+        if (OffhandTools != None && OffhandTools.IsHoldingWeapon(W)) continue;
+        if (W.Class == class'Frag' && W.AmmoAmount(0) <= 0) continue;
+        Slot = Clamp(InventorySlots[I], 0, 7);
+        D = VSize(HandPos - DockPosition(Slot));
+        if (D < BestD)
+        {
+            BestD = D;
+            BestIdx = I;
+        }
+    }
+    return BestIdx;
+}
+
+// Matching stow-zone check on Grip release: exact configured slot sphere OR generous
+// over-shoulder / behind-back bounding box for Slot 2/3 back weapons.
+function bool IsInHolsterStowZone(vector HandPos, int Slot)
+{
+    local float Units;
+    local vector LocalM;
+    if (!bTracking || Tracking.UnitsPerMetre < 1.0) return False;
+    Units = Tracking.UnitsPerMetre;
+    Slot = Clamp(Slot, 0, 7);
+    if (VSize(HandPos - DockPosition(Slot)) < GetSlotRadius(Slot) * Units)
+        return True;
+    if (Slot == 2 || Slot == 3)
+    {
+        LocalM = WorldToTorsoLocalM(HandPos, Tracking.HeadPosition, GetTorsoRotation(), Units);
+        if (IsInBackHolsterBox(LocalM))
+            return True;
+    }
+    return False;
+}
 function SelectInventoryWeapon(int Index)
 {
     local KFWeapon Previous;
@@ -2516,7 +2657,7 @@ function UpdateRig(float Delta)
     local rotator GunRotation;
     local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown,bHasAltMode,bTwoHandedNow;
     local int I, BestHolsterIdx;
-    local float RealDelta, BestHolsterDist, HolsterDist, RecoilDecay;
+    local float RealDelta, RecoilDecay;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
@@ -2813,20 +2954,12 @@ function UpdateRig(float Delta)
     if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && GripDown && !bGripPrevious
         && (HolsterProps == None || !HolsterProps.IsHubRigEditorCapturingHand(bCfgLeftHanded)))
     {
-        BestHolsterIdx=-1;
-        BestHolsterDist=0.50*Tracking.UnitsPerMetre;
-        for (I=0;I<InventoryCount;I++)
-        {
-            if ((I==ActiveIndex && !bHolstered) || InventoryWeapons[I]==None || InventoryVisualFailed[I]!=0) continue;
-            HolsterDist=VSize(DominantHandPosition()-DockPosition(InventorySlots[I]));
-            if (HolsterDist<GetSlotRadius(InventorySlots[I])*Tracking.UnitsPerMetre && HolsterDist<BestHolsterDist)
-            { BestHolsterDist=HolsterDist; BestHolsterIdx=I; }
-        }
-        if (BestHolsterIdx>=0) SelectInventoryWeapon(BestHolsterIdx);
+        BestHolsterIdx = FindBestHolsterGrabIndex(DominantHandPosition());
+        if (BestHolsterIdx >= 0) SelectInventoryWeapon(BestHolsterIdx);
     }
     else if (!bRigEditMode && !bCfgRigDisabled && bGripArmed && !bHolstered && !GripDown && bGripPrevious && Level.TimeSeconds>=SpawnGraceUntil
         && (HolsterProps == None || !HolsterProps.IsHubRigEditorCapturingHand(bCfgLeftHanded))
-        && VSize(DominantHandPosition()-HolsterLocation)<GetSlotRadius(InventorySlots[ActiveIndex])*Tracking.UnitsPerMetre)
+        && IsInHolsterStowZone(DominantHandPosition(), InventorySlots[ActiveIndex]))
     { if (ManualReload!=None && ManualReload.Gun==Gun) ManualReload.StoreForSwitch(); if (ChamberReload!=None) ChamberReload.ClearPose(); if (UniversalReload!=None) UniversalReload.ClearPose(); if (KFVRTrackedDualies(Gun)!=None) KFVRTrackedDualies(Gun).StoreForSwitch(); bHolstered=True; ResetSupport(); HolsterCount++; PulseRight(0.2,15); }
     bGripPrevious=GripDown;
     if (!bHolstered && Gun!=None && CanDropWeapon(Gun))

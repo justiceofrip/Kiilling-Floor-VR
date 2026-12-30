@@ -7,6 +7,7 @@ var bool bSandbox, bSafeRoomMenu, bChurchHub, bHostLobbyStart, bDesktopCompanion
 var Pawn SandboxPawn, InitializedPawn;
 var ShopVolume ChurchShop;
 var KFVRRangeTarget ChurchTarget;
+var KFVRHubGameRules HubRules;
 var array<Pawn> HubPositionedPawns;
 var int HubMapIndex, HubDiffIndex, HubLengthIndex;
 var float HubCountdown;
@@ -14,6 +15,13 @@ var float HubCountdown;
 static function bool IsWestLondonMapName(string MapName)
 {
     return InStr(Caps(MapName), "WESTLONDON") >= 0;
+}
+
+static function bool IsInsideChurchHubBounds(vector Loc)
+{
+    return Loc.X >= -3120.0 && Loc.X <= -2120.0
+        && Loc.Y >= -320.0 && Loc.Y <= 920.0
+        && Loc.Z >= -3920.0 && Loc.Z <= -3400.0;
 }
 
 static function vector ChurchHubSpawnPosForSlot(int SlotIdx)
@@ -70,9 +78,125 @@ function PostBeginPlay()
     HubMapIndex = 0; HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
+    if (bChurchHub)
+    {
+        // Neutralize West London's exterior helicopter intro (ChopperProp1, ScriptedTriggers,
+        // Movers, street PlayerStart events) BEFORE any map actor initializes or player logs in,
+        // and route Login()/RestartPlayer() directly to Church nave spawn points on frame 0!
+        SilenceChurchHubChopper();
+        if (Level.Game != None)
+        {
+            HubRules = Spawn(class'KFVRHubGameRules', self);
+            if (HubRules != None)
+            {
+                HubRules.InitChurchStarts(self);
+                if (Level.Game.GameRulesModifiers == None)
+                    Level.Game.GameRulesModifiers = HubRules;
+                else
+                    Level.Game.GameRulesModifiers.AddGameRules(HubRules);
+            }
+        }
+    }
     // Defer SetupChurchHub() to Timer() so all map KFDoorMovers, KFUseTriggers, KFTraderDoors,
     // and ShopVolumes have completed their own PostBeginPlay() and InitialState setup first!
     SetTimer(0.25, True);
+}
+
+function bool CheckReplacement(Actor Other, out byte bSuperRelevant)
+{
+    if (bChurchHub && ScriptedTriggerController(Other) != None)
+        return False;
+    return Super.CheckReplacement(Other, bSuperRelevant);
+}
+
+function ModifyPlayer(Pawn Other)
+{
+    local PlayerController PC;
+    local rotator FaceAltar;
+    local int Slot;
+    Super.ModifyPlayer(Other);
+    if (!bChurchHub || Other == None) return;
+    PC = PlayerController(Other.Controller);
+    if (PC == None) return;
+    FaceAltar = rot(0, 0, 0);
+    if (!IsInsideChurchHubBounds(Other.Location))
+    {
+        Slot = HubPositionedPawns.Length;
+        Other.SetLocation(ChurchHubSpawnPosForSlot(Slot));
+    }
+    Other.Velocity = vect(0, 0, 0);
+    Other.SetRotation(FaceAltar);
+    PC.SetRotation(FaceAltar);
+    PC.ClientSetRotation(FaceAltar);
+    if (!HasPositionedHubPawn(Other))
+        HubPositionedPawns[HubPositionedPawns.Length] = Other;
+}
+
+function SilenceChurchHubChopper()
+{
+    local PlayerStart PS;
+    local ScriptedTrigger ST;
+    local ScriptedTriggerController STC;
+    local ChopperProp CP;
+    local Mover M;
+    if (!bChurchHub) return;
+
+    // Strip ChopperTakeOffTC/Chopper1FlyIn events from exterior street PlayerStarts
+    foreach AllActors(class'PlayerStart', PS)
+    {
+        if (PS.Event == 'ChopperTakeOffTC' || PS.Event == 'Chopper1FlyIn')
+            PS.Event = '';
+    }
+    // Neutralize ScriptedTrigger1 (Chopper1FlyIn) & ScriptedTrigger2 (ChopperTakeOffTC)
+    // before they can play helicopter intro sounds or animations
+    foreach AllActors(class'ScriptedTrigger', ST)
+    {
+        ST.Actions.Length = 0;
+        if (ST.TriggerController != None)
+        {
+            ST.TriggerController.Destroy();
+            ST.TriggerController = None;
+        }
+    }
+    foreach DynamicActors(class'ScriptedTriggerController', STC)
+    {
+        STC.Destroy();
+    }
+    // Hide, unlink mesh & silence ChopperProp1 (bNoDelete=True) so zero rotor/engine
+    // AnimNotify sounds or helicopter fly-in/takeoff animations can ever play
+    foreach AllActors(class'ChopperProp', CP)
+    {
+        CP.SetPropertyText("ChopperAnim", "Do_Nothing");
+        CP.SetPropertyText("ChopperTriggeredAnim", "Do_Nothing");
+        CP.bTriggered = False;
+        CP.bClientTriggered = False;
+        CP.bHidden = True;
+        CP.AmbientSound = None;
+        CP.SoundVolume = 0;
+        CP.StopAnimating(True);
+        CP.LinkMesh(None);
+        CP.SetCollision(False, False, False);
+        CP.Disable('Trigger');
+        if (CP.PlayerShadow != None) { CP.PlayerShadow.Destroy(); CP.PlayerShadow = None; }
+        if (CP.RealtimeShadow != None) { CP.RealtimeShadow.Destroy(); CP.RealtimeShadow = None; }
+    }
+    // Silence & hide chopper movers (Mover1, Mover2)
+    foreach AllActors(class'Mover', M)
+    {
+        if (M.Tag == 'ChopperTakeOffTC' || M.Tag == 'Chopper1FlyIn')
+        {
+            M.AmbientSound = None;
+            M.SoundVolume = 0;
+            M.OpeningSound = None;
+            M.OpenedSound = None;
+            M.ClosingSound = None;
+            M.ClosedSound = None;
+            M.MoveAmbientSound = None;
+            M.LoopSound = None;
+            M.bHidden = True;
+            M.Disable('Trigger');
+        }
+    }
 }
 
 function SetHubLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
@@ -115,6 +239,8 @@ function EnforceChurchHubDoorsAndTrader()
     local KFGameType KFG;
     local KFGameReplicationInfo KFGRI;
     if (!bChurchHub) return;
+
+    SilenceChurchHubChopper();
 
     // 1. Permanently lock & seal Church exit doors (DOOR 1 = ChurchFrontDoors, DOOR 2 = ChurchSideDoors)
     foreach AllActors(class'KFDoorMover', DM)

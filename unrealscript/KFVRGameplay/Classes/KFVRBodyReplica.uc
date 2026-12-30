@@ -8,7 +8,7 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.40-preview";
+const KFVR_NET_VERSION = "v0.2.41-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
@@ -903,8 +903,38 @@ simulated function ApplyClientChurchHubScene()
     local KFDoorMover DM;
     local KFUseTrigger Trig;
     local ShopVolume S;
+    local ChopperProp CP;
+    local Mover M;
     if (bClientHubInit || !bNetChurchHub) return;
     bClientHubInit = True;
+    foreach AllActors(class'ChopperProp', CP)
+    {
+        CP.SetPropertyText("ChopperAnim", "Do_Nothing");
+        CP.SetPropertyText("ChopperTriggeredAnim", "Do_Nothing");
+        CP.bHidden = True;
+        CP.AmbientSound = None;
+        CP.SoundVolume = 0;
+        CP.StopAnimating(True);
+        CP.LinkMesh(None);
+        CP.SetCollision(False, False, False);
+        if (CP.PlayerShadow != None) { CP.PlayerShadow.Destroy(); CP.PlayerShadow = None; }
+        if (CP.RealtimeShadow != None) { CP.RealtimeShadow.Destroy(); CP.RealtimeShadow = None; }
+    }
+    foreach AllActors(class'Mover', M)
+    {
+        if (M.Tag == 'ChopperTakeOffTC' || M.Tag == 'Chopper1FlyIn')
+        {
+            M.AmbientSound = None;
+            M.SoundVolume = 0;
+            M.OpeningSound = None;
+            M.OpenedSound = None;
+            M.ClosingSound = None;
+            M.ClosedSound = None;
+            M.MoveAmbientSound = None;
+            M.LoopSound = None;
+            M.bHidden = True;
+        }
+    }
     foreach AllActors(class'KFDoorMover', DM)
     {
         if (DM.Tag == 'ChurchFrontDoors' || DM.Tag == 'ChurchSideDoors')
