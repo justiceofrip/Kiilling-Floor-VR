@@ -434,6 +434,16 @@ function bool IsFreeHubMode()
     return Rig != None && Rig.bChurchHubMode;
 }
 
+static function bool ShouldUnlockDlcWeapons(LevelInfo.ENetMode NetMode, bool bFreeHub, bool bSandbox)
+{
+    return NetMode == NM_Standalone && (bFreeHub || bSandbox);
+}
+
+function bool IsFreeTestingUnlockMode()
+{
+    return ShouldUnlockDlcWeapons(Level.NetMode, IsFreeHubMode(), Rig != None && Rig.bSandboxMode);
+}
+
 static function string FormatHubPriceTag(int Price, bool bFreeHub)
 {
     if (bFreeHub) return "FREE";
@@ -705,6 +715,7 @@ static function byte CheckWeaponLockStatus(class<KFWeapon> Kind, KFSteamStatsAnd
 function byte GetWeaponLockStatus(class<KFWeapon> Kind)
 {
     local KFSteamStatsAndAchievements Stats;
+    if (IsFreeTestingUnlockMode()) return 0;
     if (Rig != None && Rig.PC != None)
         Stats = KFSteamStatsAndAchievements(Rig.PC.SteamStatsAndAchievements);
     return CheckWeaponLockStatus(Kind, Stats);
@@ -968,11 +979,13 @@ function SellBothDual(KFWeapon W)
 
 function ExecuteRow(int Row)
 {
-    local KFWeapon W, NewW;
+    local KFWeapon W, NewW, OldSingle;
     local class<KFWeapon> Kind, SingleBase;
     local class<KFWeaponPickup> P;
+    local KFSteamStatsAndAchievements Stats;
+    local Inventory Inv, NextInv;
     local int Idx, Pages;
-    local bool bHadSingle;
+    local bool bHadSingle, bDirectSpawn;
     if (!Eligible() || Customer.PlayerReplicationInfo == None || Row < 0 || Row > 8) { RejectedCount++; return; }
     Snapshot();
     // Clicking the Favourite Star works on ANY weapon row regardless of cash/weight affordability!
@@ -1036,12 +1049,35 @@ function ExecuteRow(int Row)
             SingleBase = SingleBaseClassForDualClass(Kind);
             bHadSingle = OwnsAnySubclassOf(SingleBase);
             LastPrice = WeaponPrice(Kind);
-            if (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow())
+            bDirectSpawn = (bCheatAnyShop && Level.NetMode == NM_Standalone && !Customer.CanBuyNow());
+            if (!bDirectSpawn && IsFreeTestingUnlockMode())
             {
+                if (Rig != None && Rig.PC != None)
+                    Stats = KFSteamStatsAndAchievements(Rig.PC.SteamStatsAndAchievements);
+                if (CheckWeaponLockStatus(Kind, Stats) != 0)
+                    bDirectSpawn = True;
+            }
+            if (bDirectSpawn)
+            {
+                if (bHadSingle && SingleBase != None)
+                {
+                    for (Inv = Customer.Inventory; Inv != None; Inv = NextInv)
+                    {
+                        NextInv = Inv.Inventory;
+                        OldSingle = KFWeapon(Inv);
+                        if (OldSingle != None && ClassIsChildOf(OldSingle.Class, SingleBase))
+                        {
+                            OldSingle.StopFire(0); OldSingle.StopFire(1);
+                            Customer.DeleteInventory(OldSingle);
+                            OldSingle.Destroy();
+                        }
+                    }
+                }
                 NewW = Spawn(Kind, Customer);
                 if (NewW != None)
                 {
-                    Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
+                    if (!IsFreeHubMode())
+                        Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
                     NewW.SellValue = int(LastPrice * 0.75);
                     NewW.GiveTo(Customer);
                     BuyCount++;

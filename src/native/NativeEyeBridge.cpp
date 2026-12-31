@@ -84,7 +84,7 @@ struct State {
     void* resetTarget=nullptr;
     Reset resetOriginal=nullptr;
     bool resetEnabled=false,resetAttempted=false,loggedFirstPublish=false,loggedFirstMirror=false;
-    bool loggedFirstPresent=false,loggedFrame60Diag=false;
+    bool loggedFirstPresent=false,loggedFrame60Diag=false,loggedBaselineVa=false;
     bool suppressDesktop=false,blitDesktopMirror=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false;
     D3DSURFACE_DESC mirrorDescription{},mirrorTextureDescription{};
     D3DTEXTUREFILTERTYPE mirrorFilter=D3DTEXF_NONE;
@@ -266,9 +266,9 @@ thread_local bool gInVaLog=false;
 
 LPVOID WINAPI VirtualAllocDiagHook(LPVOID lpAddress,SIZE_T dwSize,DWORD flAllocationType,DWORD flProtect){
     LPVOID ret=gVirtualAllocOrig(lpAddress,dwSize,flAllocationType,flProtect);
-    if(ret&&(flAllocationType&MEM_RESERVE)&&dwSize>=32u*1024u*1024u&&!gInVaLog){
+    if(ret&&(flAllocationType&MEM_RESERVE)&&dwSize>=16u*1024u*1024u&&!gInVaLog){
         const unsigned idx=gBigReserveLogCount.fetch_add(1,std::memory_order_relaxed);
-        if(idx<48u){
+        if(idx<64u){
             gInVaLog=true;
             void* caller=_ReturnAddress();
             HMODULE mod=nullptr;
@@ -297,12 +297,18 @@ LPVOID WINAPI VirtualAllocDiagHook(LPVOID lpAddress,SIZE_T dwSize,DWORD flAlloca
 }
 
 void WatchdogCheckVA() noexcept {try{
+    if(!s.loggedBaselineVa&&s.frame>=60){
+        s.loggedBaselineVa=true;
+        LogVaBreakdown("frame60");
+    }
     const auto now=GetTickCount64();
     if(now-s.lastVaWatchTick<8000)return;
     s.lastVaWatchTick=now;
     const unsigned avail=AvailableVirtualMB();
-    // Periodically trim NVIDIA/DXGI D3D11 deferred staging pools (s.d11 has no swapchain Present!)
-    if(avail<1200u||(now-s.lastTrimTick>=30000)){
+    // Periodically evict cold D3D9POOL_MANAGED textures (critical on NVIDIA 32-bit D3D9On12!)
+    // and trim DXGI deferred staging pools when 32-bit VA headroom tightens.
+    if(avail<850u||(now-s.lastTrimTick>=30000)){
+        if(s.device&&avail<850u)static_cast<void>(s.device->EvictManagedResources());
         TrimDxgiDevice(s.d11.Get());
         s.lastTrimTick=now;
     }
@@ -817,14 +823,31 @@ bool EyeBridgeClosed() noexcept{return s.closed.load(std::memory_order_acquire);
 void EyeBridgeOnLevelTravel() noexcept {try{
     if(s.closed.load(std::memory_order_acquire))return;
     if(s.thread&&s.thread!=GetCurrentThreadId())return;
-    // Release BOTH stereo FAuxRenderTargets AND D3D9GpuPair shared/D3D11 surfaces + Trim DXGI
-    // during LoadMap so heavy maps (KF-Stronghold, KF-Farm) get +320-400 MB extra 32-bit VA!
-    ReleaseDeviceResources();
+    // Release UE2's default-pool stereo FAuxRenderTargets + evict D3D9POOL_MANAGED textures
+    // across map travel WITHOUT destroying & recreating D3D9GpuPair's ID3D12CommandQueue
+    // (recreating D3D12 command queues leaks +64-128 MB of 32-bit MEM_RESERVE arenas per
+    // map load on NVIDIA D3D9On12 drivers!).
+    for(auto& eye:s.eyes)eye.Reset();
+    s.mirrorTexture.Reset();
+    if(s.transfer.GpuSelected()){
+        if(!s.transfer.Drain()){
+            ReleaseDeviceResources();
+        }else{
+            if(s.deviceReleaseHook)s.deviceReleaseHook();
+            s.mirrorReady=false;
+            s.desktopReplacedPending=false;
+            if(s.stage==Stage::Rendered||s.stage==Stage::Publish||s.stage==Stage::Feedback)s.stage=Stage::Skip;
+            else s.stage=Stage::Idle;
+        }
+    }else{
+        ReleaseDeviceResources();
+    }
+    if(s.device)static_cast<void>(s.device->EvictManagedResources());
     TrimDxgiDevice(s.d11.Get());
     const unsigned avail=AvailableVirtualMB();
     s.lastLoggedAvailVa=avail;
-    char buf[192]{};
-    std::snprintf(buf,sizeof(buf),"Level travel: released stereo FAuxRenderTargets + D3D9GpuPair & trimmed DXGI (availVA=%uMB).",avail);
+    char buf[224]{};
+    std::snprintf(buf,sizeof(buf),"Level travel: released FAuxRenderTargets, drained GPU pair, evicted D3D9 managed textures (availVA=%uMB).",avail);
     WriteBridgeLog(buf);
     if(avail<850u)LogVaBreakdown("level_travel");
 }catch(...){}}

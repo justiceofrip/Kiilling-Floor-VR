@@ -96,6 +96,13 @@ static function bool IsPaddleMagRelease(KFWeapon W)
     return W != None && W.IsA('AK47AssaultRifle');
 }
 
+// Open-bolt rifles (MKb42(H)) fire from a rear-latched bolt; on empty, the bolt closes FORWARD
+// to the front of the left-side slot (+9.5 cm) and must be pulled REARWARD to latch back!
+static function bool IsOpenBoltRifle(KFWeapon W)
+{
+    return W != None && W.IsA('MKb42AssaultRifle');
+}
+
 static function bool CanMagFlickKnockout(bool bInserted, bool bFreshHeld, float DistMagBody, float KnockRad)
 {
     return bInserted && bFreshHeld && DistMagBody < KnockRad;
@@ -309,9 +316,10 @@ function LoadSoundsFor(KFWeapon W)
     }
     else if (W.IsA('MKb42AssaultRifle'))
     {
-        SndMagOut = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Mag_Eject", class'Sound', True));
-        SndMagIn = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Mag_Insert", class'Sound', True));
-        SndBoltBack = Sound(DynamicLoadObject("KF_Wep_MKB42.mkb42_Handling_Bolt_Back", class'Sound', True));
+        SndMagOut = Sound(DynamicLoadObject("KF_MKB42Snd.mkb42_Handling_Mag_Eject", class'Sound', True));
+        SndMagIn = Sound(DynamicLoadObject("KF_MKB42Snd.mkb42_Handling_Mag_Insert", class'Sound', True));
+        SndBoltBack = Sound(DynamicLoadObject("KF_MKB42Snd.mkb42_Handling_Mag_Unlock", class'Sound', True));
+        SndBoltFwd = Sound(DynamicLoadObject("KF_MKB42Snd.mkb42_Handling_Bolt_Back", class'Sound', True));
     }
 
     // Crisp authentic fallbacks so no weapon is ever silent!
@@ -457,7 +465,13 @@ function vector ActionHandleWorld(float Units)
         if (Gun.IsA('AK47AssaultRifle'))
             return ActPos + GY * (0.022 * Units) - GX * (ActionTravel * 0.082 * Units);
         if (Gun.IsA('MKb42AssaultRifle'))
-            return ActPos + GX * ((0.046 - ActionTravel * 0.082) * Units) - GY * (0.014 * Units) - GZ * (0.010 * Units);
+        {
+            // Open-bolt MKb42: when empty/needs-rack the bolt sits FORWARD (+9.5cm at X=81.0, front of slot)
+            // and travels smoothly REARWARD to the sear (0.0) as ActionTravel advances 0 -> 1!
+            if (bNeedsRack)
+                return ActPos + GX * ((0.095 * (1.0 - FClamp(ActionTravel, 0.0, 1.0)) + 0.002) * Units) - GY * (0.027 * Units) - GZ * (0.001 * Units);
+            return ActPos + GX * ((0.002 + FClamp(ActionTravel, 0.0, 1.0) * 0.075) * Units) - GY * (0.027 * Units) - GZ * (0.001 * Units);
+        }
         if (Gun.IsA('FNFAL_ACOG_AssaultRifle'))
             return ActPos - GX * ((0.056 + ActionTravel * 0.082) * Units) - GY * (0.014 * Units);
         if (Gun.IsA('SCARMK17AssaultRifle'))
@@ -591,13 +605,26 @@ function UpdateActionHandPose(float Units)
         // Right-handed player: offhand is LeftHand (+X fingers, +Y palm curl, +Z thumb).
         if (Side == 0)
         {
-            // Left-side charging handle (SCAR, Neon SCAR, MKb42, FN FAL ACOG, MP5, Kriss, M7A3):
-            // Reach naturally from the left side with fingers forward-inward and thumb upright!
-            PX = Normal(GX * 0.55 + GY * 0.80 - GZ * 0.22);
-            PZ = Normal(-GX * 0.30 + GZ * 0.90);
-            PY = Normal(PZ cross PX);
-            PZ = Normal(PX cross PY);
-            ActionPalmWorld = HandlePos - PX * (0.068 * Units) - GY * (0.012 * Units) - GZ * (0.008 * Units);
+            if (Gun != None && Gun.IsA('MKb42AssaultRifle'))
+            {
+                // 3D-verified MKb42 left-side open-bolt hook pose: palm sits cleanly beside left
+                // receiver, fingertips hook directly onto the charging handle knob clearing top sights!
+                PX = Normal(GX * 0.78 + GY * 0.56 + GZ * 0.27);
+                PY = Normal(-GX * 0.28 + GY * 0.10 + GZ * 0.95);
+                PY = Normal(PY - PX * (PY dot PX));
+                PZ = Normal(PX cross PY);
+                ActionPalmWorld = HandlePos - PX * (0.050 * Units) - GY * (0.018 * Units) - GZ * (0.020 * Units);
+            }
+            else
+            {
+                // Left-side charging handle (SCAR, Neon SCAR, FN FAL ACOG, MP5, Kriss, M7A3):
+                // Reach naturally from the left side with fingers forward-inward and thumb upright!
+                PX = Normal(GX * 0.55 + GY * 0.80 - GZ * 0.22);
+                PZ = Normal(-GX * 0.30 + GZ * 0.90);
+                PY = Normal(PZ cross PX);
+                PZ = Normal(PX cross PY);
+                ActionPalmWorld = HandlePos - PX * (0.068 * Units) - GY * (0.012 * Units) - GZ * (0.008 * Units);
+            }
         }
         else if (Side == 2)
         {
@@ -664,6 +691,11 @@ function bool ForegripClaimsGrab(vector OffPos, float DistWell, float Units)
     HandFwdM = ((OffPos - GunPos) dot GX) / Units;
     MagFwdM = ((MagTop - GunPos) dot GX) / Units;
     HandAboveSupM = ((OffPos - SupPos) dot GZ) / Units;
+    // On magwell-grip rifles (MKb42, M4), Hands_LArmPalm sits right next to GenMagRest:
+    // reaching BELOW the magwell onto the hanging magazine body cleanly triggers physical mag pull!
+    if (class'KFVRWeaponRig'.static.UsesDiscreteMagwellAndHandguard(Gun)
+        && HandAboveSupM < -0.022 && (DistWell / Units) < 0.085)
+        return False;
     return ShouldForegripBeatMagPull(True, IsPaddleMagRelease(Gun), DistSupM, DistWell / Units, HandFwdM, MagFwdM, HandAboveSupM);
 }
 
@@ -686,7 +718,7 @@ function bool ReservesOffhand()
     bPriorityRack = (!bPumpActionMag && bNeedsRack) || (bBoltActionSingle && !bChambered)
         || (bBoltActionRepeater && !bChambered && bMagInserted)
         || (bCrossbowDraw && !bStringCocked);
-    if (!bPumpActionMag && (bPriorityRack || (bHasActionRack && bMagInserted)) && Rig.Visual != None)
+    if (!bPumpActionMag && (bPriorityRack || (bHasActionRack && bMagInserted && !IsOpenBoltRifle(Gun))) && Rig.Visual != None)
     {
         ActRad = 0.125 * Units;
         if (!bPriorityRack) ActRad = 0.090 * Units;
@@ -1024,8 +1056,9 @@ function CompleteRack()
         BoltLift = 0.0;
         PumpCount++;
     }
-    // Keep ActionTravel pulled back on release so rifle bolts visibly slam forward instead of snapping invisibly!
-    else if (bBoltActionSingle || bBoltActionRepeater)
+    // Keep ActionTravel pulled back on release so closed-bolt rifle bolts visibly slam forward!
+    // Open-bolt MKb42 latches cleanly at rear sear (0.0 in Idle space).
+    else if (bBoltActionSingle || bBoltActionRepeater || IsOpenBoltRifle(Gun))
     {
         ActionTravel = 0.0;
         BoltLift = 0.0;
@@ -1305,7 +1338,7 @@ function Update(float RealDelta)
             bNeedsBoltPull = !bPumpActionMag && (bNeedsRack || (bBoltActionSingle && !bChambered)
                 || (bBoltActionRepeater && !bChambered && bMagInserted)
                 || (bCrossbowDraw && !bStringCocked)
-                || (bHasActionRack && bMagInserted));
+                || (bHasActionRack && bMagInserted && !IsOpenBoltRifle(Gun)));
 
             if (bNeedsBoltPull && DistAct < ActRad && (bMagInserted || bBoltActionSingle || bCrossbowDraw))
             {
@@ -1697,7 +1730,7 @@ function Update(float RealDelta)
 
     bUseBoneMag = (Rig.Visual.bGenMagFound && Rig.Visual.bGenMagCalibrated && !bBoltActionSingle);
     if (bUseBoneMag || (Rig.Visual.bGenActionFound && Rig.Visual.bGenActionCalibrated))
-        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag && !bMagInserted, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded, GuideAlpha);
+        Rig.Visual.PoseGenericReload(bMagInserted, bHoldingMag && bUseBoneMag && !bMagInserted, RenderMagPos, RenderMagRot, ActionTravel, BoltLift, Rig.bCfgLeftHanded, GuideAlpha, IsOpenBoltRifle(Gun) && bNeedsRack);
     // When holding a fresh mag while the old mag is STILL seated (e.g. AK tactical mag-flick!),
     // keep the seated gun's bone magazine visually IN the rifle and show a 2nd held magazine prop in your offhand!
     UpdateHeldFallbackProp(bHoldingMag && (!bUseBoneMag || bMagInserted), RenderMagPos, RenderMagRot, Units);

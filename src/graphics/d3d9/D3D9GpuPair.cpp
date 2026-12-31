@@ -120,6 +120,16 @@ struct D3D9GpuPair::State {
 
 D3D9GpuPair::D3D9GpuPair()=default;
 D3D9GpuPair::~D3D9GpuPair(){Reset();}
+bool D3D9GpuPair::Drain() noexcept {
+ if(!state_)return true;
+ const bool ok=state_->Drain();
+ if(ok){
+  for(auto& source:state_->source)source.Reset();
+  for(auto& source:state_->nativeSource)source.Reset();
+  state_->pending=false;
+ }
+ return ok;
+}
 bool D3D9GpuPair::Reset() noexcept {
  const bool drained=!state_||state_->Drain();
  // D3D12 does not retain submitted resources for us. On a timeout, preserve

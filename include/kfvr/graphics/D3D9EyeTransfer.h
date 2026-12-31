@@ -17,6 +17,7 @@ public:
  HRESULT LastError()const noexcept{return gpuSelected_?gpu_.LastError():cpu_.LastError();}
  double LastTransferMs()const noexcept{return gpuSelected_?gpu_.LastTransferMs():cpu_.LastTransferMs();}
  D3D9TransferTiming LastTiming()const noexcept{return gpuSelected_?gpu_.LastTiming():cpu_.LastTiming();}
+ bool Drain()noexcept{return gpuSelected_?gpu_.Drain():true;}
  bool Reset()noexcept{cpu_.Reset();if(!gpu_.Reset())released_=false;return released_;}
  bool ResourcesReleased()const noexcept{return released_;}
  bool GpuSelected()const noexcept{return gpuSelected_;}

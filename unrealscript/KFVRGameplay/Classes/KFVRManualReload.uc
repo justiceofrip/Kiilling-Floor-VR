@@ -271,7 +271,7 @@ function EnsureReloadSounds()
         if (KFVRTrackedSCAR(Gun)!=None)
             MagOutSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_014",class'Sound',True));
         else if (KFVRTrackedBullpup(Gun)!=None)
-            MagOutSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_012",class'Sound',True));
+            MagOutSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_013",class'Sound',True));
         else if (KFVRTrackedMK23(Gun)!=None)
             MagOutSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipRelease",class'Sound',True));
         else if (KFVRTrackedDeagle(Gun)!=None)
@@ -286,7 +286,7 @@ function EnsureReloadSounds()
         if (KFVRTrackedSCAR(Gun)!=None)
             MagInSound=Sound(DynamicLoadObject("KF_SCARSnd.SCAR_Reload_059",class'Sound',True));
         else if (KFVRTrackedBullpup(Gun)!=None)
-            MagInSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_048",class'Sound',True));
+            MagInSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_042",class'Sound',True));
         else if (KFVRTrackedMK23(Gun)!=None)
             MagInSound=Sound(DynamicLoadObject("KF_MK23Snd.Mk23_ClipInsert",class'Sound',True));
         else if (KFVRTrackedDeagle(Gun)!=None)
@@ -310,7 +310,9 @@ function EnsureReloadSounds()
         if (SlideRackSound==None && KFVRTrackedSCAR(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Forward",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedBullpup(Gun)!=None)
-            SlideRackSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Reload_072",class'Sound',True));
+            SlideRackSound=Sound(DynamicLoadObject("KF_BullpupSnd.Bullpup_Select",class'Sound',True));
+        if (SlideRackSound==None && KFVRTrackedBullpup(Gun)!=None)
+            SlideRackSound=Sound(DynamicLoadObject("KF_M4RifleSnd.WEP_M4_Foley_Bolt_Forward",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedDeagle(Gun)!=None)
             SlideRackSound=Sound(DynamicLoadObject("KF_HandcannonSnd.50AE_Reload_055",class'Sound',True));
         if (SlideRackSound==None && KFVRTrackedMK23(Gun)!=None)
@@ -443,6 +445,8 @@ function Update(float Delta)
                 PeakSlideProgress=Ammo.Travel;
                 bFeedArmedNotified=Ammo.bFeedArmed;
                 CaptureActionPalm();
+                EnsureReloadSounds();
+                if (SlideBackSound!=None) Rig.PlayReloadAudio(SlideBackSound,0.72);
                 Rig.PulseLeft(0.22,14);
             }
         }

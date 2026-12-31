@@ -9,7 +9,8 @@ var ShopVolume ChurchShop;
 var KFVRRangeTarget ChurchTarget;
 var KFVRHubGameRules HubRules;
 var array<Pawn> HubPositionedPawns;
-var int HubMapIndex, HubDiffIndex, HubLengthIndex;
+var int HubMapIndex, HubDiffIndex, HubLengthIndex, RequestedPerkIndex;
+var bool bRequestedPerkApplied;
 var float HubCountdown;
 
 static function bool IsWestLondonMapName(string MapName)
@@ -64,6 +65,59 @@ static function bool UrlFlagEnabled(string Url, string Key)
     return Enabled;
 }
 
+static function int UrlIntValue(string Url, string Key, int DefaultVal)
+{
+    local string Rest, Token, UpperKey, Val;
+    local int Q, Eq, OutVal;
+    OutVal = DefaultVal;
+    UpperKey = Caps(Key);
+    Rest = Caps(Url);
+    Q = InStr(Rest, "?");
+    if (Q < 0) return OutVal;
+    Rest = Mid(Rest, Q + 1);
+    while (Len(Rest) > 0)
+    {
+        Q = InStr(Rest, "?");
+        if (Q >= 0) { Token = Left(Rest, Q); Rest = Mid(Rest, Q + 1); }
+        else { Token = Rest; Rest = ""; }
+        Eq = InStr(Token, "=");
+        if (Eq > 0 && Left(Token, Eq) == UpperKey)
+        {
+            Val = Mid(Token, Eq + 1);
+            if (Val != "") OutVal = int(Val);
+        }
+    }
+    return OutVal;
+}
+
+function ApplyRequestedPerkTo(PlayerController PC)
+{
+    local KFPlayerController KFPC;
+    local KFPlayerReplicationInfo KFPRI;
+    local KFSteamStatsAndAchievements Stats;
+    local class<KFVeterancyTypes> DesiredVet;
+    local int Lv;
+    if (PC == None || RequestedPerkIndex < 0 || RequestedPerkIndex >= 7) return;
+    KFPC = KFPlayerController(PC);
+    if (KFPC == None) return;
+    DesiredVet = class'KFVRStatusDisplay'.static.PerkClassAt(RequestedPerkIndex);
+    if (DesiredVet == None) return;
+    KFPC.SetSelectedVeterancy(DesiredVet);
+    KFPC.SelectVeterancy(DesiredVet, True);
+    KFPRI = KFPlayerReplicationInfo(KFPC.PlayerReplicationInfo);
+    if (KFPRI != None)
+    {
+        KFPRI.ClientVeteranSkill = DesiredVet;
+        Stats = KFSteamStatsAndAchievements(KFPC.SteamStatsAndAchievements);
+        if (Stats != None && Stats.bInitialized)
+        {
+            Lv = Stats.PerkHighestLevelAvailable(DesiredVet.default.PerkIndex);
+            if (Lv >= 0) KFPRI.ClientVeteranSkillLevel = Clamp(Lv, 0, 6);
+        }
+    }
+    bRequestedPerkApplied = True;
+}
+
 function PostBeginPlay()
 {
     local string Url;
@@ -75,6 +129,8 @@ function PostBeginPlay()
     bChurchHub = UrlFlagEnabled(Url, "KFVRMenu") && (IsWestLondonMapName(string(Level.Outer.Name)) || IsWestLondonMapName(Url));
     bHostLobbyStart = UrlFlagEnabled(Url, "KFVRHostLobby") || (bChurchHub && Level.NetMode == NM_ListenServer);
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || bUnattended);
+    RequestedPerkIndex = UrlIntValue(Url, "KFVRPerk", -1);
+    bRequestedPerkApplied = False;
     HubMapIndex = 0; HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
@@ -112,12 +168,20 @@ function bool CheckReplacement(Actor Other, out byte bSuperRelevant)
 function ModifyPlayer(Pawn Other)
 {
     local PlayerController PC;
+    local KFHumanPawn KFP;
     local rotator FaceAltar;
     local int Slot;
     Super.ModifyPlayer(Other);
-    if (!bChurchHub || Other == None) return;
+    if (Other == None) return;
     PC = PlayerController(Other.Controller);
     if (PC == None) return;
+    if (!bRequestedPerkApplied && Viewport(PC.Player) != None && RequestedPerkIndex >= 0 && RequestedPerkIndex < 7)
+    {
+        ApplyRequestedPerkTo(PC);
+        KFP = KFHumanPawn(Other);
+        if (KFP != None) KFP.VeterancyChanged();
+    }
+    if (!bChurchHub) return;
     FaceAltar = rot(0, 0, 0);
     if (!IsInsideChurchHubBounds(Other.Location))
     {
@@ -647,6 +711,8 @@ function Timer()
             if (KFPlayerController(PC)!=None && KFPlayerController(PC).SteamStatsAndAchievements!=None)
                 KFPlayerController(PC).SteamStatsAndAchievements.bUsedCheats=True;
         }
+        if (!bRequestedPerkApplied && RequestedPerkIndex >= 0 && RequestedPerkIndex < 7)
+            ApplyRequestedPerkTo(PC);
         // Auto-ready the local VR player so Standalone and Listen matches never hang behind
         // KF1's flat 2D desktop LobbyMenu (without enabling godmode/cheats in real matches).
         if ((Level.NetMode==NM_Standalone || Level.NetMode==NM_ListenServer)
@@ -665,6 +731,7 @@ function Timer()
                 Rig.bSafeRoomAutoMenu=bSafeRoomMenu;
                 Rig.bChurchHubMode=bChurchHub;
                 Rig.bHostLobbyStart=bHostLobbyStart;
+                Rig.bSandboxMode=bSandbox;
                 Rig.bNativeHandTest=UrlFlagEnabled(Url,"KFVRNativeHands");
                 Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && UrlFlagEnabled(Url,"KFVRPhysicalReloads");
             }
@@ -673,6 +740,7 @@ function Timer()
         Rig.PC=PC;
         Rig.BodyReplica=Rep;
         Rig.bChurchHubMode=bChurchHub;
+        Rig.bSandboxMode=bSandbox;
 
         bNewPawn=(InitializedPawn!=PC.Pawn);
 

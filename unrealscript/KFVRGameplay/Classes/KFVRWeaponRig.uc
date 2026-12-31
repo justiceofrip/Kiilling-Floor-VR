@@ -105,7 +105,7 @@ var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
 var float GenericReloadElapsed, GenericReloadDur;
 var bool bHoldingGenericMag, bGenericMagGripPrev;
 var Sound SndGenMagOut, SndGenMagIn, SndGenBolt, SndKsgOut, SndKsgIn, SndRevOpen, SndRevIn, SndRevClose, SndShellLoad;
-var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bChurchHubMode, bHostLobbyStart, bDualHipDipLatched;
+var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bChurchHubMode, bHostLobbyStart, bSandboxMode, bDualHipDipLatched;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
 var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
@@ -130,7 +130,7 @@ var bool bGenericAimActive,bGenericWantsFire,bGenericWantsAltFire,bAltFiring,bAl
 var bool bFireModeArmed,bFireModePrevious;
 var KFVRMeleeTarget MeleeTarget;
 var KFVRSupportGripState SupportGrip;
-var bool bSupportHeld,bSupportArmed,bSupportPrevious,bUseGrabbedSupport;
+var bool bSupportHeld,bSupportArmed,bSupportPrevious,bUseGrabbedSupport,bFixedHandguardHold;
 var int SupportGrabs,SupportReleases,SupportFrames;
 var vector SupportPosition,GrabbedSupportLocal;
 var float SupportDirectionDot,GrabbedBarrelSlideM;
@@ -1067,6 +1067,7 @@ function UpdateInventoryVisuals()
             // keep non-active / holstered first-person visuals hidden so they never double-overlap.
             InventoryVisuals[I].bHidden=True;
             if (InventoryVisuals[I].MagazineGrip!=None) InventoryVisuals[I].MagazineGrip.bHidden=True;
+            if (InventoryVisuals[I].VirtualActionProp!=None) InventoryVisuals[I].VirtualActionProp.bHidden=True;
         }
     }
     Visual=InventoryVisuals[ActiveIndex];
@@ -1078,10 +1079,27 @@ function PublishSupport()
     bSupportHeld=SupportGrip.bHeld; bSupportArmed=SupportGrip.bArmed; bSupportPrevious=SupportGrip.bPrevious;
     SupportGrabs=SupportGrip.Grabs; SupportReleases=SupportGrip.Releases; SupportFrames=SupportGrip.Frames;
 }
+static function bool UsesDiscreteMagwellAndHandguard(KFWeapon W)
+{
+    if (W == None) return False;
+    return (W.IsA('M4AssaultRifle') && !W.IsA('M4203AssaultRifle'))
+        || W.IsA('MKb42AssaultRifle');
+}
+static function bool ShouldUseFixedHandguardHold(KFWeapon W, float AlongM)
+{
+    if (!UsesDiscreteMagwellAndHandguard(W)) return False;
+    if (W.IsA('MKb42AssaultRifle')) return AlongM >= 0.240;
+    return AlongM >= 0.225;
+}
+static function float FixedHandguardAlongM(KFWeapon W)
+{
+    if (W != None && W.IsA('MKb42AssaultRifle')) return 0.324;
+    return 0.304;
+}
 function ResetSupport()
 {
     if (SupportGrip!=None) SupportGrip.Reset();
-    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False; bUseGrabbedSupport=False; GrabbedBarrelSlideM=0.0;
+    bSupportHeld=False; bSupportArmed=False; bSupportPrevious=False; bUseGrabbedSupport=False; bFixedHandguardHold=False; GrabbedBarrelSlideM=0.0;
     PublishSupport();
 }
 function rotator SupportedRotation()
@@ -1139,27 +1157,41 @@ function rotator SupportedRotation()
     PreviousGrabs=SupportGrip.Grabs;
     SupportGrip.Update(ValidSupport,Reserved,Down,NearSupport,WithinReach);
     PublishSupport();
-    if (!bSupportHeld) { bUseGrabbedSupport=False; GrabbedBarrelSlideM=0.0; }
+    if (!bSupportHeld) { bUseGrabbedSupport=False; bFixedHandguardHold=False; GrabbedBarrelSlideM=0.0; }
     if (SupportGrabs!=PreviousGrabs)
     {
         PulseLeft(0.2,15);
-        if (Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+        if (UsesDiscreteMagwellAndHandguard(Gun))
         {
-            // M4 / Camo M4 / M4203: ALWAYS snap 2H support grip onto the physical ribbed handguard
-            // centerline (0.25..0.38m ahead of dominant palm) instead of Tripwire's low magwell bone!
-            MaxBarrelM=FMax(0.32,(VSize(Visual.TipLocal-Visual.PalmLocal)/FMax(1.0,Visual.ModelUnitsPerMetre))-0.12);
-            ClampedX=FClamp(AlongM,0.25,FMin(0.38,MaxBarrelM));
-            if (AlongM < 0.22) ClampedX = 0.315;
-            GrabbedSupportLocal=LocalSupport;
-            GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
-            GrabbedSupportLocal.Y=Visual.TipLocal.Y-Visual.PalmLocal.Y;
-            GrabbedSupportLocal.Z=(Visual.TipLocal.Z-Visual.PalmLocal.Z)-0.022*Visual.ModelUnitsPerMetre;
-            GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
-            bUseGrabbedSupport=True;
+            // M4 / Camo M4 and MKb42 have exactly TWO clean 2H grip points:
+            //   1) Magwell (AlongM < threshold) -> Tripwire's sculpted magwell grip (LeftGrasp=Visual)
+            //   2) ONE SINGLE FIXED ribbed handguard grip point (AlongM >= threshold) -> zero sliding!
+            // (M4203 keeps its authored M203 launcher grip via the normal path.)
+            if (ShouldUseFixedHandguardHold(Gun, AlongM))
+            {
+                ClampedX = FixedHandguardAlongM(Gun);
+                GrabbedSupportLocal = LocalSupport;
+                GrabbedSupportLocal.X = ClampedX * Visual.ModelUnitsPerMetre;
+                GrabbedSupportLocal.Y = Visual.TipLocal.Y - Visual.PalmLocal.Y;
+                if (Gun.IsA('MKb42AssaultRifle'))
+                    GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.032 * Visual.ModelUnitsPerMetre;
+                else
+                    GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.022 * Visual.ModelUnitsPerMetre;
+                GrabbedBarrelSlideM = (GrabbedSupportLocal.X - LocalSupport.X) / FMax(1.0, Visual.ModelUnitsPerMetre);
+                bUseGrabbedSupport = True;
+                bFixedHandguardHold = True;
+            }
+            else
+            {
+                bUseGrabbedSupport = False;
+                bFixedHandguardHold = False;
+                GrabbedBarrelSlideM = 0.0;
+            }
         }
         else if (VSize(OffhandPosition()-SupportPosition)<0.12*Units)
         {
             bUseGrabbedSupport=False;
+            bFixedHandguardHold=False;
             GrabbedBarrelSlideM=0.0;
         }
         else
@@ -1172,6 +1204,7 @@ function rotator SupportedRotation()
             GrabbedSupportLocal.X=ClampedX*Visual.ModelUnitsPerMetre;
             GrabbedBarrelSlideM=(GrabbedSupportLocal.X-LocalSupport.X)/FMax(1.0,Visual.ModelUnitsPerMetre);
             bUseGrabbedSupport=(Abs(GrabbedBarrelSlideM)>0.015);
+            bFixedHandguardHold=False;
         }
     }
     if (bSupportHeld)
@@ -2355,26 +2388,36 @@ function UpdateHands()
         }
         else if (!bOffhandHoldingTool && !bCfgLeftHanded && bSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
-            if (LeftHand!=None && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+            if (LeftHand!=None && bFixedHandguardHold && UsesDiscreteMagwellAndHandguard(Gun))
             {
-                // M4 / Camo M4 / M4203 physical handguard C-cradle hold (matches real carbine rail grip):
-                // Palm cradles the bottom-left underside of the ribbed handguard, fingers curl snugly
-                // UP around the right side of the handguard, thumb rests forward along upper-left rail,
-                // and forearm angles cleanly from rear-left-below completely clear of the magazine!
+                // Single fixed carbine ribbed-handguard wrap (verified against M4_Trip & MKB42 UKX meshes):
+                // Palm sits flush along bottom-left of the cylindrical ribbed handguard, fingers wrap cleanly
+                // around the underside & right ribs, thumb runs forward along the upper-left rail, and wrist/forearm
+                // clear the magazine with zero clipping or AK under-cradle droop.
                 LeftHand.bActionAttached = True;
                 LeftHand.bBarrelCradlePose = True;
                 GetAxes(Visual.Rotation, GX, GY, GZ);
-                SX = Normal(GX * 0.72 + GY * 0.62 + GZ * 0.31);
-                SY = Normal(-GX * 0.38 - GY * 0.10 + GZ * 0.92);
+                SX = Normal(GX * 0.56 + GY * 0.81 + GZ * 0.18);
+                SY = Normal(-GX * 0.18 - GY * 0.09 + GZ * 0.98);
                 SY = Normal(SY - SX * (SY dot SX));
                 SZ = Normal(SX cross SY);
-                LeftHand.ActionPalmTarget = Visual.Location
-                    + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
-                    + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.020 * Tracking.UnitsPerMetre)
-                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.022 * Tracking.UnitsPerMetre);
-                // Native KF1 hands have wrist at X=0 (~5.0cm behind mid-palm); standalone gloves have origin at mid-palm.
+                if (Gun.IsA('MKb42AssaultRifle'))
+                {
+                    LeftHand.ActionPalmTarget = Visual.Location
+                        + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
+                        + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.012 * Tracking.UnitsPerMetre)
+                        + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.034 * Tracking.UnitsPerMetre);
+                }
+                else
+                {
+                    LeftHand.ActionPalmTarget = Visual.Location
+                        + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
+                        + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.0167 * Tracking.UnitsPerMetre)
+                        + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.0222 * Tracking.UnitsPerMetre);
+                }
+                // Native KF1 hands have wrist origin ~4.5cm behind mid-palm; standalone gloves sit at mid-palm.
                 if (LeftHand.bNativeHandMesh)
-                    LeftHand.ActionPalmTarget -= SX * (0.050 * Tracking.UnitsPerMetre);
+                    LeftHand.ActionPalmTarget -= SX * (0.045 * Tracking.UnitsPerMetre);
                 LeftHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
             }
             else
@@ -2390,22 +2433,32 @@ function UpdateHands()
         }
         else if (!bOffhandHoldingTool && bCfgLeftHanded && bSupportHeld && RightHand!=None
             && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3
-            && Gun!=None && (Gun.IsA('M4AssaultRifle') || Gun.IsA('M4203AssaultRifle')))
+            && bFixedHandguardHold && UsesDiscreteMagwellAndHandguard(Gun))
         {
-            // Left-handed mirrored M4 physical handguard cradle on RightHand
+            // Left-handed mirrored single fixed carbine handguard wrap on RightHand
             RightHand.bActionAttached = True;
             RightHand.bBarrelCradlePose = True;
             GetAxes(Visual.Rotation, GX, GY, GZ);
-            SX = Normal(GX * 0.72 - GY * 0.62 + GZ * 0.31);
-            SY = Normal(GX * 0.38 - GY * 0.10 - GZ * 0.92);
+            SX = Normal(GX * 0.56 - GY * 0.81 + GZ * 0.18);
+            SY = Normal(GX * 0.18 - GY * 0.09 - GZ * 0.98);
             SY = Normal(SY - SX * (SY dot SX));
             SZ = Normal(SX cross SY);
-            RightHand.ActionPalmTarget = Visual.Location
-                + GX * ((Visual.PalmLocal.X + GrabbedSupportLocal.X) * Visual.DrawScale)
-                + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.020 * Tracking.UnitsPerMetre)
-                + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.022 * Tracking.UnitsPerMetre);
+            if (Gun.IsA('MKb42AssaultRifle'))
+            {
+                RightHand.ActionPalmTarget = Visual.Location
+                    + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
+                    + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.012 * Tracking.UnitsPerMetre)
+                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.034 * Tracking.UnitsPerMetre);
+            }
+            else
+            {
+                RightHand.ActionPalmTarget = Visual.Location
+                    + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
+                    + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.0167 * Tracking.UnitsPerMetre)
+                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.0222 * Tracking.UnitsPerMetre);
+            }
             if (RightHand.bNativeHandMesh)
-                RightHand.ActionPalmTarget -= SX * (0.050 * Tracking.UnitsPerMetre);
+                RightHand.ActionPalmTarget -= SX * (0.045 * Tracking.UnitsPerMetre);
             RightHand.ActionPalmRotation = OrthoRotation(SX, SY, SZ);
         }
         else if (!bOffhandHoldingTool && bPistolSupportHeld && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)

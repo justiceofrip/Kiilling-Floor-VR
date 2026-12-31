@@ -1,6 +1,7 @@
 // A world actor is required: the ordinary KF first-person overlay is not part of
 // the independent stereo world views. Asset coordinates are measured at runtime.
 class KFVRWeaponVisual extends Actor;
+#exec STATICMESH IMPORT NAME=KFVRBullpupHandle FILE=Models\KFVRBullpupHandle.lwo
 var Weapon SourceWeapon;
 var KFVRMagazineGrip MagazineGrip;
 var KFVRMagazineSocket MagazineSocket;
@@ -23,7 +24,9 @@ var bool bMagazineTranslationFrame,bActionTranslationFrame;
 var vector MeasuredActionPosition;
 var vector MeasuredMagazinePosition,MeasuredMagazineX,MeasuredMagazineY,MeasuredMagazineZ;
 var bool bCalibrated,bTranslationCalibrated,bTranslationProbe,bPhysicalProfile;
-var bool bMagazineProfile,bActionProfile;
+var bool bMagazineProfile,bActionProfile,bVirtualActionProfile;
+var KFVRHoloFrame VirtualActionProp;
+var FinalBlend VirtualActionMat;
 var bool bFeedOnSeat,bHiddenTranslationCalibrated;
 var bool bGenericTipFallback,bGenericOffhandSupport;
 var name MagazineBone,ActionBone;
@@ -471,7 +474,32 @@ simulated function bool Initialize(Weapon Source)
         bActionProfile=VSize(SlideLocal)>1 && VSize(SlideLocal-PalmLocal)<300;
         if (bActionProfile && ParentBone!='') { ActionTranslationFrame=GetBoneCoords(ParentBone); bActionTranslationFrame=True; }
     }
-    bPhysicalProfile=bMagazineProfile && bActionProfile;
+    if (!bActionProfile && class'KFVRWeaponProfile'.static.HasVirtualAction(KFWeapon(Source)) && ActionTravelMetres>0)
+    {
+        // Measured L85A2 right-side charging handle rest position in Bullpup_Trip Idle space
+        // (front of right-side ejection port X=44.0, Y=+6.4, Z=-21.0; travels 7.8cm rearward to X=20.6).
+        SlideLocal=vect(44.0, 6.4, -21.0);
+        bVirtualActionProfile=True;
+        if (Level.NetMode!=NM_DedicatedServer)
+        {
+            VirtualActionMat=new(None) class'FinalBlend';
+            VirtualActionMat.Material=Texture(DynamicLoadObject("KFVRGameplay.Textures.KFVRDroppedMagTex",class'Texture',True));
+            VirtualActionMat.FrameBufferBlending=FB_Overwrite;
+            VirtualActionMat.ZTest=True;
+            VirtualActionMat.ZWrite=True;
+            VirtualActionMat.TwoSided=False;
+            VirtualActionProp=Spawn(class'KFVRHoloFrame',self);
+            if (VirtualActionProp!=None)
+            {
+                VirtualActionProp.SetStaticMesh(StaticMesh'KFVRBullpupHandle');
+                if (VirtualActionMat.Material!=None) VirtualActionProp.Skins[0]=VirtualActionMat;
+                VirtualActionProp.bUnlit=False;
+                VirtualActionProp.AmbientGlow=22;
+                VirtualActionProp.bHidden=True;
+            }
+        }
+    }
+    bPhysicalProfile=bMagazineProfile && (bActionProfile || bVirtualActionProfile);
     if (MagazineBone!='' || ActionBone!='')
         Log("KFVR_MECHANICAL_CAL weapon=" $ Source.Class $ " magazine=" $ MagazineBone $ ":" $ MagazineLocal $ " magazine_valid=" $ bMagazineProfile $ " action=" $ ActionBone $ ":" $ SlideLocal $ " action_valid=" $ bActionProfile $ " valid=" $ bPhysicalProfile);
     if (!bMagazineProfile && KFMeleeGun(Source)==None
@@ -595,6 +623,8 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
         StockCap.SetDrawScale3D(vect(1.0,1.0,4.6));
         StockCap.bHidden=False;
     }
+    if (bVirtualActionProfile)
+        PoseVirtualAction(FClamp(FireBlowback*1.35,0.0,1.0));
     // Physical reload queues magazine/action overrides next. Evaluating now
     // would cache last Tick's detached magazine through a sharp hand movement.
     // Keep the initial translation calibration on its established two-Tick path.
@@ -642,17 +672,28 @@ simulated function SampleMagazinePose()
     if (bActionProfile) { Part=GetBoneCoords(ActionBone); MeasuredActionPosition=Part.Origin; }
     else MeasuredActionPosition=vect(0,0,0);
 }
+simulated function PoseVirtualAction(float SlideTravel)
+{
+    local float T;
+    if (!bVirtualActionProfile || VirtualActionProp==None || VirtualActionProp.bDeleteMe) return;
+    T=FClamp(SlideTravel,0.0,1.0);
+    VirtualActionProp.SetLocation(SlideRest()+((ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*T*DrawScale)>>Rotation));
+    VirtualActionProp.SetRotation(Rotation);
+    VirtualActionProp.SetDrawScale(DrawScale*(ModelUnitsPerMetre/100.0));
+    VirtualActionProp.SetDrawScale3D(vect(1.0,1.0,1.0));
+    VirtualActionProp.bHidden=bHidden;
+}
 simulated function vector MagazineRest() { return Location+((MagazineLocal*DrawScale)>>Rotation); }
 simulated function vector SlideRest()
 {
-    if (!bActionProfile) return vect(0,0,0);
+    if (!bActionProfile && !bVirtualActionProfile) return vect(0,0,0);
     return Location+((SlideLocal*DrawScale)>>Rotation);
 }
 // Mechanism geometry is independent of magazine insertion. Only a measured
-// installed action can be grabbed; an explicit magazine-only profile can seat.
+// installed or virtual action can be grabbed; an explicit magazine-only profile can seat.
 simulated function bool ManualActionReady()
 {
-    return bActionProfile && ActionTravelMetres>0;
+    return (bActionProfile || bVirtualActionProfile) && ActionTravelMetres>0;
 }
 simulated function bool ManualReloadReady()
 {
@@ -741,11 +782,15 @@ simulated function Tick(float Delta)
 {
     if (StockCap!=None && !StockCap.bDeleteMe && StockCap.bHidden!=bHidden)
         StockCap.bHidden=bHidden;
+    if (VirtualActionProp!=None && !VirtualActionProp.bDeleteMe && VirtualActionProp.bHidden!=bHidden)
+        VirtualActionProp.bHidden=bHidden;
 }
 simulated function Destroyed()
 {
     local int I;
     if (StockCap!=None) { StockCap.Skins[0]=None; StockCap.Destroy(); StockCap=None; }
+    if (VirtualActionProp!=None) { VirtualActionProp.Skins[0]=None; VirtualActionProp.Destroy(); VirtualActionProp=None; }
+    if (VirtualActionMat!=None) { VirtualActionMat.Material=None; VirtualActionMat=None; }
     if (StockCapMat!=None) { StockCapMat.Material=None; StockCapMat=None; }
     if (BodyTwoSidedMat!=None) { BodyTwoSidedMat.Material=None; BodyTwoSidedMat=None; }
     if (HoloGlassMat!=None) { HoloGlassMat.Material=None; HoloGlassMat=None; }
@@ -1373,7 +1418,7 @@ simulated function ClearGenericPhysicalPose()
         SetBoneDirection('Bow_1_R',rot(0,0,0),,0.0,1);
     }
 }
-simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01, optional float BoltLift01, optional bool bLeftHanded, optional float MagGuideAlpha)
+simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector HandPos, rotator HandRot, float ActionTravel01, optional float BoltLift01, optional bool bLeftHanded, optional float MagGuideAlpha, optional bool bOpenBoltEmpty)
 {
     local vector ModelOff, HX, HY, HZ, PalmCenter, BodyOffM, BX, BY, BZ;
     local rotator Desired, LiftTurn, FlexTurn;
@@ -1435,6 +1480,15 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
             // When uncocked (T=0), slide Launcher forward (+14.5 cm) toward the bow and relax limbs forward;
             // pulling the drawstring back (T -> 1) pulls Launcher back to rest (0) and flexes limbs into tension!
             SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*((1.0-T)*0.145*ModelUnitsPerMetre),True),1.0);
+        }
+        else if (SourceWeapon!=None && SourceWeapon.IsA('MKb42AssaultRifle'))
+        {
+            // Open-bolt MKb42(H): Idle Bolt sits at rear sear (X=52.4), slot runs FORWARD +9.5cm to X=81.0!
+            // Empty/needs-rack rests FORWARD (+9.5cm) and pulls rearward to 0.0; firing cycles FORWARD (+7.5cm) inside slot!
+            if (bOpenBoltEmpty)
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*((1.0-T)*0.095*ModelUnitsPerMetre),True),1.0);
+            else
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(T*0.075*ModelUnitsPerMetre),True),1.0);
         }
         else
         {
@@ -1519,7 +1573,7 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
     local float Travel;
     local name SlideB;
     if (bDualAnimActive) { FireBlowback=0.0; bBlowbackActive=False; return; }
-    if (!bActionProfile || !bTranslationCalibrated)
+    if ((!bActionProfile && !bVirtualActionProfile) || !bTranslationCalibrated)
     {
         // Generic dual pistols (DualDeagle, DualMK23, MP Dualies): strictly use empirically
         // calibrated 3-axis slide basis so DualMK23's 90-deg skeleton kicks straight rearward, NEVER sideways!
@@ -1543,9 +1597,14 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
         {
             if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
             Travel=FClamp(FireBlowback*1.15,0.0,1.0);
-            SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),True),1.0);
-            if (bGenSecActionFound && bGenSecActionCalibrated)
-                SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
+            if (SourceWeapon!=None && SourceWeapon.IsA('MKb42AssaultRifle'))
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(Travel*0.075*ModelUnitsPerMetre),True),1.0);
+            else
+            {
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),True),1.0);
+                if (bGenSecActionFound && bGenSecActionCalibrated)
+                    SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
+            }
             FireBlowback=FMax(0.0,FireBlowback-RealDelta*13.0);
             if (FireBlowback<=0.0)
             {
@@ -1559,11 +1618,15 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
     if (bManualActionOwned) { FireBlowback=0.0; bBlowbackActive=False; return; }
     if (!bBlowbackActive) return;
     Travel=FClamp(FireBlowback*1.35,0.0,1.0);
-    SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*Travel,True),1.0);
+    if (bActionProfile)
+        SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*Travel,True),1.0);
+    if (bVirtualActionProfile)
+        PoseVirtualAction(Travel);
     FireBlowback=FMax(0.0,FireBlowback-RealDelta*12.0);
     if (FireBlowback<=0.0)
     {
-        SetBoneLocation(ActionBone,vect(0,0,0),1.0);
+        if (bActionProfile) SetBoneLocation(ActionBone,vect(0,0,0),1.0);
+        if (bVirtualActionProfile) PoseVirtualAction(0.0);
         bBlowbackActive=False;
     }
 }
@@ -1594,6 +1657,7 @@ simulated function ClearMechanicalPose()
         SetBoneLocation(MagazineBone,vect(0,0,0),1.0);
     }
     if (bActionProfile) SetBoneLocation(ActionBone,vect(0,0,0),1.0);
+    if (bVirtualActionProfile) PoseVirtualAction(0.0);
 }
 // SetBoneLocation consumes an offset in the installed parent frame. World
 // overrides for a held part's rotation do not rotate this translation frame.
@@ -1639,11 +1703,14 @@ simulated function PoseMagazine(bool Inserted, bool Held, vector HandPosition, f
     }
     else SetBoneDirection(MagazineBone,rot(0,0,0),,0.0,1);
     SetBoneLocation(MagazineBone,MechanicalOffset(Offset),1.0);
-    if (bActionProfile)
+    if (bActionProfile || bVirtualActionProfile)
     {
         if (SlideTravel<=0.001 && FireBlowback>0.001 && bTranslationCalibrated)
             SlideTravel=FClamp(FireBlowback*1.35,0.0,1.0);
-        SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*SlideTravel,True),1.0);
+        if (bActionProfile)
+            SetBoneLocation(ActionBone,MechanicalOffset(ActionPullAxis*ModelUnitsPerMetre*ActionTravelMetres*SlideTravel,True),1.0);
+        if (bVirtualActionProfile)
+            PoseVirtualAction(SlideTravel);
     }
     BoneRefresh();
 }

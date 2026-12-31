@@ -16,6 +16,8 @@ public:
  HRESULT LastError()const noexcept{return error_;}
  double LastTransferMs()const noexcept{return lastMs_;}
  D3D9TransferTiming LastTiming()const noexcept{return timing_;}
+ // Wait for in-flight GPU work without destroying the D3D12 command queue or shared textures.
+ bool Drain() noexcept;
  // False indicates resources retained until process exit after a GPU timeout.
  bool Reset() noexcept;
 private:

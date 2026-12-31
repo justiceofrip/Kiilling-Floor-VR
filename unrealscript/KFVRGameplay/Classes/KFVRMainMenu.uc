@@ -13,6 +13,7 @@ const SCR_MAP_GALLERY  = 5;
 const SCR_PAUSE        = 6;
 const SCR_CHEATS       = 7;
 const SCR_CHAR_GALLERY = 8;
+const SCR_CLASS_SELECT = 9;
 
 const OPTIONS_VISIBLE_ROWS = 5;
 const GALLERY_VISIBLE_ROWS = 3;
@@ -21,7 +22,8 @@ const GALLERY_COLS         = 3;
 var int ActiveScreen, OptionsReturnScreen, LobbyReturnScreen, CharReturnScreen;
 var int OptionsCategory, OptionsScroll;
 var bool bOpen, bSafeRoomMode, bChurchHubFixed, bLaserHoverBoard, bSoloPaused, bNeedsRecenterOnWake;
-var bool bLobbyHostMode, bLobbyReady;
+var bool bLobbyHostMode, bLobbySandboxMode, bLobbyReady;
+var string SelectedCharName;
 var float LobbyCountdown, SavedTimeDilation, LastUpdateRealTime;
 var int GameLengthIndex; // 0=Short (4), 1=Medium (7), 2=Long (10)
 
@@ -181,7 +183,12 @@ static function string ModeNameAt(int Idx)
     return "FIRING RANGE (TRADER + 50K)";
 }
 
-static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx)
+static function bool IsMainMenuRowDisabled(int Row, LevelInfo.ENetMode NetMode)
+{
+    return NetMode != NM_Client && (Row == 2 || Row == 3);
+}
+
+static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
 {
     local string Url;
     ModeIdx = ModeIdx % 3; if (ModeIdx < 0) ModeIdx += 3;
@@ -190,6 +197,7 @@ static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool
     if (ModeIdx == 1) Url = Url $ "?Listen";
     if (ModeIdx == 2) Url = Url $ "?KFVRSandbox=1";
     else Url = Url $ "?KFVRSandbox=0";
+    if (PerkIdxPlusOne >= 1 && PerkIdxPlusOne <= 7) Url = Url $ "?KFVRPerk=" $ (PerkIdxPlusOne - 1);
     if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
     if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
     return Url;
@@ -353,6 +361,26 @@ static function int LobbyWidgetAtUV(float U, float V, out byte RightSide, option
             }
             return 6;
         }
+    }
+    return -1;
+}
+
+// Pure Class Select Submenu hit-tester on the 1024x1024 board:
+//  0..6 = 7 class list rows on left (X=36..492, Y=132..846, pitch 102, height 90)
+//  20   = bottom Back to Lobby button (X=36..988, Y=860..958)
+static function int ClassSelectHitAtUV(float U, float V)
+{
+    local float Px, Py;
+    local int Row;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Py >= 860.0 && Py <= 958.0 && Px >= 36.0 && Px <= 988.0)
+        return 20;
+    if (Px >= 36.0 && Px <= 492.0 && Py >= 132.0 && Py < 846.0)
+    {
+        Row = int((Py - 132.0) / 102.0);
+        if (Row >= 0 && Row < 7 && (Py - (132.0 + float(Row) * 102.0)) <= 90.0)
+            return Row;
     }
     return -1;
 }
@@ -709,22 +737,37 @@ function LoadCharacterList()
         if (CurChar != "" && AllRecs[I].DefaultName ~= CurChar)
             CharIndex = CharRecords.Length - 1;
     }
+    if (CharRecords.Length > 0)
+        SelectedCharName = CharRecords[Clamp(CharIndex, 0, CharRecords.Length - 1)].DefaultName;
 }
 
 function string CurrentCharacterLabel()
 {
-    if (CharRecords.Length <= 0) return "DEFAULT";
-    CharIndex = Clamp(CharIndex, 0, CharRecords.Length - 1);
-    return FormatCharacterName(CharRecords[CharIndex].DefaultName);
+    if (CharRecords.Length > 0)
+    {
+        CharIndex = Clamp(CharIndex, 0, CharRecords.Length - 1);
+        return FormatCharacterName(CharRecords[CharIndex].DefaultName);
+    }
+    if (SelectedCharName != "") return FormatCharacterName(SelectedCharName);
+    return "DEFAULT";
 }
 
 function SelectCharacter(int NewIndex)
 {
     local KFHumanPawn KFP;
+    local KFPlayerController KFPC;
+    local string PickName;
     if (CharRecords.Length <= 0) LoadCharacterList();
     if (CharRecords.Length <= 0 || Rig == None || Rig.PC == None) return;
     CharIndex = Clamp(NewIndex, 0, CharRecords.Length - 1);
-    Rig.PC.ConsoleCommand("ChangeCharacter " $ CharRecords[CharIndex].DefaultName);
+    PickName = CharRecords[CharIndex].DefaultName;
+    SelectedCharName = PickName;
+    // Call KFPlayerController.ChangeCharacter() directly (NOT ConsoleCommand) so multi-word
+    // survivor names with spaces ("DJ Scully", "Mr Foster", "Corporal Lewis") persist cleanly!
+    KFPC = KFPlayerController(Rig.PC);
+    if (KFPC != None) KFPC.ChangeCharacter(PickName);
+    Rig.PC.UpdateURL("Character", PickName, True);
+    Rig.PC.SaveConfig();
     if (Level.NetMode == NM_Standalone || Level.NetMode == NM_ListenServer)
     {
         KFP = KFHumanPawn(Rig.PC.Pawn);
@@ -738,7 +781,7 @@ function SelectCharacter(int NewIndex)
     }
     else if (Rig.BodyReplica != None)
     {
-        Rig.BodyReplica.ServerApplyCharacterLive(CharRecords[CharIndex].DefaultName);
+        Rig.BodyReplica.ServerApplyCharacterLive(PickName);
     }
 }
 
@@ -754,7 +797,7 @@ function StepCharacter(int Delta)
 
 function SanitizeScreenState()
 {
-    if (ActiveScreen < SCR_MAIN || ActiveScreen > SCR_CHAR_GALLERY)
+    if (ActiveScreen < SCR_MAIN || ActiveScreen > SCR_CLASS_SELECT)
     {
         if (bSafeRoomMode) ActiveScreen = SCR_MAIN;
         else ActiveScreen = SCR_PAUSE;
@@ -817,25 +860,43 @@ function RecenterToHead()
     RefreshMapPreview();
 }
 
-function StepPerk(int Delta)
+function SelectPerk(int NewIdx)
 {
     local KFPlayerController KFPC;
-    MenuPerkIndex = (MenuPerkIndex + Delta) % 7;
+    local KFPlayerReplicationInfo KFPRI;
+    local class<KFVeterancyTypes> Vet;
+    MenuPerkIndex = NewIdx % 7;
     if (MenuPerkIndex < 0) MenuPerkIndex += 7;
-    if (Rig != None && Rig.PC != None)
+    Vet = PerkClassAt(MenuPerkIndex);
+    if (Vet != None && Rig != None && Rig.PC != None)
     {
         KFPC = KFPlayerController(Rig.PC);
-        if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(MenuPerkIndex));
+        if (KFPC != None)
+        {
+            KFPC.SetSelectedVeterancy(Vet);
+            KFPC.SelectVeterancy(Vet, True);
+            KFPC.SaveConfig();
+        }
+        KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+        if (KFPRI != None)
+            KFPRI.ClientVeteranSkill = Vet;
     }
+}
+
+function StepPerk(int Delta)
+{
+    SelectPerk(MenuPerkIndex + Delta);
 }
 
 function OpenMenu(optional bool SafeRoom)
 {
     local KFPlayerReplicationInfo KFPRI;
+    local KFPlayerController KFPC;
     if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     bSafeRoomMode = SafeRoom;
     bChurchHubFixed = SafeRoom && Rig.bChurchHubMode;
     bLobbyHostMode = (Level.NetMode == NM_ListenServer);
+    bLobbySandboxMode = False;
     if (bChurchHubFixed && (Rig.bHostLobbyStart || Level.NetMode == NM_ListenServer || Level.NetMode == NM_Client))
     {
         ActiveScreen = SCR_LOBBY;
@@ -864,14 +925,21 @@ function OpenMenu(optional bool SafeRoom)
     if (Rig.CfgJoinAddress != "") JoinAddressEdit = Rig.CfgJoinAddress;
     HoverGalleryTile = -1;
     HoverGalleryNav = -1;
-    if (CharRecords.Length == 0) LoadCharacterList();
-    if (CharRecords.Length > 0)
-        CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
-    EnsurePerkIcons();
+    SelectedCharName = Rig.PC.GetDefaultURL("Character");
+    if (ActiveScreen == SCR_LOBBY)
+    {
+        if (CharRecords.Length == 0) LoadCharacterList();
+        if (CharRecords.Length > 0)
+            CharScrollRow = Clamp(CharIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(CharRecords.Length) - GALLERY_VISIBLE_ROWS));
+        EnsurePerkIcons();
+        EnsureSingleMapThumb(MapIndex);
+    }
+    KFPC = KFPlayerController(Rig.PC);
     KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
     if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
         MenuPerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
-    if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
+    else if (KFPC != None && KFPC.SelectedVeterancy != None)
+        MenuPerkIndex = PerkIndexOf(KFPC.SelectedVeterancy);
     if (bChurchHubFixed) AnchorToChurchAltar();
     else RecenterToHead();
     if (!SafeRoom && Level.NetMode == NM_Standalone && !bSoloPaused)
@@ -933,6 +1001,7 @@ function ReleaseGalleryThumbnails()
 
 function CloseMenu()
 {
+    local int I;
     if (bSoloPaused)
     {
         Level.TimeDilation = FClamp(SavedTimeDilation, 0.1, 2.0);
@@ -949,6 +1018,8 @@ function CloseMenu()
     HideMapPreview();
     ReleaseGalleryThumbnails();
     CharRecords.Length = 0;
+    for (I = 0; I < 7; I++) { PerkIcons[I] = None; PerkGoldIcons[I] = None; }
+    PerkIconsLoaded = 0;
     if (Rig != None)
     {
         Rig.bTriggerArmed = False;
@@ -965,13 +1036,19 @@ function LaunchLobbyMatch()
     local string Url;
     local int LaunchMode;
     if (Rig == None || Rig.PC == None) return;
-    if (bLobbyHostMode) LaunchMode = 1;
+    if (bLobbySandboxMode) LaunchMode = 2;
+    else if (bLobbyHostMode) LaunchMode = 1;
     else LaunchMode = 0;
-    Url = BuildDeployUrl(MapIndex, DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex);
+    // Persist both Character (including multi-word names) and Perk into KFVRUser.ini + URL before travel!
+    if (SelectedCharName != "")
+        Rig.PC.UpdateURL("Character", SelectedCharName, True);
+    SelectPerk(MenuPerkIndex);
+    Rig.PC.SaveConfig();
+    Url = BuildDeployUrl(MapIndex, DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex, MenuPerkIndex + 1);
     CloseMenu();
-    // Do NOT call FLUSH / OBJ GARBAGE mid-Tick before ClientTravel: FLUSH tears down D3D9Drv
-    // vertex buffers while VR surfaces are still bound (causing IDirect3DVertexBuffer9::Lock
-    // 80070057 crashes). LoadMap flushes and GCs cleanly right after EyeBridgeOnLevelTravel().
+    // Collect unreferenced Church Hub / Map Gallery / Character Gallery packages cleanly (WITHOUT FLUSH,
+    // which would tear down D3D9Drv vertex buffers mid-Tick!) before LoadMap allocates Wave 1 assets!
+    Rig.PC.ConsoleCommand("OBJ GARBAGE");
     Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
 }
 
@@ -1203,34 +1280,39 @@ function ExecuteSimpleRow(int Row)
                 return;
             }
             bLobbyHostMode = False;
+            bLobbySandboxMode = False;
             bLobbyReady = False; LobbyCountdown = 0.0;
             LobbyReturnScreen = SCR_MAIN;
             ActiveScreen = SCR_LOBBY;
+            if (CharRecords.Length == 0) LoadCharacterList();
+            EnsurePerkIcons();
             EnsureSingleMapThumb(MapIndex);
         }
         else if (Row == 1)
         {
-            if (bChurchHubFixed && Level.NetMode == NM_Standalone)
-            {
-                // Open the live Co-op West London Church Hub Listen Server so friends can join right in the church!
-                Url = BuildChurchHubUrl(True, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
-                CloseMenu();
-                Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
-                return;
-            }
-            bLobbyHostMode = True;
+            // Sandbox / Firing Range Lobby: pick any map, character & class; deploys with 50K DOSH + all DLC weapons unlocked!
+            bLobbyHostMode = False;
+            bLobbySandboxMode = True;
             bLobbyReady = False; LobbyCountdown = 0.0;
             LobbyReturnScreen = SCR_MAIN;
             ActiveScreen = SCR_LOBBY;
+            if (CharRecords.Length == 0) LoadCharacterList();
+            EnsurePerkIcons();
             EnsureSingleMapThumb(MapIndex);
         }
         else if (Row == 2)
         {
-            ActiveScreen = SCR_JOIN;
-            JoinStatusNote = "";
-            if (JoinAddressEdit == "") JoinAddressEdit = "127.0.0.1:7777";
+            Rig.ShowRigToast("HOST MULTIPLAYER", "Coming Soon!", "Temporarily disabled during solo VR testing", 2.4);
+            PulseDominant(0.10, 10);
+            return;
         }
         else if (Row == 3)
+        {
+            Rig.ShowRigToast("JOIN MULTIPLAYER", "Coming Soon!", "Temporarily disabled during solo VR testing", 2.4);
+            PulseDominant(0.10, 10);
+            return;
+        }
+        else if (Row == 4)
         {
             OptionsReturnScreen = SCR_MAIN;
             ActiveScreen = SCR_OPTIONS_HUB;
@@ -1246,9 +1328,12 @@ function ExecuteSimpleRow(int Row)
         else if (Row == 1)
         {
             bLobbyHostMode = (Level.NetMode == NM_ListenServer);
+            bLobbySandboxMode = False;
             bLobbyReady = False; LobbyCountdown = 0.0;
             LobbyReturnScreen = SCR_PAUSE;
             ActiveScreen = SCR_LOBBY;
+            if (CharRecords.Length == 0) LoadCharacterList();
+            EnsurePerkIcons();
             EnsureSingleMapThumb(MapIndex);
         }
         else if (Row == 2)
@@ -1378,8 +1463,10 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
     }
     else if (Widget == 3)
     {
-        if (bRightHalf) StepPerk(1);
-        else StepPerk(-1);
+        if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
+        EnsurePerkIcons();
+        HoverRow = -1;
+        ActiveScreen = SCR_CLASS_SELECT;
     }
     else if (Widget == 6)
     {
@@ -1446,7 +1533,6 @@ function ExecuteJoinKey(int Key)
         Rig.CfgJoinAddress = JoinAddressEdit;
         Rig.SaveConfig();
         CloseMenu();
-        Rig.PC.ConsoleCommand("FLUSH");
         Rig.PC.ConsoleCommand("OBJ GARBAGE");
         Rig.PC.ClientTravel(JoinAddressEdit, TRAVEL_Absolute, False);
         return;
@@ -1475,7 +1561,7 @@ function int SimpleRowCount()
     if (ActiveScreen == SCR_MAIN)
     {
         if (Level.NetMode == NM_Client) return 3;
-        return 4;
+        return 5;
     }
     return 5;
 }
@@ -1529,7 +1615,7 @@ function Snapshot()
 
     // NOTE: Do NOT bake CursorU/CursorV into Combined! A 3D PointerDot renders the live
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
-    Combined = ActiveScreen $ "|" $ Level.NetMode $ "|" $ bLobbyHostMode $ "|" $ bLobbyReady
+    Combined = ActiveScreen $ "|" $ Level.NetMode $ "|" $ bLobbyHostMode $ "|" $ bLobbySandboxMode $ "|" $ bLobbyReady
         $ "|" $ int(LobbyCountdown * 5.0) $ "|" $ NetCd $ "|" $ RosterSignature()
         $ "|" $ MapIndex $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex $ "|" $ CurrentPerkLevelFor(MenuPerkIndex)
         $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapScrollRow $ "|" $ CharScrollRow
@@ -1714,6 +1800,10 @@ simulated function UpdateDisplay()
                         if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
                         else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
                     }
+                    else if (ActiveScreen == SCR_CLASS_SELECT)
+                    {
+                        HoverRow = ClassSelectHitAtUV(U, V);
+                    }
                     else if (ActiveScreen == SCR_LOBBY)
                     {
                         HoverRow = LobbyWidgetAtUV(U, V, CandRight, bHasForceStart);
@@ -1836,6 +1926,7 @@ simulated function UpdateDisplay()
         bCloseArmed = False;
         if (ActiveScreen == SCR_MAP_GALLERY) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CHAR_GALLERY) { ActiveScreen = CharReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
+        else if (ActiveScreen == SCR_CLASS_SELECT) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_LIST) { ActiveScreen = SCR_OPTIONS_HUB; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_HUB) { ActiveScreen = OptionsReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_LOBBY) { if (Level.NetMode == NM_Standalone) SetCoopReadyState(False); ActiveScreen = LobbyReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
@@ -1927,6 +2018,25 @@ simulated function UpdateDisplay()
                 bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
             }
         }
+        else if (ActiveScreen == SCR_CLASS_SELECT && HoverRow >= 0)
+        {
+            if (HoverRow == 20)
+            {
+                ActiveScreen = SCR_LOBBY;
+                PulseDominant(0.22, 16);
+                Snapshot();
+            }
+            else if (HoverRow >= 0 && HoverRow < 7)
+            {
+                if (HoverRow == MenuPerkIndex)
+                    ActiveScreen = SCR_LOBBY;
+                else
+                    SelectPerk(HoverRow);
+                PulseDominant(0.28, 22);
+                Snapshot();
+            }
+            bSelectArmed = False;
+        }
         else if (ActiveScreen == SCR_LOBBY && HoverRow >= 0)
         {
             ExecuteLobbyWidget(HoverRow, bHoverRightHalf);
@@ -1972,6 +2082,43 @@ simulated function UpdateDisplay()
     bSelectPrevious = Down; bClosePrevious = CloseDown;
 }
 
+// Brighter Horzine crimson/slate panel chrome so the fixed Altar Main Menu stands out cleanly in the dark church!
+simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
+{
+    local color PanelBg, OuterRed, InnerRed, DarkSteel;
+    if (Tex == None || White == None) return;
+    PanelBg   = MakeColor(24, 20, 22);
+    OuterRed  = MakeColor(218, 36, 40);
+    InnerRed  = MakeColor(156, 30, 34);
+    DarkSteel = MakeColor(44, 22, 24);
+
+    Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
+    if (KFBorderTex != None)
+        Tex.DrawTile(0, 0, W, H, 0, 0, KFBorderTex.USize, KFBorderTex.VSize, KFBorderTex, MakeColor(186, 98, 98));
+    Tex.DrawTile(16, 16, W - 32, H - 32, 0, 0, 1, 1, White, PanelBg);
+    Tex.DrawTile(16, 16, W - 32, HeaderH - 16, 0, 0, 1, 1, White, DarkSteel);
+
+    Tex.DrawTile(0, 0, W, 8, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(0, H - 8, W, 8, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(0, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 8, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
+
+    Tex.DrawTile(14, 14, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(14, H - 17, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(14, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
+    Tex.DrawTile(W - 17, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
+
+    Tex.DrawTile(14, HeaderH, W - 28, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 70, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 22, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(18, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 70, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
+    Tex.DrawTile(W - 22, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
+}
+
 simulated function DrawCrosshair(ScriptedTexture Tex, color GoldCol)
 {
     // Reticle rendered via 3D PointerDot with zero 1024x1024 ScriptedTexture redraw overhead.
@@ -2005,6 +2152,8 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
         DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP HOST LOBBY", TitleFont, BrightRed);
     else if (Level.NetMode == NM_Client)
         DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP MATCH LOBBY", TitleFont, BrightRed);
+    else if (bLobbySandboxMode)
+        DrawFittedText(Tex, 38, 42, 620, 56, "SANDBOX / FIRING RANGE", TitleFont, GoldCol);
     else
         DrawFittedText(Tex, 38, 42, 620, 56, "SOLO MATCH LOBBY", TitleFont, BrightRed);
 
@@ -2118,7 +2267,7 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     Labels[0] = "DIFFICULTY";
     Labels[1] = "LENGTH";
     Labels[2] = "CHARACTER";
-    Labels[3] = "CLASS";
+    Labels[3] = "CHANGE CLASS";
     if (bCanHostEdit)
     {
         Vals[0] = "< " $ DifficultyNameAt(DiffIndex) $ " >";
@@ -2130,7 +2279,7 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
         Vals[1] = GameLengthNameAt(GameLengthIndex);
     }
     Vals[2] = CurrentCharacterLabel() $ "  >";
-    Vals[3] = "< " $ PerkNameAt(MenuPerkIndex) $ " >";
+    Vals[3] = PerkNameAt(MenuPerkIndex) $ "  >";
 
     for (I = 0; I < 4; I++)
     {
@@ -2562,17 +2711,138 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
     DrawCrosshair(Tex, GoldCol);
 }
 
+simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
+{
+    local int I, YPos, PreviewIdx, Lv, PreviewLv, LineH, MaxLines;
+    local color BorderRed, BrightRed, GreenEdge, GreenFill, Fill, Edge, Accent, Ink, SubInk;
+    local Material PIcon;
+    local class<KFVeterancyTypes> PreviewVet;
+    local string EffectsRaw;
+    local array<string> EffectLines;
+
+    EnsurePerkIcons();
+    BorderRed = MakeColor(162, 32, 36);
+    BrightRed = MakeColor(248, 58, 58);
+    GreenEdge = MakeColor(66, 224, 138);
+    GreenFill = MakeColor(22, 68, 42);
+
+    PreviewIdx = MenuPerkIndex;
+    if (HoverRow >= 0 && HoverRow < 7) PreviewIdx = HoverRow;
+    PreviewIdx = Clamp(PreviewIdx, 0, 6);
+    PreviewLv = CurrentPerkLevelFor(PreviewIdx);
+    PreviewVet = PerkClassAt(PreviewIdx);
+
+    DrawClassicKFPanel(Tex, 1024, 1024, 118);
+    DrawFittedText(Tex, 38, 14, 948, 24, "KILLING FLOOR 1  //  PERK & CLASS LOADOUT", SmallFont, MakeColor(214, 174, 174));
+    DrawFittedText(Tex, 38, 40, 620, 48, "CHANGE CLASS", TitleFont, BrightRed);
+    DrawFittedText(Tex, 38, 88, 948, 24, "CLICK ANY CLASS ON LEFT TO EQUIP  |  PERK STATS DISPLAYED ON RIGHT", TinyFont, GoldCol);
+
+    // LEFT COLUMN: All 7 classes listed with their KF1 Perk Logos inside each box (X=36..492, Y=132..844)
+    for (I = 0; I < 7; I++)
+    {
+        YPos = 132 + I * 102;
+        Lv = CurrentPerkLevelFor(I);
+        Fill = MakeColor(32, 24, 26); Edge = BorderRed; Accent = MakeColor(196, 36, 40);
+        Ink = MakeColor(242, 242, 246); SubInk = MakeColor(196, 188, 172);
+        if (I == MenuPerkIndex)
+        {
+            Fill = GreenFill; Edge = GreenEdge; Accent = GreenEdge;
+            Ink = MakeColor(246, 255, 248); SubInk = MakeColor(178, 246, 204);
+        }
+        if (HoverRow == I)
+        {
+            Fill = MakeColor(156, 28, 32); Edge = GoldCol; Accent = GoldCol;
+            Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 240, 168);
+        }
+
+        Tex.DrawTile(36, YPos, 456, 90, 0, 0, 1, 1, White, Edge);
+        Tex.DrawTile(39, YPos + 3, 450, 84, 0, 0, 1, 1, White, Fill);
+        Tex.DrawTile(39, YPos + 3, 12, 84, 0, 0, 1, 1, White, Accent);
+
+        // Class Logo next to class name inside the same box
+        PIcon = PerkIcons[I];
+        if (Lv >= 6 && PerkGoldIcons[I] != None) PIcon = PerkGoldIcons[I];
+        Tex.DrawTile(58, YPos + 11, 68, 68, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
+        if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
+            Tex.DrawTile(60, YPos + 13, 64, 64, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 246, 246));
+
+        DrawFittedText(Tex, 138, YPos + 10, 238, 42, PerkNameAt(I), KFBodyFont, Ink);
+        DrawFittedText(Tex, 138, YPos + 52, 238, 28, "PERK LEVEL " $ Lv, SmallFont, SubInk);
+
+        if (I == MenuPerkIndex)
+        {
+            Tex.DrawTile(382, YPos + 27, 96, 36, 0, 0, 1, 1, White, MakeColor(26, 138, 76));
+            DrawFittedText(Tex, 384, YPos + 28, 92, 34, "ACTIVE", SmallFont, MakeColor(255, 255, 255), True);
+        }
+    }
+
+    // RIGHT COLUMN: Dedicated PERK STATS box (X=508..988, Y=132..844)
+    Tex.DrawTile(508, 132, 480, 712, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(511, 135, 474, 706, 0, 0, 1, 1, White, MakeColor(28, 20, 22));
+    Tex.DrawTile(511, 135, 474, 42, 0, 0, 1, 1, White, MakeColor(58, 20, 22));
+    DrawFittedText(Tex, 524, 138, 448, 36, "PERK STATS", KFBodyFont, GoldCol);
+
+    PIcon = PerkIcons[PreviewIdx];
+    if (PreviewLv >= 6 && PerkGoldIcons[PreviewIdx] != None) PIcon = PerkGoldIcons[PreviewIdx];
+    Tex.DrawTile(526, 190, 92, 92, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(529, 193, 86, 86, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
+    if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
+        Tex.DrawTile(533, 197, 78, 78, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 246, 246));
+
+    DrawFittedText(Tex, 632, 190, 340, 44, PerkNameAt(PreviewIdx), TitleFont, MakeColor(255, 255, 255));
+    DrawFittedText(Tex, 632, 236, 340, 28, "PERK LEVEL " $ PreviewLv, SmallFont, GoldCol);
+    if (PreviewIdx == MenuPerkIndex)
+        DrawFittedText(Tex, 632, 266, 340, 24, "CURRENTLY EQUIPPED", TinyFont, GreenEdge);
+    else
+        DrawFittedText(Tex, 632, 266, 340, 24, "CLICK LEFT ROW TO EQUIP", TinyFont, MakeColor(214, 204, 196));
+
+    Tex.DrawTile(522, 298, 452, 3, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(522, 308, 452, 34, 0, 0, 1, 1, White, MakeColor(46, 18, 20));
+    DrawFittedText(Tex, 532, 310, 432, 30, "STAT BONUSES  (LEVEL " $ PreviewLv $ ")", SmallFont, GoldCol);
+
+    EffectsRaw = "";
+    if (PreviewVet != None) EffectsRaw = PreviewVet.default.LevelEffects[Clamp(PreviewLv, 0, 6)];
+    SplitPerkEffects(EffectsRaw, EffectLines);
+    MaxLines = Min(EffectLines.Length, 11);
+    if (MaxLines > 0)
+    {
+        LineH = Clamp(472 / MaxLines, 34, 48);
+        for (I = 0; I < MaxLines; I++)
+        {
+            YPos = 354 + I * LineH;
+            Tex.DrawTile(528, YPos + (LineH / 2) - 5, 10, 10, 0, 0, 1, 1, White, BrightRed);
+            if (MaxLines <= 8) DrawFittedText(Tex, 548, YPos, 424, LineH - 2, EffectLines[I], TextFont, MakeColor(246, 248, 252));
+            else DrawFittedText(Tex, 548, YPos, 424, LineH - 2, EffectLines[I], SmallFont, MakeColor(246, 248, 252));
+        }
+    }
+    else
+    {
+        DrawFittedText(Tex, 532, 420, 432, 44, "NO PERK BONUSES REPORTED", SmallFont, MakeColor(190, 190, 196), True);
+    }
+
+    // BOTTOM BUTTON: < DONE / BACK TO LOBBY (X=36..988, Y=860..958)
+    Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(244, 255, 246);
+    if (HoverRow == 20) { Fill = MakeColor(34, 148, 88); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
+    Tex.DrawTile(36, 860, 952, 98, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(40, 864, 944, 90, 0, 0, 1, 1, White, Fill);
+    DrawFittedText(Tex, 56, 868, 912, 82, "< DONE  /  BACK TO LOBBY", TitleFont, Ink, True);
+
+    DrawCrosshair(Tex, GoldCol);
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, MaxRow, Count, StartY, Pitch, Height, FirstShown, LastShown;
-    local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol;
+    local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol, SubInk;
     local Material Thumb;
     local string SimpleLabels[7], SimpleSubs[7];
+    local bool bDisabledRow;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     GoldCol = MakeColor(255, 214, 110);
 
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
+    if (ActiveScreen == SCR_CLASS_SELECT) { DrawClassSelectScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_OPTIONS_LIST) { DrawOptionsListScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_JOIN) { DrawJoinScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_CHAR_GALLERY) { DrawCharGalleryScreen(Tex, GoldCol); return; }
@@ -2664,10 +2934,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
         else
         {
             HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  CHURCH HUB: FREE TRADER, 3D RIG ALCOVE & FIRING RANGE";
-            SimpleLabels[0] = "SOLO";                    SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
-            SimpleLabels[1] = "HOST MULTIPLAYER";        SimpleSubs[1] = "OPEN LIVE CO-OP CHURCH LOBBY FOR FRIENDS TO JOIN";
-            SimpleLabels[2] = "JOIN MULTIPLAYER";        SimpleSubs[2] = "CONNECT TO A SERVER IP:PORT";
-            SimpleLabels[3] = "OPTIONS  >";              SimpleSubs[3] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
+            SimpleLabels[0] = "SOLO";                             SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
+            SimpleLabels[1] = "SANDBOX / FIRING RANGE";           SimpleSubs[1] = "50K DOSH + FREE TRADER + ALL DLC WEAPONS UNLOCKED FOR VR TESTING";
+            SimpleLabels[2] = "HOST MULTIPLAYER  [COMING SOON!]"; SimpleSubs[2] = "CO-OP HOSTING TEMPORARILY DISABLED DURING SOLO TESTING";
+            SimpleLabels[3] = "JOIN MULTIPLAYER  [COMING SOON!]"; SimpleSubs[3] = "CO-OP SERVER JOIN TEMPORARILY DISABLED DURING SOLO TESTING";
+            SimpleLabels[4] = "OPTIONS  >";                       SimpleSubs[4] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
         }
     }
     else if (ActiveScreen == SCR_PAUSE)
@@ -2728,28 +2999,40 @@ simulated event RenderTexture(ScriptedTexture Tex)
     for (I = 0; I < Count; I++)
     {
         YPos = StartY + I * Pitch;
-        Fill = MakeColor(22, 16, 17);
-        RowBorder = MakeColor(118, 22, 26);
-        Accent = MakeColor(168, 26, 30);
-        Ink = MakeColor(232, 228, 232);
-        ValInk = MakeColor(255, 244, 232);
+        bDisabledRow = (ActiveScreen == SCR_MAIN && IsMainMenuRowDisabled(I, Level.NetMode));
+        Fill = MakeColor(34, 24, 26);
+        RowBorder = MakeColor(148, 30, 34);
+        Accent = MakeColor(196, 36, 40);
+        Ink = MakeColor(244, 242, 246);
+        ValInk = MakeColor(255, 246, 234);
+        SubInk = MakeColor(216, 220, 228);
 
-        if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
+        if (bDisabledRow)
         {
-            Fill = MakeColor(18, 58, 36); RowBorder = MakeColor(62, 186, 114);
-            Accent = MakeColor(62, 218, 132); Ink = MakeColor(242, 255, 246);
+            Fill = MakeColor(24, 22, 24); RowBorder = MakeColor(74, 62, 66);
+            Accent = MakeColor(86, 78, 82); Ink = MakeColor(138, 136, 144);
+            SubInk = MakeColor(118, 114, 120);
         }
-        else if (ActiveScreen == SCR_MAIN && I == 4)
+        else if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
         {
-            Fill = MakeColor(52, 34, 14); RowBorder = MakeColor(196, 146, 48);
-            Accent = MakeColor(245, 192, 62); Ink = MakeColor(255, 244, 214);
+            Fill = MakeColor(24, 72, 46); RowBorder = MakeColor(72, 210, 132);
+            Accent = MakeColor(74, 234, 148); Ink = MakeColor(246, 255, 248);
         }
-        if (HoverRow == I)
+        else if (ActiveScreen == SCR_MAIN && I == 1)
         {
-            Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 238, 164);
+            Fill = MakeColor(66, 44, 18); RowBorder = MakeColor(224, 168, 56);
+            Accent = MakeColor(255, 204, 72); Ink = MakeColor(255, 248, 222);
+            SubInk = MakeColor(238, 216, 164);
+        }
+        if (!bDisabledRow && HoverRow == I)
+        {
+            Fill = MakeColor(162, 28, 32); RowBorder = GoldCol; Accent = GoldCol;
+            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
+            SubInk = MakeColor(255, 244, 206);
             if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
-                Fill = MakeColor(32, 138, 84);
+                Fill = MakeColor(36, 152, 92);
+            else if (ActiveScreen == SCR_MAIN && I == 1)
+                Fill = MakeColor(148, 92, 22);
         }
 
         Tex.DrawTile(38, YPos - 2, 948, Height + 4, 0, 0, 1, 1, White, RowBorder);
@@ -2759,7 +3042,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
         if (Count <= 5 && SimpleSubs[I] != "")
         {
             DrawFittedText(Tex, 76, YPos + 14, 884, 62, SimpleLabels[I], TitleFont, Ink, True);
-            DrawFittedText(Tex, 76, YPos + 82, 884, 40, SimpleSubs[I], TextFont, MakeColor(204, 208, 218), True);
+            DrawFittedText(Tex, 76, YPos + 82, 884, 40, SimpleSubs[I], TextFont, SubInk, True);
         }
         else
         {
@@ -2798,4 +3081,9 @@ simulated function Destroyed()
     if (MapPreviewMat != None) { MapPreviewMat.Material = None; MapPreviewMat = None; }
     BeamColor = None; DotColor = None; PreviewFrameColor = None; PreviewAccentColor = None; PreviewFallbackColor = None;
     Super.Destroyed();
+}
+
+defaultproperties
+{
+    ScaleGlow=1.25
 }

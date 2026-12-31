@@ -11,12 +11,17 @@ static function name ActionBone(KFWeapon W)
     if (KFVRTrackedSingle(W)!=None || KFVRTrackedDualies(W)!=None) return '9mm_slide';
     if (KFVRTrackedDeagle(W)!=None || KFVRTrackedMK23(W)!=None) return 'Slide';
     if (KFVRTrackedSCAR(W)!=None) return 'Charging_Bolt';
-    // No separate action bone exists in the installed Bullpup mesh.
+    // Bullpup_Trip has no separate action bone; it uses a physical attached L85A2 charging handle (HasVirtualAction).
     return '';
 }
-// Explicit policy for a magazine-only reload (only Bullpup lacks an action bone).
-// SCAR uses 2-state tactical/empty reload requiring Charging_Bolt pull on empty!
-static function bool FeedOnSeat(KFWeapon W) { return KFVRTrackedBullpup(W)!=None; }
+static function bool HasVirtualAction(KFWeapon W)
+{
+    return KFVRTrackedBullpup(W)!=None;
+}
+// All profiled closed-bolt weapons (pistols, SCAR, and Bullpup L85A2) now use full 2-state
+// tactical/empty reload: tactical reload keeps the chambered round ready; empty reload requires
+// pulling the slide / charging handle to chamber before firing!
+static function bool FeedOnSeat(KFWeapon W) { return False; }
 // Grip-and-pull removal is explicitly enabled only for the audited rifles.
 static function bool SupportsMagazinePull(KFWeapon W)
 {
@@ -90,6 +95,16 @@ static function rotator ActionPalmFrame(KFWeapon W)
         PZ = Normal(PX cross PY);
         return OrthoRotation(PX, PY, PZ);
     }
+    if (KFVRTrackedBullpup(W)!=None)
+    {
+        // L85A2 right-side charging handle: overhand reach from left across upper receiver
+        // clearing the SUSAT/top rail cleanly, palm facing down-rear onto the hooked handle.
+        PX = Normal(vect(0.20, 0.84, -0.50));
+        PY = Normal(vect(-0.42, -0.40, -0.81));
+        PY = Normal(PY - PX * (PY dot PX));
+        PZ = Normal(PX cross PY);
+        return OrthoRotation(PX, PY, PZ);
+    }
     if (ActionBone(W)!='')
         return OrthoRotation(vect(0,1,0),vect(0,0,-1),vect(-1,0,0));
     return rot(0,0,0);
@@ -98,13 +113,15 @@ static function rotator ActionPalmFrame(KFWeapon W)
 static function vector ActionPalmOffset(KFWeapon W)
 {
     if (KFVRTrackedSCAR(W)!=None) return vect(-0.045,-0.055,0.008);
+    if (KFVRTrackedBullpup(W)!=None) return vect(-0.010,-0.040,0.047);
     if (ActionBone(W)!='') return vect(-0.02,-0.035,0.025);
     return vect(0,0,0);
 }
 static function float ActionTravel(KFWeapon W)
 {
-    if (ActionBone(W)=='') return 0;
+    if (ActionBone(W)=='' && !HasVirtualAction(W)) return 0;
     if (KFVRTrackedSCAR(W)!=None) return 0.075;
+    if (KFVRTrackedBullpup(W)!=None) return 0.078;
     if (KFVRTrackedMK23(W)!=None) return 0.046;
     return 0.05;
 }

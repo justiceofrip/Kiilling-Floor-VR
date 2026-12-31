@@ -20,6 +20,8 @@ var KFVRHoloFrame RigMannequin;
 var FinalBlend MannequinMat;
 var KFVRAmmoSupplyVisual MannequinAmmoProp;
 var KFVRRigEditPanel EditControlPanel;
+var KFVRRigAlcoveSign AlcoveSign;
+var KFVRRigControlsBoard ControlsBoard;
 var KFVRTraderProp PreviewProps[7];
 var StaticMesh PreviewMeshes[7];
 var float PreviewScales[7];
@@ -238,6 +240,8 @@ function HideMannequin()
     if (RigMannequin != None) RigMannequin.bHidden = True;
     if (MannequinAmmoProp != None) MannequinAmmoProp.HideDisplay();
     if (EditControlPanel != None) EditControlPanel.HidePanel();
+    if (AlcoveSign != None) AlcoveSign.HideSign();
+    if (ControlsBoard != None) ControlsBoard.HideBoard();
     for (I = 0; I < 7; I++)
         if (PreviewProps[I] != None) PreviewProps[I].bHidden = True;
 }
@@ -973,6 +977,21 @@ function UpdatePermanentChurchRigEditor(KFVRWeaponRig R, float RealDelta)
         EditControlPanel.UpdateControlPanel(MannequinHead, MannequinBaseViewRot, RefUnits, EditGrabSlot >= 0, True, bNear);
         Profile = R.ActiveRigProfile();
     }
+    // Spawn & pose Church-Hub-only overhead billboard label + fixed left VR controls/instructions board
+    if (AlcoveSign == None || AlcoveSign.bDeleteMe)
+    {
+        AlcoveSign = Spawn(class'KFVRRigAlcoveSign', self, , MannequinHead);
+        if (AlcoveSign != None && !AlcoveSign.Initialize(R)) { AlcoveSign.Destroy(); AlcoveSign = None; }
+    }
+    if (AlcoveSign != None)
+        AlcoveSign.UpdateBillboard(MannequinHead, R.Tracking.HeadPosition, RefUnits);
+    if (ControlsBoard == None || ControlsBoard.bDeleteMe)
+    {
+        ControlsBoard = Spawn(class'KFVRRigControlsBoard', self, , MannequinHead);
+        if (ControlsBoard != None && !ControlsBoard.Initialize(R)) { ControlsBoard.Destroy(); ControlsBoard = None; }
+    }
+    if (ControlsBoard != None)
+        ControlsBoard.UpdateBoard(MannequinHead, MannequinBaseViewRot, RefUnits);
 
     // Render translucent 1:1 grab-zone spheres & anchors on the permanent alcove mannequin
     for (S = 0; S < 8; S++)
@@ -1334,6 +1353,8 @@ function Destroyed()
     if (RigMannequin != None) { RigMannequin.Skins[0] = None; RigMannequin.Destroy(); RigMannequin = None; }
     if (MannequinAmmoProp != None) { MannequinAmmoProp.Destroy(); MannequinAmmoProp = None; }
     if (EditControlPanel != None) { EditControlPanel.Destroy(); EditControlPanel = None; }
+    if (AlcoveSign != None) { AlcoveSign.Destroy(); AlcoveSign = None; }
+    if (ControlsBoard != None) { ControlsBoard.Destroy(); ControlsBoard = None; }
     if (MannequinMat != None) { MannequinMat.Material = None; MannequinMat = None; }
     for (I = 0; I < 8; I++)
     {

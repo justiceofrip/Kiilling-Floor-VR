@@ -332,6 +332,35 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
                 else if (Joint==1) Angle=0.48;
                 else Angle=0.68;
             }
+            else if (bActionAttached && bBarrelCradlePose && Finger>0)
+            {
+                // Exact 3D-verified cylindrical ribbed-handguard wrap (fits 5.5cm M4 / MKb42 handguard
+                // snugly around underside & right ribs without fist-clenching inside the barrel).
+                if (Finger==1)
+                {
+                    if (Joint==0) Angle=0.72;
+                    else if (Joint==1) Angle=1.82;
+                    else Angle=2.68;
+                }
+                else if (Finger==2)
+                {
+                    if (Joint==0) Angle=0.76;
+                    else if (Joint==1) Angle=1.88;
+                    else Angle=2.74;
+                }
+                else if (Finger==3)
+                {
+                    if (Joint==0) Angle=0.80;
+                    else if (Joint==1) Angle=1.94;
+                    else Angle=2.78;
+                }
+                else
+                {
+                    if (Joint==0) Angle=0.84;
+                    else if (Joint==1) Angle=1.98;
+                    else Angle=2.82;
+                }
+            }
             else if (!bNativeHandMesh && bPalmSnap && GripRole>0)
             {
                 // Tailored ergonomic weapon wrap for fallback gloves so middle/ring/little
@@ -363,8 +392,10 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
             {
                 if (bActionAttached && bBarrelCradlePose)
                 {
-                    // Rest thumb naturally forward along the upper-left edge of the handguard rail!
-                    DesiredX=Normal(X*(0.78-float(Joint)*0.04)-Y*(Sign*(0.10+float(Joint)*0.06))+Z*(0.58-float(Joint)*0.12));
+                    // Exact 3D-verified thumb forward along the upper-left edge of the ribbed handguard!
+                    if (Joint==0) DesiredX=Normal(X*0.828-Y*(Sign*0.123)+Z*0.547);
+                    else if (Joint==1) DesiredX=Normal(X*0.761+Y*(Sign*0.018)+Z*0.649);
+                    else DesiredX=Normal(X*0.678+Y*(Sign*0.133)+Z*0.723);
                 }
                 else if (GripRole>0 && (bPalmSnap || bGripPose))
                 {
@@ -390,7 +421,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
             Index=Finger*3+Joint;
             OpenRotation=OrthoRotation(DesiredX,DesiredY,DesiredZ);
             FinalRotation=OpenRotation;
-            if (bGripPose || (bNativeHandMesh && Finger==0))
+            if (bGripPose || (bNativeHandMesh && Finger==0 && !(bActionAttached && bBarrelCradlePose)))
             {
                 if (bGripPose)
                 {

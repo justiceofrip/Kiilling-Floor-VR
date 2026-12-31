@@ -692,8 +692,48 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.43-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.43-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.44-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.44-preview version tag resolve cleanly");
+
+    // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
+    // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
+    // Perk deploy URL parsing, and 3D Rig Alcove overhead billboard + left controls board
+    Check(StaticMesh'KFVRBullpupHandle' != None
+        && !class'KFVRWeaponProfile'.static.FeedOnSeat(None)
+        && !class'KFVRWeaponRig'.static.UsesDiscreteMagwellAndHandguard(None)
+        && !class'KFVRUniversalReload'.static.IsOpenBoltRifle(None),
+        "Bullpup sculpted charging handle mesh resolves and static rifle helpers guard None safely");
+    Check(class'KFVRMainMenu'.static.IsMainMenuRowDisabled(2, NM_Standalone)
+        && class'KFVRMainMenu'.static.IsMainMenuRowDisabled(3, NM_Standalone)
+        && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(0, NM_Standalone)
+        && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(1, NM_Standalone)
+        && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(4, NM_Standalone)
+        && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(2, NM_Client)
+        && class'KFVRMainMenu'.default.ScaleGlow > 1.15,
+        "Main Menu greys out Host/Join Multiplayer (Coming Soon!), enables Solo/Sandbox/Options, and raises luminance");
+    Check(class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.16) == 0
+        && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.26) == 1
+        && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.76) == 6
+        && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.75, 0.45) == -1
+        && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.50, 0.89) == 20,
+        "Class Select Submenu hit-tester maps all 7 left class boxes, right stats column, and Back to Lobby cleanly");
+    Check(class'KFVRTraderPanel'.static.ShouldUnlockDlcWeapons(NM_Standalone, True, False)
+        && class'KFVRTraderPanel'.static.ShouldUnlockDlcWeapons(NM_Standalone, False, True)
+        && !class'KFVRTraderPanel'.static.ShouldUnlockDlcWeapons(NM_Standalone, False, False)
+        && !class'KFVRTraderPanel'.static.ShouldUnlockDlcWeapons(NM_Client, True, True),
+        "Sandbox & Church Hub standalone testing unlock DLC weapons while survival & multiplayer stay stock-locked");
+    Check(InStr(class'KFVRMainMenu'.static.BuildDeployUrl(0, 1, 2, False, True, 1, 2), "KFVRSandbox=1") > 0
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrl(0, 1, 2, False, True, 1, 2), "KFVRPerk=1") > 0
+        && class'KFVRDevMutator'.static.UrlIntValue("KF-WestLondon.rom?KFVRPerk=1?KFVRSandbox=1", "KFVRPerk", -1) == 1
+        && class'KFVRDevMutator'.static.UrlIntValue("KF-WestLondon.rom?KFVRPerk=0?KFVRPerk=4", "KFVRPerk", -1) == 4
+        && class'KFVRDevMutator'.static.UrlIntValue("KF-WestLondon.rom?Difficulty=2", "KFVRPerk", -1) == -1,
+        "Deploy URL encodes Sandbox + Perk index and KFVRDevMutator parses last KFVRPerk reliably");
+    Check(class'KFVRRigAlcoveSign'.static.ChurchAlcoveSignLocation().Z > class'KFVRHolsterProps'.static.ChurchAlcoveMannequinHead().Z + 20.0
+        && class'KFVRRigControlsBoard'.static.ChurchControlsBoardLocation().X < class'KFVRHolsterProps'.static.ChurchAlcoveMannequinHead().X - 35.0
+        && class'KFVRRigControlsBoard'.static.ChurchControlsBoardLocation().X > -2890.0 + 40.0
+        && class'KFVRRigAlcoveSign'.default.ScaleGlow > 1.2
+        && class'KFVRRigControlsBoard'.default.ScaleGlow > 1.15,
+        "3D Rig Alcove billboard floats above dummy head and fixed left Controls board sits inside Bay 3 pillar clearance");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

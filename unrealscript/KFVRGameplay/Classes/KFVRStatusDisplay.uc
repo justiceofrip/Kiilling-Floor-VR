@@ -524,7 +524,12 @@ simulated function ActivateOptionTile(int Tile)
             PerkIndex = PerkIndexOf(KFPRI.ClientVeteranSkill);
         PerkIndex = (PerkIndex + 1) % 7;
         KFPC = KFPlayerController(Rig.PC);
-        if (KFPC != None) KFPC.SelectVeterancy(PerkClassAt(PerkIndex));
+        if (KFPC != None)
+        {
+            KFPC.SetSelectedVeterancy(PerkClassAt(PerkIndex));
+            KFPC.SelectVeterancy(PerkClassAt(PerkIndex), True);
+            KFPC.SaveConfig();
+        }
     }
     else if (Tile == 2)
     {
