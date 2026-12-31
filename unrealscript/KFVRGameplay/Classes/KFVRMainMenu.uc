@@ -1185,8 +1185,6 @@ function ExecuteSimpleRow(int Row)
             {
                 Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
                 CloseMenu();
-                Rig.PC.ConsoleCommand("FLUSH");
-                Rig.PC.ConsoleCommand("OBJ GARBAGE");
                 Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
                 return;
             }
@@ -1201,8 +1199,6 @@ function ExecuteSimpleRow(int Row)
                 // Return to solo Church Hub before solo lobby
                 Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
                 CloseMenu();
-                Rig.PC.ConsoleCommand("FLUSH");
-                Rig.PC.ConsoleCommand("OBJ GARBAGE");
                 Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
                 return;
             }
@@ -1219,8 +1215,6 @@ function ExecuteSimpleRow(int Row)
                 // Open the live Co-op West London Church Hub Listen Server so friends can join right in the church!
                 Url = BuildChurchHubUrl(True, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
                 CloseMenu();
-                Rig.PC.ConsoleCommand("FLUSH");
-                Rig.PC.ConsoleCommand("OBJ GARBAGE");
                 Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
                 return;
             }
@@ -1270,8 +1264,6 @@ function ExecuteSimpleRow(int Row)
         {
             Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
             CloseMenu();
-            Rig.PC.ConsoleCommand("FLUSH");
-            Rig.PC.ConsoleCommand("OBJ GARBAGE");
             Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
             return;
         }

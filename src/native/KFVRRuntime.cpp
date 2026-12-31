@@ -75,13 +75,18 @@ bool IsDepartingLevel(std::uint32_t lvl,std::uint32_t lvlIdx) noexcept {
     return lvl==gDepartingLevel&&lvlIdx==gDepartingLevelIdx;
 }
 
-void BeginLevelTravelCleanup() noexcept {
+void BeginLevelTravelCleanup(const char* why) noexcept {
+    char buf[160]{};
+    std::snprintf(buf,sizeof(buf),"BeginLevelTravelCleanup(%s): valid=%d pc=0x%X lvl=0x%X(%u) rig=0x%X(%u)",
+        why?why:"?",int(gWorld.valid),gWorld.controller,gWorld.level,gWorld.levelIndex,gWorld.rig,gWorld.rigIndex);
+    BridgeLogLine(buf);
     if(gWorld.valid&&gWorld.level){
         gDepartingLevel=gWorld.level;
         gDepartingLevelIdx=gWorld.levelIndex;
         gDepartingUntilTick=GetTickCount64()+250;
     }
     gWorld={};
+    gRefl.OnLevelTravel();
     EyeBridgeOnLevelTravel();
     ResetWeaponRigState();
     gTickReady=false;gMoveApplied=false;gQueuedTurn=0.f;gGenericFireDepth=0;
@@ -460,6 +465,8 @@ void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char*
     const bool prevValid=gNativeDrawValid;
     const std::uint32_t prevLvl=gWorld.valid?gWorld.level:0;
     const std::uint32_t prevLvlIdx=gWorld.valid?gWorld.levelIndex:0;
+    const std::uint32_t prevPc=gWorld.valid?gWorld.controller:0;
+    const std::uint32_t prevPcIdx=gWorld.valid?gWorld.controllerIndex:0;
     gNativeDrawValid=false;
     if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid){
         if(IsDepartingLevel(gWorld.level,gWorld.levelIndex)){
@@ -469,7 +476,8 @@ void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char*
             if(gDepartingLevel&&(gWorld.level!=gDepartingLevel||gWorld.levelIndex!=gDepartingLevelIdx)){
                 gDepartingLevel=0;gDepartingLevelIdx=0;
             }
-            if(prevLvl&&(gWorld.level!=prevLvl||gWorld.levelIndex!=prevLvlIdx)){
+            if((prevLvl&&(gWorld.level!=prevLvl||gWorld.levelIndex!=prevLvlIdx))||
+               (prevPc&&(gWorld.controller!=prevPc||gWorld.controllerIndex!=prevPcIdx))){
                 EyeBridgeOnLevelTravel();
                 ResetWeaponRigState();
             }
@@ -565,7 +573,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     if(gWorld.valid&&
        ((o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller)||
         (o.fnServerTravel&&fnName==o.fnServerTravel&&selfAddr==gWorld.level))){
-        BeginLevelTravelCleanup();
+        BeginLevelTravelCleanup("PE_travel");
         gProcessEventOrig(self,function,params,result);
         return;
     }
@@ -573,11 +581,13 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
     // 1. KFVRWeaponRig.Tick: auto-bind new rig (and re-anchor PC/Level across same-map ClientTravel),
     // push controller tracking + read haptics, then cache generic 6DoF aim.
     if(o.fnRigTick&&fnName==o.fnRigTick){
-        if(!gWorld.valid||gWorld.rig!=selfAddr||!gRefl.IsWorldAlive(gWorld)){
+        const bool needBind=!gWorld.valid||!gWorld.rig||!gRefl.IsWorldAlive(gWorld);
+        if(needBind||gWorld.rig!=selfAddr){
             const std::uint32_t prevLvl=gWorld.valid?gWorld.level:0;
             const std::uint32_t prevLvlIdx=gWorld.valid?gWorld.levelIndex:0;
             ActiveWorld nextWorld{};
-            if(gRefl.TryBindRig(nextWorld,selfAddr)&&!IsDepartingLevel(nextWorld.level,nextWorld.levelIndex)){
+            const bool bound=gRefl.TryBindRig(nextWorld,selfAddr,needBind);
+            if(bound&&!IsDepartingLevel(nextWorld.level,nextWorld.levelIndex)){
                 if(gDepartingLevel&&(nextWorld.level!=gDepartingLevel||nextWorld.levelIndex!=gDepartingLevelIdx)){
                     gDepartingLevel=0;gDepartingLevelIdx=0;
                 }
@@ -586,6 +596,10 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
                     ResetWeaponRigState();
                 }
                 gWorld=nextWorld;
+                char buf[192]{};
+                std::snprintf(buf,sizeof(buf),"RigTick BOUND: rig=0x%X(%u) pc=0x%X(%u) lvl=0x%X(%u) vp=0x%X clsId=%u",
+                    gWorld.rig,gWorld.rigIndex,gWorld.controller,gWorld.controllerIndex,gWorld.level,gWorld.levelIndex,gWorld.viewport,gRefl.Offsets().clsKFVRWeaponRig);
+                BridgeLogLine(buf);
             }
         }
         if(gWorld.valid&&gWorld.rig&&selfAddr==gWorld.rig){
@@ -759,7 +773,7 @@ void __fastcall CallFunctionHook(void* self,void*,void* frame,void* result,void*
     if(gWorld.valid&&
        ((o.fnClientTravel&&fnName==o.fnClientTravel&&selfAddr==gWorld.controller)||
         (o.fnServerTravel&&fnName==o.fnServerTravel&&selfAddr==gWorld.level))){
-        BeginLevelTravelCleanup();
+        BeginLevelTravelCleanup("CF_travel");
         gCallFunctionOrig(self,frame,result,function);
         return;
     }

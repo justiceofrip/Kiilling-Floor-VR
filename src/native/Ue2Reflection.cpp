@@ -329,10 +329,46 @@ bool Ue2Reflection::IsLivingLocalPawn(const ActiveWorld& w,std::uint32_t& outPaw
     return true;
 }
 
-bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig) noexcept {
+void Ue2Reflection::RefreshDynamicNames() noexcept {
+    if(!gNamesAddr_)return;
+    // UE2 PurgeGarbage() frees unreferenced FName entries (especially dynamic mutator packages
+    // like KFVRGameplay.u) during LoadMap; reloading the package assigns NEW FName indices!
+    // Re-resolve every reflected class & function FName ID directly from live FName::Names.
+    if(const auto id=FindNameId(L"KFPlayerController"))offsets_.clsKFPlayerController=id;
+    offsets_.clsKFVRWeaponRig=FindNameId(L"KFVRWeaponRig");
+    if(const auto id=FindNameId(L"Tick"))offsets_.fnRigTick=id;
+    if(const auto id=FindNameId(L"PlayerTick"))offsets_.fnPlayerTick=id;
+    if(const auto id=FindNameId(L"UpdateRotation"))offsets_.fnUpdateRotation=id;
+    if(const auto id=FindNameId(L"PlayerCalcView"))offsets_.fnPlayerCalcView=id;
+    if(const auto id=FindNameId(L"RenderOverlays"))offsets_.fnRenderOverlays=id;
+    if(const auto id=FindNameId(L"ClientStopFire"))offsets_.fnClientStopFire=id;
+    if(const auto id=FindNameId(L"SetRecoil"))offsets_.fnSetRecoil=id;
+    if(const auto id=FindNameId(L"RecoilHandler"))offsets_.fnRecoilHandler=id;
+    if(const auto id=FindNameId(L"HandleRecoil"))offsets_.fnHandleRecoil=id;
+    if(const auto id=FindNameId(L"ShakeView"))offsets_.fnShakeView=id;
+    if(const auto id=FindNameId(L"WeaponShakeView"))offsets_.fnWeaponShakeView=id;
+    if(const auto id=FindNameId(L"ModeDoFire"))offsets_.fnModeDoFire=id;
+    if(const auto id=FindNameId(L"DoFireEffect"))offsets_.fnDoFireEffect=id;
+    if(const auto id=FindNameId(L"AdjustAim"))offsets_.fnAdjustAim=id;
+    if(const auto id=FindNameId(L"GetFireStart"))offsets_.fnGetFireStart=id;
+    if(const auto id=FindNameId(L"GetEffectStart"))offsets_.fnGetEffectStart=id;
+    if(const auto id=FindNameId(L"EyePosition"))offsets_.fnEyePosition=id;
+    if(const auto id=FindNameId(L"Destroyed"))offsets_.fnDestroyed=id;
+    if(const auto id=FindNameId(L"ClientTravel"))offsets_.fnClientTravel=id;
+    if(const auto id=FindNameId(L"ServerTravel"))offsets_.fnServerTravel=id;
+    if(offsets_.clsKFVRWeaponRig)namesDirty_=false;
+}
+
+bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig,bool allowNameRescan) noexcept {
     if(!offsets_.coreReady||candidateRig<0x10000u)return false;
     if(!offsets_.rigReady&&!ResolveRigOffsets())return false;
-    if(!offsets_.clsKFVRWeaponRig||ObjectClassNameId(candidateRig)!=offsets_.clsKFVRWeaponRig)return false;
+    const std::uint32_t clsName=ObjectClassNameId(candidateRig);
+    if(!offsets_.clsKFVRWeaponRig||clsName!=offsets_.clsKFVRWeaponRig){
+        if(!allowNameRescan&&!namesDirty_&&offsets_.clsKFVRWeaponRig)return false;
+        if(!NameEquals(clsName,L"KFVRWeaponRig"))return false;
+        RefreshDynamicNames();
+        if(!offsets_.clsKFVRWeaponRig||clsName!=offsets_.clsKFVRWeaponRig)return false;
+    }
     if(IsActorDeleting(candidateRig))return false;
     const std::uint32_t ownerPc=SafeU32(candidateRig+offsets_.actorOwner);
     const std::uint32_t lvl=SafeU32(candidateRig+offsets_.actorLevel);
@@ -373,6 +409,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
         const auto now=GetTickCount64();
         if(now-lastScanTick_<250)return true;
         lastScanTick_=now;
+        if(namesDirty_||!offsets_.clsKFVRWeaponRig)RefreshDynamicNames();
         ResolveRigOffsets();
         if(!offsets_.clsKFVRWeaponRig)return true;
         TArrayRaw arr{};
@@ -397,6 +434,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
     const auto now=GetTickCount64();
     if(now-lastScanTick_<200)return false;
     lastScanTick_=now;
+    RefreshDynamicNames();
 
     TArrayRaw arr{};
     if(!SafeRead(gObjectsAddr_,&arr,sizeof(arr))||!arr.data||arr.count==0||arr.count>500000u)return false;

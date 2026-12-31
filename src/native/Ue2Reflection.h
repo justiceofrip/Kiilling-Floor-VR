@@ -52,8 +52,10 @@ public:
     const ReflectedOffsets& Offsets() const noexcept { return offsets_; }
 
     // Validate cached pointers cheaply; re-scan GObjObjects automatically on map/pawn change.
+    void OnLevelTravel() noexcept { namesDirty_=true; }
+    void RefreshDynamicNames() noexcept;
     bool RefreshWorld(ActiveWorld& world,bool allowScan=true) noexcept;
-    bool TryBindRig(ActiveWorld& world,std::uint32_t candidateRig) noexcept;
+    bool TryBindRig(ActiveWorld& world,std::uint32_t candidateRig,bool allowNameRescan=false) noexcept;
     bool IsWorldAlive(const ActiveWorld& world) const noexcept;
     bool IsClientOrStandalone(const ActiveWorld& world) const noexcept;
     std::uint32_t CurrentPawn(const ActiveWorld& world) const noexcept;
@@ -73,6 +75,7 @@ private:
     std::uint32_t gObjectsAddr_=0;
     std::uint32_t gNamesAddr_=0;
     std::uint64_t lastScanTick_=0;
+    bool namesDirty_=false;
     ReflectedOffsets offsets_{};
 };
 
