@@ -96,11 +96,13 @@ static function bool IsPaddleMagRelease(KFWeapon W)
     return W != None && W.IsA('AK47AssaultRifle');
 }
 
-// Open-bolt rifles (MKb42(H)) fire from a rear-latched bolt; on empty, the bolt closes FORWARD
-// to the front of the left-side slot (+9.5 cm) and must be pulled REARWARD to latch back!
+// Open-bolt firearms (MKb42(H), M1928 Thompson Drum, Dr. T's Lead Delivery System) fire from
+// a rear-latched bolt; on empty, the bolt rests FORWARD inside the slot and pulls REARWARD to
+// latch back at the sear (preventing Thompson bolts from ever moving back through rear iron sights!).
 static function bool IsOpenBoltRifle(KFWeapon W)
 {
-    return W != None && W.IsA('MKb42AssaultRifle');
+    if (W == None) return False;
+    return W.IsA('MKb42AssaultRifle') || W.IsA('ThompsonDrumSMG') || W.IsA('SPThompsonSMG');
 }
 
 static function bool CanMagFlickKnockout(bool bInserted, bool bFreshHeld, float DistMagBody, float KnockRad)
@@ -479,11 +481,21 @@ function vector ActionHandleWorld(float Units)
         if (Gun.IsA('M4AssaultRifle'))
             return ActPos - GX * ((0.012 + ActionTravel * 0.082) * Units) + GZ * (0.010 * Units);
         if (Gun.IsA('ThompsonDrumSMG'))
-            return ActPos + GX * ((0.037 - ActionTravel * 0.082) * Units) + GZ * (0.008 * Units);
+        {
+            // Open-bolt M1928 Thompson Drum: empty bolt rests +9.2cm FORWARD (X=91.3 vs Idle rear sear X=61.7)!
+            if (bNeedsRack)
+                return ActPos + GX * ((0.025 + 0.092 * (1.0 - FClamp(ActionTravel, 0.0, 1.0))) * Units) + GZ * (0.008 * Units);
+            return ActPos + GX * ((0.025 + FClamp(ActionTravel, 0.0, 1.0) * 0.068) * Units) + GZ * (0.008 * Units);
+        }
         if (Gun.IsA('SPThompsonSMG'))
-            return ActPos - GX * (ActionTravel * 0.082 * Units) + GZ * (0.008 * Units);
+        {
+            // Open-bolt Dr. T's Lead Delivery System: empty bolt rests +9.2cm FORWARD!
+            if (bNeedsRack)
+                return ActPos + GX * ((0.092 * (1.0 - FClamp(ActionTravel, 0.0, 1.0))) * Units) + GZ * (0.008 * Units);
+            return ActPos + GX * ((FClamp(ActionTravel, 0.0, 1.0) * 0.068) * Units) + GZ * (0.008 * Units);
+        }
         if (Gun.IsA('ThompsonSMG'))
-            return ActPos + GY * (0.014 * Units) - GX * (ActionTravel * 0.082 * Units);
+            return ActPos + GY * (0.014 * Units) - GX * (ActionTravel * 0.052 * Units);
         if (Gun.IsA('MP7MMedicGun'))
             return ActPos + GX * ((0.047 - ActionTravel * 0.082) * Units);
         if (Gun.IsA('M7A3MMedicGun'))
@@ -748,13 +760,18 @@ function bool ReservesOffhand()
     return False;
 }
 
-function bool EjectSeatedMagazine(optional bool bFlicked)
+function bool EjectSeatedMagazine(optional bool bFlicked, optional bool bPulledIntoHand)
 {
     local vector GX, GY, GZ;
     local float Units;
     if (Rig == None || Gun == None || !bMagInserted) return False;
     bMagInserted = False;
-    if (!bFlicked)
+    if (bPulledIntoHand)
+    {
+        bHoldingMag = True;
+        bPullingSeatedMag = False;
+    }
+    else if (!bFlicked)
     {
         bHoldingMag = False;
         bPullingSeatedMag = False;
@@ -815,8 +832,8 @@ function bool EjectSeatedMagazine(optional bool bFlicked)
     else
     {
         Rig.PulseRight(0.32, 22);
-        // Physically drop the ejected magazine onto the ground unless player pulled it into hand!
-        if (!bPullingSeatedMag && !bHoldingMag && Rig.Visual != None && Level.NetMode != NM_DedicatedServer)
+        // Physically drop the ejected magazine onto the ground ONLY when ejected without pulling it into hand!
+        if (!bPulledIntoHand && !bPullingSeatedMag && !bHoldingMag && Rig.Visual != None && Level.NetMode != NM_DedicatedServer)
         {
             Units = Rig.Tracking.UnitsPerMetre;
             GetAxes(Rig.DominantHandRotation(), GX, GY, GZ);
@@ -855,14 +872,17 @@ function SpawnTumblingEjectedMag(vector StartPos, vector StartVel, rotator Start
     if (EjectedMagProp == None && !bEjectedMagInit)
     {
         bEjectedMagInit = True;
-        SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+        SM = class'KFVRDroppedMag'.static.StaticMeshForWeapon(Gun);
         if (SM != None)
         {
             EjectedMagProp = Spawn(class'KFVRTraderProp', self);
             if (EjectedMagProp != None)
             {
                 EjectedMagProp.SetupMesh(SM, 1.0, True);
-                EjectedMagProp.SetDrawScale(FClamp(Units * 0.0040, 0.14, 0.28));
+                EjectedMagProp.Skins.Length = 1;
+                EjectedMagProp.Skins[0] = class'KFVRDroppedMag'.static.SkinForWeapon(Gun);
+                EjectedMagProp.SetDrawScale(Units / 100.0);
+                if (class'KFVRDroppedMag'.static.IsNeonWeapon(Gun)) EjectedMagProp.AmbientGlow = 128;
             }
         }
     }
@@ -1201,13 +1221,18 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
         if (bBoltActionSingle)
             SM = StaticMesh(DynamicLoadObject("kf_generic_sm.Bullet_Shells.winchester_shell", class'StaticMesh', True));
         if (SM == None)
-            SM = StaticMesh(DynamicLoadObject(class'KFVRAmmoSupplyProfile'.static.NativeMeshPath(), class'StaticMesh', True));
+            SM = class'KFVRDroppedMag'.static.StaticMeshForWeapon(Gun);
         if (SM != None)
         {
             HeldProp = Spawn(class'KFVRTraderProp', self);
             if (HeldProp != None)
             {
                 HeldProp.SetupMesh(SM, 1.0, True);
+                if (!bBoltActionSingle)
+                {
+                    HeldProp.Skins.Length = 1;
+                    HeldProp.Skins[0] = class'KFVRDroppedMag'.static.SkinForWeapon(Gun);
+                }
                 HeldProp.SetDrawScale(1.0);
                 Bounds = HeldProp.GetRenderBoundingSphere();
                 HeldPropRadius = FMax(0.1, Bounds.W);
@@ -1231,10 +1256,14 @@ function UpdateHeldFallbackProp(bool bShow, vector HandPos, rotator HandRot, flo
         }
         else
         {
+            // Weapon-specific low-poly magazine mesh authored in real-world cm (never generic ammo pouch prop!)
             HeldProp.SetLocation(HandPos + HX * (0.075 * Units) + HY * (InwardY * 0.022 * Units));
             HeldProp.SetRotation(HandRot);
-            HeldProp.SetDrawScale(FClamp(Units * 0.0042, 0.14, 0.32));
+            HeldProp.SetDrawScale(Units / 100.0);
             HeldProp.SetDrawScale3D(vect(1.0, 1.0, 1.0));
+            if (class'KFVRDroppedMag'.static.IsNeonWeapon(Gun)) HeldProp.AmbientGlow = 128;
+            else if (class'KFVRDroppedMag'.static.IsGoldWeapon(Gun)) HeldProp.AmbientGlow = 52;
+            else HeldProp.AmbientGlow = 28;
         }
         HeldProp.bHidden = False;
     }
@@ -1389,11 +1418,12 @@ function Update(float RealDelta)
             else if (VSize(OffPos - MagPullOrigin) > (0.085 - float(IsPaddleMagRelease(Gun)) * 0.020) * Units)
             {
                 HeldMagRounds = Max(0, Gun.MagAmmoRemaining - 1);
-                // Keep bHoldingMag=True BEFORE EjectSeatedMagazine so pulling a mag into hand does NOT spawn a floor drop!
+                // Pass bPulledIntoHand=True so pulling a seated magazine into your hand NEVER spawns a floor drop;
+                // the physical floor magazine only spawns if/when the player drops the pulled magazine!
                 bHoldingMag = True;
                 bHeldMagFresh = False;
                 bPullingSeatedMag = False;
-                EjectSeatedMagazine(False);
+                EjectSeatedMagazine(False, True);
                 bHoldingMag = True;
                 bHeldMagFresh = False;
             }

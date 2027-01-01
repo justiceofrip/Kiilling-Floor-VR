@@ -1,6 +1,7 @@
 // Explicit standalone development rig. Native input writes only Tracking on the
 // existing game-thread Tick boundary; actors and weapon effects remain script-owned.
-class KFVRWeaponRig extends Info config(KFVRUser);
+// Uses config(User) so UE2 natively reads/writes the isolated -userini=<profile>\KFVRUser.ini!
+class KFVRWeaponRig extends Info config(User);
 struct TrackingPacket
 {
     var vector LeftPosition;
@@ -1174,7 +1175,7 @@ function rotator SupportedRotation()
                 GrabbedSupportLocal.X = ClampedX * Visual.ModelUnitsPerMetre;
                 GrabbedSupportLocal.Y = Visual.TipLocal.Y - Visual.PalmLocal.Y;
                 if (Gun.IsA('MKb42AssaultRifle'))
-                    GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.032 * Visual.ModelUnitsPerMetre;
+                    GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.046 * Visual.ModelUnitsPerMetre;
                 else
                     GrabbedSupportLocal.Z = (Visual.TipLocal.Z - Visual.PalmLocal.Z) - 0.022 * Visual.ModelUnitsPerMetre;
                 GrabbedBarrelSlideM = (GrabbedSupportLocal.X - LocalSupport.X) / FMax(1.0, Visual.ModelUnitsPerMetre);
@@ -2199,8 +2200,8 @@ function Tick(float Delta)
     UpdateRig(Delta);
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
-    if (LeftHand!=None) { LeftHand.bActionAttached=False; LeftHand.bBarrelCradlePose=False; LeftHand.PalmSlideOffset=vect(0,0,0); }
-    if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.bBarrelCradlePose=False; RightHand.PalmSlideOffset=vect(0,0,0); }
+    if (LeftHand!=None) { LeftHand.bActionAttached=False; LeftHand.bBarrelCradlePose=False; LeftHand.bMKb42LowCradle=False; LeftHand.PalmSlideOffset=vect(0,0,0); }
+    if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.bBarrelCradlePose=False; RightHand.bMKb42LowCradle=False; RightHand.PalmSlideOffset=vect(0,0,0); }
     if (bTracking)
     {
         UpdateHands();
@@ -2397,19 +2398,26 @@ function UpdateHands()
                 LeftHand.bActionAttached = True;
                 LeftHand.bBarrelCradlePose = True;
                 GetAxes(Visual.Rotation, GX, GY, GZ);
-                SX = Normal(GX * 0.56 + GY * 0.81 + GZ * 0.18);
-                SY = Normal(-GX * 0.18 - GY * 0.09 + GZ * 0.98);
-                SY = Normal(SY - SX * (SY dot SX));
-                SZ = Normal(SX cross SY);
                 if (Gun.IsA('MKb42AssaultRifle'))
                 {
+                    // 3D-verified MKb42-ONLY low under-handguard cradle: keeps thumb & fingers
+                    // completely below the barrel/heat-shield so iron sights stay 100% unobstructed!
+                    LeftHand.bMKb42LowCradle = True;
+                    SX = Normal(GX * 0.68 + GY * 0.72 + GZ * 0.10);
+                    SY = Normal(-GX * 0.10 - GY * 0.06 + GZ * 0.99);
+                    SY = Normal(SY - SX * (SY dot SX));
+                    SZ = Normal(SX cross SY);
                     LeftHand.ActionPalmTarget = Visual.Location
                         + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
-                        + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.012 * Tracking.UnitsPerMetre)
-                        + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.034 * Tracking.UnitsPerMetre);
+                        + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.014 * Tracking.UnitsPerMetre)
+                        + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.060 * Tracking.UnitsPerMetre);
                 }
                 else
                 {
+                    SX = Normal(GX * 0.56 + GY * 0.81 + GZ * 0.18);
+                    SY = Normal(-GX * 0.18 - GY * 0.09 + GZ * 0.98);
+                    SY = Normal(SY - SX * (SY dot SX));
+                    SZ = Normal(SX cross SY);
                     LeftHand.ActionPalmTarget = Visual.Location
                         + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
                         + GY * (Visual.TipLocal.Y * Visual.DrawScale - 0.0167 * Tracking.UnitsPerMetre)
@@ -2439,19 +2447,24 @@ function UpdateHands()
             RightHand.bActionAttached = True;
             RightHand.bBarrelCradlePose = True;
             GetAxes(Visual.Rotation, GX, GY, GZ);
-            SX = Normal(GX * 0.56 - GY * 0.81 + GZ * 0.18);
-            SY = Normal(GX * 0.18 - GY * 0.09 - GZ * 0.98);
-            SY = Normal(SY - SX * (SY dot SX));
-            SZ = Normal(SX cross SY);
             if (Gun.IsA('MKb42AssaultRifle'))
             {
+                RightHand.bMKb42LowCradle = True;
+                SX = Normal(GX * 0.68 - GY * 0.72 + GZ * 0.10);
+                SY = Normal(GX * 0.10 - GY * 0.06 - GZ * 0.99);
+                SY = Normal(SY - SX * (SY dot SX));
+                SZ = Normal(SX cross SY);
                 RightHand.ActionPalmTarget = Visual.Location
                     + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
-                    + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.012 * Tracking.UnitsPerMetre)
-                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.034 * Tracking.UnitsPerMetre);
+                    + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.014 * Tracking.UnitsPerMetre)
+                    + GZ * (Visual.TipLocal.Z * Visual.DrawScale - 0.060 * Tracking.UnitsPerMetre);
             }
             else
             {
+                SX = Normal(GX * 0.56 - GY * 0.81 + GZ * 0.18);
+                SY = Normal(GX * 0.18 - GY * 0.09 - GZ * 0.98);
+                SY = Normal(SY - SX * (SY dot SX));
+                SZ = Normal(SX cross SY);
                 RightHand.ActionPalmTarget = Visual.Location
                     + GX * ((Visual.PalmLocal.X + FixedHandguardAlongM(Gun) * Visual.ModelUnitsPerMetre) * Visual.DrawScale)
                     + GY * (Visual.TipLocal.Y * Visual.DrawScale + 0.0167 * Tracking.UnitsPerMetre)
@@ -3168,7 +3181,7 @@ function UpdateRig(float Delta)
         ResetSupport();
         Position=HolsterLocation; GunRotation=GetTorsoRotation(); GunRotation.Pitch=-16384;
         bTriggerArmed=False;
-        Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre);
+        Visual.PoseAt(Position,GunRotation,Tracking.UnitsPerMetre,True);
         Visual.bHidden=True;
         if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
     }

@@ -23,56 +23,59 @@ static function bool PickupIsZUp(name MeshName)
 // crisp, level, right-side-up broadside profile inside the Trader TV-Static Preview Window!
 static function float PickupLevelAngleDeg(name MeshName)
 {
-    // Exact +180-flipped vertical/angled pickups (banana mag was pointing UP without flip)
+    // Exact +180-flipped vertical/angled pickups (orient barrel horizontal, sights/optics UP, mag/grip DOWN)
     if (MeshName == 'Mp5_Pickup' || MeshName == 'MP5_CAMO_Pickup') return 107.9;
     if (MeshName == 'MKB42_Pickup') return 114.2;
+    if (MeshName == 'MP7_Pickup') return 96.7;
+    if (MeshName == 'KSG_Pickup') return 109.8;
+    if (MeshName == 'Steampunk_Thompson') return 144.8;
+    if (MeshName == 'Fal_Acog_Pickup') return -118.4;
+    if (MeshName == 'Flamethrower_pickup' || MeshName == 'FlamethrowerGold_Pickup') return -132.8;
+    if (MeshName == 'M79_Pickup') return -94.9;
 
     // Vertical-Y pickups (~+/-80..90 deg)
     if (MeshName == 'AA12_Pickup' || MeshName == 'AA12Gold_Pickup') return 85.5;
     if (MeshName == 'SCAR_Pickup') return 86.9;
     if (MeshName == 'M32_MGL_Pickup' || MeshName == 'M32_MGL_CAMO_Pickup') return 88.3;
-    if (MeshName == 'M79_Pickup') return 85.1;
     if (MeshName == 'MAC10_Pickup') return 87.5;
     if (MeshName == 'Kriss_Pickup') return 85.9;
     if (MeshName == 'scythe_pickup') return 86.7;
-    if (MeshName == 'MP7_Pickup') return -83.3;
+    if (MeshName == 'Potato') return 90.0;
 
     // Steep diagonal pickups (~60..72 deg)
-    if (MeshName == 'KSG_Pickup') return -70.2;
     if (MeshName == 'M4M203_Pickup') return 116.8;
     if (MeshName == 'M99_Sniper_Pickup') return -62.7;
     if (MeshName == 'flaregun_pickup') return -62.4;
-    if (MeshName == 'Fal_Acog_Pickup') return 61.6;
 
     // 45-deg diagonal pickups (~32..50 deg)
     if (MeshName == 'TrenchGun_Pickup') return 48.6;
     if (MeshName == 'Benelli_Pickup') return 48.5;
     if (MeshName == 'M4_Pickup' || MeshName == 'M4_CAMO_Pickup') return 47.7;
-    if (MeshName == 'Flamethrower_pickup' || MeshName == 'FlamethrowerGold_Pickup') return 47.2;
     if (MeshName == 'Jackhammer') return 47.1;
+    if (MeshName == 'deagle_pickup') return 44.5;
     if (MeshName == 'Vlad9000_Pickup') return 42.8;
     if (MeshName == 'M7A3_Pickup') return 40.1;
     if (MeshName == 'Grenade') return 40.0;
+    if (MeshName == 'Knife_pickup') return 39.2;
     if (MeshName == 'boomstick_pickup') return 38.9;
+    if (MeshName == 'double9mm_pickup') return 30.5;
     if (MeshName == 'crossbow_pickup') return 33.5;
     if (MeshName == 'Pipebomb_Pickup') return 32.3;
     if (MeshName == 'Thompson_Drum') return -45.7;
     if (MeshName == 'BlowerThrower_pickup') return -43.1;
     if (MeshName == 'Dwarven_Axe_Pickup') return -41.0;
-    if (MeshName == 'Steampunk_Thompson') return -35.2;
-    if (MeshName == 'revolver_Pickup') return -32.3;
 
-    // Mildly angled pickups (~13..30 deg)
-    if (MeshName == 'deagle_pickup') return 28.9;
+    // Mildly angled pickups (~2..30 deg) — pistols leveled directly along their top slide/barrel!
     if (MeshName == 'SniperRifle') return 22.8;
-    if (MeshName == 'double9mm_pickup') return 17.1;
+    if (MeshName == 'HandcannonGold_Pickup') return 21.5;
     if (MeshName == 'LeverAction_pickup') return 16.3;
     if (MeshName == 'LAW_Pickup') return 15.7;
-    if (MeshName == 'MK23_Pickup') return -26.3;
+    if (MeshName == 'revolver_Pickup') return -16.6;
     if (MeshName == 'HuskGun_Pickup') return -22.0;
     if (MeshName == 'machette_pickup') return -21.5;
     if (MeshName == 'AK47_pickup') return -20.9;
     if (MeshName == 'Katana_Pickup') return -20.5;
+    if (MeshName == '9mm_Pickup') return -17.9;
     if (MeshName == 'Axe_Pickup') return -17.5;
     if (MeshName == 'thompson_pickup') return -17.2;
     if (MeshName == 'SealSqueal_Pickup') return -16.8;
@@ -84,8 +87,8 @@ static function float PickupLevelAngleDeg(name MeshName)
     if (MeshName == 'Chainsaw_Pickup' || MeshName == 'ChainsawGold_Pickup') return -9.6;
     if (MeshName == 'shotgun_pickup' || MeshName == 'shotgun_CAMO_Pickup') return 6.7;
     if (MeshName == 'ZED_Pickup') return 6.6;
-    if (MeshName == 'HandcannonGold_Pickup') return 5.8;
     if (MeshName == 'M14_EBR_Pickup') return -2.5;
+    if (MeshName == 'MK23_Pickup') return -15.5;
 
     // Near-zero horizontal pickups
     return 0.0;

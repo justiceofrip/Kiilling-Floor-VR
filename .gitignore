@@ -10,3 +10,5 @@ __pycache__/
 /data/
 /logs/
 /profile/
+launcher-cs/bin/
+launcher-cs/obj/

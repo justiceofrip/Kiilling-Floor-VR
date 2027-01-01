@@ -934,22 +934,25 @@ simulated function UpdateDisplay()
         {
             AnchorPos = OffHand.PalmWorld;
             AnchorRot = OffHand.Rotation;
-            if (OffHand.LiveHandUnits > 1.0)
-                ArmUnits = FClamp(OffHand.LiveHandUnits, Units * 0.78, Units * 1.32);
             if (OffHand.bUsingNativeArmMesh)
             {
-                // Seated flush on the real KF1 NativeHandArm sleeve surface (chassis back at 4.7 - 1.38 = 3.32 cm)
+                // Forearm sleeve stays at true 1.00x unscaled anatomical proportions even with
+                // 1.18x scaled hands, so keep Wrist PDA & curved strap locked cleanly to Units!
+                ArmUnits = Units;
                 WristBackM = 0.064;
                 WristOutM = 0.047;
             }
             else if (OffHand.bNativeHandMesh)
             {
+                ArmUnits = Units;
                 WristBackM = 0.046;
                 WristOutM = 0.038;
             }
             else
             {
-                WristBackM = 0.088;
+                // Standalone fallback glove is scaled 1.18x while its ForearmProp cuff stays 1.00x!
+                ArmUnits = Units;
+                WristBackM = 0.098;
                 WristOutM = 0.038;
             }
         }

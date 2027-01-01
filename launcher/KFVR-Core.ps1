@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.44-preview'
+$script:KfvrVersion = 'v0.2.45-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -667,7 +667,7 @@ function Test-KfvrLocalHandsStatus {
             try {
                 $rawBytes = [IO.File]::ReadAllBytes($handsPath)
                 $ascii = [Text.Encoding]::ASCII.GetString($rawBytes)
-                $hasArms = $ascii.Contains('NativeHandArmLeft')
+                $hasArms = $ascii.Contains('NativeHandArmLeft') -and $ascii.Contains('KFVRHandsRev0245')
             } catch {}
         }
         $sdkPresent = [bool](Find-KfvrSdkUcc -GameDir $GameDir)

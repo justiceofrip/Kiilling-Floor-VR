@@ -1,0 +1,44 @@
+<Window x:Class="KfvrLauncher.BuildAssetsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Build Local KF1 Hands &amp; 360° VR Weapons" Width="580" Height="420"
+        Icon="pack://application:,,,/Assets/kfvr.ico"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="#14171A" Foreground="#EDF0F2" FontFamily="Segoe UI" FontSize="13">
+  <Grid Margin="22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" Margin="0,0,0,14">
+      <TextBlock Text="OPTIONAL LOCAL VR ASSETS (BUILT DIRECTLY IN C# — NO PYTHON NEEDED)" Foreground="#DC383C" FontSize="11" FontWeight="Bold"/>
+      <TextBlock Text="Authentic KF1 Hands (All 56 Skins) &amp; Solid 360° Weapons" FontSize="19" FontWeight="Bold" Foreground="#F4F6F8" Margin="0,2,0,4"/>
+      <TextBlock Text="Extracts directly from your own installed Steam Killing Floor 1 packages to generate KFVRLocalHands.u (1.18x hands + 1.00x forearms supporting all 56 character skins) and KFVRLocalWeapons.u (9 repaired 360-degree solid viewmodels). Nothing copyrighted is downloaded or redistributed." Foreground="#9AA6B0" FontSize="12" TextWrapping="Wrap"/>
+    </StackPanel>
+
+    <Border Grid.Row="1" Background="#1D2227" Padding="14" CornerRadius="4">
+      <StackPanel>
+        <TextBlock Text="PREREQUISITES" Foreground="#DC383C" FontSize="10" FontWeight="Bold" Margin="0,0,0,8"/>
+        <TextBlock x:Name="GameStatus" Margin="0,0,0,8" TextWrapping="Wrap" Foreground="#DCE2E7"/>
+        <DockPanel Margin="0,0,0,10">
+          <Button x:Name="InstallSdkBtn" Content="Install KF1 SDK (Steam)" DockPanel.Dock="Right" Padding="10,4" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand" Click="InstallSdkBtn_Click"/>
+          <TextBlock x:Name="SdkStatus" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" Foreground="#DCE2E7"/>
+        </DockPanel>
+        <Separator Background="#2E363E" Margin="0,4,0,10"/>
+        <TextBlock x:Name="CurrentStatus" TextWrapping="Wrap" Foreground="#9FB2C0" FontSize="12"/>
+        <TextBlock x:Name="HintText" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#8898A6" FontSize="11.5"
+                   Text="Tip: Zero Python or umodel.exe required! Only Steam's free 'Killing Floor SDK' tool (App ID 1260) is needed so ucc.exe can compile your local packages."/>
+      </StackPanel>
+    </Border>
+
+    <DockPanel Grid.Row="2" Margin="0,14,0,0">
+      <Button x:Name="RefreshBtn" Content="Refresh check" Padding="12,8" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" DockPanel.Dock="Left" Cursor="Hand" Click="RefreshBtn_Click"/>
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+        <Button Content="Cancel" Padding="14,8" Margin="0,0,8,0" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" Cursor="Hand" Click="Cancel_Click"/>
+        <Button x:Name="BuildBtn" Content="Build &amp; Install Now" Padding="18,8" Background="#C8282C" Foreground="#FFFFFF" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Click="BuildBtn_Click"/>
+      </StackPanel>
+    </DockPanel>
+  </Grid>
+</Window>

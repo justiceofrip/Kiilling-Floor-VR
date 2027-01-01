@@ -304,7 +304,7 @@ simulated function PoseAtSeatedMag(vector MagRestWorld, rotator GunVisualRot, fl
     bHidden = False;
 }
 
-simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units)
+simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units, optional bool bSkipCal)
 {
     SetDrawScale(Units / FMax(1.0, ModelUnitsPerMetre));
     SetRotation(GripRotation);

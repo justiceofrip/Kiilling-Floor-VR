@@ -45,6 +45,23 @@ def axis_angle_quat(axis, angle):
     return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(h))
 
 
+HAND_SCALE_BOOST = 1.18
+WRIST_BLEND_START = -1.6
+WRIST_BLEND_END = 0.3
+
+
+def wrist_hand_scale(x):
+    """Smooth C1 scale factor: 1.00x on forearm (x <= -1.6) blending seamlessly to
+    1.18x on hand/fingers (x >= +0.3) so hands feel properly sized without enlarging forearms!"""
+    if x <= WRIST_BLEND_START:
+        return 1.0
+    if x >= WRIST_BLEND_END:
+        return HAND_SCALE_BOOST
+    s = (x - WRIST_BLEND_START) / (WRIST_BLEND_END - WRIST_BLEND_START)
+    w = s * s * (3.0 - 2.0 * s)
+    return 1.0 + (HAND_SCALE_BOOST - 1.0) * w
+
+
 def extract_hand(chunks, left, cut_x=0.0):
     source_bones=[struct.unpack('<64sIii11f',r) for r in chunks['REFSKELT']]
     names=[r[0].split(b'\0')[0].decode() for r in source_bones]
@@ -79,7 +96,7 @@ def extract_hand(chunks, left, cut_x=0.0):
     targets=[(0,0,0)];rotations=[(0,0,0,1)];parents=[0];offsets=[(0,0,0)];local_rotations=[(0,0,0,1)]
     for i,old in enumerate(selected[1:],1):
         parent=0 if (i-1)%3==0 else i-1
-        position=rotate(world_turn,sub(world[old][1],pp))
+        position=tuple(c*HAND_SCALE_BOOST for c in rotate(world_turn,sub(world[old][1],pp)))
         orientation=quaternion_product(world_turn,world[old][0])
         offset=rotate(inverse(rotations[parent]),sub(position,targets[parent]))
         relative=quaternion_product(inverse(rotations[parent]),orientation)
@@ -118,6 +135,10 @@ def extract_hand(chunks, left, cut_x=0.0):
             s = min(1.0, max(0.0, -pos[0] / 1.8))
             blend = s * s * (3.0 - 2.0 * s)
             pos = rotate(axis_angle_quat(align_axis, align_angle * blend), pos)
+        # Boost hand/fingers (x >= 0) to 1.18x while keeping forearm (x <= -1.6) at exact 1.00x!
+        hs = HAND_SCALE_BOOST if cut_x >= -0.5 else wrist_hand_scale(pos[0])
+        if hs != 1.0:
+            pos = (pos[0] * hs, pos[1] * hs, pos[2] * hs)
         return (pos,(u,v),dict(influences))
     def crossing(a,b):
         t=(cut_x-a[0][0])/(b[0][0]-a[0][0]);pos=(cut_x,*(a[0][i]+t*(b[0][i]-a[0][i]) for i in [1,2]))
@@ -191,6 +212,7 @@ def build(game,umodel=None):
             (models/(name+'.psk')).write_bytes(mesh);(models/(name+'.psa')).write_bytes(anim)
             lines.extend([f'#exec MESH MODELIMPORT MESH={name} MODELFILE=Models\\{name}.psk',f'#exec MESH ORIGIN MESH={name} X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0',f'#exec MESH SCALE MESH={name} X=1 Y=1 Z=1',f'#exec ANIM IMPORT ANIM={name}Anim ANIMFILE=Models\\{name}.psa IMPORTSEQS=1',f'#exec ANIM DIGEST ANIM={name}Anim VERBOSE USERAWINFO',f'#exec MESH DEFAULTANIM MESH={name} ANIM={name}Anim'])
     (classes/'KFVRLocalHandAssets.uc').write_text('\n'.join(lines)+'\n')
+    (classes/'KFVRHandsRev0245.uc').write_text('class KFVRHandsRev0245 extends Object;\n')
     system=compiler/'System';config=(system/'KFVRMake.ini').read_text();needle='EditPackages=KFVRGameplay';assert config.count(needle)==1
     (system/'KFVRHandsMake.ini').write_text(config.replace(needle,needle+'\nEditPackages=KFVRLocalHands'))
     output=system/'KFVRLocalHands.u';output.unlink(missing_ok=True)

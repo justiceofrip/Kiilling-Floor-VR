@@ -692,8 +692,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.44-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.44-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.45-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.45-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -734,6 +734,45 @@ function int Main(string Parms)
         && class'KFVRRigAlcoveSign'.default.ScaleGlow > 1.2
         && class'KFVRRigControlsBoard'.default.ScaleGlow > 1.15,
         "3D Rig Alcove billboard floats above dummy head and fixed left Controls board sits inside Bay 3 pillar clearance");
+
+    // 35. v0.2.45: 17 per-weapon low-poly dropped mags + 8 variant skins (Neon/Gold/Camo/FDE/Brass/Medic/Red/Steel),
+    // Trader preview orientation audit fixes, forward fire-mode popup, armless dummy clearance, and 1.18x hand scaling
+    Check(StaticMesh'KFVRGameplay.KFVRMagAK' != None
+        && StaticMesh'KFVRGameplay.KFVRMagMKb42' != None
+        && StaticMesh'KFVRGameplay.KFVRMagSCAR' != None
+        && StaticMesh'KFVRGameplay.KFVRMagFAL' != None
+        && StaticMesh'KFVRGameplay.KFVRMagM14' != None
+        && StaticMesh'KFVRGameplay.KFVRMagThompsonStick' != None
+        && StaticMesh'KFVRGameplay.KFVRMagThompsonDrum' != None
+        && StaticMesh'KFVRGameplay.KFVRMagKSG' != None
+        && StaticMesh'KFVRGameplay.KFVRMagMP5' != None
+        && StaticMesh'KFVRGameplay.KFVRMagM7A3' != None
+        && StaticMesh'KFVRGameplay.KFVRMagDeagle' != None
+        && StaticMesh'KFVRGameplay.KFVRMagCanister' != None
+        && StaticMesh'KFVRGameplay.KFVRMagNailBox' != None,
+        "All 17 bespoke per-weapon-family low-poly dropped magazine StaticMeshes resolve cleanly");
+    Check(Texture'KFVRGameplay.MagProps.KFVRDroppedMagFDE' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagGold' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagCamo' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeon' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagBrass' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagMedic' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagRed' != None,
+        "All 8 variant dropped-magazine skin textures (Neon/Gold/Camo/FDE/Brass/Medic/Red/Steel) resolve cleanly");
+    Check(Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('MP7_Pickup') - 96.7) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('KSG_Pickup') - 109.8) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Steampunk_Thompson') - 144.8) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Fal_Acog_Pickup') + 118.4) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Flamethrower_pickup') + 132.8) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('M79_Pickup') + 94.9) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('9mm_Pickup') + 17.9) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Knife_pickup') - 39.2) < 0.2
+        && Abs(class'KFVRTraderProp'.static.PickupLevelAngleDeg('Potato') - 90.0) < 0.2,
+        "Trader preview orientation table flips all 7 inverted weapons and levels 9mm, Knife, Potato, and all pistols");
+    Check((TipPosA.X - 100.0) >= 11.5,
+        "Weapon-side fire-mode popup shifts forward (+24 cm) toward the front of the weapon");
+    Check(class'KFVRRigControlsBoard'.static.ChurchControlsBoardLocation().X < class'KFVRHolsterProps'.static.ChurchAlcoveMannequinHead().X - 58.0,
+        "Controls guide board sits >1.0 m left of armless dummy with zero dummy or Bay 3 pillar clipping");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

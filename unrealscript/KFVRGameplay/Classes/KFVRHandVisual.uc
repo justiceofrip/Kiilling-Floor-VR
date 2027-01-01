@@ -1,6 +1,6 @@
 // Sleeve-free hand presentation with optional sculpted tactical half-forearms.
 class KFVRHandVisual extends KFVRWeaponVisual;
-var bool bActionAttached, bBarrelCradlePose;
+var bool bActionAttached, bBarrelCradlePose, bMKb42LowCradle;
 var vector ActionPalmTarget, PalmSlideOffset;
 var rotator ActionPalmRotation;
 #exec STATICMESH IMPORT NAME=KFVRForearmSleeve FILE=Models\KFVRForearmSleeve.lwo
@@ -17,9 +17,10 @@ var rotator ActionPalmRotation;
 #exec ANIM IMPORT ANIM=KFVRGloveLeftAnim ANIMFILE=Models\KFVRGloveLeft.psa IMPORTSEQS=1
 #exec ANIM DIGEST ANIM=KFVRGloveLeftAnim VERBOSE USERAWINFO
 #exec MESH DEFAULTANIM MESH=KFVRGloveLeft ANIM=KFVRGloveLeftAnim
-var bool bStandaloneGlove,bNativeHandMesh,bUsingNativeArmMesh;
+var bool bStandaloneGlove,bNativeHandMesh,bUsingNativeArmMesh,bRev0245Hand;
 var SkeletalMesh NativeHandOnlyMesh,NativeHandArmMesh;
 var Material SavedNativeHandSkin;
+var class<SpeciesType> LastHandSpecies;
 var float LiveHandUnits;
 var float NativeFingerRollCos[15],NativeFingerRollSin[15],NativePalmSpan;
 var coords NativeBind[15],FingerWorld[15];
@@ -218,11 +219,14 @@ simulated function bool InitializeGlove(Weapon Source)
                 return False;
         }
         NativePalmSpan=VSize(NativeBind[6].Origin);
+        bRev0245Hand = (DynamicLoadObject("KFVRLocalHands.KFVRHandsRev0245", class'Class', True) != None);
         KFWeapon(Source).HandleSleeveSwapping();
         SavedNativeHandSkin = Source.Skins[KFWeapon(Source).SleeveNum];
         Skins.Length=2; Skins[0]=SavedNativeHandSkin;
         PadMaterial=new(None) class'ConstantColor';
         PadMaterial.Color.R=28; PadMaterial.Color.G=25; PadMaterial.Color.B=23; PadMaterial.Color.A=255; Skins[1]=PadMaterial;
+        LastHandSpecies = None;
+        SyncCharacterHandSkin();
         if (Skins[0]==None) { Log("KFVR_NATIVE_HAND_ERROR missing stock hand material"); return False; }
     }
     else
@@ -241,6 +245,32 @@ simulated function bool InitializeGlove(Weapon Source)
     Log("KFVR_GLOVE_CAL left=" $ bLeftHand $ " palm=" $ PalmLocal $ " X=" $ C.XAxis $ " Y=" $ C.YAxis $ " Z=" $ C.ZAxis);
     return bCalibrated;
 }
+// Dynamically swap the authentic first-person hand & forearm material whenever the player's
+// selected Killing Floor character skin changes (covers all 56 playable skins & DLC characters!).
+// Pure O(1) pointer check on XP.Species so zero per-frame overhead during gameplay.
+simulated function SyncCharacterHandSkin()
+{
+    local KFVRWeaponRig R;
+    local xPawn XP;
+    local class<KFSpeciesType> KFS;
+    local Material NewSkin;
+    if (!bNativeHandMesh) return;
+    R = KFVRWeaponRig(Owner);
+    if (R == None || R.PC == None) return;
+    XP = xPawn(R.PC.Pawn);
+    if (XP == None || XP.Species == None || XP.Species == LastHandSpecies) return;
+    LastHandSpecies = XP.Species;
+    KFS = class<KFSpeciesType>(XP.Species);
+    if (KFS != None) NewSkin = KFS.static.GetSleeveTexture();
+    if (NewSkin != None && NewSkin != SavedNativeHandSkin)
+    {
+        SavedNativeHandSkin = NewSkin;
+        Skins.Length = 2;
+        Skins[0] = SavedNativeHandSkin;
+        Skins[1] = PadMaterial;
+    }
+}
+
 simulated function SyncNativeArmVariant()
 {
     local KFVRWeaponRig R;
@@ -280,6 +310,7 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     local vector X,Y,Z,DesiredX,DesiredY,DesiredZ,UnrolledY;
     local coords C,Closed;
     SyncNativeArmVariant();
+    SyncCharacterHandSkin();
     TrackedPalmPosition=Position;
     if (bActionAttached) { Position=ActionPalmTarget; HandRotation=ActionPalmRotation; }
     else if (bPalmSnap)
@@ -301,12 +332,38 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
     }
     GripPalmTarget=Position;
     HandScale=Units/ModelUnitsPerMetre;
-    if (bNativeHandMesh && bGripPose && !bActionAttached && NativePalmSpan>0.5 && GripVisual!=None)
+    if (bNativeHandMesh)
     {
-        if (bGripSourceLeft) WeaponSpan=GripVisual.LeftPalmSpan;
-        else WeaponSpan=GripVisual.RightPalmSpan;
-        if (WeaponSpan>1.0)
-            HandScale=FClamp((WeaponSpan*GripVisual.DrawScale)/NativePalmSpan, HandScale*0.72, HandScale*1.38);
+        if (bRev0245Hand)
+        {
+            // Rev-0245 local hands bake 1.18x hand/finger scale directly into the mesh while keeping
+            // the forearm sleeve at 1.00x unscaled proportions! Tightly clamp weapon-grab matching
+            // so hands stay consistent between empty/pistol/rifle holds without scaling forearms.
+            if (bGripPose && !bActionAttached && NativePalmSpan>0.5 && GripVisual!=None)
+            {
+                if (bGripSourceLeft) WeaponSpan=GripVisual.LeftPalmSpan;
+                else WeaponSpan=GripVisual.RightPalmSpan;
+                if (WeaponSpan>1.0)
+                    HandScale=FClamp((WeaponSpan*GripVisual.DrawScale)/NativePalmSpan, HandScale*0.94, HandScale*1.06);
+            }
+        }
+        else
+        {
+            // Legacy pre-0.2.45 KFVRLocalHands.u fallback before asset refresh
+            if (!bUsingNativeArmMesh) HandScale *= 1.18;
+            if (bGripPose && !bActionAttached && NativePalmSpan>0.5 && GripVisual!=None)
+            {
+                if (bGripSourceLeft) WeaponSpan=GripVisual.LeftPalmSpan;
+                else WeaponSpan=GripVisual.RightPalmSpan;
+                if (WeaponSpan>1.0)
+                    HandScale=FClamp((WeaponSpan*GripVisual.DrawScale)/NativePalmSpan, HandScale*0.92, HandScale*1.08);
+            }
+        }
+    }
+    else
+    {
+        // Standalone fallback tactical glove: scale base hand up 1.18x while UpdateForearmSleeve keeps forearm 1.00x!
+        HandScale *= 1.18;
     }
     // Do not call the weapon PoseAt/BoneRefresh here: that evaluates the
     // skeleton with last frame's finger overrides. Queue the entire hand pose
@@ -331,6 +388,14 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
                 if (Joint==0) Angle=0.22;
                 else if (Joint==1) Angle=0.48;
                 else Angle=0.68;
+            }
+            else if (bActionAttached && bBarrelCradlePose && bMKb42LowCradle && Finger>0)
+            {
+                // 3D-verified MKb42-ONLY low under-handguard cradle: tucks fingers snugly beneath
+                // the lower handguard so zero fingertips protrude into the iron sight line!
+                if (Joint==0) Angle = 0.92 + float(Finger - 1) * 0.04;
+                else if (Joint==1) Angle = 2.02 + float(Finger - 1) * 0.04;
+                else Angle = 2.86 + float(Finger - 1) * 0.03;
             }
             else if (bActionAttached && bBarrelCradlePose && Finger>0)
             {
@@ -390,7 +455,14 @@ simulated function PoseGlove(vector Position,rotator HandRotation,float Units)
             DesiredY=Y*Cos(Angle)+X*(Sign*Sin(Angle)); DesiredZ=Z;
             if (Finger==0)
             {
-                if (bActionAttached && bBarrelCradlePose)
+                if (bActionAttached && bBarrelCradlePose && bMKb42LowCradle)
+                {
+                    // 3D-verified MKb42-ONLY low-profile thumb tucked flat along lower-left handguard (100% clear iron sights!)
+                    if (Joint==0) DesiredX=Normal(X*0.92-Y*(Sign*0.25)+Z*0.28);
+                    else if (Joint==1) DesiredX=Normal(X*0.94-Y*(Sign*0.24)+Z*0.22);
+                    else DesiredX=Normal(X*0.96-Y*(Sign*0.22)+Z*0.15);
+                }
+                else if (bActionAttached && bBarrelCradlePose)
                 {
                     // Exact 3D-verified thumb forward along the upper-left edge of the ribbed handguard!
                     if (Joint==0) DesiredX=Normal(X*0.828-Y*(Sign*0.123)+Z*0.547);
@@ -502,14 +574,11 @@ simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float U
     }
     if (ForearmProp == None) return;
     GetAxes(HandRot, FX, FY, FZ);
-    // Match the live glove scale 1:1 (including NativeHand weapon-span scaling!) so the
-    // short wrist cuff ALWAYS sits 100% flush with the glove wrist opening on every weapon!
+    // Keep forearms strictly at 1.00x unscaled anatomical scale even when hands are scaled up 1.18x,
+    // seated cleanly flush at the glove wrist rim!
     SleeveUnits = Units;
-    if (LiveHandScale > 0.01 && ModelUnitsPerMetre > 1.0)
-        SleeveUnits = LiveHandScale * ModelUnitsPerMetre;
     if (bNativeHandMesh)
     {
-        // Measured NativeHandLeft/Right X=0 wrist rim centroid offsets (0.20..0.25 cm Y, 0.16 cm Z)
         if (bLeftHand) RimY = 0.0020;
         else RimY = -0.0025;
         RimZ = 0.0016;
@@ -517,7 +586,7 @@ simulated function UpdateForearmSleeve(vector WristPos, rotator HandRot, float U
     }
     else
     {
-        SleevePos = WristPos - FX * (0.054 * SleeveUnits);
+        SleevePos = WristPos - FX * (0.064 * SleeveUnits);
     }
     ForearmProp.SetLocation(SleevePos);
     ForearmProp.SetRotation(HandRot);
@@ -533,6 +602,7 @@ simulated function Destroyed()
     NativeHandOnlyMesh = None;
     NativeHandArmMesh = None;
     SavedNativeHandSkin = None;
+    LastHandSpecies = None;
     Super.Destroyed();
 }
 simulated function ClearArmPose()

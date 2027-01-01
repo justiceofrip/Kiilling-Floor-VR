@@ -50,9 +50,9 @@ static function ComputeWeaponFireModePose(
     LevelHead.Pitch = Clamp(class'KFVRBodyIKMath'.static.NormalizeAngle(HeadRot.Pitch), -9000, 9000);
     LevelHead.Roll = 0;
     GetAxes(LevelHead, HX, HY, HZ);
-    // 12.5 cm right of weapon grip/receiver (+5.2cm half-pill-width -> ~4.5cm clean gap outside gun mesh),
-    // +8.0 cm forward along view & +3.5 cm up so it hugs the side of the receiver cleanly without touching it!
-    OutPos = WeaponPos + (HX * 0.080 + HY * 0.125 + HZ * 0.035) * Units;
+    // 24.0 cm forward toward the front/barrel of the weapon & 11.5 cm right (+3.0 cm up)
+    // so the fire-rate modifier popup sits comfortably near the front of the weapon and never crowds the player!
+    OutPos = WeaponPos + (HX * 0.240 + HY * 0.115 + HZ * 0.030) * Units;
     OutRot = OrthoRotation(-HX, -HY, HZ);
 }
 

@@ -1,0 +1,40 @@
+<Window x:Class="KfvrLauncher.SetupWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Killing Floor VR — First-Time Setup" Width="540" Height="495"
+        Icon="pack://application:,,,/Assets/kfvr.ico"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="#14171A" Foreground="#EDF0F2" FontFamily="Segoe UI" FontSize="13">
+  <Grid Margin="22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel Grid.Row="0" Margin="0,0,0,14">
+      <TextBlock Text="FIRST-TIME VR SETUP" Foreground="#DC383C" FontSize="11" FontWeight="Bold"/>
+      <TextBlock Text="Dial in your comfort &amp; graphics defaults" FontSize="20" FontWeight="Bold" Foreground="#F4F6F8" Margin="0,2,0,4"/>
+      <TextBlock Text="Saved to your persistent %LOCALAPPDATA%\KFVR profile and synced with the 3D headset menu." Foreground="#9AA6B0" FontSize="12" TextWrapping="Wrap"/>
+    </StackPanel>
+    <StackPanel Grid.Row="1">
+      <TextBlock Text="Dominant Hand" Foreground="#CDD3D8" FontSize="11" Margin="0,0,0,3"/>
+      <ComboBox x:Name="WizHand" Height="30" Margin="0,0,0,10" Foreground="#14171A"/>
+
+      <TextBlock Text="Play Posture" Foreground="#CDD3D8" FontSize="11" Margin="0,0,0,3"/>
+      <ComboBox x:Name="WizPosture" Height="30" Margin="0,0,0,10" Foreground="#14171A"/>
+
+      <TextBlock Text="Turning Style" Foreground="#CDD3D8" FontSize="11" Margin="0,0,0,3"/>
+      <ComboBox x:Name="WizTurn" Height="30" Margin="0,0,0,10" Foreground="#14171A"/>
+
+      <TextBlock Text="Reload Style" Foreground="#CDD3D8" FontSize="11" Margin="0,0,0,3"/>
+      <ComboBox x:Name="WizReload" Height="30" Margin="0,0,0,10" Foreground="#14171A"/>
+
+      <TextBlock Text="Graphics &amp; AMD CAS Sharpening Preset" Foreground="#CDD3D8" FontSize="11" Margin="0,0,0,3"/>
+      <ComboBox x:Name="WizGfx" Height="30" Margin="0,0,0,10" Foreground="#14171A"/>
+    </StackPanel>
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <Button x:Name="WizSkip" Content="Use defaults" Padding="14,8" Background="#2A3036" Foreground="#EEF1F3" BorderThickness="0" DockPanel.Dock="Left" Cursor="Hand" Click="WizSkip_Click"/>
+      <Button x:Name="WizSave" Content="Save &amp; Continue" Padding="18,8" Background="#C8282C" Foreground="#FFFFFF" FontWeight="Bold" BorderThickness="0" DockPanel.Dock="Right" Cursor="Hand" Click="WizSave_Click"/>
+    </DockPanel>
+  </Grid>
+</Window>

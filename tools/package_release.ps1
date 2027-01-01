@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.44-preview',
+    [string]$Version = 'v0.2.45-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +11,7 @@ $stageDir = Join-Path $OutputDir "KillingFloor-VR-$Version"
 $zipPath = Join-Path $OutputDir "KillingFloor-VR-$Version-win.zip"
 
 $files = @(
+    @{ Src = (Join-Path $root 'build\launcher\KFVR-Launcher.exe'); Dst = 'KFVR-Launcher.exe' },
     @{ Src = (Join-Path $root 'build\x86\KFVRLaunch.exe'); Dst = 'bin\x86\KFVRLaunch.exe' },
     @{ Src = (Join-Path $root 'build\x86\KFVRRuntime.dll'); Dst = 'bin\x86\KFVRRuntime.dll' },
     @{ Src = (Join-Path $root 'build\x64\KFVRXrHost.exe'); Dst = 'bin\x64\KFVRXrHost.exe' },
@@ -19,10 +20,6 @@ $files = @(
     @{ Src = (Join-Path $root 'launcher\KFVR-Core.ps1'); Dst = 'launcher\KFVR-Core.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Launcher.ps1'); Dst = 'launcher\KFVR-Launcher.ps1' },
-    @{ Src = (Join-Path $root 'tools\ukx_mesh.py'); Dst = 'tools\ukx_mesh.py' },
-    @{ Src = (Join-Path $root 'tools\prepare_local_weapons.py'); Dst = 'tools\prepare_local_weapons.py' },
-    @{ Src = (Join-Path $root 'tools\prepare_native_hands.py'); Dst = 'tools\prepare_native_hands.py' },
-    @{ Src = (Join-Path $root 'tools\generate_hand_mesh.py'); Dst = 'tools\generate_hand_mesh.py' },
     @{ Src = (Join-Path $root 'KFVR-Launcher.bat'); Dst = 'KFVR-Launcher.bat' },
     @{ Src = (Join-Path $root 'LICENSE'); Dst = 'LICENSE.txt' },
     @{ Src = (Join-Path $root 'THIRD_PARTY_NOTICES.md'); Dst = 'THIRD_PARTY_NOTICES.txt' }
@@ -143,16 +140,16 @@ REQUIREMENTS
 - Windows 10 / 11 with a connected OpenXR VR headset (Virtual Desktop / VDXR, Meta Quest Link, or SteamVR / Steam Link)
 - Microsoft Visual C++ 2015-2022 Redistributable (x86 + x64) - already installed on most Steam PCs
 
-HOW TO PLAY (DESKTOP LAUNCHER - RECOMMENDED)
+HOW TO PLAY (NATIVE C# DESKTOP LAUNCHER - RECOMMENDED)
 1. Extract this ENTIRE zip once to a permanent folder (e.g. C:\KFVR). Your settings live in %LOCALAPPDATA%\KFVR and future updates install automatically in place!
 2. Connect your VR headset (Virtual Desktop / Quest Link / SteamVR) — or toggle Desktop Companion mode to play flat-screen alongside VR friends.
-3. Double-click KFVR-Launcher.bat!
-   - Built-in Auto-Updater: notifies you on launch whenever a new version drops and updates in place with 1 click (or enable "Auto-install updates on launch" in Graphics & Tools — zero extra ZIPs in your Downloads folder!)
+3. Double-click KFVR-Launcher.exe! (No blank CMD prompt, custom horror KFVR icon, zero Python dependency!)
+   - Built-in Auto-Updater: notifies you on launch whenever a new version drops and updates in place with 1 click (zero extra ZIPs in your Downloads folder!)
    - First launch runs a short Setup Wizard (hand, posture, turning, reloads, AMD CAS graphics)
    - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
    - Click Repair after crash if KF1 ever closed unexpectedly
    - Click Bug report ZIP to drop an anonymized diagnostics archive onto your Desktop for Discord/GitHub
-   - Optional: under Graphics & Tools, click Build KF1 hands & 360-deg guns... (requires Steam KF SDK + Python 3 - NO umodel.exe needed!) to build native Killing Floor hands (KFVRLocalHands.u) AND solid 360-degree repaired VR meshes for all 9 incomplete stock viewmodels (M14, AK47, Bullpup, SCAR, Flamethrower, M32, Winchester, M79, FAL -> KFVRLocalWeapons.u) directly from your own Steam install!
+   - Optional: under Graphics & Tools, click Build KF1 hands & 360° guns... (requires ONLY Steam's free Killing Floor SDK — ZERO Python, ZERO umodel.exe!) to build native Killing Floor hands for all 56 playable character skins (KFVRLocalHands.u, 1.18x hands + 1.00x forearms) AND solid 360-degree repaired VR meshes for all 9 incomplete stock viewmodels (KFVRLocalWeapons.u) directly from your own Steam install!
 
 QUICK CLI LAUNCH
 - Double-click Play-KFVR.bat to boot straight into the 3D Safe-Room Menu with Physical Reloads enabled.

@@ -8,6 +8,28 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Hand off directly to the native C# KFVR-Launcher.exe (zero CMD prompt, zero Python, custom horror KFVR icon!)
+# Kept as a tiny compatibility shim so pre-v0.2.45 auto-updaters seamlessly launch the new C# launcher.
+if (!$SmokeTest) {
+    $rootGuess = if ($RootDir) { $RootDir } else { Split-Path -Parent $PSScriptRoot }
+    foreach ($candExe in @(
+        (Join-Path $rootGuess 'KFVR-Launcher.exe'),
+        (Join-Path $rootGuess 'build\launcher\KFVR-Launcher.exe')
+    )) {
+        if (Test-Path -LiteralPath $candExe) {
+            $csArgs = @()
+            if ($RootDir)     { $csArgs += @('--root', $RootDir) }
+            if ($JustUpdated) { $csArgs += @('--just-updated', $JustUpdated) }
+            if ($csArgs.Count -gt 0) {
+                Start-Process -FilePath $candExe -ArgumentList $csArgs -WorkingDirectory $rootGuess | Out-Null
+            } else {
+                Start-Process -FilePath $candExe -WorkingDirectory $rootGuess | Out-Null
+            }
+            return
+        }
+    }
+}
+
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne [Threading.ApartmentState]::STA) {
     $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', $PSCommandPath)

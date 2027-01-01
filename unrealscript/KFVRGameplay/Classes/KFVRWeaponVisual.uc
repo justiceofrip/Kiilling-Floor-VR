@@ -40,7 +40,7 @@ var vector GenMagBasisX, GenMagBasisY, GenMagBasisZ;
 var vector GenActBasisX, GenActBasisY, GenActBasisZ;
 var vector GenSecActBasisX, GenSecActBasisY, GenSecActBasisZ;
 var bool bGenMagFound, bGenActionFound, bGenSecActionFound, bGenMagCalibrated, bGenActionCalibrated, bGenSecActionCalibrated, bGenReloadOwned;
-var int GenCalStep;
+var int GenCalStep, GenCalRetries;
 var bool bBoltRestCaptured, bBowRestCaptured;
 var vector BoltRestX, BoltRestY, BoltRestZ;
 var vector BowLRestX, BowLRestY, BowLRestZ, BowRRestX, BowRRestY, BowRRestZ;
@@ -593,7 +593,7 @@ simulated function bool Initialize(Weapon Source)
     }
     return true;
 }
-simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units)
+simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units, optional bool bSkipCal)
 {
     local coords Part,Base;
     local float Measured;
@@ -638,7 +638,7 @@ simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units
         { Base=GetBoneCoords('flame_base'); MeasuredToolAxis=Normal(Part.Origin-Base.Origin); }
         else MeasuredToolAxis=Normal(Part.XAxis);
     }
-    if ((!bPhysicalProfile || bTranslationCalibrated) && ((bGenMagFound && !bGenMagCalibrated) || (bGenActionFound && !bGenActionCalibrated) || (bGenSecActionFound && !bGenSecActionCalibrated)))
+    if (!bSkipCal && !bHidden && (!bPhysicalProfile || bTranslationCalibrated) && ((bGenMagFound && !bGenMagCalibrated) || (bGenActionFound && !bGenActionCalibrated) || (bGenSecActionFound && !bGenSecActionCalibrated)))
         StepGenericBoneCalibration();
     // BoneRefresh does not invalidate the same-frame animation cache. Measure
     // a unit translation on the following ordinary Tick, after it has rendered.
@@ -1284,7 +1284,7 @@ simulated function StepGenericBoneCalibration()
 {
     local coords Part;
     local vector D;
-    if (DrawScale<=0.0001 || KFVRHandVisual(self)!=None) return;
+    if (bHidden || DrawScale<=0.0001 || KFVRHandVisual(self)!=None) return;
     if (bGenMagFound && !bGenMagCalibrated)
     {
         if (GenCalStep==0) { SetBoneLocation(GenMagBone,vect(1,0,0),1.0); GenCalStep=1; return; }
@@ -1306,10 +1306,23 @@ simulated function StepGenericBoneCalibration()
             GenMagBasisZ=((Part.Origin-GenMagRest())<<Rotation)/DrawScale;
             SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
             if ((GenMagBasisX dot GenMagBasisX)>0.0001 && (GenMagBasisY dot GenMagBasisY)>0.0001 && (GenMagBasisZ dot GenMagBasisZ)>0.0001)
+            {
                 bGenMagCalibrated=True;
+                GenCalRetries=0;
+                GenCalStep=4;
+            }
+            else if (GenCalRetries<8)
+            {
+                GenCalRetries++;
+                GenCalStep=0;
+            }
             else
+            {
                 bGenMagFound=False;
-            GenCalStep=4; return;
+                GenCalRetries=0;
+                GenCalStep=4;
+            }
+            return;
         }
     }
     else if (GenCalStep<4) GenCalStep=4;
@@ -1336,10 +1349,23 @@ simulated function StepGenericBoneCalibration()
             GenActBasisZ=((Part.Origin-GenActionRest())<<Rotation)/DrawScale;
             SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
             if ((GenActBasisX dot GenActBasisX)>0.0001 && (GenActBasisY dot GenActBasisY)>0.0001 && (GenActBasisZ dot GenActBasisZ)>0.0001)
+            {
                 bGenActionCalibrated=True;
+                GenCalRetries=0;
+                GenCalStep=8;
+            }
+            else if (GenCalRetries<8)
+            {
+                GenCalRetries++;
+                GenCalStep=4;
+            }
             else
+            {
                 bGenActionFound=False;
-            GenCalStep=8; return;
+                GenCalRetries=0;
+                GenCalStep=8;
+            }
+            return;
         }
     }
     else if (GenCalStep<8) GenCalStep=8;
@@ -1365,10 +1391,23 @@ simulated function StepGenericBoneCalibration()
             GenSecActBasisZ=((Part.Origin-GenSecActionRest())<<Rotation)/DrawScale;
             SetBoneLocation(GenSecActionBone,vect(0,0,0),1.0);
             if ((GenSecActBasisX dot GenSecActBasisX)>0.0001 && (GenSecActBasisY dot GenSecActBasisY)>0.0001 && (GenSecActBasisZ dot GenSecActBasisZ)>0.0001)
+            {
                 bGenSecActionCalibrated=True;
+                GenCalRetries=0;
+                GenCalStep=12;
+            }
+            else if (GenCalRetries<8)
+            {
+                GenCalRetries++;
+                GenCalStep=8;
+            }
             else
+            {
                 bGenSecActionFound=False;
-            GenCalStep=12; return;
+                GenCalRetries=0;
+                GenCalStep=12;
+            }
+            return;
         }
     }
 }
@@ -1401,16 +1440,19 @@ simulated function ClearGenericPhysicalPose()
         SetBoneScale(2,1.0,GenMagBone);
         SetBoneDirection(GenMagBone,rot(0,0,0),,0.0,1);
         SetBoneLocation(GenMagBone,vect(0,0,0),1.0);
+        if (!bGenMagCalibrated && GenCalStep<4) GenCalStep=0;
     }
     if (bGenActionFound)
     {
         SetBoneLocation(GenActionBone,vect(0,0,0),1.0);
         SetBoneDirection(GenActionBone,rot(0,0,0),,0.0,1);
+        if (!bGenActionCalibrated && GenCalStep>=4 && GenCalStep<8) GenCalStep=4;
     }
     if (bGenSecActionFound)
     {
         SetBoneLocation(GenSecActionBone,vect(0,0,0),1.0);
         SetBoneDirection(GenSecActionBone,rot(0,0,0),,0.0,1);
+        if (!bGenSecActionCalibrated && GenCalStep>=8 && GenCalStep<12) GenCalStep=8;
     }
     if (SourceWeapon!=None && SourceWeapon.IsA('Crossbow'))
     {
@@ -1490,11 +1532,21 @@ simulated function PoseGenericReload(bool bMagInserted, bool bMagHeld, vector Ha
             else
                 SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(T*0.075*ModelUnitsPerMetre),True),1.0);
         }
+        else if (SourceWeapon!=None && (SourceWeapon.IsA('ThompsonDrumSMG') || SourceWeapon.IsA('SPThompsonSMG')))
+        {
+            // Open-bolt M1928 Thompson Drum & Dr. T's Lead Delivery System: Idle Bolt sits at rear sear (X=61.7,
+            // just ahead of rear iron sight), closed position runs +9.2cm FORWARD inside receiver slot!
+            if (bOpenBoltEmpty)
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*((1.0-T)*0.092*ModelUnitsPerMetre),True),1.0);
+            else
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(T*0.068*ModelUnitsPerMetre),True),1.0);
+        }
         else
         {
             TravelM=0.082;
             if (SourceWeapon!=None && SourceWeapon.IsA('M99SniperRifle')) TravelM=0.115;
             else if (SourceWeapon!=None && SourceWeapon.IsA('KSGShotgun')) TravelM=0.095;
+            else if (SourceWeapon!=None && SourceWeapon.IsA('ThompsonSMG')) TravelM=0.052;
             SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),True),1.0);
             if (bGenSecActionFound && bGenSecActionCalibrated)
                 SetBoneLocation(GenSecActionBone,ProjectModelToBoneBasis(vect(-1,0,0)*(T*TravelM*ModelUnitsPerMetre),GenSecActBasisX,GenSecActBasisY,GenSecActBasisZ),1.0);
@@ -1599,6 +1651,10 @@ simulated function UpdateFireBlowback(float RealDelta, bool bManualActionOwned)
             Travel=FClamp(FireBlowback*1.15,0.0,1.0);
             if (SourceWeapon!=None && SourceWeapon.IsA('MKb42AssaultRifle'))
                 SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(Travel*0.075*ModelUnitsPerMetre),True),1.0);
+            else if (SourceWeapon!=None && (SourceWeapon.IsA('ThompsonDrumSMG') || SourceWeapon.IsA('SPThompsonSMG')))
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(1,0,0)*(Travel*0.068*ModelUnitsPerMetre),True),1.0);
+            else if (SourceWeapon!=None && SourceWeapon.IsA('ThompsonSMG'))
+                SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.048*ModelUnitsPerMetre),True),1.0);
             else
             {
                 SetBoneLocation(GenActionBone,GenModelToBoneOffset(vect(-1,0,0)*(Travel*0.060*ModelUnitsPerMetre),True),1.0);
