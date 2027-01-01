@@ -124,9 +124,12 @@ namespace KfvrLauncher.Core
             var gameCheck = SteamLocator.VerifyGameInstall(settings.game_dir);
             if (gameCheck.Ok)
             {
-                int mapsCount = SteamLocator.GetInstalledMaps(settings.game_dir).Count;
+                var allMaps = SteamLocator.GetInstalledMaps(settings.game_dir);
+                int mapsCount = allMaps.Count;
+                int customCount = allMaps.Count(SteamLocator.IsCustomMap);
+                string mapNote = customCount > 0 ? $"{mapsCount} maps ({customCount} custom)" : $"{mapsCount} maps";
                 var assets = SteamLocator.GetLocalAssetsStatus(settings.game_dir);
-                lines.Add($"[OK] Killing Floor 1 (build 1065) verified ({mapsCount} maps) at: {settings.game_dir}");
+                lines.Add($"[OK] Killing Floor 1 (build 1065) verified ({mapNote}) at: {settings.game_dir}");
                 lines.Add($"[INFO] Hands: {assets.HandsLabel}");
                 lines.Add($"[INFO] Weapons: {assets.WeaponsLabel}");
             }
@@ -225,9 +228,11 @@ namespace KfvrLauncher.Core
             }
             else
             {
-                if (!File.Exists(Path.Combine(kfGame, $@"Maps\{map}.rom")))
-                    throw new InvalidOperationException($"Map not found: {map}.rom");
-                var sb = new StringBuilder($"{map}.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty={diff}");
+                map = SteamLocator.StripRomExtension(map);
+                if (SteamLocator.FindMapFile(kfGame, map) == null)
+                    throw new InvalidOperationException($"Map not found: {map}.rom (checked Maps\\, TestMaps\\, and KillingFloor.ini Paths=)");
+                string gameType = SteamLocator.GameTypeForMap(map);
+                var sb = new StringBuilder($"{map}.rom?Game={gameType}?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty={diff}");
                 if (settings.desktop_mode)
                 {
                     sb.Append("?KFVRDesktop=1");

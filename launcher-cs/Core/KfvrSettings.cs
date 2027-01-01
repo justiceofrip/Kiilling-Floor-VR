@@ -221,9 +221,12 @@ namespace KfvrLauncher.Core
             if (!File.Exists(srcEngine) || !File.Exists(srcUser))
                 throw new InvalidOperationException("Launch normal Killing Floor 1 once first so Steam generates KillingFloor.ini and User.ini.");
 
+            string srcEngText = File.ReadAllText(srcEngine, Encoding.Default);
             string engText = (!rebuildEngineIni && File.Exists(engineIni))
                 ? File.ReadAllText(engineIni, Encoding.Default)
-                : File.ReadAllText(srcEngine, Encoding.Default);
+                : srcEngText;
+            // Carry over any custom map/texture/package Paths= added to KillingFloor.ini since KFVR.ini was created!
+            engText = IniHelper.SyncMissingMultiValues(engText, srcEngText, "Core.System", "Paths");
 
             engText = IniHelper.SetValue(engText, "Engine.Engine", "RenderDevice", "D3D9Drv.D3D9RenderDevice");
             engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "UseVSync", "False");

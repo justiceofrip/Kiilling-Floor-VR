@@ -74,5 +74,49 @@ namespace KfvrLauncher.Core
             }
             return dict;
         }
+
+        // Append any missing multi-value keys (e.g. [Core.System] Paths=...) from srcText into dstText
+        // so user-added custom map/mod search paths in KillingFloor.ini automatically carry over to KFVR.ini.
+        public static string SyncMissingMultiValues(string dstText, string srcText, string section, string key)
+        {
+            if (string.IsNullOrEmpty(dstText) || string.IsNullOrEmpty(srcText)) return dstText;
+            string nl = dstText.Contains("\r\n") ? "\r\n" : "\n";
+            string secEsc = Regex.Escape(section);
+            string keyEsc = Regex.Escape(key);
+
+            List<string> ReadMulti(string txt)
+            {
+                var list = new List<string>();
+                Match sm = Regex.Match(txt, $@"(?mi)^\[{secEsc}\][ \t]*\r?$");
+                if (!sm.Success) return list;
+                int bs = sm.Index + sm.Length;
+                Match ns = Regex.Match(txt.Substring(bs), @"(?m)^\[");
+                int be = ns.Success ? bs + ns.Index : txt.Length;
+                string body = txt.Substring(bs, be - bs);
+                foreach (Match m in Regex.Matches(body, $@"(?mi)^{keyEsc}=([^\r\n]+)"))
+                {
+                    string v = m.Groups[1].Value.Trim();
+                    if (!string.IsNullOrEmpty(v)) list.Add(v);
+                }
+                return list;
+            }
+
+            var srcVals = ReadMulti(srcText);
+            if (srcVals.Count == 0) return dstText;
+            var dstVals = new HashSet<string>(ReadMulti(dstText), StringComparer.OrdinalIgnoreCase);
+            var toAdd = new List<string>();
+            foreach (string v in srcVals)
+                if (dstVals.Add(v)) toAdd.Add($"{key}={v}");
+            if (toAdd.Count == 0) return dstText;
+
+            Match dstSec = Regex.Match(dstText, $@"(?mi)^\[{secEsc}\][ \t]*\r?$");
+            if (!dstSec.Success) return dstText;
+            int dStart = dstSec.Index + dstSec.Length;
+            Match dNext = Regex.Match(dstText.Substring(dStart), @"(?m)^\[");
+            int dEnd = dNext.Success ? dStart + dNext.Index : dstText.Length;
+            string dBody = dstText.Substring(dStart, dEnd - dStart).TrimEnd('\r', '\n');
+            string inserted = dBody + nl + string.Join(nl, toAdd) + nl + nl;
+            return dstText.Substring(0, dStart) + inserted + dstText.Substring(dEnd);
+        }
     }
 }

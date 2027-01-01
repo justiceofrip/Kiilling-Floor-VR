@@ -108,10 +108,28 @@ namespace KfvrLauncher
         {
             _installedMaps = SteamLocator.GetInstalledMaps(_settings.game_dir);
             MapBox.Items.Clear();
-            foreach (string mp in _installedMaps) MapBox.Items.Add(mp);
+            int customCount = 0;
+            foreach (string mp in _installedMaps)
+            {
+                if (SteamLocator.IsCustomMap(mp))
+                {
+                    customCount++;
+                    MapBox.Items.Add(SteamLocator.IsObjectiveMap(mp) ? $"[Custom Objective] {mp}" : $"[Custom] {mp}");
+                }
+                else if (SteamLocator.IsObjectiveMap(mp))
+                {
+                    MapBox.Items.Add($"[Objective] {mp}");
+                }
+                else
+                {
+                    MapBox.Items.Add(mp);
+                }
+            }
             int idx = _installedMaps.FindIndex(m => m.Equals(_settings.map, StringComparison.OrdinalIgnoreCase));
             MapBox.SelectedIndex = idx >= 0 ? idx : 0;
-            MapLabel.Text = $"Map ({_installedMaps.Count} installed)";
+            MapLabel.Text = customCount > 0
+                ? $"Map ({_installedMaps.Count} installed — {customCount} custom)"
+                : $"Map ({_installedMaps.Count} installed — drop custom .rom maps in Maps\\)";
         }
 
         private void RefreshAssetsStatus()
@@ -369,6 +387,7 @@ namespace KfvrLauncher
             {
                 var res = await Task.Run(() => SessionRunner.RunSetupCheck(_layout, _settings));
                 StatusText.Text = res.Summary;
+                RefreshMapDropdown();
                 RefreshAssetsStatus();
             }
             catch (Exception ex) { StatusText.Text = "Setup check failed:\r\n" + ex.Message; }

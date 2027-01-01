@@ -692,8 +692,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.45-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.45-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.46-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.46-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -773,6 +773,46 @@ function int Main(string Parms)
         "Weapon-side fire-mode popup shifts forward (+24 cm) toward the front of the weapon");
     Check(class'KFVRRigControlsBoard'.static.ChurchControlsBoardLocation().X < class'KFVRHolsterProps'.static.ChurchAlcoveMannequinHead().X - 58.0,
         "Controls guide board sits >1.0 m left of armless dummy with zero dummy or Bay 3 pillar clipping");
+
+    // Custom & Steam Workshop map support + Objective (KFO-*) map support checks:
+    Check(class'KFVRMainMenu'.static.StripMapExtension("KF-Resident_Evel_4_[Village].rom") == "KF-Resident_Evel_4_[Village]"
+        && class'KFVRMainMenu'.static.StripMapExtension("CustomArena.UT2") == "CustomArena"
+        && class'KFVRMainMenu'.static.StripMapExtension("MyMap") == "MyMap",
+        "StripMapExtension removes .rom/.ut2 cleanly while preserving brackets and special chars in custom map names");
+    Check(class'KFVRMainMenu'.static.IsExcludedSystemMap("Entry")
+        && class'KFVRMainMenu'.static.IsExcludedSystemMap("KFintro.rom")
+        && class'KFVRMainMenu'.static.IsExcludedSystemMap("KF-Menu")
+        && class'KFVRMainMenu'.static.IsExcludedSystemMap("Invalid.DotMap.rom")
+        && !class'KFVRMainMenu'.static.IsExcludedSystemMap("KF-Resident_Evel_4_[Village]")
+        && !class'KFVRMainMenu'.static.IsExcludedSystemMap("KF-Doom2_v2-Final")
+        && !class'KFVRMainMenu'.static.IsExcludedSystemMap("CustomArena")
+        && !class'KFVRMainMenu'.static.IsExcludedSystemMap("KFO-Transit"),
+        "System engine maps and UE2-invalid dotted package names are excluded while bracket/custom/non-KF/KFO maps pass");
+    Check(class'KFVRMainMenu'.static.ClassifyMapKind("KF-Offices") == 0
+        && class'KFVRMainMenu'.static.ClassifyMapKind("KF-SirensBelch") == 0
+        && class'KFVRMainMenu'.static.ClassifyMapKind("KF-Hell") == 0
+        && class'KFVRMainMenu'.static.ClassifyMapKind("KFO-Transit") == 1
+        && class'KFVRMainMenu'.static.ClassifyMapKind("KF-Resident_Evel_4_[Village]") == 2
+        && class'KFVRMainMenu'.static.ClassifyMapKind("KFO-CustomMission") == 2
+        && class'KFVRMainMenu'.static.ClassifyMapKind("Arena_Survival") == 2,
+        "ClassifyMapKind separates Official Survival (0), Official Objective (1), and Custom/Workshop maps (2)");
+    Check(class'KFVRMainMenu'.static.GameTypeForMap("KF-Resident_Evel_4_[Village]") == "KFMod.KFGameType"
+        && class'KFVRMainMenu'.static.GameTypeForMap("Arena_Survival") == "KFMod.KFGameType"
+        && class'KFVRMainMenu'.static.GameTypeForMap("KFO-Transit") == "KFStoryGame.KFStoryGameInfo"
+        && class'KFVRMainMenu'.static.GameTypeForMap("KFO-CustomMission") == "KFStoryGame.KFStoryGameInfo",
+        "GameTypeForMap routes KFO-* Objective maps to KFStoryGameInfo and Survival/Custom maps to KFGameType");
+    Check(InStr(class'KFVRMainMenu'.static.BuildDeployUrlForMap("KF-Resident_Evel_4_[Village]", 2, 0, False, True, 1, 3), "KF-Resident_Evel_4_[Village].rom?Game=KFMod.KFGameType") == 0
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrlForMap("Arena_Survival", 1, 2, False, True), "Arena_Survival.rom?Game=KFMod.KFGameType") == 0
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrlForMap("KFO-Transit.rom", 1, 0, False, True), "KFO-Transit.rom?Game=KFStoryGame.KFStoryGameInfo") == 0
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrlForMap("KFO-CustomObj", 3, 1, False, True), "KFO-CustomObj.rom?Game=KFStoryGame.KFStoryGameInfo") == 0
+        && InStr(class'KFVRMainMenu'.static.BuildDeployUrlForMap("KFO-CustomObj", 3, 1, False, True), "?Listen") > 0,
+        "BuildDeployUrlForMap builds valid deploy URLs for custom bracket, non-KF, and KFO Objective maps");
+    Check(class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(520.0 / 1024.0, 70.0 / 1024.0) == 4
+        && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(710.0 / 1024.0, 70.0 / 1024.0) == 5
+        && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(900.0 / 1024.0, 70.0 / 1024.0) == 6
+        && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(200.0 / 1024.0, 70.0 / 1024.0) == -1
+        && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(710.0 / 1024.0, 200.0 / 1024.0) == -1,
+        "Map Gallery header ALL / CUSTOM / REFRESH filter pills hit-test cleanly without colliding with tiles");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

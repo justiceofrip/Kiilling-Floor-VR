@@ -8,7 +8,7 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.45-preview";
+const KFVR_NET_VERSION = "v0.2.46-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
@@ -16,6 +16,7 @@ var bool bVersionChecked;
 // Replicated West London Church Hub & Co-op Lobby state
 var bool bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive, bClientHubInit;
 var int NetLobbyMapIndex, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
+var string NetLobbyMapName;
 var KFVRDevMutator ServerMutator;
 var int PoseSeq;
 var byte PoseFlags;
@@ -77,7 +78,7 @@ replication
         BoundPawn, ServerModVersion, PoseSeq, PoseFlags, NetBodyYaw,
         NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot,
         bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive,
-        NetLobbyMapIndex, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
+        NetLobbyMapIndex, NetLobbyMapName, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
 
     unreliable if (Role < ROLE_Authority)
         ServerSendVRPose;
@@ -147,7 +148,7 @@ function ServerHubFreeTopUp()
         PC.PlayerReplicationInfo.Score = 99999.0;
 }
 
-function ServerHostLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
+function ServerHostLobbySettings(int MapIdx, int DiffIdx, int LengthIdx, optional string MapName)
 {
     local PlayerController PC;
     PC = PlayerController(Owner);
@@ -156,10 +157,10 @@ function ServerHostLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
     if (Level.NetMode == NM_ListenServer && Viewport(PC.Player) == None && (PC.PlayerReplicationInfo == None || !PC.PlayerReplicationInfo.bAdmin))
         return;
     if (ServerMutator != None)
-        ServerMutator.SetHubLobbySettings(MapIdx, DiffIdx, LengthIdx);
+        ServerMutator.SetHubLobbySettings(MapIdx, DiffIdx, LengthIdx, MapName);
 }
 
-function ServerHostForceStart(int MapIdx, int DiffIdx, int LengthIdx)
+function ServerHostForceStart(int MapIdx, int DiffIdx, int LengthIdx, optional string MapName)
 {
     local PlayerController PC;
     PC = PlayerController(Owner);
@@ -167,7 +168,7 @@ function ServerHostForceStart(int MapIdx, int DiffIdx, int LengthIdx)
     if (Level.NetMode == NM_ListenServer && Viewport(PC.Player) == None && (PC.PlayerReplicationInfo == None || !PC.PlayerReplicationInfo.bAdmin))
         return;
     if (ServerMutator != None)
-        ServerMutator.ForceStartCoopMatch(MapIdx, DiffIdx, LengthIdx);
+        ServerMutator.ForceStartCoopMatch(MapIdx, DiffIdx, LengthIdx, MapName);
 }
 
 function ServerSpawnPdaWisp()

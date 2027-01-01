@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.45-preview',
+    [string]$Version = 'v0.2.46-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -52,7 +52,7 @@ $playPs1 = @'
 [CmdletBinding()]
 param(
     [string]$Game = '',
-    [ValidatePattern('^KF-[A-Za-z0-9_-]+$')][string]$Map = 'KF-Offices',
+    [ValidatePattern('^[^?"<>|*\r\n\t ]+$')][string]$Map = 'KF-Offices',
     [ValidateRange(1,7)][int]$Difficulty = 2,
     [ValidateRange(25,100)][int]$Scale = 100,
     [ValidateRange(0,100)][int]$CasSharpness = 50,
@@ -180,6 +180,7 @@ CONTROLS
 - Right A: Use | Right B: Reload / eject mag / release locked pistol slide / open break-action or cylinder
 - Left X: Cycle weapon | Left Y: Toggle physical reloads | Left Menu: Open / Close 3D Pause & Testing Cheats Menu (God Mode, Infinite Ammo, Infinite Dosh, Enemies Ignore You, Open Trader Anywhere, Spawn Shooting Targets) | Left Temple + Left Grip (or Wrist PDA LITE): Toggle flashlight / headlamp
 - West London Church Hub: Default Main Menu spawns you inside the KF-WestLondon Church facing the fixed Altar Menu with locked exit doors, a permanently open FREE Trader for zero-stakes weapon testing, a permanent 3D Rig Editor alcove in the left stained-glass corridor, a Firing Range target in the right corridor, and full Co-op Hub Lobby Ready-Up + Host Force Start!
+- Custom, Steam Workshop & Objective (KFO-*) Maps: Automatically discovers all installed custom .rom maps (including non-KF-* names and bracketed names like KF-Resident_Evel_4_[Village]), auto-syncs subscribed Steam Workshop maps in the Church Hub, adds ALL / CUSTOM / REFRESH filter pills to the 3D VR Map Gallery, and automatically routes KFO-* Objective maps to KFStoryGameInfo!
 - Physical Wrist PDA: Strapped to your left forearm — glance at your wrist for HP, Armor, Dosh, Ammo, Wave, and Live Next Trader Compass; holster your gun and extend your right index finger to poke MENU, PERK, DOSH, LITE, or RIG!
 
 UNINSTALL

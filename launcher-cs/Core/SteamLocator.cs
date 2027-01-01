@@ -50,10 +50,103 @@ namespace KfvrLauncher.Core
             "KF-Offices", "KF-BioticsLab", "KF-WestLondon", "KF-Farm", "KF-Manor",
             "KF-Foundry", "KF-Bedlam", "KF-Wyre", "KF-Hospitalhorrors", "KF-MountainPass",
             "KF-Suburbia", "KF-Waterworks", "KF-Crash", "KF-FilthsCross", "KF-Departed",
-            "KF-Icebreaker", "KF-Biohazard", "KF-AbusementPark", "KF-Deck16", "KF-Aperture",
+            "KF-Icebreaker", "KF-Biohazard", "KF-AbusementPark", "KF-Aperture",
             "KF-Hellride", "KF-HillbillyHorror", "KF-MoonBase", "KF-Stronghold", "KF-Transit",
-            "KF-FrightYard", "KF-SirenBelly", "KF-Steamland", "KF-ThrillsChills"
+            "KF-FrightYard", "KF-Steamland", "KF-ThrillsChills",
+            "KF-Clandestine", "KF-EvilSantasLair", "KF-Forgotten", "KF-Hell", "KF-IceCave",
+            "KF-SirensBelch", "KF-Deck16", "KF-SirenBelly"
         };
+
+        private static readonly string[] StockObjectiveMaps =
+        {
+            "KFO-FrightYard", "KFO-Steamland", "KFO-Transit"
+        };
+
+        private static readonly HashSet<string> StockMapSet = new HashSet<string>(
+            StockMaps.Concat(StockObjectiveMaps), StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> ExcludedSystemMaps = new HashSet<string>(
+            new[] { "Entry", "KFintro", "KF-Intro", "KF-Menu", "Autoplay", "NoEntry" },
+            StringComparer.OrdinalIgnoreCase);
+
+        public static bool IsCustomMap(string mapName)
+        {
+            if (string.IsNullOrWhiteSpace(mapName)) return false;
+            return !StockMapSet.Contains(StripRomExtension(mapName));
+        }
+
+        public static bool IsObjectiveMap(string mapName)
+        {
+            string clean = StripRomExtension(mapName);
+            return clean.StartsWith("KFO-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string GameTypeForMap(string mapName)
+            => IsObjectiveMap(mapName) ? "KFStoryGame.KFStoryGameInfo" : "KFMod.KFGameType";
+
+        public static string StripRomExtension(string mapName)
+        {
+            if (string.IsNullOrWhiteSpace(mapName)) return "";
+            string trimmed = mapName.Trim();
+            if (trimmed.EndsWith(".rom", StringComparison.OrdinalIgnoreCase)
+                || trimmed.EndsWith(".ut2", StringComparison.OrdinalIgnoreCase))
+                return trimmed.Substring(0, trimmed.Length - 4);
+            return trimmed;
+        }
+
+        public static List<string> GetMapSearchDirectories(string gameDir)
+        {
+            var dirs = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddDir(string d)
+            {
+                if (string.IsNullOrWhiteSpace(d)) return;
+                try
+                {
+                    string full = Path.GetFullPath(d).TrimEnd('\\', '/');
+                    if (Directory.Exists(full) && seen.Add(full)) dirs.Add(full);
+                }
+                catch { }
+            }
+            if (string.IsNullOrWhiteSpace(gameDir)) return dirs;
+            AddDir(Path.Combine(gameDir, "Maps"));
+            AddDir(Path.Combine(gameDir, "TestMaps"));
+
+            // Also inspect any extra Paths=.../*.rom entries configured in KillingFloor.ini!
+            string sysDir = Path.Combine(gameDir, "System");
+            string kfIni = Path.Combine(sysDir, "KillingFloor.ini");
+            if (File.Exists(kfIni))
+            {
+                try
+                {
+                    foreach (string rawLine in File.ReadAllLines(kfIni))
+                    {
+                        string line = rawLine.Trim();
+                        if (!line.StartsWith("Paths=", StringComparison.OrdinalIgnoreCase)) continue;
+                        string pat = line.Substring("Paths=".Length).Trim();
+                        if (!pat.EndsWith(".rom", StringComparison.OrdinalIgnoreCase)) continue;
+                        string dirPart = Path.GetDirectoryName(pat.Replace('/', '\\'));
+                        if (string.IsNullOrEmpty(dirPart)) continue;
+                        string resolved = Path.IsPathRooted(dirPart) ? dirPart : Path.Combine(sysDir, dirPart);
+                        AddDir(resolved);
+                    }
+                }
+                catch { }
+            }
+            return dirs;
+        }
+
+        public static string FindMapFile(string gameDir, string mapName)
+        {
+            string clean = StripRomExtension(mapName);
+            if (string.IsNullOrWhiteSpace(clean)) return null;
+            foreach (string dir in GetMapSearchDirectories(gameDir))
+            {
+                string cand = Path.Combine(dir, clean + ".rom");
+                if (File.Exists(cand)) return cand;
+            }
+            return null;
+        }
 
         public static List<string> GetSteamLibraryRoots()
         {
@@ -156,19 +249,35 @@ namespace KfvrLauncher.Core
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(gameDir))
             {
-                string mapsDir = Path.Combine(gameDir, "Maps");
-                if (Directory.Exists(mapsDir))
+                var disk = new List<string>();
+                var diskSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string mapDir in GetMapSearchDirectories(gameDir))
                 {
-                    var disk = Directory.GetFiles(mapsDir, "*.rom")
-                        .Select(Path.GetFileNameWithoutExtension)
-                        .Where(n => !string.IsNullOrEmpty(n) && Regex.IsMatch(n, @"^[A-Za-z0-9_-]+$"))
-                        .ToList();
-                    var diskSet = new HashSet<string>(disk, StringComparer.OrdinalIgnoreCase);
-                    foreach (string sm in StockMaps)
-                        if (diskSet.Contains(sm) && seen.Add(sm)) result.Add(sm);
-                    foreach (string cm in disk.Where(n => n.StartsWith("KF-", StringComparison.OrdinalIgnoreCase)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
-                        if (seen.Add(cm)) result.Add(cm);
+                    try
+                    {
+                        foreach (string file in Directory.GetFiles(mapDir, "*.rom"))
+                        {
+                            string n = Path.GetFileNameWithoutExtension(file);
+                            if (string.IsNullOrWhiteSpace(n)) continue;
+                            if (ExcludedSystemMaps.Contains(n)) continue;
+                            // Reject URL/CLI/UE2-package-breaking characters (extra '.' breaks UE2 InitCache!);
+                            // allow brackets, parens, +, hyphens, underscores, KFO-* objective, and non-KF-* custom maps!
+                            if (Regex.IsMatch(n, @"[?""\r\n\t .]")) continue;
+                            if (diskSet.Add(n)) disk.Add(n);
+                        }
+                    }
+                    catch { }
                 }
+
+                // 1. Official KF1 Survival maps first in familiar order
+                foreach (string sm in StockMaps)
+                    if (diskSet.Contains(sm) && seen.Add(sm)) result.Add(sm);
+                // 2. Official KF1 Objective (KFO-*) maps next
+                foreach (string om in StockObjectiveMaps)
+                    if (diskSet.Contains(om) && seen.Add(om)) result.Add(om);
+                // 3. ALL Custom & Steam Workshop maps (both KF-*, KFO-*, and non-KF-* names) alphabetically
+                foreach (string cm in disk.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                    if (seen.Add(cm)) result.Add(cm);
             }
             if (result.Count == 0)
             {

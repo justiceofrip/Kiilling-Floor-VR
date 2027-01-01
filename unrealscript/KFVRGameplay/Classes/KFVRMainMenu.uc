@@ -36,8 +36,15 @@ var bool bHoverRightHalf, bLastHoverRightHalf;
 var int MapIndex, DiffIndex, ModeIndex, MenuPerkIndex;
 var int MapGalleryPage, MapScrollRow, CharScrollRow;
 var int HoverGalleryTile, HoverGalleryNav;
-var Material MapThumbnails[27];
-var byte MapThumbLoaded[27];
+var array<string> InstalledMaps;
+var array<byte> InstalledMapKinds;      // 0=Official Survival, 1=Official Objective (KFO), 2=Custom/Workshop
+var array<int> FilteredMapIndices;      // Indices into InstalledMaps matching MapFilterMode
+var int MapFilterMode;                  // 0=ALL, 1=CUSTOM ONLY
+var array<Material> DynMapThumbnails;
+var array<byte> DynMapThumbLoaded;
+var string SelectedMapName;
+var bool bWorkshopSyncRequested;
+var string LastWorkshopCompletedTitle;
 var Material PerkIcons[7];
 var Material PerkGoldIcons[7];
 var byte PerkIconsLoaded;
@@ -115,6 +122,83 @@ static function int TotalMapCount()
     return 27;
 }
 
+static function string StripMapExtension(string RawName)
+{
+    local int DotPos;
+    if (Len(RawName) >= 4)
+    {
+        if (Right(Caps(RawName), 4) == ".ROM" || Right(Caps(RawName), 4) == ".UT2")
+            return Left(RawName, Len(RawName) - 4);
+    }
+    DotPos = InStr(Caps(RawName), ".ROM");
+    if (DotPos > 0) return Left(RawName, DotPos);
+    return RawName;
+}
+
+static function bool IsExcludedSystemMap(string MapName)
+{
+    local string U;
+    U = Caps(StripMapExtension(MapName));
+    if (U == "" || InStr(U, ".") >= 0) return True;
+    if (U == "ENTRY" || U == "KFINTRO" || U == "KF-INTRO" || U == "KF-MENU" || U == "AUTOPLAY" || U == "NOENTRY")
+        return True;
+    return False;
+}
+
+static function bool IsObjectiveMapName(string MapName)
+{
+    return Caps(Left(StripMapExtension(MapName), 4)) == "KFO-";
+}
+
+static function string GameTypeForMap(string MapName)
+{
+    if (IsObjectiveMapName(MapName))
+        return "KFStoryGame.KFStoryGameInfo";
+    return "KFMod.KFGameType";
+}
+
+static function int OfficialSurvivalCount()
+{
+    return 34;
+}
+
+static function string OfficialSurvivalMapAt(int Idx)
+{
+    if (Idx < 27) return MapAt(Idx);
+    if (Idx == 27) return "KF-Clandestine";
+    if (Idx == 28) return "KF-EvilSantasLair";
+    if (Idx == 29) return "KF-Forgotten";
+    if (Idx == 30) return "KF-Hell";
+    if (Idx == 31) return "KF-IceCave";
+    if (Idx == 32) return "KF-SirensBelch";
+    return "KF-Deck16";
+}
+
+static function int OfficialObjectiveCount()
+{
+    return 3;
+}
+
+static function string OfficialObjectiveMapAt(int Idx)
+{
+    if (Idx == 0) return "KFO-FrightYard";
+    if (Idx == 1) return "KFO-Steamland";
+    return "KFO-Transit";
+}
+
+// 0 = Official Survival, 1 = Official Objective (KFO), 2 = Custom / Steam Workshop
+static function byte ClassifyMapKind(string MapName)
+{
+    local int I;
+    local string Clean;
+    Clean = StripMapExtension(MapName);
+    for (I = 0; I < OfficialSurvivalCount(); I++)
+        if (Clean ~= OfficialSurvivalMapAt(I)) return 0;
+    for (I = 0; I < OfficialObjectiveCount(); I++)
+        if (Clean ~= OfficialObjectiveMapAt(I)) return 1;
+    return 2;
+}
+
 static function string MapAt(int Idx)
 {
     Idx = Idx % 27; if (Idx < 0) Idx += 27;
@@ -188,11 +272,13 @@ static function bool IsMainMenuRowDisabled(int Row, LevelInfo.ENetMode NetMode)
     return NetMode != NM_Client && (Row == 2 || Row == 3);
 }
 
-static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
+static function string BuildDeployUrlForMap(string MapName, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
 {
-    local string Url;
+    local string Url, CleanMap;
     ModeIdx = ModeIdx % 3; if (ModeIdx < 0) ModeIdx += 3;
-    Url = MapAt(MapIdx) $ ".rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=" $ DifficultyValueAt(DiffIdx) $ "?KFVRMenu=0";
+    CleanMap = StripMapExtension(MapName);
+    if (CleanMap == "") CleanMap = MapAt(0);
+    Url = CleanMap $ ".rom?Game=" $ GameTypeForMap(CleanMap) $ "?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=" $ DifficultyValueAt(DiffIdx) $ "?KFVRMenu=0";
     if (LengthIdx >= 0 && LengthIdx <= 2) Url = Url $ "?GameLength=" $ LengthIdx;
     if (ModeIdx == 1) Url = Url $ "?Listen";
     if (ModeIdx == 2) Url = Url $ "?KFVRSandbox=1";
@@ -201,6 +287,11 @@ static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool
     if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
     if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
     return Url;
+}
+
+static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
+{
+    return BuildDeployUrlForMap(MapAt(MapIdx), DiffIdx, ModeIdx, bNativeHands, bPhysReloads, LengthIdx, PerkIdxPlusOne);
 }
 
 static function bool ShouldAutoCloseWalkAway(float DistMetres, bool bSafeRoom)
@@ -284,6 +375,20 @@ static function int GalleryNavAtUV(float U, float V)
     if (Px <= 336.0) return 0;                // SCROLL UP / PREV
     if (Px >= 362.0 && Px <= 662.0) return 1; // SCROLL DOWN / NEXT
     if (Px >= 688.0) return 2;                // BACK / DONE
+    return -1;
+}
+
+// Pure Map Gallery header filter/refresh pill hit-tester:
+//  4 = ALL MAPS, 5 = CUSTOM ONLY, 6 = REFRESH / SYNC WORKSHOP
+static function int MapGalleryHeaderHitAtUV(float U, float V)
+{
+    local float Px, Py;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Py < 46.0 || Py > 96.0) return -1;
+    if (Px >= 452.0 && Px <= 616.0) return 4;
+    if (Px >= 626.0 && Px <= 804.0) return 5;
+    if (Px >= 814.0 && Px <= 988.0) return 6;
     return -1;
 }
 
@@ -483,31 +588,236 @@ static function Material ResolveDrawableThumb(Material M)
     return M;
 }
 
-function EnsureGalleryThumbsForScroll(int ScrollRow)
+function int FindInstalledMapIndex(string MapName)
 {
-    local int I, Idx, StartIdx, EndIdx, MaxRow;
-    local LevelSummary LS;
-    MaxRow = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
-    ScrollRow = Clamp(ScrollRow, 0, MaxRow);
-    StartIdx = ScrollRow * GALLERY_COLS;
-    EndIdx = StartIdx + 8;
-    // Release off-screen thumbnails immediately to minimize 32-bit VA & UObject pressure
-    for (I = 0; I < 27; I++)
+    local int I;
+    local string Clean;
+    Clean = StripMapExtension(MapName);
+    if (Clean == "") return -1;
+    for (I = 0; I < InstalledMaps.Length; I++)
+        if (InstalledMaps[I] ~= Clean) return I;
+    return -1;
+}
+
+function string CurrentMapName()
+{
+    if (SelectedMapName != "") return SelectedMapName;
+    if (InstalledMaps.Length > 0)
+        return InstalledMaps[Clamp(MapIndex, 0, InstalledMaps.Length - 1)];
+    return MapAt(MapIndex);
+}
+
+function byte CurrentMapKind()
+{
+    local int Idx;
+    Idx = FindInstalledMapIndex(CurrentMapName());
+    if (Idx >= 0 && Idx < InstalledMapKinds.Length)
+        return InstalledMapKinds[Idx];
+    return ClassifyMapKind(CurrentMapName());
+}
+
+function int CustomMapCount()
+{
+    local int I, Cnt;
+    for (I = 0; I < InstalledMapKinds.Length; I++)
+        if (InstalledMapKinds[I] == 2) Cnt++;
+    return Cnt;
+}
+
+function int GalleryListIndexForMaster(int MasterIdx)
+{
+    local int I;
+    for (I = 0; I < FilteredMapIndices.Length; I++)
+        if (FilteredMapIndices[I] == MasterIdx) return I;
+    return -1;
+}
+
+function RebuildFilteredMapList()
+{
+    local int I, MaxRow;
+    FilteredMapIndices.Length = 0;
+    for (I = 0; I < InstalledMaps.Length; I++)
     {
-        if (I != MapIndex && (I < StartIdx || I > EndIdx))
+        if (MapFilterMode == 1 && InstalledMapKinds[I] != 2) continue;
+        FilteredMapIndices[FilteredMapIndices.Length] = I;
+    }
+    MaxRow = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
+    MapScrollRow = Clamp(MapScrollRow, 0, MaxRow);
+    MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
+}
+
+// Discover EVERY installed .rom map on disk (stock survival, official KFO objective,
+// manually installed custom maps, and Steam Workshop maps — with or without .ucl entries!).
+// Uses native Level.GetMapName directly (avoiding CacheManager.GetMapList which triggers
+// synchronous ExportCache stalls and hangs on custom .rom filenames containing version dots!).
+function LoadMapList(optional bool bForceRefresh)
+{
+    local array<string> Discovered, CustomNames;
+    local string FirstRaw, CurRaw, NextRaw, Clean, PrevSel, Cand, SwapS;
+    local int I, J, Safety, FoundIdx;
+    local bool bDup;
+
+    if (InstalledMaps.Length > 0 && !bForceRefresh) return;
+    PrevSel = SelectedMapName;
+    if (PrevSel == "" && InstalledMaps.Length > 0 && MapIndex >= 0 && MapIndex < InstalledMaps.Length)
+        PrevSel = InstalledMaps[MapIndex];
+
+    ReleaseGalleryThumbnails();
+    InstalledMaps.Length = 0;
+    InstalledMapKinds.Length = 0;
+
+    // 1. Native UE2 filesystem scan across all Paths=*.rom (Maps\, TestMaps\, custom INI Paths)
+    FirstRaw = Level.GetMapName("", "", 0);
+    CurRaw = FirstRaw;
+    Safety = 0;
+    while (CurRaw != "" && Safety < 2048)
+    {
+        Clean = StripMapExtension(CurRaw);
+        if (Clean != "" && !IsExcludedSystemMap(Clean))
         {
-            MapThumbnails[I] = None;
-            MapThumbLoaded[I] = 0;
+            bDup = False;
+            for (I = 0; I < Discovered.Length; I++)
+                if (Discovered[I] ~= Clean) { bDup = True; break; }
+            if (!bDup)
+                Discovered[Discovered.Length] = Clean;
+        }
+        NextRaw = Level.GetMapName("", CurRaw, 1);
+        if (NextRaw == "" || NextRaw ~= FirstRaw || NextRaw ~= CurRaw) break;
+        CurRaw = NextRaw;
+        Safety++;
+    }
+
+    // Fallback to stock 27 list only if filesystem scan returned zero maps (e.g. unit test environment)
+    if (Discovered.Length == 0)
+    {
+        for (I = 0; I < TotalMapCount(); I++)
+            Discovered[Discovered.Length] = MapAt(I);
+    }
+
+    // 2. Official Survival maps first (in familiar canonical order)
+    for (I = 0; I < OfficialSurvivalCount(); I++)
+    {
+        Cand = OfficialSurvivalMapAt(I);
+        for (J = 0; J < Discovered.Length; J++)
+        {
+            if (Discovered[J] ~= Cand)
+            {
+                InstalledMaps[InstalledMaps.Length] = Discovered[J];
+                InstalledMapKinds[InstalledMapKinds.Length] = 0;
+                break;
+            }
         }
     }
-    for (I = 0; I < 9; I++)
+
+    // 3. Official Objective (KFO-*) maps next
+    for (I = 0; I < OfficialObjectiveCount(); I++)
     {
-        Idx = StartIdx + I;
-        if (Idx >= TotalMapCount() || MapThumbLoaded[Idx] != 0) continue;
-        MapThumbLoaded[Idx] = 1;
-        LS = LevelSummary(DynamicLoadObject(MapAt(Idx) $ ".LevelSummary", class'LevelSummary', True));
-        if (LS != None && LS.Screenshot != None)
-            MapThumbnails[Idx] = ResolveDrawableThumb(LS.Screenshot);
+        Cand = OfficialObjectiveMapAt(I);
+        for (J = 0; J < Discovered.Length; J++)
+        {
+            if (Discovered[J] ~= Cand)
+            {
+                InstalledMaps[InstalledMaps.Length] = Discovered[J];
+                InstalledMapKinds[InstalledMapKinds.Length] = 1;
+                break;
+            }
+        }
+    }
+
+    // 4. All remaining Custom & Steam Workshop maps, sorted alphabetically A-Z
+    for (I = 0; I < Discovered.Length; I++)
+    {
+        if (ClassifyMapKind(Discovered[I]) == 2)
+            CustomNames[CustomNames.Length] = Discovered[I];
+    }
+    for (I = 1; I < CustomNames.Length; I++)
+    {
+        SwapS = CustomNames[I];
+        J = I - 1;
+        while (J >= 0 && Caps(CustomNames[J]) > Caps(SwapS))
+        {
+            CustomNames[J + 1] = CustomNames[J];
+            J--;
+        }
+        CustomNames[J + 1] = SwapS;
+    }
+    for (I = 0; I < CustomNames.Length; I++)
+    {
+        InstalledMaps[InstalledMaps.Length] = CustomNames[I];
+        InstalledMapKinds[InstalledMapKinds.Length] = 2;
+    }
+
+    DynMapThumbnails.Length = InstalledMaps.Length;
+    DynMapThumbLoaded.Length = InstalledMaps.Length;
+    for (I = 0; I < InstalledMaps.Length; I++)
+    {
+        DynMapThumbnails[I] = None;
+        DynMapThumbLoaded[I] = 0;
+    }
+
+    FoundIdx = -1;
+    if (PrevSel != "") FoundIdx = FindInstalledMapIndex(PrevSel);
+    if (FoundIdx < 0) FoundIdx = FindInstalledMapIndex("KF-Offices");
+    if (FoundIdx < 0) FoundIdx = 0;
+    MapIndex = Clamp(FoundIdx, 0, Max(0, InstalledMaps.Length - 1));
+    if (InstalledMaps.Length > 0 && (PrevSel == "" || FoundIdx >= 0))
+        SelectedMapName = InstalledMaps[MapIndex];
+    else if (SelectedMapName == "")
+        SelectedMapName = MapAt(0);
+
+    RebuildFilteredMapList();
+    Log("KFVRMainMenu: discovered " $ InstalledMaps.Length $ " maps (" $ CustomMapCount() $ " custom, selected=" $ SelectedMapName $ ")");
+}
+
+function LoadThumbForMasterIndex(int MasterIdx)
+{
+    local LevelSummary LS;
+    local Material M;
+    local string MName;
+    if (MasterIdx < 0 || MasterIdx >= InstalledMaps.Length) return;
+    if (MasterIdx >= DynMapThumbnails.Length || MasterIdx >= DynMapThumbLoaded.Length) return;
+    if (DynMapThumbLoaded[MasterIdx] != 0) return;
+    DynMapThumbLoaded[MasterIdx] = 1;
+    MName = InstalledMaps[MasterIdx];
+    // Guard against dots inside custom map filenames (e.g. KF-Doom2_v2.5) confusing UE2 Package.Object lookup!
+    if (InStr(MName, ".") < 0)
+    {
+        LS = LevelSummary(DynamicLoadObject(MName $ ".LevelSummary", class'LevelSummary', True));
+        if (LS != None) M = LS.Screenshot;
+    }
+    if (M != None)
+        DynMapThumbnails[MasterIdx] = ResolveDrawableThumb(M);
+}
+
+function EnsureGalleryThumbsForScroll(int ScrollRow)
+{
+    local int I, J, MasterIdx, StartIdx, MaxRow;
+    local bool bKeep;
+    if (InstalledMaps.Length == 0) LoadMapList();
+    MaxRow = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
+    ScrollRow = Clamp(ScrollRow, 0, MaxRow);
+    StartIdx = ScrollRow * GALLERY_COLS;
+    // Release off-screen thumbnails immediately to minimize 32-bit VA & UObject pressure (safe for 200+ custom maps!)
+    for (I = 0; I < DynMapThumbnails.Length; I++)
+    {
+        bKeep = (I == MapIndex);
+        if (!bKeep)
+        {
+            for (J = 0; J < 9 && (StartIdx + J) < FilteredMapIndices.Length; J++)
+            {
+                if (FilteredMapIndices[StartIdx + J] == I) { bKeep = True; break; }
+            }
+        }
+        if (!bKeep)
+        {
+            DynMapThumbnails[I] = None;
+            DynMapThumbLoaded[I] = 0;
+        }
+    }
+    for (J = 0; J < 9 && (StartIdx + J) < FilteredMapIndices.Length; J++)
+    {
+        MasterIdx = FilteredMapIndices[StartIdx + J];
+        LoadThumbForMasterIndex(MasterIdx);
     }
 }
 
@@ -516,25 +826,21 @@ function EnsureGalleryThumbsForPage(int Page)
     EnsureGalleryThumbsForScroll(Page * GALLERY_VISIBLE_ROWS);
 }
 
-function EnsureSingleMapThumb(int Idx)
+function EnsureSingleMapThumb(int MasterIdx)
 {
     local int I;
-    local LevelSummary LS;
-    if (Idx < 0 || Idx >= 27) return;
+    if (InstalledMaps.Length == 0) LoadMapList();
+    if (MasterIdx < 0 || MasterIdx >= DynMapThumbnails.Length) return;
     // On Lobby screen, only keep the single active map's preview referenced
-    for (I = 0; I < 27; I++)
+    for (I = 0; I < DynMapThumbnails.Length; I++)
     {
-        if (I != Idx)
+        if (I != MasterIdx)
         {
-            MapThumbnails[I] = None;
-            MapThumbLoaded[I] = 0;
+            DynMapThumbnails[I] = None;
+            DynMapThumbLoaded[I] = 0;
         }
     }
-    if (MapThumbLoaded[Idx] != 0) return;
-    MapThumbLoaded[Idx] = 1;
-    LS = LevelSummary(DynamicLoadObject(MapAt(Idx) $ ".LevelSummary", class'LevelSummary', True));
-    if (LS != None && LS.Screenshot != None)
-        MapThumbnails[Idx] = ResolveDrawableThumb(LS.Screenshot);
+    LoadThumbForMasterIndex(MasterIdx);
 }
 
 function EnsurePerkIcons()
@@ -629,8 +935,12 @@ simulated function bool Initialize(KFVRWeaponRig R)
     if (MapPreviewScreen != None) { MapPreviewScreen.bUnlit = True; MapPreviewScreen.Skins[0] = MapPreviewMat; MapPreviewScreen.bHidden = True; }
     LoadedPreviewMapIndex = -1;
     MapIndex = 0; DiffIndex = 1; ModeIndex = 0; GameLengthIndex = 1; MenuPerkIndex = 0;
-    MapScrollRow = 0; CharScrollRow = 0;
+    MapFilterMode = 0; MapScrollRow = 0; CharScrollRow = 0;
     HoverRow = -1; LastHoverRow = -1;
+    SelectedMapName = "";
+    bWorkshopSyncRequested = False;
+    LastWorkshopCompletedTitle = "";
+    LoadMapList(True);
     JoinAddressEdit = "127.0.0.1:7777";
     if (R != None && R.CfgJoinAddress != "") JoinAddressEdit = R.CfgJoinAddress;
     return True;
@@ -655,7 +965,7 @@ function RefreshMapPreview()
     local vector Front, Right, Up, PreviewPos, PFront, PRight, PUp;
     local rotator PreviewRot;
     local float BoardH;
-    local int PreviewIdx;
+    local int PreviewIdx, FiltIdx;
     if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
     // Show side 3D Map Preview monitor ONLY in Map Gallery
     if (!bOpen || bHidden || ActiveScreen != SCR_MAP_GALLERY)
@@ -666,15 +976,16 @@ function RefreshMapPreview()
     PreviewIdx = MapIndex;
     if (ActiveScreen == SCR_MAP_GALLERY && HoverGalleryTile >= 0)
     {
-        PreviewIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
-        if (PreviewIdx >= TotalMapCount()) PreviewIdx = MapIndex;
+        FiltIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
+        if (FiltIdx >= 0 && FiltIdx < FilteredMapIndices.Length)
+            PreviewIdx = FilteredMapIndices[FiltIdx];
     }
-    EnsureSingleMapThumb(PreviewIdx);
+    LoadThumbForMasterIndex(PreviewIdx);
     if (LoadedPreviewMapIndex != PreviewIdx)
     {
         LoadedPreviewMapIndex = PreviewIdx;
-        if (PreviewIdx >= 0 && PreviewIdx < 27 && MapThumbnails[PreviewIdx] != None)
-            MapPreviewMat.Material = MapThumbnails[PreviewIdx];
+        if (PreviewIdx >= 0 && PreviewIdx < DynMapThumbnails.Length && DynMapThumbnails[PreviewIdx] != None)
+            MapPreviewMat.Material = DynMapThumbnails[PreviewIdx];
         else
             MapPreviewMat.Material = PreviewFallbackColor;
         MapPreviewScreen.Skins[0] = MapPreviewMat;
@@ -916,7 +1227,14 @@ function OpenMenu(optional bool SafeRoom)
     CharReturnScreen = SCR_LOBBY;
     OptionsCategory = 0;
     OptionsScroll = 0;
-    MapScrollRow = Clamp(MapIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS));
+    LoadMapList();
+    // Kick off KF1's native Steam Workshop sync once in the Church Hub (normally triggered by flat KFMainMenu)
+    if (SafeRoom && !bWorkshopSyncRequested && Level.NetMode != NM_Client && Rig.PC != None)
+    {
+        bWorkshopSyncRequested = True;
+        Rig.PC.SyncSteamWorkshop();
+    }
+    MapScrollRow = Clamp(Max(0, GalleryListIndexForMaster(MapIndex)) / GALLERY_COLS, 0, Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS));
     CharScrollRow = 0;
     bLobbyReady = False;
     LobbyCountdown = 0.0;
@@ -989,10 +1307,10 @@ function SuspendVisuals()
 function ReleaseGalleryThumbnails()
 {
     local int I;
-    for (I = 0; I < 27; I++)
+    for (I = 0; I < DynMapThumbnails.Length; I++)
     {
-        MapThumbnails[I] = None;
-        MapThumbLoaded[I] = 0;
+        DynMapThumbnails[I] = None;
+        if (I < DynMapThumbLoaded.Length) DynMapThumbLoaded[I] = 0;
     }
     LoadedPreviewMapIndex = -1;
     if (MapPreviewMat != None && PreviewFallbackColor != None)
@@ -1044,7 +1362,7 @@ function LaunchLobbyMatch()
         Rig.PC.UpdateURL("Character", SelectedCharName, True);
     SelectPerk(MenuPerkIndex);
     Rig.PC.SaveConfig();
-    Url = BuildDeployUrl(MapIndex, DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex, MenuPerkIndex + 1);
+    Url = BuildDeployUrlForMap(CurrentMapName(), DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex, MenuPerkIndex + 1);
     CloseMenu();
     // Collect unreferenced Church Hub / Map Gallery / Character Gallery packages cleanly (WITHOUT FLUSH,
     // which would tear down D3D9Drv vertex buffers mid-Tick!) before LoadMap allocates Wave 1 assets!
@@ -1392,7 +1710,7 @@ function ExecuteSimpleRow(int Row)
 function PublishHostLobbySettings()
 {
     if (Level.NetMode == NM_ListenServer && Rig != None && Rig.BodyReplica != None)
-        Rig.BodyReplica.ServerHostLobbySettings(MapIndex, DiffIndex, GameLengthIndex);
+        Rig.BodyReplica.ServerHostLobbySettings(MapIndex, DiffIndex, GameLengthIndex, CurrentMapName());
 }
 
 function SetCoopReadyState(bool bNewReady)
@@ -1421,8 +1739,10 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
             return;
         }
         if (Level.NetMode == NM_Standalone) SetCoopReadyState(False);
+        LoadMapList();
+        RebuildFilteredMapList();
         ActiveScreen = SCR_MAP_GALLERY;
-        MapScrollRow = Clamp(MapIndex / GALLERY_COLS, 0, Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS));
+        MapScrollRow = Clamp(Max(0, GalleryListIndexForMaster(MapIndex)) / GALLERY_COLS, 0, Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS));
         MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
         HoverGalleryTile = -1; HoverGalleryNav = -1;
         EnsureGalleryThumbsForScroll(MapScrollRow);
@@ -1477,7 +1797,7 @@ function ExecuteLobbyWidget(int Widget, bool bRightHalf)
         if (CanForceStartMatch(Level.NetMode) && Rig.BodyReplica != None)
         {
             PulseDominant(0.36, 26);
-            Rig.BodyReplica.ServerHostForceStart(MapIndex, DiffIndex, GameLengthIndex);
+            Rig.BodyReplica.ServerHostForceStart(MapIndex, DiffIndex, GameLengthIndex, CurrentMapName());
             return;
         }
     }
@@ -1617,10 +1937,13 @@ function Snapshot()
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
     Combined = ActiveScreen $ "|" $ Level.NetMode $ "|" $ bLobbyHostMode $ "|" $ bLobbySandboxMode $ "|" $ bLobbyReady
         $ "|" $ int(LobbyCountdown * 5.0) $ "|" $ NetCd $ "|" $ RosterSignature()
-        $ "|" $ MapIndex $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex $ "|" $ CurrentPerkLevelFor(MenuPerkIndex)
+        $ "|" $ MapIndex $ "|" $ CurrentMapName() $ "|" $ MapFilterMode $ "|" $ InstalledMaps.Length
+        $ "|" $ DiffIndex $ "|" $ GameLengthIndex $ "|" $ CharIndex $ "|" $ MenuPerkIndex $ "|" $ CurrentPerkLevelFor(MenuPerkIndex)
         $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapScrollRow $ "|" $ CharScrollRow
         $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav
         $ "|" $ HoverRow $ "|" $ bHoverRightHalf $ "|" $ JoinAddressEdit $ "|" $ JoinStatusNote;
+    if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "")
+        Combined = Combined $ "|WS:" $ Rig.PC.SubscribedFileDownloadTitle $ ":" $ Rig.PC.SubscribedFileDownloadIndex $ ":" $ int(Rig.PC.DownloadFileProgress * 20.0);
     if (Rig != None)
         Combined = Combined $ "|" $ Rig.bCfgLeftHanded $ "|" $ Rig.bCfgSmoothTurn $ "|" $ int(Rig.CfgSnapDegrees) $ "|" $ int(Rig.CfgSmoothSpeed)
             $ "|" $ Rig.bCfgHeadMove $ "|" $ Rig.bCfgSwapSticks $ "|" $ Rig.bPhysicalReloadDefault $ "|" $ Rig.bCfgSingleRoundReload
@@ -1662,10 +1985,30 @@ simulated function UpdateDisplay()
     }
     SanitizeScreenState();
 
-    // Sync Co-op Client lobby settings & ready state live from server replica
+    // Auto-refresh installed maps when a Steam Workshop download completes in the background!
+    if (Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex == -1
+        && Rig.PC.SubscribedFileDownloadTitle != LastWorkshopCompletedTitle)
+    {
+        LastWorkshopCompletedTitle = Rig.PC.SubscribedFileDownloadTitle;
+        LoadMapList(True);
+        if (ActiveScreen == SCR_MAP_GALLERY) EnsureGalleryThumbsForScroll(MapScrollRow);
+        else if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
+    }
+
+    // Sync Co-op Client lobby settings & ready state live from server replica (supports host custom maps!)
     if (Level.NetMode == NM_Client && Rig.BodyReplica != None)
     {
-        MapIndex = Clamp(Rig.BodyReplica.NetLobbyMapIndex, 0, TotalMapCount() - 1);
+        if (Rig.BodyReplica.NetLobbyMapName != "")
+        {
+            SelectedMapName = Rig.BodyReplica.NetLobbyMapName;
+            PickIdx = FindInstalledMapIndex(SelectedMapName);
+            if (PickIdx >= 0) MapIndex = PickIdx;
+        }
+        else if (InstalledMaps.Length > 0)
+        {
+            MapIndex = Clamp(Rig.BodyReplica.NetLobbyMapIndex, 0, InstalledMaps.Length - 1);
+            SelectedMapName = InstalledMaps[MapIndex];
+        }
         DiffIndex = Clamp(Rig.BodyReplica.NetLobbyDiffIndex, 0, 4);
         GameLengthIndex = Clamp(Rig.BodyReplica.NetLobbyLengthIndex, 0, 2);
         bLobbyReady = Rig.BodyReplica.bNetLobbyReady;
@@ -1797,6 +2140,8 @@ simulated function UpdateDisplay()
                     {
                         HoverGalleryTile = GalleryTileAtUV(U, V);
                         HoverGalleryNav = GalleryNavAtUV(U, V);
+                        if (ActiveScreen == SCR_MAP_GALLERY && HoverGalleryNav < 0)
+                            HoverGalleryNav = MapGalleryHeaderHitAtUV(U, V);
                         if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
                         else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
                     }
@@ -1870,7 +2215,7 @@ simulated function UpdateDisplay()
         }
         else if (ActiveScreen == SCR_MAP_GALLERY)
         {
-            MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+            MaxScr = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
             if (bStickUp && !bStickUpPrev && MapScrollRow > 0)
             {
                 MapScrollRow = Clamp(MapScrollRow - 1, 0, MaxScr);
@@ -1944,11 +2289,12 @@ simulated function UpdateDisplay()
     {
         if (ActiveScreen == SCR_MAP_GALLERY)
         {
-            MaxScr = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+            MaxScr = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
             PickIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
-            if (HoverGalleryTile >= 0 && PickIdx < TotalMapCount())
+            if (HoverGalleryTile >= 0 && PickIdx >= 0 && PickIdx < FilteredMapIndices.Length)
             {
-                MapIndex = PickIdx;
+                MapIndex = FilteredMapIndices[PickIdx];
+                SelectedMapName = InstalledMaps[MapIndex];
                 PublishHostLobbySettings();
                 ActiveScreen = SCR_LOBBY;
                 bSelectArmed = False;
@@ -1972,10 +2318,34 @@ simulated function UpdateDisplay()
             }
             else if (HoverGalleryNav == 3)
             {
-                MapScrollRow = ScrollRowFromTrackV(CursorV, TotalMapCount());
+                MapScrollRow = ScrollRowFromTrackV(CursorV, FilteredMapIndices.Length);
                 MapGalleryPage = MapScrollRow / GALLERY_VISIBLE_ROWS;
                 EnsureGalleryThumbsForScroll(MapScrollRow);
                 bSelectArmed = False; PulseDominant(0.18, 12); Snapshot();
+            }
+            else if (HoverGalleryNav == 4)
+            {
+                MapFilterMode = 0;
+                RebuildFilteredMapList();
+                MapScrollRow = Clamp(Max(0, GalleryListIndexForMaster(MapIndex)) / GALLERY_COLS, 0, Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS));
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                bSelectArmed = False; PulseDominant(0.22, 14); Snapshot();
+            }
+            else if (HoverGalleryNav == 5)
+            {
+                MapFilterMode = 1;
+                RebuildFilteredMapList();
+                MapScrollRow = 0;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                bSelectArmed = False; PulseDominant(0.22, 14); Snapshot();
+            }
+            else if (HoverGalleryNav == 6)
+            {
+                if (Rig != None && Rig.PC != None) Rig.PC.SyncSteamWorkshop();
+                LoadMapList(True);
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                if (Rig != None) Rig.ShowRigToast("MAPS REFRESHED", InstalledMaps.Length $ " total maps (" $ CustomMapCount() $ " custom)", "Steam Workshop sync also requested", 2.4);
+                bSelectArmed = False; PulseDominant(0.26, 18); Snapshot();
             }
             else if (HoverGalleryNav == 2)
             {
@@ -2242,8 +2612,13 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     if (HoverRow == 5 && bCanHostEdit) { Edge = GoldCol; Fill = MakeColor(116, 20, 24); }
     Tex.DrawTile(36, 354, 456, 184, 0, 0, 1, 1, White, Edge);
     Tex.DrawTile(39, 357, 450, 178, 0, 0, 1, 1, White, Fill);
-    Thumb = MapThumbnails[MapIndex];
-    if (Thumb == None) { EnsureSingleMapThumb(MapIndex); Thumb = MapThumbnails[MapIndex]; }
+    if (InstalledMaps.Length == 0) LoadMapList();
+    Thumb = None;
+    if (MapIndex >= 0 && MapIndex < DynMapThumbnails.Length && InstalledMaps[MapIndex] ~= CurrentMapName())
+    {
+        Thumb = DynMapThumbnails[MapIndex];
+        if (Thumb == None && DynMapThumbLoaded[MapIndex] == 0) { EnsureSingleMapThumb(MapIndex); Thumb = DynMapThumbnails[MapIndex]; }
+    }
     if (Thumb != None)
     {
         if (Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
@@ -2254,10 +2629,15 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     else
     {
         Tex.DrawTile(46, 366, 248, 160, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
-        DrawFittedText(Tex, 54, 420, 232, 48, MapAt(MapIndex), SmallFont, MakeColor(180, 128, 128), True);
+        DrawFittedText(Tex, 54, 420, 232, 48, CurrentMapName(), SmallFont, MakeColor(180, 128, 128), True);
     }
-    DrawFittedText(Tex, 304, 372, 176, 26, "SELECTED MAP", TinyFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 304, 404, 176, 56, MapAt(MapIndex), KFBodyFont, MakeColor(255, 255, 255));
+    if (CurrentMapKind() == 2)
+        DrawFittedText(Tex, 304, 372, 176, 26, "CUSTOM MAP", TinyFont, AmberEdge);
+    else if (CurrentMapKind() == 1 || IsObjectiveMapName(CurrentMapName()))
+        DrawFittedText(Tex, 304, 372, 176, 26, "OBJECTIVE MAP", TinyFont, MakeColor(88, 212, 248));
+    else
+        DrawFittedText(Tex, 304, 372, 176, 26, "SELECTED MAP", TinyFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 304, 404, 176, 56, CurrentMapName(), KFBodyFont, MakeColor(255, 255, 255));
     if (bCanHostEdit)
         DrawFittedText(Tex, 304, 482, 176, 38, "CHANGE MAP >", SmallFont, GoldCol);
     else
@@ -2849,23 +3229,63 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (ActiveScreen == SCR_MAP_GALLERY)
     {
-        MaxRow = Max(0, TotalGridRows(TotalMapCount()) - GALLERY_VISIBLE_ROWS);
+        if (InstalledMaps.Length == 0) LoadMapList();
+        Count = FilteredMapIndices.Length;
+        MaxRow = Max(0, TotalGridRows(Count) - GALLERY_VISIBLE_ROWS);
         MapScrollRow = Clamp(MapScrollRow, 0, MaxRow);
-        FirstShown = Min(TotalMapCount(), MapScrollRow * GALLERY_COLS + 1);
-        LastShown = Min(TotalMapCount(), MapScrollRow * GALLERY_COLS + 9);
+        FirstShown = Min(Count, MapScrollRow * GALLERY_COLS + 1);
+        LastShown = Min(Count, MapScrollRow * GALLERY_COLS + 9);
 
         DrawClassicKFPanel(Tex, 1024, 1024, 146);
-        DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ TotalMapCount() $ ")", SmallFont, MakeColor(196, 152, 152));
-        DrawFittedText(Tex, 44, 50, 936, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
-        if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < TotalMapCount())
-            DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ MapAt(MapScrollRow * GALLERY_COLS + HoverGalleryTile), TextFont, GoldCol);
+        if (Count > 0)
+            DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ Count $ "  |  " $ CustomMapCount() $ " CUSTOM)", SmallFont, MakeColor(196, 152, 152));
         else
-            DrawFittedText(Tex, 44, 102, 936, 34, "CURRENT: " $ MapAt(MapIndex) $ "  |  SCROLL WITH ^ / v OR THUMBSTICK", TextFont, GoldCol);
+            DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  CUSTOM MAPS (0 INSTALLED)", SmallFont, MakeColor(196, 152, 152));
+        DrawFittedText(Tex, 44, 48, 396, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
+
+        // Header Filter & Workshop Refresh Pills (Y=48..94): ALL | CUSTOM | REFRESH
+        Fill = MakeColor(24, 16, 18); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(220, 224, 232);
+        if (MapFilterMode == 0) { Fill = MakeColor(22, 68, 42); RowBorder = MakeColor(66, 224, 138); Ink = MakeColor(244, 255, 248); }
+        if (HoverGalleryNav == 4) { Fill = MakeColor(156, 26, 30); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(452, 48, 164, 46, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(455, 51, 158, 40, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 458, 52, 152, 38, "ALL (" $ InstalledMaps.Length $ ")", SmallFont, Ink, True);
+
+        Fill = MakeColor(24, 16, 18); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 212, 166);
+        if (MapFilterMode == 1) { Fill = MakeColor(96, 54, 14); RowBorder = GoldCol; Ink = MakeColor(255, 248, 220); }
+        if (HoverGalleryNav == 5) { Fill = MakeColor(156, 26, 30); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(626, 48, 178, 46, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(629, 51, 172, 40, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 632, 52, 166, 38, "CUSTOM (" $ CustomMapCount() $ ")", SmallFont, Ink, True);
+
+        Fill = MakeColor(16, 36, 48); RowBorder = MakeColor(52, 178, 224); Ink = MakeColor(218, 246, 255);
+        if (HoverGalleryNav == 6) { Fill = MakeColor(24, 84, 114); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
+        Tex.DrawTile(814, 48, 174, 46, 0, 0, 1, 1, White, RowBorder);
+        Tex.DrawTile(817, 51, 168, 40, 0, 0, 1, 1, White, Fill);
+        DrawFittedText(Tex, 820, 52, 162, 38, "REFRESH", SmallFont, Ink, True);
+
+        if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
+            DrawFittedText(Tex, 44, 102, 936, 34, "WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)", TextFont, MakeColor(120, 232, 255));
+        else if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < Count)
+            DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ InstalledMaps[FilteredMapIndices[MapScrollRow * GALLERY_COLS + HoverGalleryTile]], TextFont, GoldCol);
+        else
+            DrawFittedText(Tex, 44, 102, 936, 34, "CURRENT: " $ CurrentMapName() $ "  |  SUPPORTS STOCK, KFO & CUSTOM/WORKSHOP MAPS", TextFont, GoldCol);
+
+        if (Count == 0)
+        {
+            Tex.DrawTile(72, 310, 768, 340, 0, 0, 1, 1, White, MakeColor(138, 24, 28));
+            Tex.DrawTile(76, 314, 760, 332, 0, 0, 1, 1, White, MakeColor(20, 14, 16));
+            DrawFittedText(Tex, 100, 356, 712, 56, "NO CUSTOM MAPS FOUND YET", TitleFont, GoldCol, True);
+            DrawFittedText(Tex, 100, 434, 712, 46, "DROP .ROM FILES INTO KILLINGFLOOR\\MAPS", KFBodyFont, MakeColor(238, 238, 242), True);
+            DrawFittedText(Tex, 100, 492, 712, 44, "OR SUBSCRIBE ON STEAM WORKSHOP + CLICK REFRESH ABOVE", SmallFont, MakeColor(186, 198, 210), True);
+            DrawFittedText(Tex, 100, 562, 712, 44, "CLICK 'ALL' ABOVE TO VIEW ALL INSTALLED STOCK & KFO MAPS", SmallFont, MakeColor(148, 224, 182), True);
+        }
 
         for (I = 0; I < 9; I++)
         {
-            Idx = MapScrollRow * GALLERY_COLS + I;
-            if (Idx >= TotalMapCount()) continue;
+            SplitPos = MapScrollRow * GALLERY_COLS + I;
+            if (SplitPos >= Count) continue;
+            Idx = FilteredMapIndices[SplitPos];
             Col = I % GALLERY_COLS; Row = I / GALLERY_COLS;
             TileX = 36 + Col * 282; TileY = 162 + Row * 240;
             RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
@@ -2873,23 +3293,37 @@ simulated event RenderTexture(ScriptedTexture Tex)
             if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
             Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
             Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
-            Thumb = MapThumbnails[Idx];
+            Thumb = None;
+            if (Idx >= 0 && Idx < DynMapThumbnails.Length) Thumb = DynMapThumbnails[Idx];
             if (Thumb != None && Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
                 Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
             else
             {
                 Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
-                DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, MapAt(Idx), KFBodyFont, MakeColor(170, 130, 130), True);
+                DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, InstalledMaps[Idx], KFBodyFont, MakeColor(170, 130, 130), True);
             }
             if (Idx == MapIndex)
             {
-                Tex.DrawTile(TileX + 6, TileY + 6, 118, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
-                DrawFittedText(Tex, TileX + 10, TileY + 6, 110, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+                Tex.DrawTile(TileX + 6, TileY + 6, 114, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
+                DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
             }
-            DrawFittedText(Tex, TileX + 10, TileY + 178, 246, 42, MapAt(Idx), SmallFont, Ink, True);
+            if (InstalledMapKinds[Idx] == 2)
+            {
+                Tex.DrawTile(TileX + 150, TileY + 6, 110, 26, 0, 0, 1, 1, White, MakeColor(138, 76, 14));
+                if (IsObjectiveMapName(InstalledMaps[Idx]))
+                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM OBJ", TinyFont, MakeColor(255, 246, 212), True);
+                else
+                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM", TinyFont, MakeColor(255, 246, 212), True);
+            }
+            else if (InstalledMapKinds[Idx] == 1)
+            {
+                Tex.DrawTile(TileX + 146, TileY + 6, 114, 26, 0, 0, 1, 1, White, MakeColor(18, 86, 118));
+                DrawFittedText(Tex, TileX + 148, TileY + 6, 110, 26, "OBJECTIVE", TinyFont, MakeColor(224, 250, 255), True);
+            }
+            DrawFittedText(Tex, TileX + 10, TileY + 178, 246, 42, InstalledMaps[Idx], SmallFont, Ink, True);
         }
 
-        DrawGalleryScrollRail(Tex, MapScrollRow, TotalMapCount(), GoldCol);
+        DrawGalleryScrollRail(Tex, MapScrollRow, Count, GoldCol);
 
         Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
         if (MapScrollRow <= 0) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
@@ -2933,7 +3367,10 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         else
         {
-            HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  CHURCH HUB: FREE TRADER, 3D RIG ALCOVE & FIRING RANGE";
+            if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
+                HintLine = "STEAM WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)";
+            else
+                HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  CHURCH HUB: FREE TRADER, 3D RIG ALCOVE & FIRING RANGE";
             SimpleLabels[0] = "SOLO";                             SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
             SimpleLabels[1] = "SANDBOX / FIRING RANGE";           SimpleSubs[1] = "50K DOSH + FREE TRADER + ALL DLC WEAPONS UNLOCKED FOR VR TESTING";
             SimpleLabels[2] = "HOST MULTIPLAYER  [COMING SOON!]"; SimpleSubs[2] = "CO-OP HOSTING TEMPORARILY DISABLED DURING SOLO TESTING";
@@ -3070,7 +3507,12 @@ simulated function Destroyed()
     local int I;
     CloseMenu();
     CharRecords.Length = 0;
-    for (I = 0; I < 27; I++) MapThumbnails[I] = None;
+    for (I = 0; I < DynMapThumbnails.Length; I++) DynMapThumbnails[I] = None;
+    DynMapThumbnails.Length = 0;
+    DynMapThumbLoaded.Length = 0;
+    InstalledMaps.Length = 0;
+    InstalledMapKinds.Length = 0;
+    FilteredMapIndices.Length = 0;
     for (I = 0; I < 7; I++) { PerkIcons[I] = None; PerkGoldIcons[I] = None; }
     if (PointerBeam != None) { PointerBeam.Skins[0] = None; PointerBeam.Destroy(); PointerBeam = None; }
     if (PointerDot != None) { PointerDot.Skins[0] = None; PointerDot.Destroy(); PointerDot = None; }

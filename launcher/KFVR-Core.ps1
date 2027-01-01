@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.45-preview'
+$script:KfvrVersion = 'v0.2.46-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -14,10 +14,14 @@ $script:StockMaps = @(
     'KF-Offices', 'KF-BioticsLab', 'KF-WestLondon', 'KF-Farm', 'KF-Manor',
     'KF-Foundry', 'KF-Bedlam', 'KF-Wyre', 'KF-Hospitalhorrors', 'KF-MountainPass',
     'KF-Suburbia', 'KF-Waterworks', 'KF-Crash', 'KF-FilthsCross', 'KF-Departed',
-    'KF-Icebreaker', 'KF-Biohazard', 'KF-AbusementPark', 'KF-Deck16', 'KF-Aperture',
+    'KF-Icebreaker', 'KF-Biohazard', 'KF-AbusementPark', 'KF-Aperture',
     'KF-Hellride', 'KF-HillbillyHorror', 'KF-MoonBase', 'KF-Stronghold', 'KF-Transit',
-    'KF-FrightYard', 'KF-SirenBelly', 'KF-Steamland', 'KF-ThrillsChills'
+    'KF-FrightYard', 'KF-Steamland', 'KF-ThrillsChills',
+    'KF-Clandestine', 'KF-EvilSantasLair', 'KF-Forgotten', 'KF-Hell', 'KF-IceCave',
+    'KF-SirensBelch', 'KF-Deck16', 'KF-SirenBelly'
 )
+$script:StockObjectiveMaps = @('KFO-FrightYard', 'KFO-Steamland', 'KFO-Transit')
+$script:ExcludedSystemMaps = @('Entry', 'KFintro', 'KF-Intro', 'KF-Menu', 'Autoplay', 'NoEntry')
 
 function Get-KfvrLayout {
     param([string]$RootDir)
@@ -158,26 +162,76 @@ function Find-KfvrSdkUcc {
     return $null
 }
 
+function Get-KfvrMapSearchDirs {
+    param([string]$GameDir)
+    $dirs = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    if (!$GameDir) { return @() }
+    foreach ($sub in @('Maps', 'TestMaps')) {
+        $cand = Join-Path $GameDir $sub
+        if (Test-Path -LiteralPath $cand) {
+            $full = [IO.Path]::GetFullPath($cand).TrimEnd('\')
+            if ($seen.Add($full)) { $dirs.Add($full) }
+        }
+    }
+    $sysDir = Join-Path $GameDir 'System'
+    $kfIni = Join-Path $sysDir 'KillingFloor.ini'
+    if (Test-Path -LiteralPath $kfIni) {
+        foreach ($line in (Get-Content -LiteralPath $kfIni -ErrorAction SilentlyContinue)) {
+            if ($line -match '^(?i)\s*Paths=(.+\.rom)\s*$') {
+                $pat = $Matches[1].Trim().Replace('/', '\')
+                $dirPart = Split-Path -Parent $pat
+                if ($dirPart) {
+                    $resolved = if ([IO.Path]::IsPathRooted($dirPart)) { $dirPart } else { Join-Path $sysDir $dirPart }
+                    if (Test-Path -LiteralPath $resolved) {
+                        $full = [IO.Path]::GetFullPath($resolved).TrimEnd('\')
+                        if ($seen.Add($full)) { $dirs.Add($full) }
+                    }
+                }
+            }
+        }
+    }
+    return @($dirs)
+}
+
+function Find-KfvrMapFile {
+    param([string]$GameDir, [string]$MapName)
+    $clean = ([string]$MapName).Trim() -replace '(?i)\.(rom|ut2)$', ''
+    if (!$clean) { return $null }
+    foreach ($d in (Get-KfvrMapSearchDirs -GameDir $GameDir)) {
+        $p = Join-Path $d "$clean.rom"
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $null
+}
+
 function Get-KfvrInstalledMaps {
     param([string]$GameDir)
     $result = New-Object System.Collections.Generic.List[string]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     if ($GameDir) {
-        $mapsDir = Join-Path $GameDir 'Maps'
-        if (Test-Path -LiteralPath $mapsDir) {
-            $disk = @(Get-ChildItem -LiteralPath $mapsDir -Filter '*.rom' -File -ErrorAction SilentlyContinue |
-                      ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) } |
-                      Where-Object { $_ -match '^KF-' -or $_ -match '^[A-Za-z0-9_-]+$' })
-            $diskSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-            foreach ($m in $disk) { $null = $diskSet.Add($m) }
-            # Stock maps first in familiar order
-            foreach ($sm in $script:StockMaps) {
-                if ($diskSet.Contains($sm) -and $seen.Add($sm)) { $result.Add($sm) }
+        $disk = New-Object System.Collections.Generic.List[string]
+        $diskSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($mapsDir in (Get-KfvrMapSearchDirs -GameDir $GameDir)) {
+            foreach ($f in (Get-ChildItem -LiteralPath $mapsDir -Filter '*.rom' -File -ErrorAction SilentlyContinue)) {
+                $n = [IO.Path]::GetFileNameWithoutExtension($f.Name)
+                if (!$n) { continue }
+                if ($script:ExcludedSystemMaps -contains $n) { continue }
+                if ($n -match '[?"\r\n\t .]') { continue }
+                if ($diskSet.Add($n)) { $disk.Add($n) }
             }
-            # Then all custom / Steam Workshop KF-* maps alphabetically
-            foreach ($cm in ($disk | Where-Object { $_ -like 'KF-*' } | Sort-Object)) {
-                if ($seen.Add($cm)) { $result.Add($cm) }
-            }
+        }
+        # 1. Official Survival maps first in familiar order
+        foreach ($sm in $script:StockMaps) {
+            if ($diskSet.Contains($sm) -and $seen.Add($sm)) { $result.Add($sm) }
+        }
+        # 2. Official Objective (KFO-*) maps next
+        foreach ($om in $script:StockObjectiveMaps) {
+            if ($diskSet.Contains($om) -and $seen.Add($om)) { $result.Add($om) }
+        }
+        # 3. All Custom / Steam Workshop maps (KF-*, KFO-*, and non-KF-* names) alphabetically
+        foreach ($cm in ($disk | Sort-Object)) {
+            if ($seen.Add($cm)) { $result.Add($cm) }
         }
     }
     if ($result.Count -eq 0) {
@@ -1009,8 +1063,10 @@ function Invoke-KfvrLaunch {
         }
         $summaryLabel = "Join $($parsedJoin.Host):$($parsedJoin.Port)"
     } else {
-        if (!(Test-Path -LiteralPath (Join-Path $kfGame "Maps\$map.rom"))) { throw "Map not found: $map.rom" }
-        $url = "$map.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$diff"
+        $map = ($map.Trim()) -replace '(?i)\.(rom|ut2)$', ''
+        if (!(Find-KfvrMapFile -GameDir $kfGame -MapName $map)) { throw "Map not found: $map.rom (checked Maps\, TestMaps\, and KillingFloor.ini Paths=)" }
+        $gameType = if ($map -like 'KFO-*') { 'KFStoryGame.KFStoryGameInfo' } else { 'KFMod.KFGameType' }
+        $url = "$map.rom?Game=$gameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$diff"
         if ($Settings.desktop_mode) {
             $url += '?KFVRDesktop=1'
             if ($mode -eq 'listen') {

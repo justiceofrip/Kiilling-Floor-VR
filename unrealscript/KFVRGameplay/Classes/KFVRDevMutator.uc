@@ -3,13 +3,14 @@
 // (head turning, waving, aiming). Tracks ALL KFWeapon classes.
 class KFVRDevMutator extends Mutator;
 var KFVRWeaponRig Rig;
-var bool bSandbox, bSafeRoomMenu, bChurchHub, bHostLobbyStart, bDesktopCompanion, bUnattended, bChurchSetupDone, bHubLaunching;
+var bool bSandbox, bSafeRoomMenu, bChurchHub, bHostLobbyStart, bDesktopCompanion, bUnattended, bChurchSetupDone, bHubLaunching, bUnattendedMapAudited;
 var Pawn SandboxPawn, InitializedPawn;
 var ShopVolume ChurchShop;
 var KFVRRangeTarget ChurchTarget;
 var KFVRHubGameRules HubRules;
 var array<Pawn> HubPositionedPawns;
 var int HubMapIndex, HubDiffIndex, HubLengthIndex, RequestedPerkIndex;
+var string HubMapName;
 var bool bRequestedPerkApplied;
 var float HubCountdown;
 
@@ -131,7 +132,7 @@ function PostBeginPlay()
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || bUnattended);
     RequestedPerkIndex = UrlIntValue(Url, "KFVRPerk", -1);
     bRequestedPerkApplied = False;
-    HubMapIndex = 0; HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
+    HubMapIndex = 0; HubMapName = class'KFVRMainMenu'.static.MapAt(0); HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
     if (bChurchHub)
@@ -263,16 +264,22 @@ function SilenceChurchHubChopper()
     }
 }
 
-function SetHubLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
+function SetHubLobbySettings(int MapIdx, int DiffIdx, int LengthIdx, optional string MapName)
 {
     local KFVRBodyReplica Rep;
-    HubMapIndex = Clamp(MapIdx, 0, class'KFVRMainMenu'.static.TotalMapCount() - 1);
+    HubMapIndex = Max(0, MapIdx);
+    MapName = class'KFVRMainMenu'.static.StripMapExtension(MapName);
+    if (MapName != "" && !class'KFVRMainMenu'.static.IsExcludedSystemMap(MapName))
+        HubMapName = MapName;
+    else
+        HubMapName = class'KFVRMainMenu'.static.MapAt(HubMapIndex);
     HubDiffIndex = Clamp(DiffIdx, 0, 4);
     HubLengthIndex = Clamp(LengthIdx, 0, 2);
     HubCountdown = 0.0;
     foreach DynamicActors(class'KFVRBodyReplica', Rep)
     {
         Rep.NetLobbyMapIndex = HubMapIndex;
+        Rep.NetLobbyMapName = HubMapName;
         Rep.NetLobbyDiffIndex = HubDiffIndex;
         Rep.NetLobbyLengthIndex = HubLengthIndex;
         Rep.NetLobbyCountdownTenths = 0;
@@ -280,17 +287,22 @@ function SetHubLobbySettings(int MapIdx, int DiffIdx, int LengthIdx)
     }
 }
 
-function ForceStartCoopMatch(int MapIdx, int DiffIdx, int LengthIdx)
+function ForceStartCoopMatch(int MapIdx, int DiffIdx, int LengthIdx, optional string MapName)
 {
     local string Url;
     local bool bNativeH, bPhysR;
     if (bHubLaunching) return;
     bHubLaunching = True;
-    HubMapIndex = Clamp(MapIdx, 0, class'KFVRMainMenu'.static.TotalMapCount() - 1);
+    HubMapIndex = Max(0, MapIdx);
+    MapName = class'KFVRMainMenu'.static.StripMapExtension(MapName);
+    if (MapName != "" && !class'KFVRMainMenu'.static.IsExcludedSystemMap(MapName))
+        HubMapName = MapName;
+    else if (HubMapName == "")
+        HubMapName = class'KFVRMainMenu'.static.MapAt(HubMapIndex);
     HubDiffIndex = Clamp(DiffIdx, 0, 4);
     HubLengthIndex = Clamp(LengthIdx, 0, 2);
     if (Rig != None) { bNativeH = Rig.bNativeHandTest; bPhysR = Rig.bPhysicalReloadDefault; }
-    Url = class'KFVRMainMenu'.static.BuildDeployUrl(HubMapIndex, HubDiffIndex, 1, bNativeH, bPhysR, HubLengthIndex);
+    Url = class'KFVRMainMenu'.static.BuildDeployUrlForMap(HubMapName, HubDiffIndex, 1, bNativeH, bPhysR, HubLengthIndex);
     Level.ServerTravel(Url, False);
 }
 
@@ -587,6 +599,7 @@ function KFVRBodyReplica EnsureReplica(PlayerController PC)
         Rep.bNetChurchHub=bChurchHub;
         Rep.bNetLobbyHostActive=(bChurchHub && Level.NetMode==NM_ListenServer);
         Rep.NetLobbyMapIndex=HubMapIndex;
+        Rep.NetLobbyMapName=HubMapName;
         Rep.NetLobbyDiffIndex=HubDiffIndex;
         Rep.NetLobbyLengthIndex=HubLengthIndex;
     }
@@ -611,6 +624,10 @@ function Timer()
     local KFGameReplicationInfo KFGRI;
     local int PlayerSlot, HumanCount, ReadyCount;
     local string Url;
+
+    local KFVRMainMenu AuditMenu;
+    local string AuditCustomNames;
+    local int AuditIdx;
 
     if (bSandbox || bSafeRoomMenu || bChurchHub)
     {
@@ -665,9 +682,10 @@ function Timer()
                 Rep.bNetLobbyHostActive = (bChurchHub && Level.NetMode == NM_ListenServer);
                 Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
             }
-            if (Rep.NetLobbyMapIndex != HubMapIndex || Rep.NetLobbyDiffIndex != HubDiffIndex || Rep.NetLobbyLengthIndex != HubLengthIndex)
+            if (Rep.NetLobbyMapIndex != HubMapIndex || Rep.NetLobbyMapName != HubMapName || Rep.NetLobbyDiffIndex != HubDiffIndex || Rep.NetLobbyLengthIndex != HubLengthIndex)
             {
                 Rep.NetLobbyMapIndex = HubMapIndex;
+                Rep.NetLobbyMapName = HubMapName;
                 Rep.NetLobbyDiffIndex = HubDiffIndex;
                 Rep.NetLobbyLengthIndex = HubLengthIndex;
                 Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
@@ -849,6 +867,34 @@ function Timer()
         if (bNewPawn && Rig.InventoryCount>0) InitializedPawn=PC.Pawn;
     }
 
+    // Unattended automated live-engine map catalog & Workshop sync audit (never runs for normal players)
+    if (bUnattended && bChurchHub && !bUnattendedMapAudited && Rig != None && Rig.PC != None)
+    {
+        bUnattendedMapAudited = True;
+        AuditMenu = Spawn(class'KFVRMainMenu', self);
+        if (AuditMenu != None)
+        {
+            AuditMenu.LoadMapList(True);
+            AuditCustomNames = "";
+            for (AuditIdx = 0; AuditIdx < AuditMenu.InstalledMaps.Length; AuditIdx++)
+            {
+                if (AuditMenu.InstalledMapKinds[AuditIdx] == 2)
+                {
+                    AuditMenu.LoadThumbForMasterIndex(AuditIdx);
+                    if (AuditCustomNames != "") AuditCustomNames = AuditCustomNames $ ",";
+                    AuditCustomNames = AuditCustomNames $ AuditMenu.InstalledMaps[AuditIdx];
+                }
+            }
+            AuditMenu.EnsureSingleMapThumb(0);
+            Rig.PC.SyncSteamWorkshop();
+            Log("KFVR_LIVE_MAP_AUDIT total=" $ AuditMenu.InstalledMaps.Length
+                $ " custom=" $ AuditMenu.CustomMapCount()
+                $ " thumb0=" $ (AuditMenu.DynMapThumbnails.Length > 0 && AuditMenu.DynMapThumbnails[0] != None)
+                $ " customNames=" $ AuditCustomNames);
+            AuditMenu.Destroy();
+        }
+    }
+
     // Co-op Listen Server Church Hub: when ALL connected players are Ready, run a 3s countdown then ServerTravel!
     if (bChurchHub && Level.NetMode == NM_ListenServer && !bHubLaunching)
     {
@@ -862,7 +908,7 @@ function Timer()
                 Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
             }
             if (HubCountdown <= 0.0)
-                ForceStartCoopMatch(HubMapIndex, HubDiffIndex, HubLengthIndex);
+                ForceStartCoopMatch(HubMapIndex, HubDiffIndex, HubLengthIndex, HubMapName);
         }
         else if (HubCountdown > 0.0)
         {
