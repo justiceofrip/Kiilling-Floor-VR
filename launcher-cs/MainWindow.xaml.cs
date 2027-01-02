@@ -100,8 +100,7 @@ namespace KfvrLauncher
             if (_initialTab > 0 && _initialTab < MainTabs.Items.Count)
                 MainTabs.SelectedIndex = _initialTab;
 
-            string modeLabel = _layout.IsRelease ? "Native C# Launcher" : "Dev Checkout";
-            BuildLabel.Text = $"{modeLabel}  •  {_layout.Version}  •  OpenXR + AMD CAS  •  Zero Python  •  Special thanks: Euphoria";
+            BuildLabel.Text = $"{_layout.Version}  •  OPENXR NATIVE VR  •  SPECIAL THANKS: EUPHORIA";
             ProfileHint.Text = $"Profile: {_layout.ProfileDir}";
 
             Loaded += MainWindow_Loaded;
@@ -113,13 +112,12 @@ namespace KfvrLauncher
             var theme = App.ThemeAssets;
             if (theme != null && theme.LoadedFromGame)
             {
-                ThemeStatusText.Text = "STOCK KF1 ART ACTIVE";
                 if (theme.MenuBackdrops.Count > 0)
                 {
                     _backdropIndex = 0;
                     _backdropUseB = false;
                     BackdropImgA.Source = theme.MenuBackdrops[0];
-                    BackdropImgA.Opacity = 0.56;
+                    BackdropImgA.Opacity = 0.62;
                     BackdropImgB.Opacity = 0.0;
 
                     if (!_smokeTest && theme.MenuBackdrops.Count > 1 && _backdropTimer == null)
@@ -132,7 +130,6 @@ namespace KfvrLauncher
             }
             else
             {
-                ThemeStatusText.Text = "SELECT KF1 FOR ART";
                 BackdropImgA.Source = null;
                 BackdropImgB.Source = null;
             }
@@ -145,8 +142,8 @@ namespace KfvrLauncher
             _backdropIndex = (_backdropIndex + 1) % theme.MenuBackdrops.Count;
             var nextImg = theme.MenuBackdrops[_backdropIndex];
 
-            var fadeIn = new DoubleAnimation(0.0, 0.56, TimeSpan.FromSeconds(2.2));
-            var fadeOut = new DoubleAnimation(0.56, 0.0, TimeSpan.FromSeconds(2.2));
+            var fadeIn = new DoubleAnimation(0.0, 0.62, TimeSpan.FromSeconds(2.2));
+            var fadeOut = new DoubleAnimation(0.62, 0.0, TimeSpan.FromSeconds(2.2));
             if (_backdropUseB)
             {
                 BackdropImgA.Source = nextImg;

@@ -38,6 +38,9 @@ namespace KfvrLauncher.Core
         public BitmapSource ButtonHighlight { get; private set; }
         public BitmapSource ButtonPressed { get; private set; }
         public BitmapSource ButtonDisabled { get; private set; }
+        public BitmapSource PrimaryNormal { get; private set; }
+        public BitmapSource PrimaryHover { get; private set; }
+        public BitmapSource PrimaryPressed { get; private set; }
         public BitmapSource CheckboxMark { get; private set; }
         public BitmapSource CheckboxMarkHighlight { get; private set; }
         public BitmapSource ProgressFill { get; private set; }
@@ -154,6 +157,9 @@ namespace KfvrLauncher.Core
             assets.ButtonHighlight       = LoadPng(cacheDir, "button_Highlight");
             assets.ButtonPressed         = LoadPng(cacheDir, "button_pressed");
             assets.ButtonDisabled        = LoadPng(cacheDir, "button_Disabled");
+            assets.PrimaryNormal         = BuildBloodTintedButton(assets.ButtonNormal, 0.72f, 0.11f, 0.10f);
+            assets.PrimaryHover          = BuildBloodTintedButton(assets.ButtonHighlight ?? assets.ButtonNormal, 0.94f, 0.16f, 0.14f);
+            assets.PrimaryPressed        = BuildBloodTintedButton(assets.ButtonPressed ?? assets.ButtonNormal, 0.52f, 0.08f, 0.08f);
             assets.CheckboxMark          = LoadPng(cacheDir, "Checkbox");
             assets.CheckboxMarkHighlight = LoadPng(cacheDir, "checkbox_highlight");
             assets.ProgressFill          = LoadPng(cacheDir, "Progress");
@@ -195,6 +201,20 @@ namespace KfvrLauncher.Core
             SetStretchBrush(res, "KfProgressBrush", ProgressFill);
             SetStretchBrush(res, "KfHudBoxBrush", HudBox);
 
+            // Raw BitmapSources for true pixel-sharp 9-slice rendering (KfNineSlice)
+            SetImage(res, "KfThickBorderImage", ThickBorder);
+            SetImage(res, "KfMedBorderImage", MedBorder);
+            SetImage(res, "KfThinBorderImage", ThinBorder);
+            SetImage(res, "KfThinBorderSemiImage", ThinBorderSemi ?? ThinBorder);
+            SetImage(res, "KfInnerBorderImage", InnerBorder);
+            SetImage(res, "KfBtnNormalImage", ButtonNormal);
+            SetImage(res, "KfBtnHoverImage", ButtonHighlight);
+            SetImage(res, "KfBtnPressedImage", ButtonPressed);
+            SetImage(res, "KfBtnDisabledImage", ButtonDisabled);
+            SetImage(res, "KfPrimaryNormalImage", PrimaryNormal);
+            SetImage(res, "KfPrimaryHoverImage", PrimaryHover);
+            SetImage(res, "KfPrimaryPressedImage", PrimaryPressed);
+
             if (CheckboxMark != null)
             {
                 res["KfCheckboxMarkImage"] = CheckboxMark;
@@ -231,6 +251,35 @@ namespace KfvrLauncher.Core
                 grimeBrush.Freeze();
                 res["KfGrimeOverlayBrush"] = grimeBrush;
             }
+        }
+
+        private static void SetImage(ResourceDictionary res, string key, BitmapSource bmp)
+        {
+            if (bmp != null) res[key] = bmp;
+        }
+
+        private static BitmapSource BuildBloodTintedButton(BitmapSource src, float rMul, float gMul, float bMul)
+        {
+            if (src == null) return null;
+            try
+            {
+                int w = src.PixelWidth, h = src.PixelHeight;
+                var fmt = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+                byte[] px = new byte[w * h * 4];
+                fmt.CopyPixels(px, w * 4, 0);
+                for (int i = 0; i < px.Length; i += 4)
+                {
+                    // Preserve Tripwire's weathered bevel luminance & dark grunge borders while tinting to dried blood!
+                    float lum = (px[i + 2] * 0.30f + px[i + 1] * 0.59f + px[i] * 0.11f);
+                    px[i]     = (byte)Math.Max(0, Math.Min(255, (int)(lum * bMul)));
+                    px[i + 1] = (byte)Math.Max(0, Math.Min(255, (int)(lum * gMul)));
+                    px[i + 2] = (byte)Math.Max(0, Math.Min(255, (int)(lum * rMul)));
+                }
+                var wb = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4);
+                wb.Freeze();
+                return wb;
+            }
+            catch { return null; }
         }
 
         private static void SetStretchBrush(ResourceDictionary res, string key, BitmapSource bmp)

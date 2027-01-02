@@ -2,42 +2,37 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Build Local KF1 Hands &amp; 360° VR Weapons" Width="600" Height="455"
+        xmlns:core="clr-namespace:KfvrLauncher.Core"
+        Title="Build Local KF1 Hands &amp; 360° VR Weapons" Width="610" Height="475"
         Icon="pack://application:,,,/Assets/kfvr.ico"
         WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize"
         Background="#090A09" Foreground="#ECEADC"
         FontFamily="{StaticResource KfUiFont}" FontSize="12.5" SnapsToDevicePixels="True">
   <shell:WindowChrome.WindowChrome>
-    <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="0" CornerRadius="0" GlassFrameThickness="0"/>
+    <shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="0" CornerRadius="0" GlassFrameThickness="0"/>
   </shell:WindowChrome.WindowChrome>
 
-  <Border BorderBrush="#666960" BorderThickness="1" Background="#090A09">
+  <core:KfNineSlice Source="{DynamicResource KfThickBorderImage}" Slice="12,44,12,12" FallbackFill="#090A09" FallbackBorder="#666960">
     <Grid>
       <Grid.RowDefinitions>
-        <RowDefinition Height="32"/>
+        <RowDefinition Height="44"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
 
-      <!-- Custom KF1 Titlebar -->
-      <Border Grid.Row="0" Background="{StaticResource KfHeaderBarBrush}" BorderBrush="#4C4F47" BorderThickness="0,0,0,1">
-        <Grid>
-          <Border Height="2" VerticalAlignment="Top" Background="#A81F1C"/>
-          <DockPanel Margin="10,0,6,0" VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Image Source="{DynamicResource KfBioCircleImage}" Width="18" Height="18" Margin="0,0,8,0"
-                     Visibility="{DynamicResource KfRealBioVis}" RenderOptions.BitmapScalingMode="HighQuality"/>
-              <TextBlock Text="HORZINE ARMORY  //  LOCAL KF1 HANDS &amp; 360° WEAPONS"
-                         FontFamily="{StaticResource KfHeaderFont}" FontSize="12" FontWeight="Bold" Foreground="#C8C9B6"/>
-            </StackPanel>
-            <Button Content="✕" Style="{StaticResource KfDarkButtonStyle}" DockPanel.Dock="Right"
-                    Width="28" Height="22" Padding="0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="Cancel_Click"/>
-          </DockPanel>
-        </Grid>
-      </Border>
+      <DockPanel Grid.Row="0" Margin="14,0,12,2" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Source="{DynamicResource KfBioCircleImage}" Width="22" Height="22" Margin="0,0,8,0"
+                 Visibility="{DynamicResource KfRealBioVis}" RenderOptions.BitmapScalingMode="HighQuality"/>
+          <TextBlock Text="HORZINE ARMORY  //  LOCAL KF1 HANDS &amp; 360° WEAPONS"
+                     FontFamily="{StaticResource KfHeaderFont}" FontSize="13" FontWeight="Bold" Foreground="#E4E2D0"/>
+        </StackPanel>
+        <Button Content="✕" Style="{StaticResource KfDarkButtonStyle}" DockPanel.Dock="Right"
+                Width="30" Height="24" Padding="0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="Cancel_Click"/>
+      </DockPanel>
 
       <Grid Grid.Row="1">
         <Border Background="{DynamicResource KfGrimeOverlayBrush}" IsHitTestVisible="False"/>
-        <Grid Margin="20,16">
+        <Grid Margin="20,14,20,18">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -50,15 +45,14 @@
                        Foreground="#AFB09E" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
           </StackPanel>
 
-          <Border Grid.Row="1" Background="#CC0F110F" BorderBrush="#4C4F47" BorderThickness="1">
+          <core:KfNineSlice Grid.Row="1" Source="{DynamicResource KfMedBorderImage}" Slice="34,30,34,10" ImageOpacity="0.94" FallbackFill="#CC0F110F" FallbackBorder="#4C4F47">
             <Grid>
               <Grid.RowDefinitions>
-                <RowDefinition Height="22"/>
+                <RowDefinition Height="28"/>
                 <RowDefinition Height="*"/>
               </Grid.RowDefinitions>
-              <Border Grid.Row="0" Background="{StaticResource KfHeaderBarBrush}" BorderBrush="#3B3E37" BorderThickness="0,0,0,1" Padding="10,0">
-                <TextBlock Text="PREREQUISITES &amp; LOCAL PACKAGE STATUS" FontFamily="{StaticResource KfHeaderFont}" FontSize="10.5" FontWeight="Bold" Foreground="#C8C9B6" VerticalAlignment="Center"/>
-              </Border>
+              <TextBlock Grid.Row="0" Text="PREREQUISITES &amp; LOCAL PACKAGE STATUS" Margin="34,0,34,0"
+                         FontFamily="{StaticResource KfHeaderFont}" FontSize="11" FontWeight="Bold" Foreground="#D4D5C4" VerticalAlignment="Center"/>
               <StackPanel Grid.Row="1" Margin="14,12">
                 <TextBlock x:Name="GameStatus" Margin="0,0,0,8" TextWrapping="Wrap" Foreground="#ECEADC" FontFamily="{StaticResource KfMonoFont}" FontSize="11.5"/>
                 <DockPanel Margin="0,0,0,10">
@@ -71,17 +65,17 @@
                            Text="Tip: Zero Python or umodel.exe required! Only Steam's free 'Killing Floor SDK' tool (App ID 1260) is needed so ucc.exe can compile your local packages."/>
               </StackPanel>
             </Grid>
-          </Border>
+          </core:KfNineSlice>
 
           <DockPanel Grid.Row="2" Margin="0,14,0,0">
             <Button x:Name="RefreshBtn" Content="REFRESH CHECK" Style="{StaticResource KfDarkButtonStyle}" Padding="12,8" DockPanel.Dock="Left" Click="RefreshBtn_Click"/>
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
               <Button Content="CANCEL" Style="{StaticResource KfDarkButtonStyle}" Padding="14,8" Margin="0,0,8,0" Click="Cancel_Click"/>
-              <Button x:Name="BuildBtn" Content="BUILD &amp; INSTALL NOW" Style="{StaticResource KfPrimaryButtonStyle}" FontSize="14" Padding="18,8" Click="BuildBtn_Click"/>
+              <Button x:Name="BuildBtn" Content="BUILD &amp; INSTALL NOW" Style="{StaticResource KfPrimaryButtonStyle}" FontSize="14.5" Padding="18,8" Click="BuildBtn_Click"/>
             </StackPanel>
           </DockPanel>
         </Grid>
       </Grid>
     </Grid>
-  </Border>
+  </core:KfNineSlice>
 </Window>
