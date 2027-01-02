@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.63-preview'
+$script:KfvrVersion = 'v0.2.64-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -287,6 +287,7 @@ function Read-KfvrSettings {
         scope_smoothing     = $true
         wheel_slow_mo       = $false
         hide_bile_blood     = $true
+        visual_polish       = $true
         vignette_level      = 0
         cpu_fallback        = $false
         no_mirror           = $false
@@ -335,6 +336,7 @@ function Read-KfvrSettings {
                 $v = Get-KfvrIniValue $txt $sec 'bCfgScopeSmoothing';    if ($null -ne $v) { $defaults['scope_smoothing']     = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgWheelSlowMo';       if ($null -ne $v) { $defaults['wheel_slow_mo']       = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'bCfgHideBileBlood';     if ($null -ne $v) { $defaults['hide_bile_blood']     = ($v -ieq 'True') }
+                $v = Get-KfvrIniValue $txt $sec 'bCfgVisualPolish';      if ($null -ne $v) { $defaults['visual_polish']       = ($v -ieq 'True') }
                 $v = Get-KfvrIniValue $txt $sec 'CfgVignetteLevel';  if ($v -match '^\d+$') { $defaults['vignette_level'] = [Math]::Max(0, [Math]::Min(2, [int]$v)) }
                 $v = Get-KfvrIniValue $txt $sec 'CfgSnapDegrees';    if ($v -match '^\d+(\.\d+)?$') { $defaults['snap_degrees'] = [Math]::Max(15, [Math]::Min(90, [int][double]$v)) }
             }
@@ -558,6 +560,14 @@ function Prepare-KfvrProfile {
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'ReduceMouseLag' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UsePrecaching' 'False'
     $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseCompressedLightmaps' 'True'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'LevelOfAnisotropy' '16'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseTrilinear' 'True'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'DefaultTexMipBias' '0.0'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'DetailTexMipBias' '0.0'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'DetailTextures' 'True'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'HighDetailActors' 'True'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'SuperHighDetailActors' 'True'
+    $engText = Set-KfvrIniValue $engText 'D3D9Drv.D3D9RenderDevice' 'UseCubemaps' 'True'
     $engText = Set-KfvrIniValue $engText 'Engine.GameEngine' 'CacheSizeMegs' '32'
     $engText = Set-KfvrIniValue $engText 'Engine.LevelInfo' 'MaxClientFrameRate' "$MaxFps.000000"
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'StartupFullscreen' 'False'
@@ -575,6 +585,8 @@ function Prepare-KfvrProfile {
     }
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Bloom' 'False'
     $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'Coronas' 'False'
+    $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'AnimMeshDynamicLOD' '0.0'
+    $engText = Set-KfvrIniValue $engText 'WinDrv.WindowsClient' 'DrawDistanceLOD' '1.0'
     $engText = Set-KfvrIniValue $engText 'SDLDrv.SDLClient' 'Coronas' 'False'
     if ($Settings -and $Settings.host_port) {
         $port = [Math]::Max(1024, [Math]::Min(65535, [int]$Settings.host_port))
@@ -617,6 +629,7 @@ function Prepare-KfvrProfile {
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgScopeSmoothing'    ([string][bool]$Settings.scope_smoothing)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgWheelSlowMo'       ([string][bool]$Settings.wheel_slow_mo)
         $usrText = Set-KfvrIniValue $usrText $sec 'bCfgHideBileBlood'     ([string][bool]$Settings.hide_bile_blood)
+        $usrText = Set-KfvrIniValue $usrText $sec 'bCfgVisualPolish'      ([string][bool]$Settings.visual_polish)
         $usrText = Set-KfvrIniValue $usrText $sec 'CfgVignetteLevel'  ("$([int]$Settings.vignette_level)")
     }
     [IO.File]::WriteAllText($userIni, $usrText, [Text.Encoding]::Default)

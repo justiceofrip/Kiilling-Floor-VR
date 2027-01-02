@@ -27,6 +27,7 @@ function int Main(string Parms)
     local array<string> PerkLines, VoteList;
     local Material NadeSkin;
     local KFVRMagazineState MagFlickState;
+    local color FogIn, SilBldg, SilSky, SkyTuned;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
     Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
@@ -546,7 +547,7 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.72) == 11
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.25, 0.88) == 20
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.75, 0.88) == 21
-        && class'KFVRMainMenu'.static.ClampScrollOffset(99, class'KFVRMainMenu'.static.CategoryItemCount(2), 5) == 5,
+        && class'KFVRMainMenu'.static.ClampScrollOffset(99, class'KFVRMainMenu'.static.CategoryItemCount(2), 5) == 6,
         "Scrollable Options Sub-Menu hit-tester & scroll clamping map rows, ^/v arrows, and navigation cleanly");
     Check(class'KFVRMainMenu'.static.JoinKeyAtUV(0.10, 0.35) == 0
         && class'KFVRMainMenu'.static.JoinKeyAtUV(0.30, 0.81) == 20
@@ -695,8 +696,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.63-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.63-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.64-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.64-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -1084,8 +1085,8 @@ function int Main(string Parms)
         && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(0) - 1400.0) < 0.1
         && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(15) - 750.0) < 0.1
         && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(45) - 2250.0) < 0.1
-        && class'KFVRMainMenu'.static.CategoryItemCount(2) == 10,
-        "3D Proximity Voice defaults active (28m = 1400 UU), clamps radius cleanly, and HUD/Optics/Audio category exposes 10 items");
+        && class'KFVRMainMenu'.static.CategoryItemCount(2) == 11,
+        "3D Proximity Voice defaults active (28m = 1400 UU), clamps radius cleanly, and HUD/Optics/Audio category exposes 11 items");
     Check(class'KFVRWeaponRig'.static.IsNearVoiceCollar(vect(5.0, 0.0, -8.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
         && !class'KFVRWeaponRig'.static.IsNearVoiceCollar(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
         && class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
@@ -1110,6 +1111,47 @@ function int Main(string Parms)
         && Texture(DynamicLoadObject("KillingFloorHud.HUD.HUD_Bio_Circle", class'Texture', True)) != None
         && class'KFVRStatusDisplay'.static.UnwrapDrawableMaterial(Material(DynamicLoadObject("KillingFloorHUD.MainMenu.kf_menu_seq", class'Material', True))) != None,
         "1:1 stock KF1 HUD boxes, inventory weapon wheel slots, weight/perk progress bar, bio circle, and main menu art resolve");
+
+    // 47. v0.2.64: VR Visual & Atmosphere Polish (2D godray card replacement, cardboard skyline toning, SkyZone fog tuning)
+    Check(class'KFVRWeaponRig'.default.bCfgVisualPolish
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorManorStatics.VolumetricStreams")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("PatchStatics.SpotLightRays")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorLabStatics.LightStreamTubeLight")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("Asylum_SM.Light_Cone")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("DepartedStatics.volumetriclight01")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KF-Suburbia.DT_churchGodray")
+        && class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("Icebreaker_SM.ic_lensflare_1")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorStatics.ChurchBeam")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorStatics.HW_Plane")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorStatics.ApseWindow")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("KillingFloorStatics.Road_Cone")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("BedlamStatics.factory_beam01")
+        && !class'KFVRVisualPolish'.static.IsFlatLightCardMeshName("Clandestine_SM.glow_sticks_blue_pile"),
+        "Flat 2D volumetric/godray classifier matches all stock 2D light cards and strictly spares structural beams/roads/cones");
+
+    Check(class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.BackDrop1") == 1
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.BackDrop2") == 1
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.BackDrop4") == 1
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("DepartedStatics.Skyliner_01") == 1
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.L_SkyLineBox") == 2
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorManorStatics.M_SkyLineBox") == 2
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.London_Skybox") == 3
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.HW_Plane") == 0
+        && class'KFVRVisualPolish'.static.BackdropKindForMeshName("KillingFloorStatics.ChurchPew") == 0,
+        "Backdrop/skyline classifier distinguishes cardboard perimeter buildings, 2D skyline rings, sky domes, and playable geometry");
+
+    FogIn.R = 54; FogIn.G = 74; FogIn.B = 86; FogIn.A = 255;
+    SilBldg = class'KFVRVisualPolish'.static.ComputeSilhouetteTint(FogIn, False);
+    SilSky = class'KFVRVisualPolish'.static.ComputeSilhouetteTint(FogIn, True);
+    SkyTuned = class'KFVRVisualPolish'.static.ComputeTunedSkyFogColor(FogIn);
+    Check(SilBldg.R >= 24 && SilBldg.R <= 68 && SilBldg.A == 255
+        && SilSky.R >= 24 && SilSky.R < SilBldg.R && SilSky.A == 185
+        && SkyTuned.R < FogIn.R && SkyTuned.B < FogIn.B
+        && Abs(class'KFVRVisualPolish'.static.ComputeTunedSkyFogEnd(2500.0) - 1150.0) < 0.1
+        && Abs(class'KFVRVisualPolish'.static.ComputeTunedSkyFogEnd(200.0) - 200.0) < 0.1
+        && Abs(class'KFVRVisualPolish'.static.ComputeTunedWorldFogEnd(10000.0) - 4600.0) < 0.1
+        && Abs(class'KFVRVisualPolish'.static.ComputeTunedWorldFogEnd(4500.0) - 4500.0) < 0.1,
+        "Atmospheric silhouette tints, SkyZone fog tightening, and far-perimeter fog caps resolve cleanly");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -147,6 +147,7 @@ function TickLocalHostPlayer(PlayerController PC, KFVRBodyReplica Rep, string Ur
     Rig.BodyReplica = Rep;
     Rig.bChurchHubMode = HostMutator.bChurchHub;
     Rig.bSandboxMode = HostMutator.bSandbox;
+    if (!Rig.bVisualPolishApplied) Rig.ApplyVisualPolishSetting();
 
     bNewPawn = (InitializedPawn != PC.Pawn);
 
@@ -275,6 +276,8 @@ function RunUnattendedAuditIfNeeded()
             $ " custom=" $ AuditMenu.CustomMapCount()
             $ " thumb0=" $ (AuditMenu.DynMapThumbnails.Length > 0 && AuditMenu.DynMapThumbnails[0] != None)
             $ " customNames=" $ AuditCustomNames);
+        if (Rig.VisualPolish != None)
+            Log("KFVR_LIVE_VISUAL_POLISH " $ Rig.VisualPolish.GetAuditSummary());
         AuditMenu.Destroy();
     }
 }

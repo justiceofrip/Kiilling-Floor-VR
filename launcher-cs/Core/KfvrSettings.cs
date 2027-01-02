@@ -31,6 +31,7 @@ namespace KfvrLauncher.Core
         public bool scope_smoothing { get; set; } = true;
         public bool wheel_slow_mo { get; set; } = false;
         public bool hide_bile_blood { get; set; } = true;
+        public bool visual_polish { get; set; } = true;
         public int vignette_level { get; set; } = 0;
         public bool cpu_fallback { get; set; } = false;
         public bool no_mirror { get; set; } = false;
@@ -88,6 +89,7 @@ namespace KfvrLauncher.Core
                         ReadBool(txt, "bCfgScopeSmoothing", v => s.scope_smoothing = v);
                         ReadBool(txt, "bCfgWheelSlowMo", v => s.wheel_slow_mo = v);
                         ReadBool(txt, "bCfgHideBileBlood", v => s.hide_bile_blood = v);
+                        ReadBool(txt, "bCfgVisualPolish", v => s.visual_polish = v);
                         string vig = IniHelper.GetValue(txt, RigSection, "CfgVignetteLevel");
                         if (int.TryParse(vig, out int iv)) s.vignette_level = Math.Max(0, Math.Min(2, iv));
                         string snap = IniHelper.GetValue(txt, RigSection, "CfgSnapDegrees");
@@ -146,6 +148,7 @@ namespace KfvrLauncher.Core
             s.scope_smoothing      = Bool("scope_smoothing", s.scope_smoothing);
             s.wheel_slow_mo        = Bool("wheel_slow_mo", s.wheel_slow_mo);
             s.hide_bile_blood      = Bool("hide_bile_blood", s.hide_bile_blood);
+            s.visual_polish        = Bool("visual_polish", s.visual_polish);
             s.vignette_level       = Int("vignette_level", s.vignette_level);
             s.cpu_fallback         = Bool("cpu_fallback", s.cpu_fallback);
             s.no_mirror            = Bool("no_mirror", s.no_mirror);
@@ -237,6 +240,16 @@ namespace KfvrLauncher.Core
             engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "ReduceMouseLag", "False");
             engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "UsePrecaching", "False");
             engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "UseCompressedLightmaps", "True");
+            // Crisp stereo VR texture clarity: stock KF1 defaults to 1x anisotropy (muddy glancing floors/walls)
+            // and -0.5 mip bias (severe stereo fence/brick shimmering). Force 16x AF + trilinear + neutral mip bias!
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "LevelOfAnisotropy", "16");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "UseTrilinear", "True");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "DefaultTexMipBias", "0.0");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "DetailTexMipBias", "0.0");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "DetailTextures", "True");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "HighDetailActors", "True");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "SuperHighDetailActors", "True");
+            engText = IniHelper.SetValue(engText, "D3D9Drv.D3D9RenderDevice", "UseCubemaps", "True");
             engText = IniHelper.SetValue(engText, "Engine.GameEngine", "CacheSizeMegs", "32");
             engText = IniHelper.SetValue(engText, "Engine.LevelInfo", "MaxClientFrameRate", $"{Math.Max(60, Math.Min(240, max_fps))}.000000");
             engText = IniHelper.SetValue(engText, "WinDrv.WindowsClient", "StartupFullscreen", "False");
@@ -259,6 +272,8 @@ namespace KfvrLauncher.Core
 
             engText = IniHelper.SetValue(engText, "WinDrv.WindowsClient", "Bloom", "False");
             engText = IniHelper.SetValue(engText, "WinDrv.WindowsClient", "Coronas", "False");
+            engText = IniHelper.SetValue(engText, "WinDrv.WindowsClient", "AnimMeshDynamicLOD", "0.0");
+            engText = IniHelper.SetValue(engText, "WinDrv.WindowsClient", "DrawDistanceLOD", "1.0");
             engText = IniHelper.SetValue(engText, "SDLDrv.SDLClient", "Coronas", "False");
             if (host_port > 0)
             {
@@ -348,6 +363,7 @@ namespace KfvrLauncher.Core
             usrText = IniHelper.SetValue(usrText, RigSection, "bCfgScopeSmoothing", scope_smoothing ? "True" : "False");
             usrText = IniHelper.SetValue(usrText, RigSection, "bCfgWheelSlowMo", wheel_slow_mo ? "True" : "False");
             usrText = IniHelper.SetValue(usrText, RigSection, "bCfgHideBileBlood", hide_bile_blood ? "True" : "False");
+            usrText = IniHelper.SetValue(usrText, RigSection, "bCfgVisualPolish", visual_polish ? "True" : "False");
             usrText = IniHelper.SetValue(usrText, RigSection, "CfgVignetteLevel", Math.Max(0, Math.Min(2, vignette_level)).ToString());
             File.WriteAllText(userIni, usrText, Encoding.Default);
 

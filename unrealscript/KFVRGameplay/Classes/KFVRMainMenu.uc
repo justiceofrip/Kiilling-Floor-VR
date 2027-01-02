@@ -313,7 +313,7 @@ static function string CategorySubtitleAt(int Cat)
 {
     if (Cat == 0) return "HANDEDNESS, SNAP/SMOOTH TURN, STICK MODE";
     if (Cat == 1) return "PHYSICAL RELOADS, DUAL PISTOLS, 3D RIG EDITOR";
-    if (Cat == 2) return "VISOR HUD, HOLO SIGHTS, SCOPES, 3D PROX VOICE";
+    if (Cat == 2) return "VISOR HUD, HOLO SIGHTS, VR ATMOSPHERE, 3D VOICE";
     return "FULL BODY IK, FBT TRACKERS, HEIGHT, SEATED, VIGNETTE";
 }
 
@@ -321,7 +321,7 @@ static function int CategoryItemCount(int Cat)
 {
     if (Cat == 0) return 5;
     if (Cat == 1) return 6;
-    if (Cat == 2) return 10;
+    if (Cat == 2) return 11;
     return 8;
 }
 
@@ -1564,8 +1564,9 @@ function string OptionItemLabel(int Cat, int Idx)
         if (Idx == 4) return "WHEEL ZED-TIME (SOLO)";
         if (Idx == 5) return "WRIST PDA MOUNT";
         if (Idx == 6) return "BILE + BLOOD FX";
-        if (Idx == 7) return "PROX VOICE CHAT";
-        if (Idx == 8) return "PROX VOICE RANGE";
+        if (Idx == 7) return "VR ATMOSPHERE FIX";
+        if (Idx == 8) return "PROX VOICE CHAT";
+        if (Idx == 9) return "PROX VOICE RANGE";
         return "VR MIC MODE";
     }
     if (Idx == 0) return "BODY MODE";
@@ -1614,8 +1615,9 @@ function string OptionItemValue(int Cat, int Idx)
         if (Idx == 4) { if (Rig.bCfgWheelSlowMo) return "ON"; return "OFF"; }
         if (Idx == 5) { if (Rig.bCfgWristInside) return "INSIDE WRIST"; return "OUTSIDE WRIST"; }
         if (Idx == 6) { if (Rig.bCfgHideBileBlood) return "HIDDEN"; return "STOCK"; }
-        if (Idx == 7) return class'KFVRWeaponRig'.static.VoiceModeLabel(Rig.CfgVoiceMode);
-        if (Idx == 8)
+        if (Idx == 7) { if (Rig.bCfgVisualPolish) return "ON (3D MOTES + FOG)"; return "OFF (STOCK 2D)"; }
+        if (Idx == 8) return class'KFVRWeaponRig'.static.VoiceModeLabel(Rig.CfgVoiceMode);
+        if (Idx == 9)
         {
             if (Rig.CfgVoiceRadiusM <= 18) return "15m (CLOSE)";
             if (Rig.CfgVoiceRadiusM >= 40) return "45m (WIDE)";
@@ -1716,17 +1718,22 @@ function ExecuteOptionItem(int Cat, int Idx)
         else if (Idx == 6) Rig.bCfgHideBileBlood = !Rig.bCfgHideBileBlood;
         else if (Idx == 7)
         {
+            Rig.bCfgVisualPolish = !Rig.bCfgVisualPolish;
+            Rig.ApplyVisualPolishSetting();
+        }
+        else if (Idx == 8)
+        {
             Rig.CfgVoiceMode = (Rig.CfgVoiceMode + 1) % 3;
             Rig.ApplyVoiceAudioSettings(True);
         }
-        else if (Idx == 8)
+        else if (Idx == 9)
         {
             if (Rig.CfgVoiceRadiusM <= 18) Rig.CfgVoiceRadiusM = 28;
             else if (Rig.CfgVoiceRadiusM < 40) Rig.CfgVoiceRadiusM = 45;
             else Rig.CfgVoiceRadiusM = 15;
             Rig.ApplyVoiceAudioSettings(True);
         }
-        else if (Idx == 9)
+        else if (Idx == 10)
         {
             Rig.CfgMicMode = (Rig.CfgMicMode + 1) % 3;
             Rig.bVoiceMicMuted = False;

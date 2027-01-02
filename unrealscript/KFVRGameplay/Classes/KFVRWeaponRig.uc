@@ -59,7 +59,7 @@ var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
 var FbtPacket FbtData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgSirenComfort, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
+var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgVisualPolish, bCfgSirenComfort, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
 var config bool bCfgFbtEnabled;
 var config int CfgFbtWaistSlot, CfgFbtLFootSlot, CfgFbtRFootSlot;
 var config vector CfgFbtWaistMX, CfgFbtWaistMY, CfgFbtWaistMZ;
@@ -119,6 +119,8 @@ var KFVRBashAndPunch BashAndPunch;
 var KFVRGenericDualControl GenericDual;
 var KFVRDamageIndicator DamageIndicator;
 var bool bDamageIndicatorFailed;
+var KFVRVisualPolish VisualPolish;
+var bool bVisualPolishApplied;
 var KFWeapon LastAmmoGun, GenericReloadGun;
 var int LastMagAmmo, LastTotalAmmo, LastAltTotalAmmo, GenericReloadStage;
 var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
@@ -1762,6 +1764,28 @@ function PostBeginPlay()
     else if (CfgVisorSize > 0) bCfgVisorHUD = True;
     PublishLiveSettings();
 }
+function ApplyVisualPolishSetting()
+{
+    local vector FocusPos;
+    local bool bHasFocus;
+    if (Level.NetMode == NM_DedicatedServer) return;
+    if (VisualPolish == None || VisualPolish.bDeleteMe)
+        VisualPolish = Spawn(class'KFVRVisualPolish', self);
+    if (VisualPolish == None) return;
+    bHasFocus = False;
+    if (bChurchHubMode)
+    {
+        FocusPos = class'KFVRCrossplayMutator'.static.ChurchHubSpawnPosForSlot(0);
+        bHasFocus = True;
+    }
+    else if (PC != None && PC.Pawn != None)
+    {
+        FocusPos = PC.Pawn.Location;
+        bHasFocus = True;
+    }
+    VisualPolish.ApplyPolish(bCfgVisualPolish, FocusPos, bHasFocus);
+    bVisualPolishApplied = True;
+}
 function int PackSirenWireBits()
 {
     local int SirenBits, ComfortBit, DirBucket;
@@ -2925,6 +2949,8 @@ function EnsureHandVisuals()
 // This avoids displaying the previous weapon frame or a stale grasp role.
 function Tick(float Delta)
 {
+    if (!bVisualPolishApplied && (bChurchHubMode || (PC != None && PC.Pawn != None)))
+        ApplyVisualPolishSetting();
     UpdateRig(Delta);
     UpdateAmmoSupply();
     // Also synchronize hides after tracking loss, switching or rig release.
@@ -4430,6 +4456,7 @@ function Destroyed()
     if (BashAndPunch!=None) BashAndPunch.Destroy();
     if (GenericDual!=None) GenericDual.Destroy();
     if (DamageIndicator!=None) DamageIndicator.Destroy();
+    if (VisualPolish!=None) VisualPolish.Destroy();
     if (ChamberReload!=None) ChamberReload.Destroy();
     if (UniversalReload!=None) UniversalReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
@@ -4451,6 +4478,7 @@ defaultproperties
     bCfgWheelSlowMo=False
     bCfgDualAutoReload=False
     bCfgHideBileBlood=True
+    bCfgVisualPolish=True
     bCfgFbtEnabled=False
     CfgFbtWaistSlot=-1
     CfgFbtLFootSlot=-1
