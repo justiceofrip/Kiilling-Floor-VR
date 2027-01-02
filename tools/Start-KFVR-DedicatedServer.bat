@@ -67,6 +67,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$txt = [regex]::Replace($txt, '(?mi)^AllowDownloads=.*$', 'AllowDownloads=True'); " ^
   "$txt = [regex]::Replace($txt, '(?mi)^MaxClientRate=.*$', 'MaxClientRate=100000'); " ^
   "$txt = [regex]::Replace($txt, '(?mi)^MaxInternetClientRate=.*$', 'MaxInternetClientRate=50000'); " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^bEnableVoiceChat=.*$', 'bEnableVoiceChat=True'); " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^bAllowLocalBroadcast=.*$', 'bAllowLocalBroadcast=True'); " ^
   "$txt = [regex]::Replace($txt, '(?mi)^ServerPackages=KFVRGameplay\r?\n', ''); " ^
   "if ($txt -notmatch '(?mi)^ServerPackages=KFVRNetCrossplay\s*$') { $txt = [regex]::Replace($txt, '(?mi)(\[Engine\.GameEngine\]\r?\n)', \"`$1ServerPackages=KFVRNetCrossplay`r`n\", 1) }; " ^
   "[IO.File]::WriteAllText('%DED_INI%', $txt, [Text.Encoding]::Default)"

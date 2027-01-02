@@ -546,7 +546,7 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.92, 0.72) == 11
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.25, 0.88) == 20
         && class'KFVRMainMenu'.static.OptionsListHitAtUV(0.75, 0.88) == 21
-        && class'KFVRMainMenu'.static.ClampScrollOffset(99, class'KFVRMainMenu'.static.CategoryItemCount(2), 5) == 2,
+        && class'KFVRMainMenu'.static.ClampScrollOffset(99, class'KFVRMainMenu'.static.CategoryItemCount(2), 5) == 5,
         "Scrollable Options Sub-Menu hit-tester & scroll clamping map rows, ^/v arrows, and navigation cleanly");
     Check(class'KFVRMainMenu'.static.JoinKeyAtUV(0.10, 0.35) == 0
         && class'KFVRMainMenu'.static.JoinKeyAtUV(0.30, 0.81) == 20
@@ -695,8 +695,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.57-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.57-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.58-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.58-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -1073,6 +1073,31 @@ function int Main(string Parms)
         && class'KFVRBashAndPunch'.static.ComputeKickDamage(3.2) >= 34
         && class'KFVRBashAndPunch'.static.ComputeKickDamage(6.0) == 48,
         "Runtime flyaway watchdog, forward-only LegPoleHint, pelvis pitch/roll clamp, and FBT kick damage all resolve accurately");
+
+    // 45. v0.2.58: 3D Spatial Audio & Proximity Voice Chat (ALAudio spatialized VoIP, Chin/Collar PTT & Quick-Mute)
+    Check(class'KFVRWeaponRig'.default.CfgVoiceMode == 0
+        && class'KFVRWeaponRig'.default.CfgMicMode == 0
+        && class'KFVRWeaponRig'.default.CfgVoiceRadiusM == 28
+        && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(28) - 1400.0) < 0.1
+        && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(0) - 1400.0) < 0.1
+        && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(15) - 750.0) < 0.1
+        && Abs(class'KFVRWeaponRig'.static.VoiceRadiusUU(45) - 2250.0) < 0.1
+        && class'KFVRMainMenu'.static.CategoryItemCount(2) == 10,
+        "3D Proximity Voice defaults active (28m = 1400 UU), clamps radius cleanly, and HUD/Optics/Audio category exposes 10 items");
+    Check(class'KFVRWeaponRig'.static.IsNearVoiceCollar(vect(5.0, 0.0, -8.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
+        && !class'KFVRWeaponRig'.static.IsNearVoiceCollar(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
+        && class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(2.0, -7.0, 0.5), vect(0, 0, 0), rot(0, 0, 0), 50.0)
+        && !class'KFVRWeaponRig'.static.IsNearLeftTemple(vect(5.0, 0.0, -8.5), vect(0, 0, 0), rot(0, 0, 0), 50.0),
+        "Chin/Collar radio mic zone and Left Temple flashlight zone are completely disjoint");
+    Check(class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(0, 0, False, False)
+        && !class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(0, 0, True, False)
+        && !class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(0, 1, False, False)
+        && class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(0, 1, False, True)
+        && !class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(0, 2, False, True)
+        && !class'KFVRWeaponRig'.static.ComputeVoiceTransmitState(2, 0, False, True)
+        && class'KFVRWeaponRig'.static.VoiceModeLabel(0) == "3D PROXIMITY"
+        && class'KFVRWeaponRig'.static.MicModeLabel(1, False) == "CHIN PTT (HOLD GRIP)",
+        "Voice transmit state machine cleanly gates Open Mic (VAD), quick-mute, Chin PTT, Muted, and Voice Off modes");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

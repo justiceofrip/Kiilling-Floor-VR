@@ -771,7 +771,7 @@ simulated function ActivateOptionTile(int Tile)
     }
     else if (Tile == 5)
     {
-        PdaPage = 0;
+        Rig.ToggleVoiceQuickMute();
     }
     bOptionsPage = (PdaPage != 0);
     PlayPdaFeedback(False);
@@ -1334,7 +1334,8 @@ simulated function UpdateDisplay()
         $ "|" $ TraderDistMetres $ "|" $ int(WispLeft * 4.0) $ "|" $ PerkIndex
         $ "|" $ Rig.bFlashlightOn $ "|" $ Rig.bRigEditMode $ "|" $ Rig.bCfgWristInside
         $ "|" $ Rig.EffectiveVisorSize() $ "|" $ Rig.bCfgVisorSimplified
-        $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive;
+        $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.bCfgHoloSights $ "|" $ bBossActive
+        $ "|" $ Rig.CfgVoiceMode $ "|" $ Rig.CfgMicMode $ "|" $ Rig.bVoiceMicMuted $ "|" $ Rig.bVoicePttTransmitting;
     CompassKey = int(TraderRelYawDeg / 4.0) $ "|" $ int(PlayerWorldYawDeg / 8.0);
     bNeedRedraw = False;
     // Skip ALL ScriptedTexture redraws when the wrist watch isn't facing the player's eyes
@@ -1585,9 +1586,16 @@ simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color
     if (Rig != None && Rig.bCfgHoloSights) { OptVals[4] = "3D ON"; OptOn[4] = 1; }
     else { OptVals[4] = "IRONS"; OptOn[4] = 0; }
 
-    OptTitles[5] = "RETURN";
-    OptVals[5] = "< MAIN HUD";
-    OptOn[5] = 0;
+    OptTitles[5] = "PROX VOICE";
+    if (Rig != None && Rig.CfgVoiceMode == 2) { OptVals[5] = "OFF"; OptOn[5] = 0; }
+    else if (Rig != None && (Rig.CfgMicMode == 2 || Rig.bVoiceMicMuted)) { OptVals[5] = "MIC MUTED"; OptOn[5] = 0; }
+    else if (Rig != None && Rig.CfgMicMode == 1)
+    {
+        if (Rig.bVoicePttTransmitting) { OptVals[5] = "PTT LIVE"; OptOn[5] = 1; }
+        else { OptVals[5] = "CHIN PTT"; OptOn[5] = 0; }
+    }
+    else if (Rig != None && Rig.CfgVoiceMode == 1) { OptVals[5] = "RADIO LIVE"; OptOn[5] = 1; }
+    else { OptVals[5] = "3D LIVE"; OptOn[5] = 1; }
 
     for (I = 0; I < 6; I++)
     {

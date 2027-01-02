@@ -68,6 +68,7 @@ var config vector CfgFbtRFootMX, CfgFbtRFootMY, CfgFbtRFootMZ;
 var config vector CfgFbtWaistOff;
 var config float CfgFbtLFootZOff, CfgFbtRFootZOff;
 var config int CfgVignetteLevel, CfgVisorSize, CfgRigSlotOpacity;
+var config int CfgVoiceMode, CfgMicMode, CfgVoiceRadiusM;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
 var config float CfgSlotRadius[8];
@@ -132,6 +133,8 @@ var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
 var float NextCheatSweepTime;
 var bool bTempleHover, bTempleGripArmed, bTempleGripPrev;
+var bool bVoiceAudioApplied, bVoiceMicMuted, bVoicePttNearChin, bVoicePttGripArmed, bVoicePttGripPrev, bVoicePttTransmitting;
+var float NextVoiceChannelCheckTime;
 var bool bRigEditMode, bReturnToMenuAfterRigEdit, bWasHolsteredBeforeRigEdit, bHolsterConfigDirty, bTraderTrigArmed, bTraderTrigPrev;
 var float TraderReopenCooldown;
 var Sound FlashlightClickSound;
@@ -793,6 +796,46 @@ static function bool IsNearLeftTemple(vector HandPos, vector HeadPos, rotator He
     // Left temple: 14 cm left of head center, 4 cm forward of ears, eye level
     Temple = HeadPos + (-HY * 0.14 + HX * 0.04 + HZ * 0.01) * Units;
     return VSize(HandPos - Temple) < 0.17 * Units;
+}
+
+static function bool IsNearVoiceCollar(vector HandPos, vector HeadPos, rotator HeadRot, float Units)
+{
+    local vector HX, HY, HZ, Collar;
+    if (Units < 1.0) return False;
+    GetAxes(HeadRot, HX, HY, HZ);
+    // Front chin / collar radio mic zone: 10 cm forward, 17 cm below eyes (cleanly clear of Left Temple!)
+    Collar = HeadPos + (HX * 0.10 - HZ * 0.17) * Units;
+    return VSize(HandPos - Collar) < 0.17 * Units;
+}
+
+static function float VoiceRadiusUU(int RadiusM)
+{
+    if (RadiusM <= 0) RadiusM = 28;
+    return FClamp(float(RadiusM), 10.0, 60.0) * 50.0;
+}
+
+// Pure transmit gate: VoiceMode 0=3D Proximity, 1=Global Radio, 2=Off;
+// MicMode 0=Open Mic (VAD), 1=Chin PTT (Hold Grip), 2=Muted.
+static function bool ComputeVoiceTransmitState(int VoiceMode, int MicMode, bool bQuickMuted, bool bPttHeld)
+{
+    if (VoiceMode == 2 || MicMode == 2) return False;
+    if (MicMode == 1) return bPttHeld;
+    return !bQuickMuted;
+}
+
+static function string VoiceModeLabel(int VoiceMode)
+{
+    if (VoiceMode == 1) return "GLOBAL RADIO";
+    if (VoiceMode == 2) return "OFF";
+    return "3D PROXIMITY";
+}
+
+static function string MicModeLabel(int MicMode, bool bQuickMuted)
+{
+    if (MicMode == 2) return "MUTED";
+    if (MicMode == 1) return "CHIN PTT (HOLD GRIP)";
+    if (bQuickMuted) return "OPEN MIC (MUTED)";
+    return "OPEN MIC (VAD)";
 }
 
 function int ActiveRigProfile()
@@ -1530,7 +1573,7 @@ function rotator SupportedRotation()
     if (UniversalReload!=None && UniversalReload.Gun==Gun && UniversalReload.ReservesOffhand()) Reserved=True;
     if (bHoldingGenericMag) Reserved=True;
     if (OffhandTools!=None && OffhandTools.ReservesOffhand()) Reserved=True;
-    if (bRigEditMode || bTempleHover) Reserved=True;
+    if (bRigEditMode || bTempleHover || bVoicePttNearChin || bVoicePttTransmitting) Reserved=True;
     if (SupportGrip==None) SupportGrip=new class'KFVRSupportGripState';
     if (ValidSupport && !Reserved)
     {
@@ -1810,6 +1853,170 @@ function UpdateTempleFlashlight()
         ToggleFlashlight();
     }
     bTempleGripPrev = bGripDown;
+}
+
+function ApplyVoiceAudioSettings(optional bool bAllowSoundReboot)
+{
+    local bool bWantVoip, bWantSpatial, bWantVad, bNeedReboot;
+    local bool bCur3D, bCurVoip, bCurSpatial, bCurVad;
+    local float WantRad, CurRad;
+
+    if (PC == None) return;
+    bVoiceAudioApplied = True;
+    bWantVoip = (CfgVoiceMode != 2);
+    bWantSpatial = (CfgVoiceMode == 0);
+    bWantVad = (CfgMicMode == 0);
+    WantRad = VoiceRadiusUU(CfgVoiceRadiusM);
+
+    bCur3D      = bool(PC.ConsoleCommand("get ini:Engine.Engine.AudioDevice Use3DSound"));
+    bCurVoip    = bool(PC.ConsoleCommand("get ini:Engine.Engine.AudioDevice UseVoIP"));
+    bCurSpatial = bool(PC.ConsoleCommand("get ini:Engine.Engine.AudioDevice UseSpatializedVoice"));
+    bCurVad     = bool(PC.ConsoleCommand("get ini:Engine.Engine.AudioDevice UseVAD"));
+    CurRad      = float(PC.ConsoleCommand("get ini:Engine.Engine.AudioDevice SpatializedVoiceRadius"));
+
+    if (!bCur3D) { PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice Use3DSound True"); bNeedReboot = True; }
+    if (bCurVoip != bWantVoip) { PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice UseVoIP " $ bWantVoip); bNeedReboot = True; }
+    if (bCurSpatial != bWantSpatial) { PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice UseSpatializedVoice " $ bWantSpatial); bNeedReboot = True; }
+    if (bCurVad != bWantVad) { PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice UseVAD " $ bWantVad); bNeedReboot = True; }
+    if (Abs(CurRad - WantRad) > 25.0) { PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice SpatializedVoiceRadius " $ int(WantRad)); bNeedReboot = True; }
+    PC.ConsoleCommand("set ini:Engine.Engine.AudioDevice EnhancedDenoiser True");
+
+    if (Level.NetMode == NM_Client || Level.NetMode == NM_ListenServer)
+    {
+        if (PC.VoiceReplicationInfo != None && PC.VoiceReplicationInfo.bEnableVoiceChat)
+        {
+            if (bWantVoip && !PC.bVoiceChatEnabled)
+            {
+                PC.ChangeVoiceChatMode(True);
+                PC.InitializeVoiceChat();
+            }
+            else if (!bWantVoip && PC.bVoiceChatEnabled)
+            {
+                PC.bVoiceTalk = 0;
+                PC.ChangeVoiceChatMode(False);
+            }
+        }
+    }
+    if (bAllowSoundReboot && bNeedReboot)
+        PC.ConsoleCommand("SOUND_REBOOT");
+}
+
+function ToggleVoiceQuickMute()
+{
+    if (CfgVoiceMode == 2)
+    {
+        ShowRigToast("VOICE CHAT OFF", "Enable 3D Proximity Voice in Options > Audio", "", 2.4);
+        return;
+    }
+    if (CfgMicMode == 2)
+    {
+        CfgMicMode = 0;
+        bVoiceMicMuted = False;
+        ApplyVoiceAudioSettings(True);
+        SaveConfig();
+    }
+    else
+    {
+        bVoiceMicMuted = !bVoiceMicMuted;
+    }
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.85, , 80.0);
+    if (bCfgLeftHanded) PulseRight(0.22, 16); else PulseLeft(0.22, 16);
+    if (bVoiceMicMuted)
+        ShowRigToast("VR MIC MUTED", "Tap Chin/Collar Grip or Wrist PDA to unmute", "", 2.0);
+    else
+        ShowRigToast("VR MIC LIVE (" $ VoiceModeLabel(CfgVoiceMode) $ ")", "Hands-free 3D proximity voice active", "", 2.2);
+}
+
+function UpdateVoiceChat(float RealDelta)
+{
+    local rotator HeadRot;
+    local bool bOffTracked, bOffBusy, bNear, bGripDown, bWantTx;
+
+    if (PC == None || PC.Pawn == None || !bTracking)
+    {
+        bVoicePttNearChin = False;
+        bVoicePttTransmitting = False;
+        if (PC != None) PC.bVoiceTalk = 0;
+        return;
+    }
+
+    if (!bVoiceAudioApplied)
+        ApplyVoiceAudioSettings(False);
+
+    bOffTracked = OffhandTracked();
+    bOffBusy = bRigEditMode || bFbtCalibrating || bSupportHeld || bPistolSupportHeld
+        || (OffhandTools != None && OffhandTools.IsHolding())
+        || (DoorControl != None && DoorControl.bGrabbed && DoorControl.bGrabHandLeft != bCfgLeftHanded)
+        || (ManualReload != None && ManualReload.Gun == Gun && (ManualReload.HeldMagazine > 0 || ManualReload.bSlideHeld))
+        || (ChamberReload != None && ChamberReload.Gun == Gun && ChamberReload.ReservesOffhand())
+        || (UniversalReload != None && UniversalReload.Gun == Gun && UniversalReload.ReservesOffhand())
+        || (DualMelee != None && (DualMelee.bTwoHandedMelee || DualMelee.bDualActive));
+
+    if (bOffTracked && !bOffBusy && CfgVoiceMode != 2)
+    {
+        if ((Tracking.Flags & 64) != 0) HeadRot = Tracking.HeadRotation;
+        else HeadRot = GetTorsoRotation();
+        bNear = IsNearVoiceCollar(OffhandPosition(), Tracking.HeadPosition, HeadRot, Tracking.UnitsPerMetre);
+        if (bNear && !bVoicePttNearChin)
+        {
+            if (bCfgLeftHanded) PulseRight(0.09, 8); else PulseLeft(0.09, 8);
+        }
+        bVoicePttNearChin = bNear;
+        bGripDown = (OffhandGrip() > 0.65);
+        if (!bGripDown)
+        {
+            bVoicePttGripArmed = True;
+            bVoicePttTransmitting = False;
+        }
+        if (CfgMicMode == 1)
+        {
+            // Chin / Collar tactical radio PTT: press Grip at chin, stays keyed until Grip released!
+            if (bNear && bVoicePttGripArmed && bGripDown && !bVoicePttGripPrev)
+            {
+                bVoicePttTransmitting = True;
+                if (bCfgLeftHanded) PulseRight(0.24, 16); else PulseLeft(0.24, 16);
+            }
+            if (!bGripDown) bVoicePttTransmitting = False;
+        }
+        else if (CfgMicMode == 0)
+        {
+            // Open-Mic quick mute toggle: tap Grip at chin/collar!
+            if (bNear && bVoicePttGripArmed && bGripDown && !bVoicePttGripPrev)
+            {
+                bVoicePttGripArmed = False;
+                ToggleVoiceQuickMute();
+            }
+            bVoicePttTransmitting = False;
+        }
+        bVoicePttGripPrev = bGripDown;
+    }
+    else
+    {
+        bVoicePttNearChin = False;
+        if (!bOffTracked || OffhandGrip() <= 0.45) bVoicePttTransmitting = False;
+        bVoicePttGripPrev = (bOffTracked && OffhandGrip() > 0.65);
+    }
+
+    if (CfgVoiceMode != 2 && (Level.NetMode == NM_Client || Level.NetMode == NM_ListenServer))
+    {
+        if (PC.bVoiceChatEnabled && PC.VoiceReplicationInfo != None && PC.VoiceReplicationInfo.bEnableVoiceChat
+            && PC.ActiveRoom == None && Level.TimeSeconds >= NextVoiceChannelCheckTime)
+        {
+            NextVoiceChannelCheckTime = Level.TimeSeconds + 3.0;
+            PC.Speak("Team");
+            if (PC.ActiveRoom == None) PC.Speak("Public");
+        }
+        bWantTx = ComputeVoiceTransmitState(CfgVoiceMode, CfgMicMode, bVoiceMicMuted, bVoicePttTransmitting);
+        if (bWantTx) PC.bVoiceTalk = 1;
+        else PC.bVoiceTalk = 0;
+    }
+    else
+    {
+        PC.bVoiceTalk = 0;
+    }
 }
 function bool TryOpenTraderOnTrigger()
 {
@@ -2608,7 +2815,9 @@ function ReleaseInput()
     bPistolSupportHeld=False; bSeatedCrouch=False;
     if (bRigEditMode) { bRigEditMode=False; bReturnToMenuAfterRigEdit=False; PublishLiveSettings(); }
     bTempleHover=False;
-    if (PC!=None) PC.bDuck=0;
+    bVoicePttNearChin=False;
+    bVoicePttTransmitting=False;
+    if (PC!=None) { PC.bDuck=0; PC.bVoiceTalk=0; }
     if (Trader!=None) Trader.CloseShop();
     if (GrenadeControl!=None) GrenadeControl.ResetInput();
     ResetSupport();
@@ -3627,6 +3836,7 @@ function UpdateRig(float Delta)
     }
     UpdateJumpCrouchAndFlashlight();
     UpdateTempleFlashlight();
+    UpdateVoiceChat(RealDelta);
     UpdateVitalHaptics();
     if (TraderReopenCooldown > 0.0) TraderReopenCooldown = FMax(0.0, TraderReopenCooldown - RealDelta);
     if (TryOpenTraderOnTrigger()) return;
@@ -4234,6 +4444,9 @@ defaultproperties
     CfgFbtWaistSlot=-1
     CfgFbtLFootSlot=-1
     CfgFbtRFootSlot=-1
+    CfgVoiceMode=0
+    CfgMicMode=0
+    CfgVoiceRadiusM=28
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
     CfgJoinAddress="127.0.0.1:7777"

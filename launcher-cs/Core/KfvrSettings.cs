@@ -273,17 +273,31 @@ namespace KfvrLauncher.Core
             engText = IniHelper.SetValue(engText, "IpDrv.TcpNetDriver", "AllowDownloads", "True");
             engText = IniHelper.SetValue(engText, "IpDrv.TcpNetDriver", "MaxClientRate", "100000");
             engText = IniHelper.SetValue(engText, "IpDrv.TcpNetDriver", "MaxInternetClientRate", "50000");
+            string usrText = File.Exists(userIni)
+                ? File.ReadAllText(userIni, Encoding.Default)
+                : File.ReadAllText(srcUser, Encoding.Default);
+
+            // Respect saved in-VR proximity voice preferences (defaults: 3D Proximity ON, Open Mic VAD, 28m = 1400 UU).
+            int voiceMode = 0, micMode = 0, voiceRadiusM = 28;
+            if (int.TryParse(IniHelper.GetValue(usrText, RigSection, "CfgVoiceMode"), out int parsedVoiceMode)) voiceMode = Math.Max(0, Math.Min(2, parsedVoiceMode));
+            if (int.TryParse(IniHelper.GetValue(usrText, RigSection, "CfgMicMode"), out int parsedMicMode)) micMode = Math.Max(0, Math.Min(2, parsedMicMode));
+            if (int.TryParse(IniHelper.GetValue(usrText, RigSection, "CfgVoiceRadiusM"), out int parsedVoiceRadius) && parsedVoiceRadius >= 10 && parsedVoiceRadius <= 60) voiceRadiusM = parsedVoiceRadius;
+
             if (Regex.IsMatch(engText, @"(?mi)^SoundVolume=0(\.0+)?\r?$"))
             {
                 engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "SoundVolume", "0.800000");
                 engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "MusicVolume", "0.350000");
-                engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "Use3DSound", "True");
             }
+            // Always enable true 3D spatial audio & ALAudio 3D proximity VoIP for VR (head pose fed via PlayerCalcView).
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "Use3DSound", "True");
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "UseVoIP", voiceMode != 2 ? "True" : "False");
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "UseSpatializedVoice", voiceMode == 0 ? "True" : "False");
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "SpatializedVoiceRadius", (voiceRadiusM * 50).ToString());
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "UseVAD", micMode == 0 ? "True" : "False");
+            engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "EnhancedDenoiser", "True");
+            engText = IniHelper.SetValue(engText, "Engine.VoiceChatReplicationInfo", "bEnableVoiceChat", "True");
+            engText = IniHelper.SetValue(engText, "Engine.VoiceChatReplicationInfo", "bAllowLocalBroadcast", "True");
             File.WriteAllText(engineIni, engText, Encoding.Default);
-
-            string usrText = File.Exists(userIni)
-                ? File.ReadAllText(userIni, Encoding.Default)
-                : File.ReadAllText(srcUser, Encoding.Default);
 
             // One-time migration of custom holsters/favourites/height from legacy <GameDir>\System\KFVRUser.ini
             // (used by pre-v0.2.45 builds when KFVRWeaponRig was config(KFVRUser) instead of config(User)!).
@@ -316,6 +330,10 @@ namespace KfvrLauncher.Core
             }
 
             usrText = IniHelper.SetValue(usrText, "ROEngine.ROPlayer", "bUseBlurEffect", "False");
+            usrText = IniHelper.SetValue(usrText, "Engine.PlayerController", "VoiceChatCodec", "CODEC_96WB");
+            usrText = IniHelper.SetValue(usrText, "Engine.PlayerController", "VoiceChatLANCodec", "CODEC_96WB");
+            usrText = IniHelper.SetValue(usrText, "Engine.PlayerController", "bEnableInitialChatRoom", "True");
+            usrText = IniHelper.SetValue(usrText, "Engine.PlayerController", "AutoJoinMask", "7");
             usrText = IniHelper.SetValue(usrText, "KFMod.KFHumanPawn", "bUseBlurEffect", hide_bile_blood ? "False" : "True");
             usrText = IniHelper.SetValue(usrText, RigSection, "bCfgLeftHanded", left_handed ? "True" : "False");
             usrText = IniHelper.SetValue(usrText, RigSection, "bCfgSmoothTurn", smooth_turn ? "True" : "False");

@@ -3,6 +3,7 @@
 #include "NativeCamera.h"
 #include "NativeEyeBridge.h"
 #include "NativeWeaponRig.h"
+#include "MumbleLink.h"
 #include "kfvr/interaction/ControllerLocomotion.h"
 #include <MinHook.h>
 #include <d3d9.h>
@@ -642,6 +643,7 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             auto* outBytes=reinterpret_cast<unsigned char*>(params);
             *reinterpret_cast<kfvr::math::Vec3*>(outBytes+4u)=headPos;
             *reinterpret_cast<kfvr::ue2::Rotator*>(outBytes+16u)=headRot;
+            UpdateMumbleLinkPose(headPos,headRot,gRequest?gRequest->unitsPerMetre:50.f);
         }
         return;
     }
@@ -1078,5 +1080,6 @@ extern "C" __declspec(dllexport) DWORD WINAPI KfvrInitializeRuntime(void* argume
 
 BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
     if(reason==DLL_PROCESS_ATTACH)DisableThreadLibraryCalls(instance);
+    else if(reason==DLL_PROCESS_DETACH)kfvr::native::CloseMumbleLink();
     return TRUE;
 }

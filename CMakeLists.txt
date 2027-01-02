@@ -80,6 +80,7 @@ if(WIN32)
       src/native/NativeCamera.cpp
       src/native/NativeEyeBridge.cpp
       src/native/NativeWeaponRig.cpp
+      src/native/MumbleLink.cpp
       src/native/KFVRRuntime.def)
     target_link_libraries(KFVRRuntime PRIVATE KFVRCore KFVRMinHook KFVRD3D9Cpu KFVRD3D9Gpu KFVRFrameChannel bcrypt user32)
     target_compile_definitions(KFVRRuntime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -112,5 +113,11 @@ if(WIN32)
     target_include_directories(DesktopMirrorTests PRIVATE src/xr)
     target_link_libraries(DesktopMirrorTests PRIVATE KFVRD3D11 d3d11 dxgi user32 gdi32)
     add_test(NAME DesktopMirror COMMAND DesktopMirrorTests)
+
+    add_executable(MumbleLinkTests tests/MumbleLinkTests.cpp src/native/MumbleLink.cpp)
+    target_include_directories(MumbleLinkTests PRIVATE src/native)
+    target_link_libraries(MumbleLinkTests PRIVATE KFVRCore)
+    target_compile_definitions(MumbleLinkTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    add_test(NAME MumbleLink COMMAND MumbleLinkTests)
   endif()
 endif()

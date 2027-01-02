@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.57-preview'
+$script:KfvrVersion = 'v0.2.58-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -583,12 +583,23 @@ function Prepare-KfvrProfile {
     if ($engText -match '(?mi)^SoundVolume=0(\.0+)?\r?$') {
         $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'SoundVolume' '0.800000'
         $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'MusicVolume' '0.350000'
-        $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'Use3DSound' 'True'
     }
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'Use3DSound' 'True'
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'UseVoIP' 'True'
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'UseSpatializedVoice' 'True'
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'SpatializedVoiceRadius' '1400'
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'UseVAD' 'True'
+    $engText = Set-KfvrIniValue $engText 'ALAudio.ALAudioSubsystem' 'EnhancedDenoiser' 'True'
+    $engText = Set-KfvrIniValue $engText 'Engine.VoiceChatReplicationInfo' 'bEnableVoiceChat' 'True'
+    $engText = Set-KfvrIniValue $engText 'Engine.VoiceChatReplicationInfo' 'bAllowLocalBroadcast' 'True'
     [IO.File]::WriteAllText($engineIni, $engText, [Text.Encoding]::Default)
 
     $usrText = if (Test-Path -LiteralPath $userIni) { [IO.File]::ReadAllText($userIni, [Text.Encoding]::Default) } else { [IO.File]::ReadAllText($srcUser, [Text.Encoding]::Default) }
     $usrText = Set-KfvrIniValue $usrText 'ROEngine.ROPlayer' 'bUseBlurEffect' 'False'
+    $usrText = Set-KfvrIniValue $usrText 'Engine.PlayerController' 'VoiceChatCodec' 'CODEC_96WB'
+    $usrText = Set-KfvrIniValue $usrText 'Engine.PlayerController' 'VoiceChatLANCodec' 'CODEC_96WB'
+    $usrText = Set-KfvrIniValue $usrText 'Engine.PlayerController' 'bEnableInitialChatRoom' 'True'
+    $usrText = Set-KfvrIniValue $usrText 'Engine.PlayerController' 'AutoJoinMask' '7'
     if ($Settings) {
         $hideBile = if ($Settings.hide_bile_blood) { 'False' } else { 'True' }
         $usrText = Set-KfvrIniValue $usrText 'KFMod.KFHumanPawn' 'bUseBlurEffect' $hideBile
