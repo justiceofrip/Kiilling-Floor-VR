@@ -9,17 +9,19 @@ var KFVRWeaponRig Rig;
 var KFMeleeGun ActiveMelee;
 var KFVRMeleeState Motion;
 var bool bMotionArmed, bArmSettling, bMotionSampled, bHeavySwing, bOffhandInstance;
-var vector ArmPoint, BladeBase, BladeTip, GripOriginLocal;
-var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed, LastOriginTimeSynced;
+var vector ArmPoint, BladeBase, BladeTip, GripOriginLocal, LiveSwingDir;
+var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed, LastOriginTimeSynced, SlowHoldTime;
 var float SwingFatigue, LastFatigueUpdateTime, LastHandTravelM, LastTipTravelM, LastSwingQuality;
 var int LastMotionSerial, SwingCount, HitCount, MaxCleaveTargets;
 var Pawn HitPawns[4];
 var int HitPawnsCount;
+var Sound HeadShotCrunchSound;
 
 function ResetMotion()
 {
     if (Motion != None) Motion.ResetTracking();
-    WindowUntil = 0; SwingSpeed = 0; bMotionArmed = False; bArmSettling = False;
+    WindowUntil = 0; SwingSpeed = 0; SlowHoldTime = 0; LiveSwingDir = vect(0, 0, 0);
+    bMotionArmed = False; bArmSettling = False;
     bMotionSampled = False; bHeavySwing = False;
     LastMotionSerial = 0; LastMotionTime = 0; LastOriginTimeSynced = -1.0;
     LastHandTravelM = 0; LastTipTravelM = 0; LastSwingQuality = 1.0; MaxCleaveTargets = 2;
@@ -61,15 +63,15 @@ static function float ComputeStanceDamageScale(float WeaponWeight, bool bTwoHand
 
 // Blade edge-plane alignment against measured UKX blade flat-face normal:
 //  - Blunt weapons (Bat/Pipe): always 1.00x.
-//  - Clean cutting-plane slash (within ~29 deg of edge plane): 1.00x + full decap/sever!
-//  - Flat-of-blade slap: tapers down to 0.42x blunt damage (no decap/sever!).
+//  - Clean cutting-plane slash (within ~38 deg of edge plane): 1.00x + full decap/sever!
+//  - Flat-of-blade slap: tapers smoothly down to 0.42x blunt damage (no decap/sever!).
 static function float ComputeEdgeAlignmentScale(vector SwingDir, vector BladeFlatNormal, bool bBluntWeapon)
 {
     local float FlatDot, T;
     if (bBluntWeapon || VSize(BladeFlatNormal) < 0.1 || VSize(SwingDir) < 0.1) return 1.0;
     FlatDot = Abs(Normal(SwingDir) dot Normal(BladeFlatNormal));
-    if (FlatDot <= 0.48) return 1.0;
-    T = FClamp((FlatDot - 0.48) / 0.52, 0.0, 1.0);
+    if (FlatDot <= 0.62) return 1.0;
+    T = FClamp((FlatDot - 0.62) / 0.38, 0.0, 1.0);
     return FClamp(1.0 - T * 0.58, 0.42, 1.0);
 }
 
@@ -314,6 +316,23 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
         LastOriginTimeSynced = Motion.OriginTime;
     }
 
+    // Re-arm smoothly between combos once the previous contact window & stock cooldown end:
+    // prevents the old linear retraction lock from eating vertical/diagonal/follow-up swings!
+    if (Motion.bValid && Motion.bLocked && Now >= WindowUntil && Level.TimeSeconds >= Motion.NextStrike)
+    {
+        if (Motion.Speed < 0.75) SlowHoldTime += RealDt;
+        else SlowHoldTime = 0.0;
+        if (SlowHoldTime >= 0.045
+            || (VSize(LocalTip - Motion.Last) > 0.004 && (Normal(LocalTip - Motion.Last) dot Motion.Direction) < 0.30)
+            || Now >= WindowUntil + 0.08)
+        {
+            Motion.ForceUnlockAndRebase(Motion.Last, Motion.LastBase, Motion.LastTime);
+            GripOriginLocal = LocalGrip;
+            LastOriginTimeSynced = Motion.OriginTime;
+            SlowHoldTime = 0.0;
+        }
+    }
+
     // Compensate for Zed-Time (Level.TimeDilation ~ 0.2) so VR swings stay responsive in real time!
     FireRateInterval = FMax(0.16, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
     Strike = Motion.Sample(LocalTip, Now, Level.TimeSeconds, FireRateInterval, LocalBase);
@@ -332,7 +351,9 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     {
         SwingCount++;
         HitPawnsCount = 0;
-        WindowUntil = Now + 0.20;
+        WindowUntil = Now + 0.26;
+        SlowHoldTime = 0.0;
+        LiveSwingDir = Motion.Direction;
         LastHandTravelM = VSize(LocalGrip - GripOriginLocal);
         LastTipTravelM = Motion.LastStrikeTipDist;
         LastSwingQuality = ComputeSwingSpeedDamageScale(SwingSpeed, LastHandTravelM, LastTipTravelM);
@@ -358,22 +379,44 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
             UseMode = LightMode;
         }
 
+        if (UseMode.FireSound == None && UseMode.default.FireSoundRef != "")
+            UseMode.static.PreloadAssets(UseMode);
         if (UseMode.FireSound != None)
-            M.PlayOwnedSound(UseMode.FireSound, SLOT_Interact, FClamp(UseMode.TransientSoundVolume, 0.3, 1.2), , UseMode.TransientSoundRadius, , False);
+            M.PlayOwnedSound(UseMode.FireSound, SLOT_Interact, FClamp(UseMode.TransientSoundVolume, 0.4, 1.25), , UseMode.TransientSoundRadius, , False);
         StartTip = Motion.SweepFrom; StartBase = Motion.SweepBase; SweepSeconds = Motion.SweepSeconds;
     }
     else
     {
         StartTip = Motion.Previous; StartBase = Motion.PreviousBase; SweepSeconds = Motion.StepSeconds;
-        if (Now < WindowUntil && !Motion.ContactEligible()) WindowUntil = 0;
+        // Follow natural curved VR swing arcs (90-140 deg shoulder/elbow arcs!) instead of killing
+        // WindowUntil on the initial frozen windup direction; only stop on true reversal or full stop.
+        if (Now < WindowUntil)
+        {
+            if (Motion.Speed < 0.45)
+            {
+                SlowHoldTime += RealDt;
+                if (SlowHoldTime >= 0.05) WindowUntil = 0;
+            }
+            else
+            {
+                SlowHoldTime = 0.0;
+                if (VSize(LocalTip - Motion.Previous) > 0.002)
+                {
+                    if (VSize(LiveSwingDir) > 0.1 && (Normal(LocalTip - Motion.Previous) dot LiveSwingDir) < -0.35)
+                        WindowUntil = 0;
+                    else
+                        LiveSwingDir = Normal(LiveSwingDir * 0.55 + Normal(LocalTip - Motion.Previous) * 0.45);
+                }
+            }
+        }
     }
 
     // Multi-Zed cleave arc (2 Zeds 1H / 3 Zeds 2H or heavy, with progressive cleave damage falloff!)
-    if ((Strike || Motion.ContactEligible()) && Now < WindowUntil && HitPawnsCount < MaxCleaveTargets)
+    if ((Strike || (Motion.bMoved && Motion.Speed >= 0.75)) && Now < WindowUntil && HitPawnsCount < MaxCleaveTargets)
     {
         UseMode = LightMode;
         if (bHeavySwing && HeavyMode != None) UseMode = HeavyMode;
-        if (PerformSweep(M, Vis, UseMode, bIsOffhand, bTwoHandedBonus, bDualActiveNow, WeaponWt,
+        if (PerformSweep(M, Vis, UseMode, LightMode, bIsOffhand, bTwoHandedBonus, bDualActiveNow, WeaponWt,
             R.PC.Pawn.Location + ((StartTip * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation), TipPos,
             R.PC.Pawn.Location + ((StartBase * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation), BasePos,
             GripPos, SweepSeconds))
@@ -383,18 +426,78 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     }
 }
 
-function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode, bool bIsOffhand, bool bTwoHandedBonus, bool bDualActiveNow, float WeaponWt,
+function PlayMeleeHitAudio(Pawn Inst, Pawn HitPawn, KFMeleeFire Mode, KFMeleeFire LightMode, float EdgeMul, bool bHeadHit, bool bCleanCut, bool bKillingBlow)
+{
+    local Sound HitSnd;
+    local float VolMul, PitchMul;
+
+    if (Mode != None && Mode.MeleeHitSounds.Length == 0 && Mode.default.MeleeHitSoundRefs.Length > 0)
+        Mode.static.PreloadAssets(Mode);
+    if (LightMode != None && LightMode.MeleeHitSounds.Length == 0 && LightMode.default.MeleeHitSoundRefs.Length > 0)
+        LightMode.static.PreloadAssets(LightMode);
+
+    if (Mode != None && Mode.MeleeHitSounds.Length > 0)
+        HitSnd = Mode.MeleeHitSounds[Rand(Mode.MeleeHitSounds.Length)];
+    else if (LightMode != None && LightMode.MeleeHitSounds.Length > 0)
+        HitSnd = LightMode.MeleeHitSounds[Rand(LightMode.MeleeHitSounds.Length)];
+    if (HitSnd == None)
+        HitSnd = Sound(DynamicLoadObject("KF_AxeSnd.Axe_HitFlesh", class'Sound', True));
+
+    if (bCleanCut) { VolMul = 1.0; PitchMul = 1.0; }
+    else { VolMul = 0.72; PitchMul = 0.78; }
+    if (bKillingBlow) VolMul *= 1.15;
+
+    if (HitSnd != None)
+    {
+        if (HitPawn != None && !HitPawn.bDeleteMe)
+            HitPawn.PlaySound(HitSnd, SLOT_Interact, FClamp(Mode.MeleeHitVolume * 1.85 * VolMul, 0.9, 2.2), , 450.0, PitchMul, False);
+        if (Inst != None)
+            Inst.PlaySound(HitSnd, SLOT_Misc, FClamp(Mode.MeleeHitVolume * 1.35 * VolMul, 0.7, 1.8), , 300.0, PitchMul, False);
+    }
+
+    // Distinct KF1 skull-crack sound on clean headshots / decapitations!
+    if (bHeadHit && bCleanCut)
+    {
+        if (HeadShotCrunchSound == None)
+            HeadShotCrunchSound = Sound(DynamicLoadObject("KF_EnemyGlobalSndTwo.Impact_Skull", class'Sound', True));
+        if (HeadShotCrunchSound != None)
+        {
+            if (HitPawn != None && !HitPawn.bDeleteMe)
+                HitPawn.PlaySound(HeadShotCrunchSound, SLOT_None, 2.0, True, 500.0);
+            else if (Inst != None)
+                Inst.PlaySound(HeadShotCrunchSound, SLOT_None, 1.8, True, 400.0);
+        }
+    }
+}
+
+function SpawnMeleeBloodSpray(vector ImpactPos, vector SlashDir, bool bHeavyOrHead, bool bKillingBlow)
+{
+    local class<Actor> FleshClass;
+    local rotator SprayRot;
+    if (Level.NetMode == NM_DedicatedServer || class'GameInfo'.static.NoBlood() || class'GameInfo'.static.UseLowGore())
+        return;
+    SprayRot = rotator(-SlashDir);
+    FleshClass = class<Actor>(DynamicLoadObject("ROEffects.ROBulletHitFleshEffect", class'Class', True));
+    if (FleshClass != None)
+        Spawn(FleshClass, , , ImpactPos, SprayRot);
+    Spawn(class'KFBloodPuff', , , ImpactPos, SprayRot);
+    if (bHeavyOrHead || bKillingBlow)
+        Spawn(class'KFBloodPuff', , , ImpactPos + SlashDir * 4.0, rotator(SlashDir));
+}
+
+function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode, KFMeleeFire LightMode, bool bIsOffhand, bool bTwoHandedBonus, bool bDualActiveNow, float WeaponWt,
     vector FromTip, vector ToTip, vector FromBase, vector ToBase, vector Grip, float Seconds)
 {
     local Pawn Inst, HitPawn;
     local KFMonster Zed;
-    local Actor Hit, Blocker;
+    local Actor Hit, Blocker, BestPawn, BestWorld;
     local vector Pos, HitNorm, OccPos, OccNorm, TraceFrom, TraceTo, Extent, Dir, BoneWorldPos;
+    local vector BestPawnPos, BestPawnNorm, BestPawnDir, BestWorldPos, BestWorldNorm, BestWorldDir;
     local name HitBone;
     local byte HeadFlag;
     local int Intervals, Idx, Dmg, CleaveOrder;
-    local float LenM, ContactR, StanceMul, EdgeMul, CleaveMul, FatigueMul, TotalMul, HitStopDur;
-    local bool Backstab, bHeadHit, bWasAlive, bDirectHeadCol, bCleanCut;
+    local float LenM, ContactR, MinPtSpeed, StanceMul, EdgeMul, CleaveMul, FatigueMul, TotalMul, HitStopDur;
+    local bool Backstab, bHeadHit, bWasAlive, bDirectHeadCol, bBestPawnHeadCol, bCleanCut, bKilledZed;
 
     Inst = Rig.PC.Pawn;
     if (Inst == None || Mode == None || !(Seconds > 0 && Seconds <= 1.0)) return False;
@@ -403,34 +506,92 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     Blocker = Inst.Trace(OccPos, OccNorm, Grip, Rig.Tracking.HeadPosition, False);
     if (Blocker != None) return False;
 
-    ContactR = 0.060; // 6.0cm generous physical blade thickness
+    // Wide axe/scythe heads extend laterally off the handle shaft -> wider physical sweep radius!
+    if (M.IsA('Axe') || M.IsA('DwarfAxe') || M.IsA('Scythe'))
+        ContactR = 0.085;
+    else
+        ContactR = 0.072;
     LenM = FMax(VSize(FromTip - FromBase), VSize(ToTip - ToBase)) / Rig.Tracking.UnitsPerMetre;
-    Intervals = Clamp(class'KFVRMeleeGeometry'.static.TraceIntervals(LenM, ContactR), 3, 18);
+    Intervals = Clamp(class'KFVRMeleeGeometry'.static.TraceIntervals(LenM, ContactR), 4, 18);
     Extent = vect(1, 1, 1) * (ContactR * Rig.Tracking.UnitsPerMetre);
-    bDirectHeadCol = False;
+    MinPtSpeed = 1.0;
+    if (SwingSpeed >= 1.2) MinPtSpeed = 0.45; // Inner blade points stay live during fast swings for point-blank Zeds!
 
+    BestPawn = None; BestWorld = None; bBestPawnHeadCol = False;
+
+    // Pass 1: Swept blade-ribbon traces — prioritize live unobstructed Pawns/Zeds over wall tip clips!
     for (Idx = Intervals; Idx >= 0; Idx--)
     {
         TraceFrom = class'KFVRMeleeGeometry'.static.BladePoint(FromBase, FromTip, Idx, Intervals);
         TraceTo = class'KFVRMeleeGeometry'.static.BladePoint(ToBase, ToTip, Idx, Intervals);
-        if (!class'KFVRMeleeGeometry'.static.MovingContact(TraceFrom, TraceTo, Seconds, Rig.Tracking.UnitsPerMetre, 1.0)) continue;
+        if (!class'KFVRMeleeGeometry'.static.MovingContact(TraceFrom, TraceTo, Seconds, Rig.Tracking.UnitsPerMetre, MinPtSpeed)) continue;
         Hit = Inst.Trace(Pos, HitNorm, TraceTo, TraceFrom, True, Extent);
-        if (Hit == None || Hit == Inst || Hit == M) continue;
+        if (Hit == None || Hit == Inst || Hit == M || Hit.bDeleteMe) continue;
+        bDirectHeadCol = False;
         if (Hit.IsA('ExtendedZCollision') && KFMonster(Hit.Base) != None)
         {
             bDirectHeadCol = True;
             Hit = Hit.Base;
         }
-        if (Pawn(Hit) != None && AlreadyHitThisSwing(Pawn(Hit))) { Hit = None; continue; }
-        Blocker = Inst.Trace(OccPos, OccNorm, Pos, Grip, False);
-        if (Blocker != None && Blocker != Hit && !(Blocker.IsA('ExtendedZCollision') && Blocker.Base == Hit))
+        if (Pawn(Hit) != None)
         {
-            Hit = Blocker; Pos = OccPos; HitNorm = OccNorm; bDirectHeadCol = False;
+            if (AlreadyHitThisSwing(Pawn(Hit))) continue;
+            Blocker = Inst.Trace(OccPos, OccNorm, Pos, Grip, False);
+            if (Blocker != None && Blocker != Hit && !(Blocker.IsA('ExtendedZCollision') && Blocker.Base == Hit))
+            {
+                if (BestWorld == None) { BestWorld = Blocker; BestWorldPos = OccPos; BestWorldNorm = OccNorm; BestWorldDir = Normal(TraceTo - TraceFrom); }
+                continue;
+            }
+            BestPawn = Hit; BestPawnPos = Pos; BestPawnNorm = HitNorm;
+            BestPawnDir = Normal(TraceTo - TraceFrom);
+            bBestPawnHeadCol = bDirectHeadCol;
+            if (Pawn(Hit).Health > 0) break; // Live Zed hit wins immediately!
         }
-        Dir = Normal(TraceTo - TraceFrom);
-        break;
+        else if (BestWorld == None)
+        {
+            BestWorld = Hit; BestWorldPos = Pos; BestWorldNorm = HitNorm;
+            BestWorldDir = Normal(TraceTo - TraceFrom);
+        }
     }
-    if (Hit == None || Hit == Inst || Hit == M || Hit.bDeleteMe) return False;
+
+    // Pass 2: Instantaneous blade-segment backup trace (catches Zeds lunging into your blade or close-range face hits!)
+    if (BestPawn == None && SwingSpeed >= 1.15 && VSize(ToTip - Grip) > 2.0)
+    {
+        Hit = Inst.Trace(Pos, HitNorm, ToTip, Grip, True, Extent);
+        if (Hit != None && Hit != Inst && Hit != M && !Hit.bDeleteMe)
+        {
+            bDirectHeadCol = False;
+            if (Hit.IsA('ExtendedZCollision') && KFMonster(Hit.Base) != None)
+            {
+                bDirectHeadCol = True;
+                Hit = Hit.Base;
+            }
+            if (Pawn(Hit) != None && Pawn(Hit).Health > 0 && !AlreadyHitThisSwing(Pawn(Hit)))
+            {
+                Blocker = Inst.Trace(OccPos, OccNorm, Pos, Grip, False);
+                if (Blocker == None || Blocker == Hit || (Blocker.IsA('ExtendedZCollision') && Blocker.Base == Hit))
+                {
+                    BestPawn = Hit; BestPawnPos = Pos; BestPawnNorm = HitNorm;
+                    BestPawnDir = Normal(ToTip - FromTip);
+                    if (VSize(BestPawnDir) < 0.1) BestPawnDir = LiveSwingDir >> Rig.Tracking.BodyRotation;
+                    bBestPawnHeadCol = bDirectHeadCol;
+                }
+            }
+        }
+    }
+
+    if (BestPawn != None)
+    {
+        Hit = BestPawn; Pos = BestPawnPos; HitNorm = BestPawnNorm; Dir = BestPawnDir; bDirectHeadCol = bBestPawnHeadCol;
+    }
+    else if (BestWorld != None)
+    {
+        Hit = BestWorld; Pos = BestWorldPos; HitNorm = BestWorldNorm; Dir = BestWorldDir; bDirectHeadCol = False;
+    }
+    else
+    {
+        return False;
+    }
 
     HitPawn = Pawn(Hit);
     if (HitPawn != None && AlreadyHitThisSwing(HitPawn)) return False;
@@ -442,17 +603,32 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     if (VSize(Dir) < 0.1) Dir = Normal(ToTip - FromTip);
     if (VSize(Dir) < 0.1) Dir = vector(Rig.AimRotation);
 
+    // Solid world / wall / door / railing impact: stock KF1 sparks, clang sound, slash decal & tactile recoil!
+    if (HitPawn == None)
+    {
+        if (Level.NetMode != NM_Client)
+            Hit.TakeDamage(Max(5, Mode.MeleeDamage / 2), Inst, Pos, Dir * 6000.0, Mode.hitDamageClass);
+        if (Mode.HitEffectClass != None)
+            Spawn(Mode.HitEffectClass, , , Pos, rotator(Pos - Grip));
+        if (Rig.DualMelee != None)
+            Rig.DualMelee.TriggerHitStop(bIsOffhand, 0.022);
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.38, 20); Rig.PulseRight(0.42, 22); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.42, 22);
+        else Rig.PulseRight(0.42, 22);
+        return True;
+    }
+
     // Cohesive physical melee balance:
     //  Swing speed + arm arc * 1H/2H/Dual stance * UKX blade edge alignment * cleave falloff * anti-flail fatigue!
     StanceMul  = ComputeStanceDamageScale(WeaponWt, bTwoHandedBonus, bDualActiveNow);
     EdgeMul    = ComputeEdgeAlignmentScale(Dir, Vis.GetMeleeFlatWorldNormal(), Vis.bMeleeBlunt);
     CleaveMul  = ComputeCleaveFalloff(CleaveOrder);
     FatigueMul = ComputeSwingFatigueScale(SwingFatigue);
-    TotalMul   = FClamp(LastSwingQuality * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.22, 1.25);
-    bCleanCut  = (EdgeMul >= 0.72 && LastSwingQuality >= 0.58);
+    TotalMul   = FClamp(LastSwingQuality * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.25, 1.25);
+    bCleanCut  = (EdgeMul >= 0.72 && LastSwingQuality >= 0.55);
 
     Dmg = Max(5, int(float(Mode.MeleeDamage) * TotalMul + 0.5));
-    Backstab = HitPawn != None && Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
+    Backstab = Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
     if (Backstab) Dmg = int(float(Dmg) * 1.75);
 
     HitBone = '';
@@ -480,6 +656,7 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
             Dmg = int(float(Dmg) * 1.35);
     }
 
+    bKilledZed = False;
     if (Level.NetMode == NM_Client)
     {
         if (bHeavySwing) M.ServerStartFire(1);
@@ -491,57 +668,67 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         Hit.TakeDamage(Dmg, Inst, BoneWorldPos, Dir * (10000.0 + 4000.0 * TotalMul), Mode.hitDamageClass);
 
         // Directional Killing-Blow Gibbing & Decapitation (only on real clean cuts, never flat slaps!)
-        if (Zed != None && bWasAlive && Zed.Health <= 0 && !Zed.bDeleteMe)
+        if (Zed != None && bWasAlive && (Zed.Health <= 0 || Zed.bDeleteMe))
         {
-            Zed.TearOffMomentum = Dir * 420.0;
-            if (bCleanCut && !class'GameInfo'.static.UseLowGore())
+            bKilledZed = True;
+            if (!Zed.bDeleteMe)
             {
-                if (bHeadHit && !Zed.bDecapitated)
-                    Zed.RemoveHead();
-                if (HitBone != '')
-                    Zed.DoDamageFX(HitBone, 1000, Mode.hitDamageClass, rotator(Dir));
+                Zed.TearOffMomentum = Dir * 420.0;
+                if (bCleanCut && !class'GameInfo'.static.UseLowGore())
+                {
+                    if (bHeadHit && !Zed.bDecapitated)
+                        Zed.RemoveHead();
+                    if (HitBone != '')
+                        Zed.DoDamageFX(HitBone, 1000, Mode.hitDamageClass, rotator(Dir));
+                }
+                if (Zed.Physics == PHYS_KarmaRagdoll)
+                    Zed.KAddImpulse(Dir * 12000.0, BoneWorldPos);
             }
-            if (Zed.Physics == PHYS_KarmaRagdoll)
-                Zed.KAddImpulse(Dir * 12000.0, BoneWorldPos);
         }
     }
 
+    // Immediate unmistakable visual blood burst right where the blade sliced the Zed!
+    SpawnMeleeBloodSpray(BoneWorldPos, Dir, (bHeavySwing || bHeadHit) && bCleanCut, bKilledZed);
+
     // Physical Hit-Stop ("Blade Bite") on Zed contact: brief visual freeze makes hits feel weighty & kills sawing!
-    if (HitPawn != None && Rig.DualMelee != None)
+    if (Rig.DualMelee != None)
     {
-        if (!bCleanCut) HitStopDur = 0.024;
-        else if (bHeavySwing) HitStopDur = FClamp(0.048 + WeaponWt * 0.0035, 0.048, 0.068);
-        else HitStopDur = FClamp(0.032 + WeaponWt * 0.0025, 0.032, 0.048);
+        if (!bCleanCut) HitStopDur = 0.022;
+        else if (bHeadHit || bKilledZed) HitStopDur = FClamp(0.052 + WeaponWt * 0.003, 0.052, 0.070);
+        else if (bHeavySwing) HitStopDur = FClamp(0.046 + WeaponWt * 0.003, 0.046, 0.064);
+        else HitStopDur = FClamp(0.036 + WeaponWt * 0.0025, 0.036, 0.050);
         Rig.DualMelee.TriggerHitStop(bIsOffhand, HitStopDur);
     }
 
-    // Play fleshy hit sound & turn the VR blade bloody on clean Zed cuts!
-    if (HitPawn != None)
-    {
-        if (Mode.MeleeHitSounds.Length > 0)
-            M.PlayOwnedSound(Mode.MeleeHitSounds[Rand(Mode.MeleeHitSounds.Length)], SLOT_None, Mode.MeleeHitVolume * FClamp(EdgeMul, 0.55, 1.0), , 120.0);
-        if (bCleanCut && M.BloodyMaterial != None && Vis != None && M.BloodSkinSwitchArray >= 0 && M.BloodSkinSwitchArray < Vis.Skins.Length)
-            Vis.Skins[M.BloodSkinSwitchArray] = M.BloodyMaterial;
-    }
+    // Loud visceral flesh-slice audio + headshot skull-crack + bloody VR blade skin!
+    PlayMeleeHitAudio(Inst, HitPawn, Mode, LightMode, EdgeMul, bHeadHit, bCleanCut, bKilledZed);
+    if (bCleanCut && M.BloodyMaterial != None && Vis != None && M.BloodSkinSwitchArray >= 0 && M.BloodSkinSwitchArray < Vis.Skins.Length)
+        Vis.Skins[M.BloodSkinSwitchArray] = M.BloodyMaterial;
 
-    // Directional per-hand haptics scaled by swing quality & edge bite!
-    if (bHeavySwing && bCleanCut)
+    // Distinct multi-tier VR haptics so every real contact feels unmistakable!
+    if ((bHeadHit || bKilledZed) && bCleanCut)
     {
-        if (bTwoHandedBonus) { Rig.PulseLeft(0.78, 54); Rig.PulseRight(0.82, 58); }
-        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.80, 56);
-        else Rig.PulseRight(0.80, 56);
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.92, 64); Rig.PulseRight(0.96, 68); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.95, 68);
+        else Rig.PulseRight(0.95, 68);
+    }
+    else if (bHeavySwing && bCleanCut)
+    {
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.80, 54); Rig.PulseRight(0.85, 58); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.84, 56);
+        else Rig.PulseRight(0.84, 56);
     }
     else if (!bCleanCut)
     {
-        // Dull blunt slap feedback so the player immediately feels flat-of-blade contact!
-        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 18);
-        else Rig.PulseRight(0.24, 18);
+        // Distinct dull blunt thud so the player still feels contact immediately!
+        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.38, 26);
+        else Rig.PulseRight(0.38, 26);
     }
     else
     {
-        if (bTwoHandedBonus) { Rig.PulseLeft(0.46, 32); Rig.PulseRight(0.52, 36); }
-        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.52, 34);
-        else Rig.PulseRight(0.52, 34);
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.62, 38); Rig.PulseRight(0.68, 42); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.68, 42);
+        else Rig.PulseRight(0.68, 42);
     }
     return True;
 }

@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.50-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.50-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.51-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.51-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -946,6 +946,25 @@ function int Main(string Parms)
         && Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True)) != None
         && Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True)).MaterialUSize() > 0,
         "1:1 stock KF1 typography (KFFonts + ROFontsTwo), 9-slice KF_InterfaceArt_tex chrome, menu_grime, and KFLogoFB all resolve");
+
+    // 40. v0.2.51: Reliable physical melee hit detection & visceral hit FX + strict 2H eligibility (Machete 1H only!)
+    Check(!class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Machete')
+        && !class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Knife')
+        && !class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Bat')
+        && !class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Chainsaw')
+        && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Axe')
+        && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Katana')
+        && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'ClaymoreSword')
+        && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'DwarfAxe')
+        && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(class'Scythe'),
+        "CanTwoHandMeleeWeapon strictly blocks 1H short-hilt weapons (Machete/Knife/Bat) and allows true 2H weapons");
+    Check(class'KFVRDualMeleeControl'.static.ComputeTwoHandPivotBlend(0.05, 1.0) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeTwoHandPivotBlend(0.20, 0.0) == 0.0
+        && Abs(class'KFVRDualMeleeControl'.static.ComputeTwoHandPivotBlend(0.11, 0.5) - 0.5) < 0.02
+        && class'KFVRDualMeleeControl'.static.ComputeTwoHandPivotBlend(0.20, 0.2) == 1.0
+        && Sound(DynamicLoadObject("KF_EnemyGlobalSndTwo.Impact_Skull", class'Sound', True)) != None
+        && class<Actor>(DynamicLoadObject("ROEffects.ROBulletHitFleshEffect", class'Class', True)) != None,
+        "Zero-snap 2H pivot blend curve, KF1 Impact_Skull headshot crunch, and ROBulletHitFleshEffect gore burst resolve");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -15,6 +15,17 @@ function ExtendCooldown(float GameNow, float Cooldown)
     Target = GameNow + FMax(0.2, Cooldown);
     if (Target > NextStrike) NextStrike = Target;
 }
+// Clean re-arm for full-size physical melee weapons (Axe, Katana, Machete, Claymore, etc.)
+// after a swing's contact window and stock cooldown expire, so chaining combos across different
+// swing planes (e.g. horizontal -> vertical chop) never stalls waiting for old-axis retraction.
+function ForceUnlockAndRebase(vector Point, vector Base, float SourceNow)
+{
+    if (!bValid || !bLocked) return;
+    bLocked = False;
+    Origin = Point;
+    OriginBase = Base;
+    OriginTime = SourceNow;
+}
 // Retraction or a stopped hand cannot use an earlier miss window to damage.
 function bool ContactEligible()
 {

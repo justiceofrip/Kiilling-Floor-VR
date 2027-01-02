@@ -627,7 +627,7 @@ simulated function CalibrateMeleeShaft(Weapon Source)
     else if (Source.IsA('ClaymoreSword'))
     {
         MeleeBoneName = 'Claymore'; LocShaft = vect(0, 0, 1); LocFlat = vect(0, 1, 0);
-        MeleeShaftMin = -42.0; MeleeShaftMax = 100.0; MeleeCoG = 50.0;
+        MeleeShaftMin = -42.0; MeleeShaftMax = 30.0; MeleeCoG = 50.0;
         MeleeBladeStart = 32.0; MeleeBladeEnd = 255.0; MeleeWeight = 6.0;
     }
     else if (Source.IsA('Katana'))
@@ -774,10 +774,13 @@ simulated function vector GetMeleeFlatWorldNormal()
 
 simulated function GetMeleeBladeWorldSegment(out vector OutBase, out vector OutTip)
 {
+    local float StartAlong;
     if (bMeleeCalibrated)
     {
-        OutBase = GetMeleeWorldPoint(MeleeBladeStart);
-        OutTip = GetMeleeWorldPoint(MeleeBladeEnd);
+        // Include a small guard/neck margin so close-quarters swings never miss right above the hilt!
+        StartAlong = FMax(MeleeShaftMax - 4.0, MeleeBladeStart - 16.0);
+        OutBase = GetMeleeWorldPoint(StartAlong);
+        OutTip = GetMeleeWorldPoint(MeleeBladeEnd + 10.0);
         return;
     }
     OutBase = Location;

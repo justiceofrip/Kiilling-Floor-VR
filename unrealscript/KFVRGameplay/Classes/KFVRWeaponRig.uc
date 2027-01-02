@@ -3661,6 +3661,11 @@ function UpdateRig(float Delta)
             else
                 PhysicalMelee.Update(self, KFMeleeGun(Gun));
         }
+        // Physical melee weapons swing strictly in 3D VR (never fire invisible flatscreen
+        // eye-ray melee traces when squeezing Trigger or Trigger+Grip shaft-sliding!).
+        if (bFiring) Gun.StopFire(0);
+        bFiring=False;
+        return;
     }
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericReload(RealDelta);
