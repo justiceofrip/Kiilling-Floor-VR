@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.51-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.51-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.52-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.52-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -876,13 +876,13 @@ function int Main(string Parms)
         "AlignAxisPreservingTwist maps local shaft Z cleanly onto target world vector and PointToSegmentDist matches exact geometry");
     Check(class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Axe')
         && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Katana')
-        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'ClaymoreSword')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'ClaymoreSword')
         && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Machete')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Knife')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Chainsaw')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Syringe')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Single'),
-        "CanDualWieldMeleeClass enables buyable 2nd copies for melee weapons while excluding Knife, Chainsaw, tools & guns");
+        "CanDualWieldMeleeClass enables buyable 2nd copies for melee weapons while excluding Claymore, Knife, Chainsaw, tools & guns");
     Check(class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, -100.0, 30.0, 300.0, False) == 0.0
         && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, -100.0, 30.0, 300.0, False) == 0.0
         && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(3.0, -34.0, 30.0, 300.0, True) == 0.0

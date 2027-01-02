@@ -53,10 +53,12 @@ var rotator DomHitStopRot, OffHitStopRot, LastDomPoseRot, LastOffPoseRot;
 var float DomHitStopGrip, OffHitStopGrip;
 
 // Weapons eligible for buying a 2nd copy in Trader for true Dual Melee (Dual Fire Axes, Dual Katanas, etc.)
+// ClaymoreSword is excluded: full 2H greatsword is far too large to dual-wield.
 static function bool CanDualWieldMeleeClass(class<KFWeapon> WClass)
 {
     if (WClass == None || !ClassIsChildOf(WClass, class'KFMeleeGun')) return False;
-    if (ClassIsChildOf(WClass, class'Knife') || ClassIsChildOf(WClass, class'Chainsaw')
+    if (ClassIsChildOf(WClass, class'ClaymoreSword')
+        || ClassIsChildOf(WClass, class'Knife') || ClassIsChildOf(WClass, class'Chainsaw')
         || ClassIsChildOf(WClass, class'Syringe') || ClassIsChildOf(WClass, class'Welder'))
         return False;
     return True;
@@ -220,7 +222,7 @@ function ResetAll()
 
 function bool EquipOffhandMelee(KFMeleeGun W, bool bAsBoughtTwin)
 {
-    if (Rig == None || W == None) return False;
+    if (Rig == None || W == None || ClaymoreSword(W) != None) return False;
     if (OffhandVisual != None && OffhandVisual.SourceWeapon != W)
     {
         OffhandVisual.Destroy();
@@ -258,7 +260,7 @@ function KFMeleeGun FindAlternateOwnedMelee(KFWeapon ExcludeGun)
     {
         M = KFMeleeGun(Rig.InventoryWeapons[I]);
         if (M == None || M == ExcludeGun || M.Owner != Rig.PC.Pawn || M.bDeleteMe) continue;
-        if (Chainsaw(M) != None || Syringe(M) != None || Welder(M) != None) continue;
+        if (ClaymoreSword(M) != None || Chainsaw(M) != None || Syringe(M) != None || Welder(M) != None) continue;
         if (Knife(M) != None || KFVRTrackedKnife(M) != None)
         {
             if (FallbackKnife == None) FallbackKnife = M;
@@ -410,15 +412,18 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
                 StowOffhandMelee();
                 PulseOff(0.22, 16);
             }
-            else if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
+            else if (CanDualWieldMeleeClass(DomMelee.Class))
             {
-                EquipOffhandMelee(DomMelee, True);
-            }
-            else
-            {
-                AltMelee = FindAlternateOwnedMelee(DomMelee);
-                if (AltMelee != None)
-                    EquipOffhandMelee(AltMelee, False);
+                if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
+                {
+                    EquipOffhandMelee(DomMelee, True);
+                }
+                else
+                {
+                    AltMelee = FindAlternateOwnedMelee(DomMelee);
+                    if (AltMelee != None)
+                        EquipOffhandMelee(AltMelee, False);
+                }
             }
         }
         bOffHolsterGripPrev = (OffGrip > 0.72);
