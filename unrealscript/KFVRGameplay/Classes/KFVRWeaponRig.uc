@@ -322,10 +322,15 @@ function SyncActiveWeapon(KFWeapon Desired, optional bool bUnholster)
         return;
     }
 }
+static function bool IsUnarmedDummyWeapon(Weapon W)
+{
+    return W == None || W.IsA('Dummy_JoggingWeapon');
+}
+
 function RegisterWeapon(KFWeapon W, int Slot)
 {
     local int I;
-    if (W==None) return;
+    if (W==None || IsUnarmedDummyWeapon(W)) return;
     SanitizeWeaponAudio(W);
     if (BoundPawn!=Pawn(W.Owner))
     {
@@ -358,14 +363,16 @@ function bool ActiveFor(Weapon W) { return Active() && Gun==W; }
 function bool WantsFireFor(Weapon W) { return Gun==W && WantsFire(); }
 function UseTracked()
 {
-    local vector HitLocation,HitNormal,End;
+    local vector HitLocation,HitNormal,HandPos,End;
     local KFDoorMover Door;
     local Actor T;
     local ShopVolume S;
-    if (!Active() || PC.Pawn==None || !PC.Pawn.bCanUse || (Tracking.Flags & 2)==0) return;
-    if (PC.Pawn.Trace(HitLocation,HitNormal,Tracking.RightPosition,Tracking.HeadPosition,True)!=None) return;
-    End=Tracking.RightPosition+vector(Tracking.RightRotation)*1.4*Tracking.UnitsPerMetre;
-    Door=KFDoorMover(PC.Pawn.Trace(HitLocation,HitNormal,End,Tracking.RightPosition,True));
+    if (!bTracking || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || !PC.Pawn.bCanUse || !DominantTracked()) return;
+    HandPos = DominantHandPosition();
+    if (PC.Pawn.Trace(HitLocation,HitNormal,HandPos,Tracking.HeadPosition,True)!=None)
+        HandPos = Tracking.HeadPosition;
+    End = HandPos + vector(DominantHandRotation()) * (1.4 * Tracking.UnitsPerMetre);
+    Door = KFDoorMover(PC.Pawn.Trace(HitLocation,HitNormal,End,HandPos,True));
     if (Door!=None && Door.MyTrigger!=None)
     {
         if (bChurchHubMode && (Door.Tag == 'ChurchFrontDoors' || Door.Tag == 'ChurchSideDoors'))
@@ -373,7 +380,6 @@ function UseTracked()
         // Retain stock proximity eligibility and the trigger's lock/refire rules.
         foreach PC.Pawn.TouchingActors(class'Actor',T)
             if (T==Door.MyTrigger) { Door.MyTrigger.UsedBy(PC.Pawn); DoorUseCount++; return; }
-        return;
     }
     foreach PC.Pawn.TouchingActors(class'ShopVolume',S)
         if ((S.bCurrentlyOpen || (bChurchHubMode && S.Event == 'TraderChurch')) && !S.bAlwaysClosed && TraderReopenCooldown <= 0.0)
@@ -1488,7 +1494,10 @@ function PrepareForLevelTravel()
         Trader.ReleasePreviewResources();
     }
     if (VRMenu != None)
+    {
         VRMenu.CloseMenu();
+        VRMenu.ReleaseGalleryThumbnails();
+    }
     foreach DynamicActors(class'KFVRDroppedMag', Mag)
         if (!Mag.bDeleteMe) Mag.Destroy();
     if (ChamberReload != None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload = None; }
@@ -2945,7 +2954,7 @@ function int HandGripRole(bool Left)
 // first pair. The actors stay hidden until fresh controller input is delivered.
 function EnsureHandVisuals()
 {
-    if (HandSource==None) return;
+    if (PC == None || PC.Pawn == None) return;
     if (LeftHand==None && !bLeftHandFailed)
     {
         LeftHand=Spawn(class'KFVRHandVisual',self);
@@ -3112,7 +3121,7 @@ function SyncClientInventory()
     for (Inv=PC.Pawn.Inventory; Inv!=None; Inv=Inv.Inventory)
     {
         W=KFWeapon(Inv);
-        if (W!=None) RegisterWeapon(W, DefaultSlotFor(W));
+        if (W!=None && !IsUnarmedDummyWeapon(W)) RegisterWeapon(W, DefaultSlotFor(W));
     }
 }
 // Always show a visible 3D ammo pouch on the chest rig (Slot 7) whenever holding any
@@ -3195,7 +3204,8 @@ function UpdateHands()
     LeftPosition=Tracking.LeftPosition; LeftRotation=Tracking.LeftRotation;
     RightPosition=Tracking.RightPosition; RightRotation=Tracking.RightRotation;
     bOffhandHoldingTool=(OffhandTools!=None && OffhandTools.IsHolding());
-    if (Gun!=None && !bHolstered && (Trader==None || !Trader.bOpen) && !IsModalMenuOpen())
+    if (Gun!=None && Visual!=None && !Visual.bHidden && !bHolstered && (PC==None || PC.Pawn==None || !IsUnarmedDummyWeapon(PC.Pawn.Weapon))
+        && (Trader==None || !Trader.bOpen) && !IsModalMenuOpen())
     {
         if (!bCfgLeftHanded || Dualies(Gun)!=None)
         {
@@ -3913,6 +3923,136 @@ function PollFireModeToggle()
     bFireModePrevious = StickClick;
 }
 
+// Full interactive VR rig loop when unarmed, carrying a Story objective item (Dummy_JoggingWeapon),
+// or holding a custom weapon without a 1P skeletal mesh: keeps visible hands/forearms, Wrist PDA,
+// Visor HUD, body holsters, Use/Objective interaction, Doors, Weapon Wheel, Offhand Tools, and Fist Punch live!
+function UpdateUnarmedRig(float RealDelta)
+{
+    local int I, BestHolsterIdx;
+    local bool GripDown, UseDown, CycleDown;
+
+    ResetSupport();
+    if (ManualReload != None) ManualReload.Suspend();
+    if (ChamberReload != None) ChamberReload.ClearPose();
+    if (UniversalReload != None) UniversalReload.ClearPose();
+    if (DualMelee != None) DualMelee.ResetAll();
+    if (GenericDual != None) GenericDual.HideVisual();
+    if (WeaponEffects != None) WeaponEffects.ClearLight();
+    if (HoloSight != None) HoloSight.HideAll();
+    if (ScopeLens != None) ScopeLens.UnbindCurrent();
+    RecoilPitchDeg = 0.0; RecoilKickM = 0.0; RecoilYawDeg = 0.0; LastAmmoGun = None;
+    for (I = 0; I < InventoryCount; I++)
+    {
+        if (InventoryVisuals[I] != None)
+        {
+            InventoryVisuals[I].bHidden = True;
+            if (InventoryVisuals[I].MagazineGrip != None) InventoryVisuals[I].MagazineGrip.bHidden = True;
+            if (InventoryVisuals[I].VirtualActionProp != None) InventoryVisuals[I].VirtualActionProp.bHidden = True;
+        }
+    }
+    if (bFiring && Gun != None) Gun.ClientStopFire(0);
+    if (bAltFiring && Gun != None) Gun.ClientStopFire(1);
+    bFiring = False; bAltFiring = False;
+
+    if (StatusDisplay == None && !bStatusFailed)
+    {
+        StatusDisplay = Spawn(class'KFVRStatusDisplay', self);
+        if (StatusDisplay == None) bStatusFailed = True;
+        else if (!StatusDisplay.Initialize(self)) { StatusDisplay.Destroy(); StatusDisplay = None; bStatusFailed = True; }
+    }
+    if (EffectiveVisorSize() > 0)
+    {
+        if (VisorHUD == None && !bVisorHudFailed)
+        {
+            VisorHUD = Spawn(class'KFVRVisorHUD', self);
+            if (VisorHUD == None) bVisorHudFailed = True;
+            else if (!VisorHUD.Initialize(self)) { VisorHUD.Destroy(); VisorHUD = None; bVisorHudFailed = True; }
+        }
+        if (VisorHUD != None) VisorHUD.UpdateVisor(RealDelta);
+    }
+    else if (VisorHUD != None) VisorHUD.HideDisplay();
+
+    UpdateSirenEffect(RealDelta);
+    if (DamageIndicator != None) DamageIndicator.UpdateDisplay(RealDelta);
+
+    if (DominantTracked())
+    {
+        GripDown = DominantGrip() > 0.7;
+        if (!GripDown) bGripArmed = True;
+        if (!bRigEditMode && !bCfgRigDisabled && InventoryCount > 0 && bGripArmed && GripDown && !bGripPrevious
+            && (HolsterProps == None || !HolsterProps.IsHubRigEditorCapturingHand(bCfgLeftHanded)))
+        {
+            BestHolsterIdx = FindBestHolsterGrabIndex(DominantHandPosition());
+            if (BestHolsterIdx >= 0) SelectInventoryWeapon(BestHolsterIdx);
+        }
+        bGripPrevious = GripDown;
+
+        UseDown = (Tracking.Flags & WeaponWheelButtonMask(bCfgSwapSticks)) != 0;
+        if (!UseDown) bUseArmed = True;
+        if (Trader != None && Trader.bOpen) { bUsePrevious = UseDown; return; }
+        if (UseDown)
+        {
+            if (bUseArmed && !bUsePrevious) { CycleHoldTime = 0.0; bCycleWheelOpened = False; }
+            if (bUseArmed && InventoryCount >= 1 && !bRigEditMode)
+            {
+                CycleHoldTime += RealDelta;
+                if (!bCycleWheelOpened && CycleHoldTime >= 0.16)
+                {
+                    if (WeaponWheel == None && !bWeaponWheelFailed)
+                    {
+                        WeaponWheel = Spawn(class'KFVRWeaponWheel', self);
+                        if (WeaponWheel == None) bWeaponWheelFailed = True;
+                        else if (!WeaponWheel.Initialize(self)) { WeaponWheel.Destroy(); WeaponWheel = None; bWeaponWheelFailed = True; }
+                    }
+                    if (WeaponWheel != None) { WeaponWheel.OpenWheel(); bCycleWheelOpened = WeaponWheel.bOpen; }
+                }
+                if (WeaponWheel != None && WeaponWheel.bOpen) WeaponWheel.UpdateDisplay();
+            }
+        }
+        else
+        {
+            if (bUsePrevious && bUseArmed)
+            {
+                if (bRigEditMode) SwapRigEditProfile();
+                else if (WeaponWheel != None && WeaponWheel.bOpen) WeaponWheel.CloseWheel(True);
+                else if (!bCycleWheelOpened) { UseTracked(); UseCount++; }
+            }
+            else if (WeaponWheel != None && WeaponWheel.bOpen) WeaponWheel.CloseWheel(False);
+            CycleHoldTime = 0.0;
+            bCycleWheelOpened = False;
+        }
+        bUsePrevious = UseDown;
+
+        if (bCfgSwapSticks) CycleDown = (Tracking.Flags & 8) != 0;
+        else CycleDown = (Tracking.Flags & 4) != 0;
+        if (!CycleDown) bCycleArmed = True;
+        if (bCycleArmed && CycleDown && !bCyclePrevious && !bRigEditMode && InventoryCount > 0)
+            SelectInventoryWeapon((ActiveIndex + 1) % InventoryCount);
+        bCyclePrevious = CycleDown;
+    }
+
+    if (OffhandTools == None) OffhandTools = Spawn(class'KFVROffhandTools', self);
+    if (OffhandTools != None) OffhandTools.Update(self, RealDelta);
+    if (HolsterProps == None) HolsterProps = Spawn(class'KFVRHolsterProps', self);
+    if (HolsterProps != None) HolsterProps.UpdateHolsters(self, RealDelta);
+    if (DoorControl == None) DoorControl = Spawn(class'KFVRDoorControl', self);
+    if (DoorControl != None) DoorControl.Update(self, RealDelta);
+    if (BashAndPunch == None) BashAndPunch = Spawn(class'KFVRBashAndPunch', self);
+    if (BashAndPunch != None) BashAndPunch.Update(self, RealDelta);
+    if (Flashlight != None)
+    {
+        if (bFlashlightOn)
+        {
+            if ((Tracking.Flags & 64) != 0)
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, Tracking.HeadRotation, Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 16.0);
+            else
+                Flashlight.SetLightActive(True, Tracking.HeadPosition, GetTorsoRotation(), Tracking.UnitsPerMetre, PC.Pawn, RealDelta, 16.0);
+        }
+        else Flashlight.SetLightActive(False);
+    }
+    AppliedFrames++;
+}
+
 function UpdateRig(float Delta)
 {
     local vector X,Y,Z,Position;
@@ -4014,8 +4154,21 @@ function UpdateRig(float Delta)
             return;
         }
     }
+    // KFStoryGame Objective maps (ACTION_ChangeViewTarget / KF_StoryCheckPointVolume) can leave
+    // PC.ViewTarget pointed at PC (self) in first-person; re-anchor it cleanly onto PC.Pawn.
+    if (PC.Pawn != None && PC.Pawn.Health > 0 && !PC.bBehindView && (PC.ViewTarget == None || PC.ViewTarget == PC))
+        PC.SetViewTarget(PC.Pawn);
     if (PC.Pawn==None || PC.Pawn.Health<=0 || (Tracking.Flags & 0x40000)!=0)
     { ReleaseInput(); return; }
+    if (BoundPawn != PC.Pawn)
+    {
+        BoundPawn = PC.Pawn;
+        if (LeftHand != None) { LeftHand.Destroy(); LeftHand = None; }
+        if (RightHand != None) { RightHand.Destroy(); RightHand = None; }
+        bLeftHandFailed = False; bRightHandFailed = False;
+        bLoggedSpawnEquip = False; bLoggedNoTrack = False;
+        SpawnGraceUntil = Level.TimeSeconds + 1.5;
+    }
     if (Level.NetMode==NM_Client) SyncClientInventory();
     // Prevent flat desktop view-shake, recoil aimpunch, and nauseating FOV iron-sight zoom in VR.
     PC.ShakeOffset=vect(0,0,0); PC.ShakeRot=rot(0,0,0);
@@ -4181,7 +4334,11 @@ function UpdateRig(float Delta)
     if (TraderReopenCooldown > 0.0) TraderReopenCooldown = FMax(0.0, TraderReopenCooldown - RealDelta);
     if (TryOpenTraderOnTrigger()) return;
     PruneInventory();
-    if (Gun==None) { ReleaseInput(); return; }
+    if (Gun == None || IsUnarmedDummyWeapon(PC.Pawn.Weapon))
+    {
+        UpdateUnarmedRig(RealDelta);
+        return;
+    }
     // Never default to Frag if a real firearm/weapon is registered on a fresh spawn.
     if (Gun.Class==class'Frag' && PC.Pawn.Weapon!=Gun && InventoryCount>1)
     {
@@ -4210,7 +4367,7 @@ function UpdateRig(float Delta)
     // never spawns into a mission with empty hands while weapons sit hidden in inventory.
     if (PC.Pawn.Weapon!=Gun)
     {
-        if (KFWeapon(PC.Pawn.Weapon)!=None && PC.Pawn.Weapon.Owner==PC.Pawn && !PC.Pawn.Weapon.bDeleteMe
+        if (KFWeapon(PC.Pawn.Weapon)!=None && !IsUnarmedDummyWeapon(PC.Pawn.Weapon) && PC.Pawn.Weapon.Owner==PC.Pawn && !PC.Pawn.Weapon.bDeleteMe
             && Level.NetMode!=NM_Standalone)
         {
             RegisterWeapon(KFWeapon(PC.Pawn.Weapon), DefaultSlotFor(KFWeapon(PC.Pawn.Weapon)));
@@ -4228,15 +4385,8 @@ function UpdateRig(float Delta)
     }
     if (PC.Pawn.Weapon!=Gun)
     {
-        // Still waiting on an unattached weapon class; hide visuals cleanly until ready.
-        ResetSupport();
-        if (Flashlight!=None) Flashlight.SetLightActive(False);
-        if (WeaponEffects!=None) WeaponEffects.ClearLight();
-        RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
-        if (HoloSight!=None) HoloSight.HideAll();
-    if (ScopeLens!=None) ScopeLens.UnbindCurrent();
-        if (HolsterProps!=None) HolsterProps.HideAll();
-        for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
+        // Objective/Story item or unattached weapon class: stay live in interactive unarmed VR mode!
+        UpdateUnarmedRig(RealDelta);
         return;
     }
     if (!bLoggedSpawnEquip)
@@ -4252,7 +4402,7 @@ function UpdateRig(float Delta)
             { SelectInventoryWeapon(I); break; }
         if (Visual==None)
             for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) { SelectInventoryWeapon(I); break; }
-        if (Visual==None) { ReleaseInput(); return; }
+        if (Visual==None) { UpdateUnarmedRig(RealDelta); return; }
     }
     if (StatusDisplay==None && !bStatusFailed)
     {

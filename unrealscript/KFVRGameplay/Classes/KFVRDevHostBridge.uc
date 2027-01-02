@@ -22,11 +22,20 @@ function SanitizeWeaponAudio(KFWeapon W)
 
 function bool IsUtilityOrDefaultKnife(KFWeapon W)
 {
-    if (W == None) return True;
+    if (W == None || W.IsA('Dummy_JoggingWeapon')) return True;
     return W.Class == class'Frag'
         || W.Class == class'Knife' || KFVRTrackedKnife(W) != None
         || W.Class == class'Syringe' || KFVRTrackedSyringe(W) != None
         || W.Class == class'Welder' || KFVRTrackedWelder(W) != None;
+}
+
+function bool PawnHasStoryInventoryItem(Pawn P)
+{
+    local Inventory I;
+    if (P == None) return False;
+    for (I = P.Inventory; I != None; I = I.Inventory)
+        if (I.IsA('KF_StoryInventoryItem')) return True;
+    return False;
 }
 
 function KFWeapon PickStarterWeapon(Pawn P, KFWeapon Preferred)
@@ -39,7 +48,7 @@ function KFWeapon PickStarterWeapon(Pawn P, KFWeapon Preferred)
     for (I = P.Inventory; I != None; I = I.Inventory)
     {
         W = KFWeapon(I);
-        if (W == None || W.bDeleteMe) continue;
+        if (W == None || W.bDeleteMe || W.IsA('Dummy_JoggingWeapon')) continue;
         if (AnyWeapon == None && W.Class != class'Frag') AnyWeapon = W;
         if (KFVRTrackedSingle(W) != None || W.Class == class'Single') FallbackSingle = W;
         if (IsUtilityOrDefaultKnife(W)) continue;
@@ -88,6 +97,7 @@ function int DefaultSlotFor(KFWeapon W)
 
 function bool AttachRig(KFWeapon W)
 {
+    if (W == None || W.IsA('Dummy_JoggingWeapon')) return True;
     SanitizeWeaponAudio(W);
     if (W.Class == class'Frag') { Rig.RegisterWeapon(W, 6); return True; }
     if (KFVRTrackedWelder(W) != None)
@@ -196,6 +206,15 @@ function TickLocalHostPlayer(PlayerController PC, KFVRBodyReplica Rep, string Ur
         AttachRig(NewGun);
         if (bWasTarget) TargetWeapon = NewGun;
         bReplacedAny = True;
+    }
+
+    // Objective / Story maps may force Dummy_JoggingWeapon while carrying a 2-handed Story item;
+    // never fight KFHumanPawn_Story.AllowHoldWeapon() when a Story item is actively equipped!
+    if (PC.Pawn.Weapon != None && PC.Pawn.Weapon.IsA('Dummy_JoggingWeapon') && PawnHasStoryInventoryItem(PC.Pawn))
+    {
+        Rig.EnsureInventoryVisuals();
+        if (bNewPawn) InitializedPawn = PC.Pawn;
+        return;
     }
 
     if (bNewPawn || bReplacedAny || PC.Pawn.Weapon == None || (Rig.Gun != None && PC.Pawn.Weapon != Rig.Gun && !Rig.bHolstered && PC.Pawn.PendingWeapon == None))

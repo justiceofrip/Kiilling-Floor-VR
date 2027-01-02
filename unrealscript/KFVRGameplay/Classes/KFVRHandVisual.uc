@@ -209,7 +209,6 @@ simulated function bool InitializeGlove(Weapon Source)
     FingerBones[12]='Little1'; FingerBones[13]='Little2'; FingerBones[14]='Little3';
     if (bNativeHandMesh)
     {
-        if (KFWeapon(Source)==None) return False;
         // Native finger bones carry anatomical roll, including near-180-degree
         // right-hand frames even on fingers curled >90 deg in the bind pose.
         for (NativeFinger=0;NativeFinger<15;NativeFinger++)
@@ -220,13 +219,33 @@ simulated function bool InitializeGlove(Weapon Source)
         }
         NativePalmSpan=VSize(NativeBind[6].Origin);
         bRev0245Hand = (DynamicLoadObject("KFVRLocalHands.KFVRHandsRev0245", class'Class', True) != None);
-        KFWeapon(Source).HandleSleeveSwapping();
-        SavedNativeHandSkin = Source.Skins[KFWeapon(Source).SleeveNum];
+        SavedNativeHandSkin = None;
+        if (KFWeapon(Source) != None && !Source.IsA('Dummy_JoggingWeapon'))
+        {
+            KFWeapon(Source).HandleSleeveSwapping();
+            if (KFWeapon(Source).SleeveNum >= 0 && KFWeapon(Source).SleeveNum < Source.Skins.Length)
+                SavedNativeHandSkin = Source.Skins[KFWeapon(Source).SleeveNum];
+        }
         Skins.Length=2; Skins[0]=SavedNativeHandSkin;
         PadMaterial=new(None) class'ConstantColor';
         PadMaterial.Color.R=28; PadMaterial.Color.G=25; PadMaterial.Color.B=23; PadMaterial.Color.A=255; Skins[1]=PadMaterial;
         LastHandSpecies = None;
         SyncCharacterHandSkin();
+        // Unarmed Objective/Story map fallback: never fail hand initialization when spawned without
+        // a weapon or while carrying Dummy_JoggingWeapon — pull the stock KF1 military hand skin!
+        if (Skins[0] == None)
+        {
+            SavedNativeHandSkin = Material(DynamicLoadObject("KF_Weapons_Trip_T.hands.hands_1stP_military_diff", class'Material', True));
+            if (SavedNativeHandSkin == None)
+                SavedNativeHandSkin = Material(DynamicLoadObject("KF_Weapons_Trip_T.hands.hands_1stP_military_shdr", class'Material', True));
+            if (SavedNativeHandSkin == None)
+            {
+                GloveMaterial = new(None) class'ConstantColor';
+                GloveMaterial.Color.R=48; GloveMaterial.Color.G=46; GloveMaterial.Color.B=44; GloveMaterial.Color.A=255;
+                SavedNativeHandSkin = GloveMaterial;
+            }
+            Skins[0] = SavedNativeHandSkin;
+        }
         if (Skins[0]==None) { Log("KFVR_NATIVE_HAND_ERROR missing stock hand material"); return False; }
     }
     else

@@ -783,16 +783,32 @@ function LoadMapList(optional bool bForceRefresh)
     Log("KFVRMainMenu: discovered " $ InstalledMaps.Length $ " maps (" $ CustomMapCount() $ " custom, selected=" $ SelectedMapName $ ")");
 }
 
+// Prevent browsing custom/Steam Workshop maps from loading entire third-party .rom packages
+// (and their 50-150 MB custom .utx/.usx dependencies or broken missing textures) into 32-bit VA
+// just to fetch a gallery thumbnail! Official Survival/Objective maps and the currently loaded
+// map still display full native LevelSummary screenshots.
+static function bool ShouldLoadDiskLevelSummaryThumb(byte MapKind, bool bIsCurrentLoadedMap)
+{
+    if (bIsCurrentLoadedMap) return True;
+    return MapKind == 0 || MapKind == 1;
+}
+
 function LoadThumbForMasterIndex(int MasterIdx)
 {
     local LevelSummary LS;
     local Material M;
     local string MName;
+    local byte Kind;
+    local bool bIsCurMap;
     if (MasterIdx < 0 || MasterIdx >= InstalledMaps.Length) return;
     if (MasterIdx >= DynMapThumbnails.Length || MasterIdx >= DynMapThumbLoaded.Length) return;
     if (DynMapThumbLoaded[MasterIdx] != 0) return;
     DynMapThumbLoaded[MasterIdx] = 1;
     MName = InstalledMaps[MasterIdx];
+    Kind = 2;
+    if (MasterIdx < InstalledMapKinds.Length) Kind = InstalledMapKinds[MasterIdx];
+    bIsCurMap = (Level != None && Level.Outer != None && MName ~= string(Level.Outer.Name));
+    if (!ShouldLoadDiskLevelSummaryThumb(Kind, bIsCurMap)) return;
     // Guard against dots inside custom map filenames (e.g. KF-Doom2_v2.5) confusing UE2 Package.Object lookup!
     if (InStr(MName, ".") < 0)
     {
@@ -1476,14 +1492,18 @@ function SuspendVisuals()
 function ReleaseGalleryThumbnails()
 {
     local int I;
+    local bool bReleasedAny;
     for (I = 0; I < DynMapThumbnails.Length; I++)
     {
+        if (DynMapThumbnails[I] != None) bReleasedAny = True;
         DynMapThumbnails[I] = None;
         if (I < DynMapThumbLoaded.Length) DynMapThumbLoaded[I] = 0;
     }
     LoadedPreviewMapIndex = -1;
     if (MapPreviewMat != None && PreviewFallbackColor != None)
         MapPreviewMat.Material = PreviewFallbackColor;
+    if (bReleasedAny && Rig != None && Rig.PC != None)
+        Rig.PC.ConsoleCommand("OBJ GARBAGE");
 }
 
 function CloseMenu()

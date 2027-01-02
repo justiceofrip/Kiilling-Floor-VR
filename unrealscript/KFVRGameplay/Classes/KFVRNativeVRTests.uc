@@ -698,8 +698,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.65-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.65-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.66-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.66-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -1193,6 +1193,14 @@ function int Main(string Parms)
         && !class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("KFX.KFSmoke", 200.0, 0.65)
         && !class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("Effects_Tex.BulletHits.glowfinal", 200.0, 0.08),
         "Giant indoor flat smoke card classifier targets Church 4m rotating KFSmoke planes and spares normal combat FX");
+
+    // 49. v0.2.66: Objective (KFO-*) unarmed/Story-item VR support & custom-map thumbnail 32-bit VA protection
+    Check(class'KFVRWeaponRig'.static.IsUnarmedDummyWeapon(None)
+        && class'KFVRMainMenu'.static.ShouldLoadDiskLevelSummaryThumb(0, False)
+        && class'KFVRMainMenu'.static.ShouldLoadDiskLevelSummaryThumb(1, False)
+        && !class'KFVRMainMenu'.static.ShouldLoadDiskLevelSummaryThumb(2, False)
+        && class'KFVRMainMenu'.static.ShouldLoadDiskLevelSummaryThumb(2, True),
+        "Unarmed/Dummy_JoggingWeapon detector and custom-map 32-bit VA thumbnail guard resolve cleanly");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

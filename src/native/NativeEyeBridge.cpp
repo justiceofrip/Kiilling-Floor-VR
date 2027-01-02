@@ -274,9 +274,60 @@ void LogVaBreakdown(const char* tag) noexcept {try{
 using VirtualAllocFn=LPVOID(WINAPI*)(LPVOID,SIZE_T,DWORD,DWORD);
 VirtualAllocFn gVirtualAllocOrig=nullptr;
 std::atomic<unsigned> gBigReserveLogCount{0};
+std::atomic<unsigned> gTier0ReserveCount{0};
+std::atomic<unsigned> gTier0CappedCount{0};
 thread_local bool gInVaLog=false;
 
+static bool IsTier0ModuleName(const char* name) noexcept {
+    if(!name||!*name)return false;
+    return _stricmp(name,"tier0_s.dll")==0;
+}
+
 LPVOID WINAPI VirtualAllocDiagHook(LPVOID lpAddress,SIZE_T dwSize,DWORD flAllocationType,DWORD flProtect){
+    // Guard Killing Floor 1's 32-bit 4 GB virtual address space against Steam's tier0_s.dll
+    // CSmallBlockHeap leaking 60+ x 32 MB pure MEM_RESERVE arenas (~2.0-2.4 GB of dead VA!).
+    // Valve's tier0_s.dll (CSBHPool) checks VirtualAlloc==NULL and cleanly falls back to
+    // standard HeapAlloc (committing only the actual 1-2 MB used instead of 32 MB per arena).
+    const bool isPureBigReserve=(lpAddress==nullptr)
+        &&((flAllocationType&(MEM_RESERVE|MEM_COMMIT))==MEM_RESERVE)
+        &&(dwSize>=16u*1024u*1024u);
+    if(isPureBigReserve&&!gInVaLog){
+        gInVaLog=true;
+        void* caller=_ReturnAddress();
+        HMODULE mod=nullptr;
+        char modName[128]="unknown";
+        std::uintptr_t rva=0;
+        if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<LPCWSTR>(caller),&mod)&&mod){
+            rva=reinterpret_cast<std::uintptr_t>(caller)-reinterpret_cast<std::uintptr_t>(mod);
+            wchar_t wpath[MAX_PATH]{};
+            if(GetModuleFileNameW(mod,wpath,MAX_PATH)){
+                const wchar_t* slash=wcsrchr(wpath,L'\\');
+                const wchar_t* baseName=slash?(slash+1):wpath;
+                WideCharToMultiByte(CP_UTF8,0,baseName,-1,modName,sizeof(modName),nullptr,nullptr);
+            }
+        }
+        if(IsTier0ModuleName(modName)){
+            const unsigned curCount=gTier0ReserveCount.load(std::memory_order_relaxed);
+            const unsigned availBefore=AvailableVirtualMB();
+            if(curCount>=4u||availBefore<2048u){
+                const unsigned capped=gTier0CappedCount.fetch_add(1,std::memory_order_relaxed);
+                if(capped<8u){
+                    char buf[256]{};
+                    std::snprintf(buf,sizeof(buf),
+                        "[VA-GUARD #%u] Capped excess %s+0x%lX %uMB MEM_RESERVE (allowed=%u, availVA=%uMB -> heap fallback)",
+                        capped+1u,modName,static_cast<unsigned long>(rva),unsigned(dwSize/(1024u*1024u)),curCount,availBefore);
+                    WriteBridgeLog(buf);
+                }
+                gInVaLog=false;
+                SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                return nullptr;
+            }
+            gTier0ReserveCount.fetch_add(1,std::memory_order_relaxed);
+        }
+        gInVaLog=false;
+    }
+
     LPVOID ret=gVirtualAllocOrig(lpAddress,dwSize,flAllocationType,flProtect);
     if(ret&&(flAllocationType&MEM_RESERVE)&&dwSize>=16u*1024u*1024u&&!gInVaLog){
         const unsigned idx=gBigReserveLogCount.fetch_add(1,std::memory_order_relaxed);

@@ -186,7 +186,11 @@ std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const Activ
     std::uint32_t pawn=0;
     if(!refl.IsLivingLocalPawn(world,pawn))return {};
     const auto& o=refl.Offsets();
-    if(U32(world.controller+o.pcViewTarget)!=pawn)return {};
+    // In UE2, ViewTarget == None (0) or ViewTarget == PlayerController (self) means first-person
+    // on the local Pawn (used by KFStoryGame ACTION_ChangeViewTarget, KF_StoryCheckPointVolume,
+    // and KFPlayerController_Story respawns on Objective KFO-* maps!).
+    const std::uint32_t vt=U32(world.controller+o.pcViewTarget);
+    if(vt!=pawn&&vt!=world.controller&&vt!=0u)return {};
     TrackedBody result{};ue2::Rotator rotation{};
     if(!Read(pawn+o.actorLocation,&result.pawnLocation,12)||
        !Read(pawn+o.pawnEyeHeight,&result.eyeHeight,4)||
