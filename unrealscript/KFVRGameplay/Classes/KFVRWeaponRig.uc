@@ -1762,9 +1762,33 @@ function PostBeginPlay()
     else if (CfgVisorSize > 0) bCfgVisorHUD = True;
     PublishLiveSettings();
 }
+function int PackSirenWireBits()
+{
+    local int SirenBits, ComfortBit, DirBucket;
+    local float RelDeg, SinX;
+    local rotator HeadRot;
+    SirenBits = 0;
+    DirBucket = 7; // centered (0.0)
+    if (SirenIntensity > 0.02)
+    {
+        SirenBits = Clamp(int(SirenIntensity * 15.0 + 0.5), 1, 15);
+        if (PC != None && PC.Pawn != None && VSize(SirenSourceLoc - PC.Pawn.Location) > 2.0)
+        {
+            if ((Tracking.Flags & 64) != 0) HeadRot = Tracking.HeadRotation;
+            else HeadRot = GetTorsoRotation();
+            RelDeg = class'KFVRDamageIndicator'.static.RelativeThreatYawDeg(PC.Pawn.Location, SirenSourceLoc, HeadRot);
+            SinX = FClamp(Sin(RelDeg * 0.01745329), -1.0, 1.0);
+            DirBucket = Clamp(int((SinX + 1.0) * 7.0 + 0.5), 0, 14);
+        }
+    }
+    if (bCfgSirenComfort) ComfortBit = 1;
+    else ComfortBit = 0;
+    return (SirenBits & 15) | ((ComfortBit & 1) << 4) | ((DirBucket & 15) << 5);
+}
+
 function PublishLiveSettings()
 {
-    local int F, SirenBits;
+    local int F, PackedSiren;
     F = 0;
     if (bCfgSmoothTurn) F = F | 1;
     if (bCfgHeadMove) F = F | 2;
@@ -1772,11 +1796,10 @@ function PublishLiveSettings()
     if (bCfgSeatedMode) F = F | 8;
     F = F | ((Clamp(CfgVignetteLevel, 0, 2) & 3) << 4);
     if (bRigEditMode) F = F | 64;
-    SirenBits = 0;
-    if (!bCfgSirenComfort && SirenIntensity > 0.03)
-        SirenBits = Clamp(int(SirenIntensity * 15.0 + 0.5), 0, 15);
-    LastPublishedSirenBits = SirenBits;
-    F = F | ((SirenBits & 15) << 8);
+    PackedSiren = PackSirenWireBits();
+    LastPublishedSirenBits = PackedSiren;
+    // Bits 8..11: SirenIntensity (0..15) | Bit 12: bCfgSirenComfort | Bits 13..16: SirenDirX (0..14)
+    F = F | ((PackedSiren & 511) << 8);
     LiveSettings.Version = 1;
     LiveSettings.Flags = F;
     LiveSettings.SnapDegrees = FClamp(CfgSnapDegrees, 15.0, 90.0);
@@ -2429,21 +2452,9 @@ function UpdateSirenEffect(float RealDelta)
         SirenIntensity = FMax(0.0, SirenIntensity - RealDelta * 2.2);
     }
 
-    if (SirenIntensity > 0.03)
-    {
-        if (DamageIndicator == None && !bDamageIndicatorFailed)
-        {
-            DamageIndicator = Spawn(class'KFVRDamageIndicator', self);
-            if (DamageIndicator == None) bDamageIndicatorFailed = True;
-            else if (!DamageIndicator.Initialize(self)) { DamageIndicator.Destroy(); DamageIndicator = None; bDamageIndicatorFailed = True; }
-        }
-    }
-    if (DamageIndicator != None)
-        DamageIndicator.SetSirenState(SirenIntensity, SirenSourceLoc, bCfgSirenComfort);
-
-    NewSirenBits = 0;
-    if (!bCfgSirenComfort && SirenIntensity > 0.03)
-        NewSirenBits = Clamp(int(SirenIntensity * 15.0 + 0.5), 0, 15);
+    // Push live Siren intensity + comfort mode + directional angle to KFVRRuntime -> KFVRXrHost's
+    // full-FOV GPU HLSL acoustic distortion/blur shader (zero flat 2D planes!).
+    NewSirenBits = PackSirenWireBits();
     if (NewSirenBits != LastPublishedSirenBits)
         PublishLiveSettings();
 }

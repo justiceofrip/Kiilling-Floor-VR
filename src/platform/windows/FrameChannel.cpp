@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <objbase.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -13,15 +14,16 @@ struct Handle {
     void Set(HANDLE value){if(h)CloseHandle(h);h=value;}
 };
 struct alignas(8) Shared {
-    std::uint32_t magic=0x3243464b,version=5,bytes=880,reserved0=0;
+    std::uint32_t magic=0x3243464b,version=6,bytes=896,reserved0=0;
     std::array<std::uint8_t,16> session{};
     std::uint32_t hostPid=0,producerPid=0;
     std::uint64_t hostStarted=0,producerStarted=0;
     FrameSlot slot{};
     std::array<std::uint64_t,5> reserved{};
     ControlWire input{};HapticWire haptics{};
+    runtime::PostProcessParams postFx{};
 };
-static_assert(sizeof(Shared)==880 && offsetof(Shared,slot)==56);
+static_assert(sizeof(Shared)==896 && offsetof(Shared,slot)==56);
 std::int64_t Now(){LARGE_INTEGER n{};return QueryPerformanceCounter(&n)?n.QuadPart:0;}
 std::uint64_t Started(HANDLE process){FILETIME created{},exited{},kernel{},user{};if(!GetProcessTimes(process,&created,&exited,&kernel,&user))return 0;return (std::uint64_t(created.dwHighDateTime)<<32)|created.dwLowDateTime;}
 bool TokenBytes(const std::wstring& token,std::array<std::uint8_t,16>& bytes){
@@ -40,7 +42,7 @@ struct FrameChannel::State {
     std::int64_t frequency=0;
     ~State(){if(shared)UnmapViewOfFile(shared);}
     bool Header()const {
-        if(shared->magic!=0x3243464b||shared->version!=5||shared->bytes!=sizeof(Shared)||shared->session!=session||shared->reserved0||!shared->hostPid||!shared->hostStarted)return false;
+        if(shared->magic!=0x3243464b||shared->version!=6||shared->bytes!=sizeof(Shared)||shared->session!=session||shared->reserved0||!shared->hostPid||!shared->hostStarted)return false;
         for(auto v:shared->reserved)if(v)return false;
         return std::uint32_t(shared->slot.phase)<=std::uint32_t(Phase::Closed)&&shared->slot.consumed<=1&&(!shared->slot.consumed||shared->slot.completedId);
     }
@@ -193,6 +195,29 @@ ChannelResult FrameChannel::SendHaptics(std::uint64_t sequence,const std::array<
 std::array<xr::HapticPulse,2> FrameChannel::ReceiveHaptics()noexcept{
  std::array<xr::HapticPulse,2> pulses{};if(!state_||!state_->host)return pulses;auto& s=*state_;State::Lock lock(s);
  if(lock&&s.Peer()&&DecodeHaptics(s.shared->haptics,s.shared->input,Now(),s.lastHaptic,pulses))s.shared->haptics={};return pulses;
+}
+ChannelResult FrameChannel::SendPostProcess(const runtime::PostProcessParams& params)noexcept{
+ if(!state_||state_->host)return ChannelResult::Closed;auto& s=*state_;State::Lock lock(s,1);
+ if(!lock)return s.fault?ChannelResult::Closed:ChannelResult::Busy;if(!s.Peer())return ChannelResult::Closed;
+ runtime::PostProcessParams clean{};
+ clean.sirenIntensity=std::isfinite(params.sirenIntensity)?std::clamp(params.sirenIntensity,0.0f,1.0f):0.0f;
+ clean.sirenComfort=std::isfinite(params.sirenComfort)?std::clamp(params.sirenComfort,0.0f,1.0f):0.0f;
+ clean.sirenDirX=std::isfinite(params.sirenDirX)?std::clamp(params.sirenDirX,-1.0f,1.0f):0.0f;
+ clean.flags=params.flags;
+ s.shared->postFx=clean;return ChannelResult::Ok;
+}
+runtime::PostProcessParams FrameChannel::ReadPostProcess()noexcept{
+ runtime::PostProcessParams out{};if(!state_||!state_->host)return out;auto& s=*state_;State::Lock lock(s);
+ if(lock&&s.Peer()){
+  out=s.shared->postFx;
+  if(!std::isfinite(out.sirenIntensity))out.sirenIntensity=0.0f;
+  if(!std::isfinite(out.sirenComfort))out.sirenComfort=0.0f;
+  if(!std::isfinite(out.sirenDirX))out.sirenDirX=0.0f;
+  out.sirenIntensity=std::clamp(out.sirenIntensity,0.0f,1.0f);
+  out.sirenComfort=std::clamp(out.sirenComfort,0.0f,1.0f);
+  out.sirenDirX=std::clamp(out.sirenDirX,-1.0f,1.0f);
+ }
+ return out;
 }
 
 }

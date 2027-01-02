@@ -1,6 +1,7 @@
 #pragma once
 #include "kfvr/ipc/FrameProtocol.h"
 #include "kfvr/ipc/InputProtocol.h"
+#include "kfvr/runtime/FrameProvider.h"
 #include <memory>
 #include <string>
 namespace kfvr::ipc {
@@ -29,6 +30,8 @@ public:
     ChannelResult ReadInput(xr::ControllerFrame&,std::uint64_t& sequence,InputReadInfo* info=nullptr) noexcept;
     ChannelResult SendHaptics(std::uint64_t controlSequence,const std::array<xr::HapticPulse,2>&) noexcept;
     std::array<xr::HapticPulse,2> ReceiveHaptics() noexcept;
+    ChannelResult SendPostProcess(const runtime::PostProcessParams&) noexcept;
+    runtime::PostProcessParams ReadPostProcess() noexcept;
     // Producer: call at the verified render boundary, on the graphics thread.
     ChannelResult TryTake(FrameRequest&) noexcept;
     ChannelResult Publish(const graphics::TextureDescriptor&,const graphics::PairTicket&) noexcept;

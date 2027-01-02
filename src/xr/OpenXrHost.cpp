@@ -227,16 +227,16 @@ struct Host {
         std::cerr<<"],\"selected\":"<<req.format<<'}'<<std::endl;
         Require(req.format!=0,"Runtime has no supported RGBA8/BGRA8 swapchain format");
         const bool wantCas=(casSharpness>0)||(req.width!=nativeW)||(req.height!=nativeH);
-        if(wantCas){
-            if(!casUpscaler.Initialize(device.Get(),req.width,req.height,DXGI_FORMAT(req.format))){
-                std::cerr<<"cas_init=fallback_raw_copy"<<std::endl;
-            }
+        // Always initialize the 1-pass VR post-process/CAS pipeline so full-FOV GPU Siren acoustic
+        // refraction & blur shaders work at every render scale & CAS setting (pass-through when idle).
+        if(!casUpscaler.Initialize(device.Get(),req.width,req.height,DXGI_FORMAT(req.format))){
+            std::cerr<<"cas_init=fallback_raw_copy"<<std::endl;
         }
         swapWidth=casUpscaler.Ready()?nativeW:req.width;
         swapHeight=casUpscaler.Ready()?nativeH:req.height;
         report.outputWidth=swapWidth;
         report.outputHeight=swapHeight;
-        report.casActive=casUpscaler.Ready();
+        report.casActive=casUpscaler.Ready()&&wantCas;
         std::cerr<<"cas_active="<<(report.casActive?"true":"false")<<" output="<<swapWidth<<"x"<<swapHeight<<std::endl;
         for(unsigned eye=0;eye<2;++eye){
             XrSwapchainCreateInfo chain{XR_TYPE_SWAPCHAIN_CREATE_INFO};chain.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
@@ -409,9 +409,11 @@ struct Host {
                             }
                             submit=consumer.Copy(ticket,destinations)==graphics::TransferResult::Ok;
                             if(submit&&casUpscaler.Ready()){
+                                const auto postFx=provider?provider->CurrentPostProcess():runtime::PostProcessParams{};
+                                const float timeSec=static_cast<float>((GetTickCount64()%3600000ULL))*0.001f;
                                 bool casOk=true;
                                 for(unsigned eye=0;eye<2;++eye)
-                                    casOk&=casUpscaler.Apply(device.Get(),context.Get(),eye,swapTextures[eye],DXGI_FORMAT(report.requirements.format),swapWidth,swapHeight,casSharpness);
+                                    casOk&=casUpscaler.Apply(device.Get(),context.Get(),eye,swapTextures[eye],DXGI_FORMAT(report.requirements.format),swapWidth,swapHeight,casSharpness,postFx,timeSec);
                                 if(casOk)context->Flush();
                                 else submit=false;
                             }

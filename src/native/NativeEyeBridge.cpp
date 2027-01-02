@@ -847,12 +847,19 @@ bool SendEyeBridgeHaptics(std::uint64_t sequence,const std::array<xr::HapticPuls
     return s.channel.SendHaptics(sequence,pulses)==ipc::ChannelResult::Ok;
 }
 
+bool SendEyeBridgePostProcess(const runtime::PostProcessParams& params) noexcept {
+    if(s.closed.load(std::memory_order_acquire)||s.stop.load(std::memory_order_acquire))return false;
+    if(s.thread&&s.thread!=GetCurrentThreadId())return false;
+    return s.channel.SendPostProcess(params)==ipc::ChannelResult::Ok;
+}
+
 void StopEyeBridge() noexcept{s.stop.store(true,std::memory_order_release);}
 bool EyeBridgeClosed() noexcept{return s.closed.load(std::memory_order_acquire);}
 
 void EyeBridgeOnLevelTravel() noexcept {try{
     if(s.closed.load(std::memory_order_acquire))return;
     if(s.thread&&s.thread!=GetCurrentThreadId())return;
+    s.channel.SendPostProcess({});
     // Release UE2's default-pool stereo FAuxRenderTargets + evict D3D9POOL_MANAGED textures
     // across map travel WITHOUT destroying & recreating D3D9GpuPair's ID3D12CommandQueue
     // (recreating D3D12 command queues leaks +64-128 MB of 32-bit MEM_RESERVE arenas per

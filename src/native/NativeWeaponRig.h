@@ -30,6 +30,8 @@ struct LiveVrSettings {
     float smoothSpeedDeg=150.f;
     float heightOffsetMetres=0.f;
     float sirenTremorIntensity=0.f;
+    bool sirenComfortMode=false;
+    float sirenDirX=0.f;
 };
 
 void CaptureWeaponAnchor(const runtime::TrackingFrame& frame) noexcept;

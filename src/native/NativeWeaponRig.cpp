@@ -107,6 +107,9 @@ bool SolveCurrentHeadWorldPose(const Ue2Reflection& refl,const ActiveWorld& worl
 void ResetWeaponRigState() noexcept {
     gBoundRig=0;gAnchor=false;gControlSpace=0;gGenericAim={};
     gLiveSettings.sirenTremorIntensity=0.f;
+    gLiveSettings.sirenComfortMode=false;
+    gLiveSettings.sirenDirX=0.f;
+    SendEyeBridgePostProcess({});
 }
 
 void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,bool active) noexcept {
@@ -268,7 +271,18 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             gLiveSettings.seatedMode=(sw.flags&8)!=0;
             gLiveSettings.vignetteLevel=(sw.flags>>4)&3;
             gLiveSettings.suppressTurn=(sw.flags&64)!=0;
-            gLiveSettings.sirenTremorIntensity=static_cast<float>((sw.flags>>8)&15)/15.f;
+            const float sirenInt=static_cast<float>((sw.flags>>8)&15)/15.f;
+            const bool sirenComf=(sw.flags&0x1000)!=0;
+            const int dirBucket=static_cast<int>((sw.flags>>13)&15);
+            const float sirenDir=std::clamp((static_cast<float>(dirBucket)-7.0f)/7.0f,-1.0f,1.0f);
+            gLiveSettings.sirenTremorIntensity=sirenComf?0.f:sirenInt;
+            gLiveSettings.sirenComfortMode=sirenComf;
+            gLiveSettings.sirenDirX=sirenDir;
+            runtime::PostProcessParams pfx{};
+            pfx.sirenIntensity=sirenInt;
+            pfx.sirenComfort=sirenComf?1.f:0.f;
+            pfx.sirenDirX=sirenDir;
+            SendEyeBridgePostProcess(pfx);
             if(std::isfinite(sw.snapDegrees)&&sw.snapDegrees>=15.f&&sw.snapDegrees<=90.f)gLiveSettings.snapDegrees=sw.snapDegrees;
             if(std::isfinite(sw.smoothSpeedDeg)&&sw.smoothSpeedDeg>=45.f&&sw.smoothSpeedDeg<=360.f)gLiveSettings.smoothSpeedDeg=sw.smoothSpeedDeg;
             if(std::isfinite(sw.heightOffsetMetres)&&std::abs(sw.heightOffsetMetres)<=0.8f)gLiveSettings.heightOffsetMetres=sw.heightOffsetMetres;

@@ -18,6 +18,7 @@ public:
         return channel_.RequestPair(r,t,budgetMs_,d,p)==ChannelResult::Ok;
     }
     void PairConsumed(const graphics::PairTicket& t,bool consumed)noexcept override{channel_.Feedback(t,consumed);}
+    runtime::PostProcessParams CurrentPostProcess()noexcept override{return channel_.ReadPostProcess();}
 private:FrameChannel channel_;unsigned budgetMs_=8;
 };
 // The local provider must outlive this object. Pump only on its graphics thread,

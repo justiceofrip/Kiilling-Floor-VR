@@ -24,6 +24,7 @@ void EyeBridgePresent(bool worldValid,bool beforePresent=true) noexcept;
 bool EyeBridgeDirectPresent(void* viewportHwnd,int vpW,int vpH) noexcept;
 bool ReadEyeBridgeControls(xr::ControllerFrame&,std::uint64_t&) noexcept;
 bool SendEyeBridgeHaptics(std::uint64_t,const std::array<xr::HapticPulse,2>&) noexcept;
+bool SendEyeBridgePostProcess(const runtime::PostProcessParams&) noexcept;
 void StopEyeBridge() noexcept;
 bool EyeBridgeClosed() noexcept;
 void BridgeLogLine(const char* line) noexcept;
