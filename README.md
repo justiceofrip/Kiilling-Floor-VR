@@ -1,4 +1,6 @@
-# Kiilling Floor VR
+# Killing Floor 1 VR
+
+![Killing Floor VR](assets/kfvr_banner.png)
 
 Native OpenXR 6DoF VR mod for **original Killing Floor 1** on Windows.
 
