@@ -263,7 +263,7 @@ inline LoadingPlateImage GenerateLoadingPlate(std::uint32_t width = 1024,
         }
     }
 
-    // 2. Weathered KF1 blood-red top/bottom edge trim & brushed steel inner frame (no pixel L-brackets!)
+    // 2. Weathered KF1 blood-red top/bottom edge trim & brushed steel inner frame (matches KF1 Thick_border palette)
     const std::uint32_t border = (std::max)(4u, height / 96u);
     auto fillBgra = [&](std::uint32_t x0, std::uint32_t y0, std::uint32_t w, std::uint32_t h,
                         std::uint8_t r, std::uint8_t g, std::uint8_t b) {
@@ -276,12 +276,16 @@ inline LoadingPlateImage GenerateLoadingPlate(std::uint32_t width = 1024,
             }
         }
     };
-    fillBgra(0, 0, width, border, 152, 26, 24);
-    fillBgra(0, height - border, width, border, 152, 26, 24);
-    fillBgra(0, border, border, height - border * 2u, 62, 58, 55);
-    fillBgra(width - border, border, border, height - border * 2u, 62, 58, 55);
-    fillBgra(border + 6u, border + 6u, width - (border + 6u) * 2u, 2u, 82, 76, 72);
-    fillBgra(border + 6u, height - border - 8u, width - (border + 6u) * 2u, 2u, 82, 76, 72);
+    fillBgra(0, 0, width, border, 168, 30, 26);
+    fillBgra(0, height - border, width, border, 168, 30, 26);
+    fillBgra(0, border, border, height - border * 2u, 72, 70, 64);
+    fillBgra(width - border, border, border, height - border * 2u, 72, 70, 64);
+    // Double weathered inner bevel matching KF_InterfaceArt_tex.Menu.Thin_border
+    const std::uint32_t inset = border + 8u;
+    fillBgra(inset, inset, width - inset * 2u, 2u, 112, 110, 100);
+    fillBgra(inset, height - inset - 2u, width - inset * 2u, 2u, 112, 110, 100);
+    fillBgra(inset, inset, 2u, height - inset * 2u, 86, 84, 78);
+    fillBgra(width - inset - 2u, inset, 2u, height - inset * 2u, 86, 84, 78);
 
     // 3. Composite the player's own local Killing Floor 1 splash artwork when available
     RgbImage splash;
@@ -292,23 +296,25 @@ inline LoadingPlateImage GenerateLoadingPlate(std::uint32_t width = 1024,
         std::memcpy(raw, tmp.data(), tmp.size());
     }
 
-    // 4. Crisp anti-aliased Windows TrueType typography (zero 5x7 pixel-art bitmap font!)
+    // 4. Crisp anti-aliased Windows TrueType typography styled 1:1 with KF1 olive-parchment & crimson
     if (memDc && dib) {
         GdiFlush();
         if (hasSplash) {
-            const std::uint32_t ruleW = width * 46u / 100u;
-            fillBgra((width - ruleW) / 2u, height * 80u / 100u, ruleW, 2u, 156, 30, 28);
-            DrawGdiCenteredText(memDc, L"LOADING...", static_cast<int>(width), static_cast<int>(height * 88u / 100u),
-                                (std::max)(22, static_cast<int>(height / 14u)), FW_BOLD, L"Impact", RGB(224, 220, 206), 4);
+            const std::uint32_t ruleW = width * 54u / 100u;
+            fillBgra((width - ruleW) / 2u, height * 79u / 100u, ruleW, 2u, 168, 32, 28);
+            DrawGdiCenteredText(memDc, L"LOADING...", static_cast<int>(width), static_cast<int>(height * 87u / 100u),
+                                (std::max)(22, static_cast<int>(height / 14u)), FW_BOLD, L"Impact", RGB(232, 228, 214), 5);
+            DrawGdiCenteredText(memDc, L"KILLING FLOOR 1  //  NATIVE VR", static_cast<int>(width), static_cast<int>(height * 94u / 100u),
+                                (std::max)(13, static_cast<int>(height / 32u)), FW_SEMIBOLD, L"Arial", RGB(175, 176, 158), 3);
         } else {
             DrawGdiCenteredText(memDc, L"KILLING FLOOR", static_cast<int>(width), static_cast<int>(height * 31u / 100u),
-                                (std::max)(36, static_cast<int>(height / 7u)), FW_HEAVY, L"Impact", RGB(192, 34, 30), 6);
+                                (std::max)(36, static_cast<int>(height / 7u)), FW_HEAVY, L"Impact", RGB(198, 38, 34), 6);
             DrawGdiCenteredText(memDc, L"LOADING...", static_cast<int>(width), static_cast<int>(height * 54u / 100u),
-                                (std::max)(28, static_cast<int>(height / 10u)), FW_BOLD, L"Arial", RGB(236, 232, 220), 4);
-            const std::uint32_t ruleW = width * 42u / 100u;
-            fillBgra((width - ruleW) / 2u, height * 67u / 100u, ruleW, 2u, 156, 30, 28);
+                                (std::max)(28, static_cast<int>(height / 10u)), FW_BOLD, L"Arial", RGB(236, 234, 220), 4);
+            const std::uint32_t ruleW = width * 46u / 100u;
+            fillBgra((width - ruleW) / 2u, height * 67u / 100u, ruleW, 2u, 168, 32, 28);
             DrawGdiCenteredText(memDc, L"NATIVE VIRTUAL REALITY", static_cast<int>(width), static_cast<int>(height * 76u / 100u),
-                                (std::max)(16, static_cast<int>(height / 22u)), FW_SEMIBOLD, L"Arial", RGB(166, 162, 152), 3);
+                                (std::max)(16, static_cast<int>(height / 22u)), FW_SEMIBOLD, L"Arial", RGB(175, 176, 158), 3);
         }
         GdiFlush();
     }

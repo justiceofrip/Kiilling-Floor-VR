@@ -375,10 +375,11 @@ simulated function UpdateDisplay()
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, Step, IconW, IconH, DrawW, DrawH;
+    local int I, Step, IconW, IconH, DrawW, DrawH, X0, Y0, CW, CH;
     local float AngleRad, RingR, CardR, Cx, Cy, CardW, CardH, Px, Py, Aspect;
-    local color BorderRed, BrightRed, GoldCol, ActiveGrn, CardFill, CardEdge, NameInk, AmmoInk, IconTint;
+    local color BorderRed, BrightRed, BrassCol, OliveGrey, BoneInk, SlotTint, NameInk, AmmoInk, IconTint;
     local Material IconMat;
+    local Texture SlotTex;
 
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
@@ -386,22 +387,23 @@ simulated event RenderTexture(ScriptedTexture Tex)
     // Pure black is 100% transparent under FB_Translucent!
     Tex.DrawTile(0, 0, 1024, 1024, 0, 0, 1, 1, White, MakeColor(0, 0, 0));
 
-    BorderRed = MakeColor(192, 28, 32);
-    BrightRed = MakeColor(246, 56, 56);
-    GoldCol = MakeColor(255, 214, 102);
-    ActiveGrn = MakeColor(62, 224, 140);
+    BorderRed = MakeColor(186, 36, 32);
+    BrightRed = MakeColor(238, 62, 56);
+    BrassCol  = MakeColor(214, 182, 114);
+    OliveGrey = MakeColor(175, 176, 158);
+    BoneInk   = MakeColor(236, 234, 220);
 
-    // Subtle classic KF1 crimson outer wheel ring
+    // Subtle weathered crimson radial ring
     RingR = 354.0;
     for (Step = 0; Step < 48; Step++)
     {
         AngleRad = float(Step) * (6.2831853 / 48.0);
         Px = 512.0 + Sin(AngleRad) * RingR;
         Py = 512.0 - Cos(AngleRad) * RingR;
-        Tex.DrawTile(Px - 4.0, Py - 4.0, 8.0, 8.0, 0, 0, 1, 1, White, MakeColor(96, 18, 22));
+        Tex.DrawTile(Px - 3.0, Py - 3.0, 6.0, 6.0, 0, 0, 1, 1, White, MakeColor(102, 26, 24));
     }
 
-    // Draw each equipped weapon as a radial KF1 crimson-framed card with name, stock weapon silhouette icon, and ammo!
+    // 1:1 Stock Killing Floor 1 inventory weapon slot cards (HUD_Rectangel_W_Stroke / HUD_Rectangel_selected)!
     CardW = 248.0;
     CardH = 148.0;
     CardR = 354.0;
@@ -413,99 +415,107 @@ simulated event RenderTexture(ScriptedTexture Tex)
         AngleRad = float(I) * (6.2831853 / float(SliceCount));
         Cx = 512.0 + Sin(AngleRad) * CardR;
         Cy = 512.0 - Cos(AngleRad) * CardR;
+        X0 = int(Cx - CardW * 0.5);
+        Y0 = int(Cy - CardH * 0.5);
+        CW = int(CardW);
+        CH = int(CardH);
 
-        CardFill = MakeColor(32, 12, 14);
-        CardEdge = BorderRed;
-        NameInk = MakeColor(238, 240, 244);
-        AmmoInk = GoldCol;
-        IconTint = MakeColor(216, 222, 228);
+        SlotTex  = KFWeapSlotTex;
+        SlotTint = MakeColor(186, 182, 174);
+        NameInk  = BoneInk;
+        AmmoInk  = OliveGrey;
+        IconTint = MakeColor(216, 214, 204);
 
         if (ActiveSlice == I)
         {
-            CardFill = MakeColor(14, 48, 28);
-            CardEdge = ActiveGrn;
-            IconTint = MakeColor(232, 255, 240);
+            SlotTint = MakeColor(224, 198, 178);
+            AmmoInk  = BrassCol;
+            IconTint = BoneInk;
         }
         if (HoverSlice == I)
         {
-            CardFill = MakeColor(156, 24, 28);
-            CardEdge = GoldCol;
-            NameInk = MakeColor(255, 255, 255);
-            AmmoInk = MakeColor(255, 238, 168);
+            if (KFWeapSlotSelTex != None) SlotTex = KFWeapSlotSelTex;
+            SlotTint = MakeColor(246, 118, 108);
+            NameInk  = MakeColor(255, 255, 255);
+            AmmoInk  = BrightRed;
             IconTint = MakeColor(255, 255, 255);
         }
 
-        // Classic KF1 double-border card frame
-        Tex.DrawTile(Cx - CardW * 0.5 - 3.0, Cy - CardH * 0.5 - 3.0, CardW + 6.0, CardH + 6.0, 0, 0, 1, 1, White, CardEdge);
-        Tex.DrawTile(Cx - CardW * 0.5, Cy - CardH * 0.5, CardW, CardH, 0, 0, 1, 1, White, CardFill);
-        Tex.DrawTile(Cx - CardW * 0.5, Cy - CardH * 0.5, CardW, 6.0, 0, 0, 1, 1, White, CardEdge);
+        if (SlotTex != None && SlotTex.USize > 0 && SlotTex.VSize > 0)
+        {
+            Tex.DrawTile(X0, Y0, CW, CH, 0, 0, SlotTex.USize, SlotTex.VSize, SlotTex, SlotTint);
+        }
+        else
+        {
+            DrawKFSectionBox(Tex, X0, Y0, CW, CH, 0, HoverSlice == I, ActiveSlice == I);
+        }
+        if (ActiveSlice == I && HoverSlice != I)
+            Tex.DrawTile(X0 + 8, Y0 + 4, CW - 16, 3, 0, 0, 1, 1, White, BrassCol);
 
         // Top: Weapon Name
-        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 8.0), int(Cy - CardH * 0.5 + 8.0), int(CardW - 16.0), 34,
-            SliceNames[I], TextFont, NameInk, True);
+        DrawFittedText(Tex, X0 + 10, Y0 + 8, CW - 20, 34, SliceNames[I], TextFont, NameInk, True);
 
-        // Middle: Stock KF1 weapon icon below the name for instant mid-combat recognition!
+        // Middle: Stock KF1 weapon silhouette icon
         IconMat = SliceIcons[I];
         if (IconMat != None && IconMat.MaterialUSize() > 0 && IconMat.MaterialVSize() > 0)
         {
             IconW = IconMat.MaterialUSize();
             IconH = IconMat.MaterialVSize();
             Aspect = FClamp(float(IconW) / FMax(1.0, float(IconH)), 0.5, 3.0);
-            DrawH = 64;
+            DrawH = 62;
             DrawW = int(float(DrawH) * Aspect);
-            if (DrawW > int(CardW - 24.0))
+            if (DrawW > CW - 24)
             {
-                DrawW = int(CardW - 24.0);
+                DrawW = CW - 24;
                 DrawH = Max(24, int(float(DrawW) / Aspect));
             }
-            Tex.DrawTile(Cx - float(DrawW) * 0.5, Cy - 28.0 + (64.0 - float(DrawH)) * 0.5, DrawW, DrawH, 0, 0, IconW, IconH, IconMat, IconTint);
+            Tex.DrawTile(Cx - float(DrawW) * 0.5, Cy - 28.0 + (62.0 - float(DrawH)) * 0.5, DrawW, DrawH, 0, 0, IconW, IconH, IconMat, IconTint);
         }
 
         // Bottom: Live Ammo Count
-        DrawFittedText(Tex, int(Cx - CardW * 0.5 + 8.0), int(Cy + CardH * 0.5 - 38.0), int(CardW - 16.0), 32,
-            SliceAmmo[I], SmallFont, AmmoInk, True);
+        DrawFittedText(Tex, X0 + 10, Y0 + CH - 38, CW - 20, 32, SliceAmmo[I], SmallFont, AmmoInk, True);
     }
 
-    // Center hub: hovered weapon summary or CANCEL
-    Tex.DrawTile(370, 412, 284, 200, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(374, 416, 276, 192, 0, 0, 1, 1, White, MakeColor(24, 10, 12));
-    Tex.DrawTile(374, 416, 276, 8, 0, 0, 1, 1, White, BrightRed);
+    // Center hub: 1:1 stock Killing Floor 1 bordered steel box + bio emblem!
+    DrawKFSectionBox(Tex, 368, 410, 288, 204, 0, HoverSlice >= 0);
+    if (KFBioCircleTex != None && HoverSlice < 0)
+        Tex.DrawTile(474, 422, 76, 76, 0, 0, KFBioCircleTex.USize, KFBioCircleTex.VSize, KFBioCircleTex, MakeColor(112, 26, 24));
 
     if (HoverSlice >= 0 && HoverSlice < SliceCount)
     {
         if (Rig != None && Rig.bCfgSwapSticks)
         {
             if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
-                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO HOLSTER", SmallFont, GoldCol, True);
+                DrawFittedText(Tex, 384, 428, 256, 30, "RELEASE X TO HOLSTER", SmallFont, BrassCol, True);
             else
-                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE X TO EQUIP", SmallFont, GoldCol, True);
+                DrawFittedText(Tex, 384, 428, 256, 30, "RELEASE X TO EQUIP", SmallFont, BrassCol, True);
         }
         else
         {
             if (SliceInvIndices[HoverSlice] == EmptyHandsSentinel())
-                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE A TO HOLSTER", SmallFont, GoldCol, True);
+                DrawFittedText(Tex, 384, 428, 256, 30, "RELEASE A TO HOLSTER", SmallFont, BrassCol, True);
             else
-                DrawFittedText(Tex, 384, 434, 256, 32, "RELEASE A TO EQUIP", SmallFont, GoldCol, True);
+                DrawFittedText(Tex, 384, 428, 256, 30, "RELEASE A TO EQUIP", SmallFont, BrassCol, True);
         }
-        DrawFittedText(Tex, 384, 470, 256, 62, SliceNames[HoverSlice], TitleFont, MakeColor(255, 255, 255), True);
-        DrawFittedText(Tex, 384, 540, 256, 48, SliceAmmo[HoverSlice], KFBodyFont, BrightRed, True);
+        DrawFittedText(Tex, 384, 466, 256, 62, SliceNames[HoverSlice], KFSubFont, MakeColor(255, 255, 255), True);
+        DrawFittedText(Tex, 384, 538, 256, 48, SliceAmmo[HoverSlice], KFBodyFont, BrightRed, True);
     }
     else
     {
-        DrawFittedText(Tex, 384, 444, 256, 40, "WEAPON WHEEL", KFBodyFont, BrightRed, True);
+        DrawFittedText(Tex, 384, 444, 256, 42, "WEAPON WHEEL", KFSubFont, BrightRed, True);
         if (Rig != None && Rig.bCfgSwapSticks)
-            DrawFittedText(Tex, 384, 492, 256, 44, "AIM & RELEASE X", TextFont, MakeColor(224, 228, 234), True);
+            DrawFittedText(Tex, 384, 494, 256, 42, "AIM + RELEASE X", TextFont, BoneInk, True);
         else
-            DrawFittedText(Tex, 384, 492, 256, 44, "AIM & RELEASE A", TextFont, MakeColor(224, 228, 234), True);
-        DrawFittedText(Tex, 384, 542, 256, 40, "(CENTER = CANCEL)", SmallFont, MakeColor(168, 174, 184), True);
+            DrawFittedText(Tex, 384, 494, 256, 42, "AIM + RELEASE A", TextFont, BoneInk, True);
+        DrawFittedText(Tex, 384, 542, 256, 38, "(CENTER = CANCEL)", SmallFont, OliveGrey, True);
     }
 
     // Crisp laser reticle dot
     if (CursorU >= 0.0)
     {
-        Tex.DrawTile(CursorU * 1024.0 - 14.0, CursorV * 1024.0 - 2.0, 28.0, 4.0, 0, 0, 1, 1, White, BrightRed);
-        Tex.DrawTile(CursorU * 1024.0 - 2.0, CursorV * 1024.0 - 14.0, 4.0, 28.0, 0, 0, 1, 1, White, BrightRed);
-        Tex.DrawTile(CursorU * 1024.0 - 4.0, CursorV * 1024.0 - 4.0, 8.0, 8.0, 0, 0, 1, 1, White, GoldCol);
+        Tex.DrawTile(CursorU * 1024.0 - 12.0, CursorV * 1024.0 - 2.0, 24.0, 4.0, 0, 0, 1, 1, White, BrightRed);
+        Tex.DrawTile(CursorU * 1024.0 - 2.0, CursorV * 1024.0 - 12.0, 4.0, 24.0, 0, 0, 1, 1, White, BrightRed);
+        Tex.DrawTile(CursorU * 1024.0 - 3.0, CursorV * 1024.0 - 3.0, 6.0, 6.0, 0, 0, 1, 1, White, BoneInk);
     }
 }
 

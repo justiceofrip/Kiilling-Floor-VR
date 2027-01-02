@@ -874,6 +874,21 @@ function EnsurePerkIcons()
     }
 }
 
+function float CurrentPerkProgressFor(int PerkIdx)
+{
+    local class<KFVeterancyTypes> Vet;
+    local KFPlayerController KFPC;
+    local KFSteamStatsAndAchievements Stats;
+    Vet = PerkClassAt(PerkIdx);
+    if (Vet == None || Rig == None || Rig.PC == None) return 0.0;
+    KFPC = KFPlayerController(Rig.PC);
+    if (KFPC == None) return 0.0;
+    Stats = KFSteamStatsAndAchievements(KFPC.SteamStatsAndAchievements);
+    if (Stats != None && Stats.bInitialized)
+        return FClamp(Stats.GetPerkProgress(Vet.default.PerkIndex), 0.0, 1.0);
+    return 0.0;
+}
+
 function int CurrentPerkLevelFor(int PerkIdx)
 {
     local class<KFVeterancyTypes> Vet;
@@ -2776,36 +2791,36 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     local bool bCanHostEdit, bHasForceStart, bOtherReady, bOtherVR;
     local string PlatformTag;
 
-    Crimson   = MakeColor(196, 38, 34);
-    Parchment = MakeColor(212, 210, 196);
-    MutedInk  = MakeColor(148, 145, 138);
-    ReadyInk  = MakeColor(238, 234, 222);
-    AmberInk  = MakeColor(212, 204, 186);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(142, 142, 130);
+    ReadyInk  = MakeColor(236, 234, 220);
+    AmberInk  = MakeColor(214, 182, 114);
     bCanHostEdit = CanEditHostMatchSettings(Level.NetMode);
     bHasForceStart = CanForceStartMatch(Level.NetMode);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 112);
-    DrawFittedText(Tex, 38, 14, 600, 24, "KILLING FLOOR  //  WEST LONDON CHURCH HUB", SmallFont, MutedInk);
+    DrawFittedText(Tex, 38, 14, 600, 24, "KILLING FLOOR  -  WEST LONDON CHURCH HUB", SmallFont, MutedInk);
     if (Level.NetMode == NM_ListenServer)
         DrawFittedText(Tex, 38, 40, 620, 60, "CO-OP HOST LOBBY", KFTitleFont, Crimson);
     else if (Level.NetMode == NM_Client)
         DrawFittedText(Tex, 38, 40, 620, 60, "CO-OP MATCH LOBBY", KFTitleFont, Crimson);
     else if (bLobbySandboxMode)
-        DrawFittedText(Tex, 38, 40, 620, 60, "SANDBOX / FIRING RANGE", KFTitleFont, AmberInk);
+        DrawFittedText(Tex, 38, 40, 620, 60, "SANDBOX - FIRING RANGE", KFTitleFont, AmberInk);
     else
         DrawFittedText(Tex, 38, 40, 620, 60, "SOLO MATCH LOBBY", KFTitleFont, Crimson);
 
-    // Top-right Ready / Countdown Status Badge (1:1 KF1 steel box)
+    // Top-right Ready / Countdown Status Badge (1:1 KF1 dark steel & dried blood)
     if (LobbyCountdown > 0.05)
     {
         SecsLeft = Max(1, int(LobbyCountdown + 0.99));
         DrawKFButton(Tex, 680, 24, 308, 64, False, True, False, 1);
-        DrawFittedText(Tex, 692, 30, 284, 52, "DEPLOYING (" $ SecsLeft $ "s)", KFSubFont, MakeColor(240, 255, 236), True);
+        DrawFittedText(Tex, 692, 30, 284, 52, "DEPLOYING (" $ SecsLeft $ "s)", KFSubFont, ReadyInk, True);
     }
     else if (bLobbyReady)
     {
         DrawKFButton(Tex, 680, 24, 308, 64, False, True, False, 1);
-        DrawFittedText(Tex, 692, 30, 284, 52, "READY  (WAITING)", KFSubFont, MakeColor(240, 255, 236), True);
+        DrawFittedText(Tex, 692, 30, 284, 52, "READY  (WAITING)", KFSubFont, ReadyInk, True);
     }
     else
     {
@@ -2966,11 +2981,12 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
         PIcon = PerkGoldIcons[Clamp(MenuPerkIndex, 0, 6)];
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
         Tex.DrawTile(666, 218, 56, 56, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 248, 244));
-    DrawFittedText(Tex, 730, 216, 242, 34, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(246, 246, 238));
-    DrawFittedText(Tex, 730, 252, 242, 26, "PERK LEVEL " $ PerkLv, SmallFont, AmberInk);
+    DrawFittedText(Tex, 730, 214, 242, 32, PerkNameAt(MenuPerkIndex), KFBodyFont, ReadyInk);
+    DrawFittedText(Tex, 730, 246, 242, 22, "PERK LEVEL " $ PerkLv, SmallFont, AmberInk);
+    DrawKFProgressBar(Tex, 730, 270, 242, 14, CurrentPerkProgressFor(MenuPerkIndex), Crimson);
 
-    DrawKFItemBar(Tex, 666, 288, 306, 44, HoverRow == 10);
-    DrawFittedText(Tex, 676, 290, 286, 40, "CLICK PORTRAIT TO CHANGE SKIN", SmallFont, Parchment, True);
+    DrawKFItemBar(Tex, 666, 294, 306, 40, HoverRow == 10);
+    DrawFittedText(Tex, 676, 296, 286, 36, "CLICK PORTRAIT TO CHANGE SKIN", SmallFont, Parchment, True);
 
     // Base-Game Class Stat Boosts Box (X=520..976, Y=348..674)
     Tex.DrawTile(520, 346, 456, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
@@ -3158,7 +3174,7 @@ simulated function DrawJoinScreen(ScriptedTexture Tex, color GoldCol)
     }
 
     DrawKFButton(Tex, 44, 780, 542, 102, HoverRow == 20, False, False, 1);
-    Ink = MakeColor(186, 228, 174); if (HoverRow == 20) Ink = MakeColor(255, 255, 255);
+    Ink = MakeColor(236, 234, 220); if (HoverRow == 20) Ink = MakeColor(255, 255, 255);
     DrawFittedText(Tex, 62, 790, 506, 82, "CONNECT TO SERVER", KFTitleFont, Ink, True);
 
     DrawKFButton(Tex, 614, 780, 366, 102, HoverRow == 21, False, False, 3);
@@ -3209,9 +3225,9 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
     local Material Portrait;
     local string HoverName, BackLabel;
 
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(142, 142, 130);
     TotalChars = CharRecords.Length;
     MaxRow = Max(0, TotalGridRows(TotalChars) - GALLERY_VISIBLE_ROWS);
     CharScrollRow = Clamp(CharScrollRow, 0, MaxRow);
@@ -3239,7 +3255,7 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
         TileX = 36 + Col * 282; TileY = 162 + Row * 240;
         DrawKFSectionBox(Tex, TileX, TileY, 266, 226, 0, HoverGalleryTile == I, Idx == CharIndex);
         Ink = Parchment;
-        if (Idx == CharIndex) Ink = MakeColor(188, 228, 174);
+        if (Idx == CharIndex) Ink = MakeColor(236, 234, 220);
         if (HoverGalleryTile == I) Ink = MakeColor(255, 255, 255);
         Tex.DrawTile(TileX + 8, TileY + 8, 250, 168, 0, 0, 1, 1, White, MakeColor(14, 13, 13));
         Portrait = CharacterPortraitAt(Idx);
@@ -3251,7 +3267,7 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
         if (Idx == CharIndex)
         {
             DrawKFButton(Tex, TileX + 8, TileY + 8, 118, 28, False, True, False, 1);
-            DrawFittedText(Tex, TileX + 12, TileY + 9, 110, 26, "SELECTED", TinyFont, MakeColor(240, 255, 236), True);
+            DrawFittedText(Tex, TileX + 12, TileY + 9, 110, 26, "SELECTED", TinyFont, MakeColor(236, 234, 220), True);
         }
         DrawFittedText(Tex, TileX + 10, TileY + 180, 246, 40, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, Ink, True);
     }
@@ -3269,7 +3285,7 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
     if (CharReturnScreen == SCR_OPTIONS_LIST) BackLabel = "< OPTIONS";
     else BackLabel = "< DONE / LOBBY";
     DrawKFButton(Tex, 688, 894, 300, 88, HoverGalleryNav == 2, False, False, 1);
-    Ink = MakeColor(186, 228, 174); if (HoverGalleryNav == 2) Ink = MakeColor(255, 255, 255);
+    Ink = MakeColor(236, 234, 220); if (HoverGalleryNav == 2) Ink = MakeColor(255, 255, 255);
     DrawFittedText(Tex, 700, 897, 276, 82, BackLabel, KFSubFont, Ink, True);
     DrawCrosshair(Tex, GoldCol);
 }
@@ -3284,10 +3300,10 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
     local array<string> EffectLines;
 
     EnsurePerkIcons();
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
-    ReadyInk  = MakeColor(168, 218, 154);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(142, 142, 130);
+    ReadyInk  = MakeColor(236, 234, 220);
 
     PreviewIdx = MenuPerkIndex;
     if (HoverRow >= 0 && HoverRow < 7) PreviewIdx = HoverRow;
@@ -3306,7 +3322,7 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
         Lv = CurrentPerkLevelFor(I);
         DrawKFItemBar(Tex, 36, YPos, 456, 90, HoverRow == I, I == MenuPerkIndex);
         Ink = Parchment; SubInk = MutedInk;
-        if (I == MenuPerkIndex) { Ink = ReadyInk; SubInk = MakeColor(190, 216, 180); }
+        if (I == MenuPerkIndex) { Ink = ReadyInk; SubInk = GoldCol; }
         if (HoverRow == I) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
 
         PIcon = PerkIcons[I];
@@ -3321,7 +3337,7 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
         if (I == MenuPerkIndex)
         {
             DrawKFButton(Tex, 382, YPos + 27, 96, 36, False, True, False, 1);
-            DrawFittedText(Tex, 384, YPos + 28, 92, 34, "ACTIVE", SmallFont, MakeColor(240, 255, 236), True);
+            DrawFittedText(Tex, 384, YPos + 28, 92, 34, "ACTIVE", SmallFont, ReadyInk, True);
         }
     }
 
@@ -3334,12 +3350,13 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
         Tex.DrawTile(533, 197, 78, 78, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 248, 244));
 
-    DrawFittedText(Tex, 632, 190, 340, 44, PerkNameAt(PreviewIdx), KFTitleFont, MakeColor(246, 246, 238));
-    DrawFittedText(Tex, 632, 236, 340, 28, "PERK LEVEL " $ PreviewLv, SmallFont, GoldCol);
+    DrawFittedText(Tex, 632, 188, 340, 42, PerkNameAt(PreviewIdx), KFTitleFont, ReadyInk);
+    DrawFittedText(Tex, 632, 232, 340, 24, "PERK LEVEL " $ PreviewLv, SmallFont, GoldCol);
+    DrawKFProgressBar(Tex, 632, 258, 336, 16, CurrentPerkProgressFor(PreviewIdx), Crimson);
     if (PreviewIdx == MenuPerkIndex)
-        DrawFittedText(Tex, 632, 266, 340, 24, "CURRENTLY EQUIPPED", SmallFont, ReadyInk);
+        DrawFittedText(Tex, 632, 276, 340, 20, "CURRENTLY EQUIPPED", TinyFont, ReadyInk);
     else
-        DrawFittedText(Tex, 632, 266, 340, 24, "CLICK LEFT ROW TO EQUIP", SmallFont, MutedInk);
+        DrawFittedText(Tex, 632, 276, 340, 20, "CLICK LEFT ROW TO EQUIP", TinyFont, MutedInk);
 
     Tex.DrawTile(522, 298, 452, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
     Tex.DrawTile(522, 306, 452, 34, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
@@ -3380,10 +3397,10 @@ simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
     local string MapDisp, StatLine, LeadMap, VoteBanner;
     local int LeadVotes, TotalPlayers, CdSec, CurWave, FinalWave, Kills;
 
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
-    ReadyInk  = MakeColor(168, 218, 154);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(142, 142, 130);
+    ReadyInk  = MakeColor(236, 234, 220);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 210);
     if (MatchEndType == 2)
@@ -3451,11 +3468,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     local byte BtnAccent;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    GoldCol   = MakeColor(216, 210, 194);
-    Crimson   = MakeColor(196, 38, 34);
-    Parchment = MakeColor(212, 210, 196);
-    MutedInk  = MakeColor(148, 145, 138);
-    ReadyInk  = MakeColor(238, 234, 222);
+    GoldCol   = MakeColor(214, 182, 114);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(142, 142, 130);
+    ReadyInk  = MakeColor(236, 234, 220);
 
     if (ActiveScreen == SCR_MATCH_END) { DrawMatchEndScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
@@ -3578,7 +3595,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
             else if (Idx == MapIndex)
             {
                 DrawKFButton(Tex, TileX + 6, TileY + 6, 114, 26, False, True, False, 1);
-                DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, MakeColor(240, 255, 236), True);
+                DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, ReadyInk, True);
             }
             if (InstalledMapKinds[Idx] == 2)
             {
@@ -3703,10 +3720,20 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (ActiveScreen == SCR_MAIN && KFLogoMat != None && KFLogoMat.MaterialUSize() > 0 && KFLogoMat.MaterialVSize() > 0)
     {
-        // Authentic 1:1 Killing Floor 1 full-banner logo header (spans ~90% of header width like KFMainMenu.uc!)
-        DrawClassicKFPanel(Tex, 1024, 1024, 204);
-        Tex.DrawTile(48, 0, 928, 198, 0, 0, KFLogoMat.MaterialUSize(), KFLogoMat.MaterialVSize(), KFLogoMat, MakeColor(255, 255, 255));
-        DrawFittedText(Tex, 48, 166, 928, 30, HintLine, SmallFont, MutedInk, True);
+        // Authentic 1:1 Killing Floor 1 Main Menu: darkened stock horror menu artwork + film grain +
+        // edge-to-edge cropped bloody KILLING FLOOR banner logo filling the full top header!
+        DrawClassicKFPanel(Tex, 1024, 1024, 210);
+        if (KFMenuBgMat != None && KFMenuBgMat.MaterialUSize() > 0 && KFMenuBgMat.MaterialVSize() > 0)
+            Tex.DrawTile(16, 212, 992, 796, 0, 0, KFMenuBgMat.MaterialUSize(), KFMenuBgMat.MaterialVSize(), KFMenuBgMat, MakeColor(52, 48, 46));
+        if (KFGrimeTex != None)
+            Tex.DrawTile(16, 212, 992, 796, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(58, 54, 50));
+        if (KFBorderTex != None)
+            Draw9Slice(Tex, KFBorderTex, 0, 0, 1024, 1024, 28, 24, MakeColor(206, 204, 192));
+        Tex.DrawTile(20, 6, 984, 172,
+            0, int(float(KFLogoMat.MaterialVSize()) * 0.14),
+            KFLogoMat.MaterialUSize(), int(float(KFLogoMat.MaterialVSize()) * 0.72),
+            KFLogoMat, MakeColor(255, 255, 255));
+        DrawFittedText(Tex, 48, 174, 928, 30, HintLine, SmallFont, Parchment, True);
     }
     else
     {
@@ -3721,33 +3748,32 @@ simulated event RenderTexture(ScriptedTexture Tex)
         YPos = StartY + I * Pitch;
         bDisabledRow = (ActiveScreen == SCR_MAIN && IsMainMenuRowDisabled(I, Level.NetMode));
         BtnAccent = 0;
-        Ink = Parchment;
-        ValInk = MakeColor(242, 236, 214);
-        SubInk = MutedInk;
+        Ink = ReadyInk;
+        ValInk = GoldCol;
+        SubInk = Parchment;
 
         if (bDisabledRow)
         {
             Ink = MakeColor(112, 110, 106);
             SubInk = MakeColor(86, 84, 82);
         }
-        else if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
+        else if (ActiveScreen == SCR_MAIN && I == 0)
         {
-            Ink = MakeColor(242, 238, 226);
-            SubInk = MakeColor(172, 168, 158);
-        }
-        else if (ActiveScreen == SCR_MAIN && I == 1)
-        {
-            Ink = MakeColor(226, 222, 210);
-            SubInk = MutedInk;
+            Ink = MakeColor(248, 246, 236);
+            SubInk = Parchment;
         }
         if (!bDisabledRow && HoverRow == I)
         {
             Ink = MakeColor(255, 255, 255);
-            ValInk = MakeColor(255, 244, 238);
-            SubInk = MakeColor(232, 226, 216);
+            ValInk = MakeColor(255, 244, 224);
+            SubInk = MakeColor(238, 234, 224);
         }
 
-        DrawKFButton(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, False, bDisabledRow, BtnAccent);
+        // Authentic 1:1 stock KFMainMenu frameless text rows with crimson hover wash on Main/Pause/Options Hub!
+        if (ActiveScreen == SCR_MAIN || ActiveScreen == SCR_PAUSE || ActiveScreen == SCR_OPTIONS_HUB)
+            DrawKFMainMenuRow(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, bDisabledRow);
+        else
+            DrawKFButton(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, False, bDisabledRow, BtnAccent);
 
         if (Count <= 5 && SimpleSubs[I] != "")
         {

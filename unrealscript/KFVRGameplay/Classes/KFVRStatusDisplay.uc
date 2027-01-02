@@ -26,7 +26,9 @@ var Texture KFButtonTex, KFButtonHoverTex, KFButtonPressTex, KFButtonDisabledTex
 var Texture KFItemBarTex, KFItemBarHoverTex, KFItemBarDisabledTex;
 var Texture KFItemBoxTex, KFItemBoxHoverTex, KFPerkBoxTex, KFPerkBoxUnselTex;
 var Texture KFTabTex, KFTabBotTex, KFLogoTex;
-var Material KFLogoMat;
+var Texture KFHudBoxTex, KFWeapSlotTex, KFWeapSlotSelTex, KFProgressTex, KFBioCircleTex;
+var Texture PdaIconHealth, PdaIconShield, PdaIconDosh, PdaIconWeight;
+var Material KFLogoMat, KFMenuBgMat;
 var bool bDual, bMelee, bBossActive, bTraderOpenNow, bHasTraderTarget;
 var float HealthFraction, ArmorFraction, BossFraction, AttachmentError;
 var vector ExpectedPosition;
@@ -116,6 +118,19 @@ simulated function bool Initialize(KFVRWeaponRig R)
     KFTabBotTex         = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Tabdark_Bottom", class'Texture', True));
     KFLogoMat           = Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True));
     KFLogoTex           = Texture(DynamicLoadObject("KillingFloorHUD.KFStart", class'Texture', True));
+    KFHudBoxTex         = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Box_128x64", class'Texture', True));
+    KFWeapSlotTex       = Texture(DynamicLoadObject("KillingFloorHUD.HUD.HUD_Rectangel_W_Stroke", class'Texture', True));
+    KFWeapSlotSelTex    = Texture(DynamicLoadObject("KillingFloorHUD.HUD.HUD_Rectangel_selected", class'Texture', True));
+    KFProgressTex       = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Progress", class'Texture', True));
+    KFBioCircleTex      = Texture(DynamicLoadObject("KillingFloorHud.HUD.HUD_Bio_Circle", class'Texture', True));
+    KFMenuBgMat         = UnwrapDrawableMaterial(Material(DynamicLoadObject("KillingFloorHUD.MainMenu.kf_menu_seq", class'Material', True)));
+    if (Class == class'KFVRStatusDisplay')
+    {
+        PdaIconHealth = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Medical_Cross", class'Texture', True));
+        PdaIconShield = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Shield", class'Texture', True));
+        PdaIconDosh   = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Pound_Symbol", class'Texture', True));
+        PdaIconWeight = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Weight", class'Texture', True));
+    }
 
     // Rugged 3D Wrist PDA casing + 5 raised physical bezel buttons + wrist strap (wrist PDA only)
     if (Class == class'KFVRStatusDisplay')
@@ -194,66 +209,131 @@ simulated function Draw9Slice(ScriptedTexture Tex, Texture Src, int X, int Y, in
         Tex.DrawTile(X + DE, Y + DE, MidW, MidH, SE, SE, SMidU, SMidV, Src, Tint);
 }
 
+static function Material UnwrapDrawableMaterial(Material M)
+{
+    local int Depth;
+    for (Depth = 0; Depth < 4 && M != None; Depth++)
+    {
+        if (M.MaterialUSize() > 0 && M.MaterialVSize() > 0) return M;
+        if (MaterialSequence(M) != None && MaterialSequence(M).SequenceItems.Length > 0 && MaterialSequence(M).SequenceItems[0].Material != None)
+            M = MaterialSequence(M).SequenceItems[0].Material;
+        else if (Modifier(M) != None && Modifier(M).Material != None)
+            M = Modifier(M).Material;
+        else if (Shader(M) != None && Shader(M).Diffuse != None)
+            M = Shader(M).Diffuse;
+        else break;
+    }
+    return M;
+}
+
 // 1:1 Stock Killing Floor 1 dark weathered-steel panel (Thick_border + subtle menu_grime + Thin_border divider)
 simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
 {
     local color PanelBg, HeaderBg, FrameTint;
     if (Tex == None || White == None) return;
-    PanelBg   = MakeColor(18, 17, 17);
-    HeaderBg  = MakeColor(28, 22, 22);
-    FrameTint = MakeColor(218, 214, 206);
+    PanelBg   = MakeColor(16, 16, 15);
+    HeaderBg  = MakeColor(26, 20, 19);
+    FrameTint = MakeColor(206, 204, 192);
 
     Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
     if (KFGrimeTex != None)
-        Tex.DrawTile(8, 8, W - 16, H - 16, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(44, 42, 40));
+        Tex.DrawTile(8, 8, W - 16, H - 16, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(48, 46, 42));
     if (HeaderH > 20)
     {
         Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, 1, 1, White, HeaderBg);
         if (KFGrimeTex != None)
-            Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 2, KFGrimeTex, MakeColor(54, 40, 38));
+            Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 2, KFGrimeTex, MakeColor(58, 40, 38));
     }
     if (KFBorderTex != None)
         Draw9Slice(Tex, KFBorderTex, 0, 0, W, H, 28, 24, FrameTint);
     else
-        Tex.DrawTile(0, 0, W, 6, 0, 0, 1, 1, White, MakeColor(148, 32, 30));
+        Tex.DrawTile(0, 0, W, 6, 0, 0, 1, 1, White, MakeColor(164, 34, 30));
 
-    // Clean weathered divider line under header (1:1 KF1 crimson-steel trim, zero fake pixel brackets)
+    // Clean weathered divider line under header (1:1 KF1 dried-blood & gunmetal trim)
     if (HeaderH > 20)
     {
-        Tex.DrawTile(20, HeaderH - 1, W - 40, 2, 0, 0, 1, 1, White, MakeColor(156, 36, 32));
-        Tex.DrawTile(20, HeaderH + 1, W - 40, 1, 0, 0, 1, 1, White, MakeColor(62, 56, 52));
+        Tex.DrawTile(20, HeaderH - 1, W - 40, 2, 0, 0, 1, 1, White, MakeColor(164, 36, 32));
+        Tex.DrawTile(20, HeaderH + 1, W - 40, 1, 0, 0, 1, 1, White, MakeColor(74, 72, 64));
     }
 }
 
-// 1:1 Stock Killing Floor 1 dark weathered charcoal-steel button (zero white-on-tan clashes!)
-// Stock KF_InterfaceArt_tex.Menu.Button is a light tan base intended for black text; darkening it
-// into moody weathered gunmetal charcoal (matching stock KFMainMenu dark rows) preserves all of
-// KF1's authentic steel bevels and texture grain while giving razor-sharp bone-white VR legibility!
+// 1:1 Stock KFMainMenu frameless text-menu row: moody dark glass with subtle horizontal hairline
+// separator and Tripwire's signature blood-red highlight sweep (150, 25, 25) ONLY on hover!
+simulated function DrawKFMainMenuRow(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bDisabled)
+{
+    if (Tex == None || White == None) return;
+    if (bHover && !bDisabled)
+    {
+        // Iconic Killing Floor 1 crimson hover wash (exact KFMainMenu.uc MyOnDraw RGB 150,25,25 feel!)
+        Tex.DrawTile(X, Y + 4, W, H - 8, 0, 0, 1, 1, White, MakeColor(92, 20, 19));
+        Tex.DrawTile(X, Y + 4, W * 62 / 100, H - 8, 0, 0, 1, 1, White, MakeColor(138, 26, 24));
+        if (KFGrimeTex != None)
+            Tex.DrawTile(X, Y + 4, W, H - 8, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 4, KFGrimeTex, MakeColor(156, 38, 34));
+        Tex.DrawTile(X, Y + 4, 8, H - 8, 0, 0, 1, 1, White, MakeColor(224, 48, 42));
+        Tex.DrawTile(X, Y + 4, W, 1, 0, 0, 1, 1, White, MakeColor(186, 48, 44));
+        Tex.DrawTile(X, Y + H - 5, W, 1, 0, 0, 1, 1, White, MakeColor(186, 48, 44));
+    }
+    else
+    {
+        Tex.DrawTile(X + 6, Y + H - 2, W - 12, 1, 0, 0, 1, 1, White, MakeColor(54, 52, 48));
+    }
+}
+
+// 1:1 Stock Killing Floor 1 weathered perk XP / progress bar (Innerborder + KF_InterfaceArt_tex.Menu.Progress)
+simulated function DrawKFProgressBar(ScriptedTexture Tex, int X, int Y, int W, int H, float Frac, color FillCol)
+{
+    local int FillW;
+    if (Tex == None || White == None || W <= 6 || H <= 4) return;
+    Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(14, 14, 13));
+    if (KFInnerBorderTex != None)
+        Draw9Slice(Tex, KFInnerBorderTex, X, Y, W, H, 4, 4, MakeColor(156, 154, 144));
+    else
+        Tex.DrawTile(X, Y, W, 1, 0, 0, 1, 1, White, MakeColor(96, 94, 86));
+    FillW = int(float(W - 6) * FClamp(Frac, 0.0, 1.0));
+    if (FillW > 0)
+    {
+        if (KFProgressTex != None && KFProgressTex.USize > 0 && KFProgressTex.VSize > 0)
+            Tex.DrawTile(X + 3, Y + 3, FillW, H - 6, 0, 0, KFProgressTex.USize, KFProgressTex.VSize, KFProgressTex, FillCol);
+        else
+            Tex.DrawTile(X + 3, Y + 3, FillW, H - 6, 0, 0, 1, 1, White, FillCol);
+    }
+}
+
+// 1:1 Stock Killing Floor 1 dark weathered steel button (zero white-on-tan clashes, zero neon greens!)
+// AccentKind: 0=standard dark steel, 1=primary confirm blood-crimson, 2=weathered brass-iron, 3=dark back/cancel
 simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled, optional byte AccentKind)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFButtonTex;
-    Tint = MakeColor(66, 63, 60);
+    Tint = MakeColor(58, 56, 52);
     if (bDisabled)
     {
         UseTex = KFButtonDisabledTex;
-        Tint = MakeColor(96, 94, 90);
+        Tint = MakeColor(44, 43, 40);
     }
     else if (bHover)
     {
         UseTex = KFButtonHoverTex;
-        Tint = MakeColor(168, 48, 42);
+        Tint = MakeColor(162, 44, 38);
     }
     else if (bSelected)
     {
         UseTex = KFButtonPressTex;
-        Tint = MakeColor(118, 46, 42);
+        Tint = MakeColor(124, 42, 38);
+    }
+    else if (AccentKind == 1)
+    {
+        Tint = MakeColor(92, 36, 34);
+    }
+    else if (AccentKind == 2)
+    {
+        Tint = MakeColor(78, 68, 52);
     }
     else if (AccentKind == 3)
     {
-        Tint = MakeColor(86, 46, 44);
+        Tint = MakeColor(48, 46, 44);
     }
 
     if (UseTex != None)
@@ -263,13 +343,13 @@ simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H,
     else
     {
         Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(74, 70, 66));
-        Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(32, 30, 30));
+        Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(28, 27, 26));
     }
     // Authentic KF1 dried-crimson left indicator bar on hover/active
     if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(220, 44, 38));
-    else if (bSelected && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(178, 38, 34));
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(224, 48, 42));
+    else if ((bSelected || AccentKind == 1) && !bDisabled)
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(184, 40, 36));
 }
 
 // 1:1 Stock Killing Floor 1 dark weathered steel list/trader row (razor-crisp contrast on dark iron)
@@ -1389,13 +1469,12 @@ simulated function DrawLiteralCompass(ScriptedTexture Tex, color BorderRed, colo
     if (WispLeft > 0.05) { BoxEdge = MakeColor(255, 58, 54); BoxFill = MakeColor(28, 12, 14); }
     if (HoverTouch == 10) { BoxEdge = GoldCol; BoxFill = MakeColor(36, 18, 20); }
 
-    // Compass card frame on right half of main OLED display
-    Tex.DrawTile(316, 46, 182, 166, 0, 0, 1, 1, White, BoxEdge);
-    Tex.DrawTile(318, 48, 178, 162, 0, 0, 1, 1, White, BoxFill);
+    // Compass card frame on right half of main Wrist PDA display (stock KF1 weathered section box)
+    DrawKFSectionBox(Tex, 316, 46, 182, 166, 0, HoverTouch == 10, WispLeft > 0.05 || bTraderOpenNow);
 
     CX = 407; CY = 114; R = 52;
-    RingCol = MakeColor(88, 96, 108);
-    if (WispLeft > 0.05) RingCol = MakeColor(220, 56, 56);
+    RingCol = MakeColor(118, 118, 106);
+    if (WispLeft > 0.05) RingCol = MakeColor(214, 52, 46);
     else if (bTraderOpenNow) RingCol = GoldCol;
 
     // Outer circular compass bezel & inner tactical range ring (24 outer + 12 inner dots for low draw cost)
@@ -1518,32 +1597,14 @@ simulated function DrawSubMenuScreen(ScriptedTexture Tex, color BorderRed, color
     for (I = 0; I < 3; I++)
     {
         TX = 16 + I * 162;
-        FillCol = MakeColor(20, 18, 22);
-        EdgeCol = MakeColor(96, 26, 30);
-        ValCol = MakeColor(175, 182, 194);
-        if (OnFlag[I] == 1)
-        {
-            FillCol = MakeColor(22, 34, 30);
-            EdgeCol = MakeColor(62, 184, 118);
-            ValCol = MakeColor(96, 240, 162);
-        }
-        else if (OnFlag[I] == 2)
-        {
-            FillCol = MakeColor(48, 40, 16);
-            EdgeCol = GoldCol;
-            ValCol = GoldCol;
-        }
-        if (HoverTouch == I)
-        {
-            FillCol = MakeColor(138, 24, 28);
-            EdgeCol = GoldCol;
-            ValCol = Ink;
-        }
-        Tex.DrawTile(TX, 56, 154, 146, 0, 0, 1, 1, White, EdgeCol);
-        Tex.DrawTile(TX + 2, 58, 150, 142, 0, 0, 1, 1, White, FillCol);
-        DrawFittedText(Tex, TX + 6, 66, 142, 30, Titles[I], SmallFont, Ink, True);
-        DrawFittedText(Tex, TX + 6, 104, 142, 42, Vals[I], KFBodyFont, ValCol, True);
-        DrawFittedText(Tex, TX + 6, 156, 142, 28, Subs[I], SmallFont, MakeColor(198, 204, 214), True);
+        ValCol = MakeColor(175, 176, 158);
+        if (OnFlag[I] == 1) ValCol = MakeColor(236, 234, 220);
+        else if (OnFlag[I] == 2) ValCol = GoldCol;
+        if (HoverTouch == I) ValCol = MakeColor(255, 255, 255);
+        DrawKFButton(Tex, TX, 56, 154, 146, HoverTouch == I, OnFlag[I] != 0, False, OnFlag[I]);
+        DrawFittedText(Tex, TX + 8, 66, 138, 30, Titles[I], SmallFont, MakeColor(175, 176, 158), True);
+        DrawFittedText(Tex, TX + 8, 104, 138, 42, Vals[I], KFBodyFont, ValCol, True);
+        DrawFittedText(Tex, TX + 8, 156, 138, 28, Subs[I], SmallFont, MakeColor(208, 206, 194), True);
     }
 }
 
@@ -1604,101 +1665,95 @@ simulated function DrawOptionsScreen(ScriptedTexture Tex, color BorderRed, color
         TX = 16 + Col * 162;
         TY = 48 + Row * 82;
 
-        FillCol = MakeColor(20, 18, 22);
-        EdgeCol = MakeColor(96, 26, 30);
-        ValCol = MakeColor(170, 178, 190);
-        if (OptOn[I] != 0)
-        {
-            FillCol = MakeColor(24, 34, 30);
-            EdgeCol = MakeColor(62, 184, 118);
-            ValCol = MakeColor(96, 240, 162);
-        }
-        if (I == 0 && OptOn[0] != 0) { FillCol = MakeColor(48, 42, 18); EdgeCol = GoldCol; ValCol = GoldCol; }
-        if (HoverTouch == I)
-        {
-            FillCol = MakeColor(138, 24, 28);
-            EdgeCol = GoldCol;
-            ValCol = Ink;
-        }
+        ValCol = MakeColor(175, 176, 158);
+        if (OptOn[I] != 0) ValCol = GoldCol;
+        if (HoverTouch == I) ValCol = MakeColor(255, 255, 255);
 
-        Tex.DrawTile(TX, TY, 154, 74, 0, 0, 1, 1, White, EdgeCol);
-        Tex.DrawTile(TX + 2, TY + 2, 150, 70, 0, 0, 1, 1, White, FillCol);
-        DrawFittedText(Tex, TX + 6, TY + 8, 142, 26, OptTitles[I], SmallFont, Ink, True);
-        DrawFittedText(Tex, TX + 6, TY + 36, 142, 30, OptVals[I], TextFont, ValCol, True);
+        DrawKFButton(Tex, TX, TY, 154, 74, HoverTouch == I, OptOn[I] != 0, False, OptOn[I]);
+        DrawFittedText(Tex, TX + 8, TY + 8, 138, 26, OptTitles[I], SmallFont, Ink, True);
+        DrawFittedText(Tex, TX + 8, TY + 36, 138, 30, OptVals[I], TextFont, ValCol, True);
     }
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Ink, HpCol, ArmorCol, GoldCol, WeightCol, BorderRed, PillFill, PillEdge, ShopCol;
+    local color Ink, OliveGrey, HpCol, ArmorCol, GoldCol, WeightCol, BorderRed, ShopCol;
     local int I;
     local string Labels[5];
+    local bool bPillSelected;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    Ink = MakeColor(238, 242, 246);
-    BorderRed = MakeColor(190, 28, 32);
-    GoldCol = MakeColor(255, 214, 98);
-    WeightCol = MakeColor(236, 186, 110);
-    ArmorCol = MakeColor(78, 174, 245);
-    HpCol = MakeColor(54, 224, 138);
-    if (DisplayedHealth <= 55) HpCol = MakeColor(246, 186, 56);
-    if (DisplayedHealth <= 30 || bBossActive) HpCol = MakeColor(242, 58, 54);
-    ShopCol = MakeColor(90, 232, 170);
+    Ink       = MakeColor(236, 234, 220);
+    OliveGrey = MakeColor(175, 176, 158);
+    BorderRed = MakeColor(196, 40, 36);
+    GoldCol   = MakeColor(214, 182, 114);
+    WeightCol = MakeColor(198, 186, 152);
+    ArmorCol  = MakeColor(175, 176, 158);
+    HpCol     = MakeColor(236, 70, 64);
+    if (DisplayedHealth <= 30 || bBossActive) HpCol = MakeColor(255, 56, 52);
+    ShopCol   = OliveGrey;
     if (Rig != None && Rig.bRigEditMode) ShopCol = GoldCol;
-    else if (WispPreviewEndTime > Level.TimeSeconds) ShopCol = MakeColor(255, 86, 82);
+    else if (WispPreviewEndTime > Level.TimeSeconds) ShopCol = MakeColor(240, 78, 72);
 
-    // Classic Horzine crimson-framed dark OLED screen
-    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(10, 11, 14));
-    Tex.DrawTile(0, 0, 512, 40, 0, 0, 1, 1, White, MakeColor(24, 12, 14));
-    Tex.DrawTile(0, 0, 512, 3, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 0, 5, 256, 0, 0, 1, 1, White, HpCol);
-    Tex.DrawTile(509, 0, 3, 256, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(0, 253, 512, 3, 0, 0, 1, 1, White, BorderRed);
+    // 1:1 Killing Floor 1 dark weathered steel & film-grain Wrist PDA screen
+    Tex.DrawTile(0, 0, 512, 256, 0, 0, 1, 1, White, MakeColor(14, 14, 13));
+    if (KFGrimeTex != None)
+        Tex.DrawTile(4, 4, 504, 248, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(44, 42, 38));
+    Tex.DrawTile(4, 4, 504, 36, 0, 0, 1, 1, White, MakeColor(26, 18, 17));
+    if (KFThinBorderTex != None)
+        Draw9Slice(Tex, KFThinBorderTex, 0, 0, 512, 256, 8, 8, MakeColor(196, 192, 182));
+    Tex.DrawTile(6, 40, 500, 2, 0, 0, 1, 1, White, BorderRed);
 
     if (PdaPage == 1)
     {
-        DrawFittedText(Tex, 14, 4, 300, 34, "WRIST PDA OPTIONS", TextFont, GoldCol);
-        DrawFittedText(Tex, 320, 4, 178, 34, "TAP TILE TO OPEN", TinyFont, MakeColor(175, 182, 194), False, True);
+        DrawFittedText(Tex, 14, 4, 300, 34, "WRIST PDA OPTIONS", KFSubFont, BorderRed);
+        DrawFittedText(Tex, 320, 4, 178, 34, "TAP TILE TO TOGGLE", TinyFont, OliveGrey, False, True);
         DrawOptionsScreen(Tex, BorderRed, GoldCol, Ink);
     }
     else if (PdaPage == 2)
     {
-        DrawFittedText(Tex, 14, 4, 260, 34, "RIG SUB-MENU", TextFont, GoldCol);
-        DrawFittedText(Tex, 276, 4, 222, 34, "OFF KEEPS FRAG + POUCH", TinyFont, MakeColor(186, 194, 206), False, True);
+        DrawFittedText(Tex, 14, 4, 260, 34, "RIG SUB-MENU", KFSubFont, BorderRed);
+        DrawFittedText(Tex, 276, 4, 222, 34, "OFF KEEPS FRAG + POUCH", TinyFont, OliveGrey, False, True);
         DrawSubMenuScreen(Tex, BorderRed, GoldCol, Ink);
     }
     else if (PdaPage == 3)
     {
-        DrawFittedText(Tex, 14, 4, 260, 34, "VISOR HUD MENU", TextFont, GoldCol);
-        DrawFittedText(Tex, 276, 4, 222, 34, "35 / 50 / 75 / 100%", TinyFont, MakeColor(186, 194, 206), False, True);
+        DrawFittedText(Tex, 14, 4, 260, 34, "VISOR HUD MENU", KFSubFont, BorderRed);
+        DrawFittedText(Tex, 276, 4, 222, 34, "35 / 50 / 75 / 100%", TinyFont, OliveGrey, False, True);
         DrawSubMenuScreen(Tex, BorderRed, GoldCol, Ink);
     }
     else
     {
-        // Header: Weapon + Ammo (left), Weight (middle), DOSH (right)
-        DrawFittedText(Tex, 12, 3, 248, 34, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
-        DrawFittedText(Tex, 264, 3, 94, 34, FormatWeightLine(DisplayedWeight, DisplayedMaxWeight), SmallFont, WeightCol, True);
-        DrawFittedText(Tex, 362, 3, 138, 34, "DOSH " $ DisplayedCashAmount, SmallFont, GoldCol, False, True);
+        // Header: Weapon + Ammo (left), Weight (middle), £ Dosh (right)
+        DrawFittedText(Tex, 12, 4, 244, 34, WeaponLine $ "  " $ AmmoLine, SmallFont, Ink);
+        if (PdaIconWeight != None)
+            Tex.DrawTile(260, 10, 22, 22, 0, 0, PdaIconWeight.USize, PdaIconWeight.VSize, PdaIconWeight, WeightCol);
+        DrawFittedText(Tex, 284, 4, 78, 34, DisplayedWeight $ "/" $ DisplayedMaxWeight, SmallFont, WeightCol);
+        if (PdaIconDosh != None)
+            Tex.DrawTile(368, 10, 22, 22, 0, 0, PdaIconDosh.USize, PdaIconDosh.VSize, PdaIconDosh, GoldCol);
+        DrawFittedText(Tex, 392, 4, 108, 34, string(DisplayedCashAmount), SmallFont, GoldCol, False, True);
 
-        // Left Vitals & Wave Telemetry (clean, high-legibility, zero button clutter!)
-        DrawFittedText(Tex, 16, 48, 286, 24, "HEALTH   " $ DisplayedHealth, TextFont, HpCol);
-        Tex.DrawTile(16, 74, 286, 12, 0, 0, 1, 1, White, MakeColor(30, 34, 42));
-        Tex.DrawTile(16, 74, 286 * HealthFraction, 12, 0, 0, 1, 1, White, HpCol);
+        // Left Vitals & Wave Telemetry using authentic KF1 HUD icons & Progress bars!
+        if (PdaIconHealth != None)
+            Tex.DrawTile(16, 48, 22, 22, 0, 0, PdaIconHealth.USize, PdaIconHealth.VSize, PdaIconHealth, Ink);
+        DrawFittedText(Tex, 44, 46, 258, 24, "HEALTH   " $ DisplayedHealth, TextFont, HpCol);
+        DrawKFProgressBar(Tex, 16, 73, 286, 15, HealthFraction, HpCol);
 
-        DrawFittedText(Tex, 16, 94, 286, 24, "ARMOR    " $ DisplayedArmor, TextFont, ArmorCol);
-        Tex.DrawTile(16, 120, 286, 12, 0, 0, 1, 1, White, MakeColor(30, 34, 42));
-        Tex.DrawTile(16, 120, 286 * ArmorFraction, 12, 0, 0, 1, 1, White, ArmorCol);
+        if (PdaIconShield != None)
+            Tex.DrawTile(16, 94, 22, 22, 0, 0, PdaIconShield.USize, PdaIconShield.VSize, PdaIconShield, Ink);
+        DrawFittedText(Tex, 44, 92, 258, 24, "ARMOR    " $ DisplayedArmor, TextFont, Ink);
+        DrawKFProgressBar(Tex, 16, 119, 286, 15, ArmorFraction, ArmorCol);
 
         if (WaveLine != "")
-            DrawFittedText(Tex, 16, 142, 288, 28, WaveLine, SmallFont, MakeColor(218, 224, 232));
+            DrawFittedText(Tex, 16, 142, 288, 28, WaveLine, SmallFont, Ink);
         DrawFittedText(Tex, 16, 174, 288, 32, ActionLine, SmallFont, ShopCol);
 
         // Right Column: Literal Rotating Circular Compass (tap to trigger 4s Red Wisp guide!)
         DrawLiteralCompass(Tex, BorderRed, GoldCol, Ink);
     }
 
-    // Bottom hardware-key legend strip directly aligned above the 5 raised physical bezel buttons!
-    Tex.DrawTile(10, 217, 492, 2, 0, 0, 1, 1, White, MakeColor(96, 24, 28));
+    // Bottom hardware-key legend strip using stock 9-slice KF1 dark steel buttons!
+    Tex.DrawTile(10, 217, 492, 1, 0, 0, 1, 1, White, MakeColor(148, 34, 30));
     Labels[0] = "MENU";
     Labels[1] = "DROP";
     Labels[2] = "DOSH";
@@ -1709,32 +1764,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     for (I = 0; I < 5; I++)
     {
-        PillFill = MakeColor(18, 17, 21);
-        PillEdge = MakeColor(78, 24, 28);
-        if (I == 1 && Rig != None && ((Rig.Gun != None && !Rig.bHolstered && class'KFVRWeaponRig'.static.CanDropWeapon(Rig.Gun))
-            || (Rig.LastDroppableWeapon != None && Rig.PC != None && Rig.PC.Pawn != None && Rig.LastDroppableWeapon.Owner == Rig.PC.Pawn)))
-        {
-            PillFill = MakeColor(42, 24, 16);
-            PillEdge = MakeColor(218, 136, 48);
-        }
-        if (I == 3 && Rig != None && Rig.bFlashlightOn)
-        {
-            PillFill = MakeColor(52, 20, 22);
-            PillEdge = BorderRed;
-        }
-        if (I == 4 && bOptionsPage)
-        {
-            PillFill = MakeColor(44, 38, 16);
-            PillEdge = GoldCol;
-        }
-        if (HoverPad == I)
-        {
-            PillFill = MakeColor(156, 26, 30);
-            PillEdge = GoldCol;
-        }
-        Tex.DrawTile(12 + I * 98, 222, 94, 28, 0, 0, 1, 1, White, PillEdge);
-        Tex.DrawTile(14 + I * 98, 224, 90, 24, 0, 0, 1, 1, White, PillFill);
-        DrawFittedText(Tex, 14 + I * 98, 224, 90, 24, Labels[I], SmallFont, Ink, True);
+        bPillSelected = (I == 3 && Rig != None && Rig.bFlashlightOn) || (I == 4 && bOptionsPage);
+        DrawKFButton(Tex, 12 + I * 98, 221, 94, 29, HoverPad == I, bPillSelected);
+        DrawFittedText(Tex, 14 + I * 98, 223, 90, 25, Labels[I], SmallFont, Ink, True);
     }
 
     // Crisp laser cursor dot when aiming dominant hand at the Wrist PDA
@@ -1759,7 +1791,9 @@ simulated function Destroyed()
     KFButtonTex = None; KFButtonHoverTex = None; KFButtonPressTex = None; KFButtonDisabledTex = None;
     KFItemBarTex = None; KFItemBarHoverTex = None; KFItemBarDisabledTex = None;
     KFItemBoxTex = None; KFItemBoxHoverTex = None; KFPerkBoxTex = None; KFPerkBoxUnselTex = None;
-    KFTabTex = None; KFTabBotTex = None; KFLogoTex = None; KFLogoMat = None;
+    KFTabTex = None; KFTabBotTex = None; KFLogoTex = None; KFLogoMat = None; KFMenuBgMat = None;
+    KFHudBoxTex = None; KFWeapSlotTex = None; KFWeapSlotSelTex = None; KFProgressTex = None; KFBioCircleTex = None;
+    PdaIconHealth = None; PdaIconShield = None; PdaIconDosh = None; PdaIconWeight = None;
     LastTraderShop = None;
     CachedBoss = None;
     if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }

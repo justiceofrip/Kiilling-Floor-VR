@@ -54,7 +54,8 @@ var byte RowIsFav[5];
 var byte RowLocked[5]; // 0 = unlocked, 1 = DLC not owned, 2 = achievement locked
 var int RowBothPrice[5];
 var int RowDualMeleePrice[5];
-var Texture PerkIcons[7];
+var int RowBuyWeight[5];
+var Texture PerkIcons[7], TraderDoshIcon, TraderWeightIcon;
 
 static function Texture PerkIconForTab(int TabIdx)
 {
@@ -74,6 +75,8 @@ simulated function bool Initialize(KFVRWeaponRig R)
     if (!Super.Initialize(R)) return False;
     Surface.SetSize(1024, 1024); SetDrawScale3D(vect(1, 1.18, 2.0));
     for (I = 0; I < 7; I++) PerkIcons[I] = PerkIconForTab(I);
+    TraderDoshIcon   = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Pound_Symbol", class'Texture', True));
+    TraderWeightIcon = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Weight", class'Texture', True));
     StarFilledTex  = Texture'KFVRGameplay.Icons.KFVRStarFilled';
     StarOutlineTex = Texture'KFVRGameplay.Icons.KFVRStarOutline';
     NoDlcBadgeTex  = Texture'KFVRGameplay.Icons.KFVRNoDlcBadge';
@@ -781,6 +784,7 @@ function Snapshot()
         RowLocked[I] = 0;
         RowBothPrice[I] = 0;
         RowDualMeleePrice[I] = 0;
+        RowBuyWeight[I] = 0;
         Idx = PageIndex * 5 + I;
         if (Idx >= Catalog.Length || Catalog[Idx] == None)
         {
@@ -843,6 +847,8 @@ function Snapshot()
                 if (bFree) Rows[I] = "EQUIP " $ Kind.default.ItemName $ "   FREE";
                 else Rows[I] = "BUY " $ Kind.default.ItemName $ "   " $ int(Price);
                 P = class<KFWeaponPickup>(Kind.default.PickupClass);
+                if (P != None) RowBuyWeight[I] = Max(0, int(P.default.Weight));
+                else RowBuyWeight[I] = 0;
                 StateRows[I].Enabled = P != None && (bFree || DisplayedCash >= Price) && Customer.CanCarry(P.default.Weight);
             }
         }
@@ -1504,36 +1510,94 @@ simulated function DrawStarIcon(ScriptedTexture Tex, int CX, int CY, int Rad, co
     Tex.DrawTile(CX - Rad, CY - Rad, Sz, Sz, 0, 0, 1, 1, White, Col);
 }
 
+// 1:1 Stock KFWeightBar.uc segmented 15-block encumbrance bar with live orange/red hover preview!
+simulated function DrawTraderWeightBar(ScriptedTexture Tex, int X, int Y, int CurW, int MaxW, int PreviewW)
+{
+    local int I, ClampedMax, BX, BoxW, BoxH;
+    local color BlockCol;
+    local bool bTooHeavy;
+    ClampedMax = Clamp(MaxW, 1, 24);
+    BoxW = Clamp(330 / ClampedMax, 12, 22);
+    BoxH = 22;
+    bTooHeavy = (PreviewW > 0 && (CurW + PreviewW) > ClampedMax);
+    for (I = 0; I < ClampedMax; I++)
+    {
+        BX = X + I * (BoxW + 2);
+        if (KFPerkBoxUnselTex != None)
+            Draw9Slice(Tex, KFPerkBoxUnselTex, BX, Y, BoxW, BoxH, 3, 3, MakeColor(118, 116, 108));
+        else
+            Tex.DrawTile(BX, Y, BoxW, BoxH, 0, 0, 1, 1, White, MakeColor(36, 35, 33));
+
+        if (I < CurW)
+        {
+            BlockCol = MakeColor(175, 176, 158);
+            if (KFProgressTex != None)
+                Tex.DrawTile(BX + 2, Y + 2, BoxW - 4, BoxH - 4, 0, 0, KFProgressTex.USize, KFProgressTex.VSize, KFProgressTex, BlockCol);
+            else
+                Tex.DrawTile(BX + 2, Y + 2, BoxW - 4, BoxH - 4, 0, 0, 1, 1, White, BlockCol);
+        }
+        else if (PreviewW > 0 && I < CurW + PreviewW)
+        {
+            if (bTooHeavy) BlockCol = MakeColor(232, 42, 36);
+            else BlockCol = MakeColor(246, 132, 28);
+            if (KFProgressTex != None)
+                Tex.DrawTile(BX + 2, Y + 2, BoxW - 4, BoxH - 4, 0, 0, KFProgressTex.USize, KFProgressTex.VSize, KFProgressTex, BlockCol);
+            else
+                Tex.DrawTile(BX + 2, Y + 2, BoxW - 4, BoxH - 4, 0, 0, 1, 1, White, BlockCol);
+        }
+    }
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, TabX, SplitPos, TitleX;
+    local int I, YPos, TabX, SplitPos, TitleX, HoverWt, CurWt, MaxWt;
     local color Crimson, Parchment, MutedInk, ReadyInk, Ink, PriceInk, GoldCol, IconTint, StarCol;
     local Texture TabIcon;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    Crimson   = MakeColor(196, 38, 34);
-    Parchment = MakeColor(212, 210, 196);
-    MutedInk  = MakeColor(138, 135, 128);
-    ReadyInk  = MakeColor(238, 234, 222);
-    GoldCol   = MakeColor(216, 210, 194);
+    Crimson   = MakeColor(204, 44, 40);
+    Parchment = MakeColor(175, 176, 158);
+    MutedInk  = MakeColor(132, 132, 122);
+    ReadyInk  = MakeColor(236, 234, 220);
+    GoldCol   = MakeColor(214, 182, 114);
 
-    // 1:1 Stock Killing Floor 1 textured steel Trader console (Thick_border + menu_grime + KFFonts!)
+    // 1:1 Stock Killing Floor 1 textured steel Trader console (Thick_border + menu_grime + KFWeightBar!)
     DrawClassicKFPanel(Tex, 1024, 1024, 144);
 
-    TitleX = 44;
+    TitleX = 42;
     if (ActiveTab >= 0 && ActiveTab < 7 && PerkIcons[ActiveTab] != None)
     {
-        Tex.DrawTile(42, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], MakeColor(246, 240, 232));
-        TitleX = 94;
+        Tex.DrawTile(40, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], ReadyInk);
+        TitleX = 90;
     }
     else if (ActiveTab == 8)
     {
-        DrawStarIcon(Tex, 62, 38, 17, GoldCol);
-        TitleX = 94;
+        DrawStarIcon(Tex, 60, 38, 17, GoldCol);
+        TitleX = 90;
     }
-    DrawFittedText(Tex, TitleX, 14, 980 - TitleX, 48, "TRADER  [" $ TabTitleAt(ActiveTab) $ "]", KFTitleFont, Crimson);
-    DrawFittedText(Tex, 44, 64, 936, 36, HeaderLine, KFBodyFont, Parchment);
-    DrawFittedText(Tex, 44, 104, 936, 32, HighlightLine, SmallFont, GoldCol);
+    DrawFittedText(Tex, TitleX, 14, 510 - TitleX, 48, "TRADER  " $ TabTitleAt(ActiveTab), KFTitleFont, Crimson);
+
+    // Top-right 1:1 stock KF1 £ Dosh readout + segmented 15-block KFWeightBar!
+    CurWt = int(DisplayedWeight);
+    MaxWt = Max(1, int(DisplayedMaxWeight));
+    HoverWt = 0;
+    if (HoverRow >= 0 && HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && HoverSubAction == 0)
+        HoverWt = RowBuyWeight[HoverRow];
+
+    if (TraderDoshIcon != None)
+        Tex.DrawTile(526, 20, 34, 34, 0, 0, TraderDoshIcon.USize, TraderDoshIcon.VSize, TraderDoshIcon, GoldCol);
+    if (IsFreeHubMode())
+        DrawFittedText(Tex, 566, 16, 152, 42, "FREE HUB", KFSubFont, GoldCol);
+    else
+        DrawFittedText(Tex, 566, 16, 152, 42, string(int(DisplayedCash)), KFSubFont, MakeColor(244, 68, 64));
+
+    if (TraderWeightIcon != None)
+        Tex.DrawTile(726, 20, 30, 30, 0, 0, TraderWeightIcon.USize, TraderWeightIcon.VSize, TraderWeightIcon, ReadyInk);
+    DrawFittedText(Tex, 760, 20, 224, 30, "WEIGHT: " $ CurWt $ "/" $ MaxWt, SmallFont, Parchment, False, True);
+    DrawTraderWeightBar(Tex, 622, 62, CurWt, MaxWt, HoverWt);
+
+    DrawFittedText(Tex, 42, 62, 566, 36, HeaderLine, SmallFont, ReadyInk);
+    DrawFittedText(Tex, 42, 102, 940, 32, HighlightLine, SmallFont, GoldCol);
 
     // 10 Clickable Stock KF1 Perk Tabs (Perk_box / Perk_box_unselected)
     for (I = 0; I < 10; I++)
@@ -1702,6 +1766,7 @@ simulated function Destroyed()
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
     for (I = 0; I < 7; I++) PerkIcons[I] = None;
+    TraderDoshIcon = None; TraderWeightIcon = None;
     AmmoBoxMesh = None; VestMesh = None; MedkitMesh = None;
     Shop = None; Rules = None; Customer = None; PreviousGun = None;
     Super.Destroyed();

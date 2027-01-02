@@ -248,134 +248,132 @@ simulated function UpdateVisor(float RealDelta)
 
 simulated function DrawHudBox(ScriptedTexture Tex, int X, int Y, int W, int H, color EdgeCol, color FillCol)
 {
-    Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, FillCol);
-    Tex.DrawTile(X, Y, W, 4, 0, 0, 1, 1, White, EdgeCol);
-    Tex.DrawTile(X, Y + H - 4, W, 4, 0, 0, 1, 1, White, EdgeCol);
-    Tex.DrawTile(X, Y, 4, H, 0, 0, 1, 1, White, EdgeCol);
-    Tex.DrawTile(X + W - 4, Y, 4, H, 0, 0, 1, 1, White, EdgeCol);
+    if (KFHudBoxTex != None && KFHudBoxTex.USize > 0 && KFHudBoxTex.VSize > 0)
+    {
+        // Authentic 1:1 stock Killing Floor 1 Hud_Box_128x64 weathered slate panel!
+        Tex.DrawTile(X, Y, W, H, 0, 0, KFHudBoxTex.USize, KFHudBoxTex.VSize, KFHudBoxTex, MakeColor(210, 206, 198));
+        Tex.DrawTile(X + 4, Y + 3, W - 8, 2, 0, 0, 1, 1, White, EdgeCol);
+    }
+    else
+    {
+        Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, FillCol);
+        Tex.DrawTile(X, Y, W, 3, 0, 0, 1, 1, White, EdgeCol);
+        Tex.DrawTile(X, Y + H - 3, W, 3, 0, 0, 1, 1, White, EdgeCol);
+        Tex.DrawTile(X, Y, 3, H, 0, 0, 1, 1, White, EdgeCol);
+        Tex.DrawTile(X + W - 3, Y, 3, H, 0, 0, 1, 1, White, EdgeCol);
+    }
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color Crimson, DarkGlass, HpCol, ArmorCol, GoldCol, WeightCol, Ink;
+    local color Crimson, DarkGlass, DigitRed, OliveGrey, BrassCol, BoneInk, HpCol;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
     // Pure black is 100% transparent under FB_Translucent!
     Tex.DrawTile(0, 0, 1024, 256, 0, 0, 1, 1, White, MakeColor(0, 0, 0));
 
-    Crimson   = MakeColor(198, 28, 32);
-    DarkGlass = MakeColor(24, 8, 10);
-    Ink       = MakeColor(244, 246, 250);
-    GoldCol   = MakeColor(255, 214, 96);
-    ArmorCol  = MakeColor(84, 182, 250);
-    WeightCol = MakeColor(232, 186, 110);
-    HpCol     = MakeColor(232, 54, 52);
-    if (DisplayedHealth > 55) HpCol = MakeColor(66, 224, 144);
-    else if (DisplayedHealth > 30) HpCol = MakeColor(246, 188, 56);
+    // Exact 1:1 stock HUDKillingFloor.uc colors: blood-crimson digits (255,64,64), bone icons, olive-grey labels!
+    Crimson   = MakeColor(186, 36, 32);
+    DarkGlass = MakeColor(22, 18, 17);
+    DigitRed  = MakeColor(246, 68, 64);
+    BoneInk   = MakeColor(238, 236, 224);
+    OliveGrey = MakeColor(175, 176, 158);
+    BrassCol  = MakeColor(214, 182, 114);
+    HpCol     = DigitRed;
+    if (DisplayedHealth <= 30) HpCol = MakeColor(255, 42, 38);
 
-    // Simplified Visor HUD Style: full-width compact Health, Armor, and Ammo pills ONLY
-    // (fills the canvas cleanly so even Smallest 35% in the bottom-left stays razor-sharp!)
+    // Simplified Visor HUD Style: full-width authentic KF1 Health, Armor & Ammo Hud_Box_128x64 cards ONLY!
     if (bRenderedSimplified)
     {
-        // Health pill (left)
+        // Health box (left)
         DrawHudBox(Tex, 14, 52, 304, 168, Crimson, DarkGlass);
         if (IconHealth != None)
-            Tex.DrawTile(32, 86, 56, 56, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, HpCol);
+            Tex.DrawTile(32, 86, 56, 56, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, BoneInk);
         else
-            DrawFittedText(Tex, 32, 86, 56, 56, "+", TitleFont, HpCol, True);
-        DrawFittedText(Tex, 96, 68, 206, 98, string(DisplayedHealth), TitleFont, HpCol, True);
-        Tex.DrawTile(32, 184, 268, 16, 0, 0, 1, 1, White, MakeColor(40, 16, 18));
-        Tex.DrawTile(32, 184, 268.0 * HealthFraction, 16, 0, 0, 1, 1, White, HpCol);
+            DrawFittedText(Tex, 32, 86, 56, 56, "+", KFTitleFont, BoneInk, True);
+        DrawFittedText(Tex, 96, 68, 206, 98, string(DisplayedHealth), KFTitleFont, HpCol, True);
+        DrawKFProgressBar(Tex, 32, 182, 268, 18, HealthFraction, HpCol);
 
-        // Armor pill (middle)
+        // Armor box (middle)
         DrawHudBox(Tex, 336, 52, 304, 168, Crimson, DarkGlass);
         if (IconShield != None)
-            Tex.DrawTile(354, 86, 56, 56, 0, 0, IconShield.USize, IconShield.VSize, IconShield, ArmorCol);
+            Tex.DrawTile(354, 86, 56, 56, 0, 0, IconShield.USize, IconShield.VSize, IconShield, BoneInk);
         else
-            DrawFittedText(Tex, 354, 86, 56, 56, "AR", KFBodyFont, ArmorCol, True);
-        DrawFittedText(Tex, 418, 68, 206, 98, string(DisplayedArmor), TitleFont, ArmorCol, True);
-        Tex.DrawTile(354, 184, 268, 16, 0, 0, 1, 1, White, MakeColor(18, 30, 44));
-        Tex.DrawTile(354, 184, 268.0 * ArmorFraction, 16, 0, 0, 1, 1, White, ArmorCol);
+            DrawFittedText(Tex, 354, 86, 56, 56, "AR", KFSubFont, BoneInk, True);
+        DrawFittedText(Tex, 418, 68, 206, 98, string(DisplayedArmor), KFTitleFont, DigitRed, True);
+        DrawKFProgressBar(Tex, 354, 182, 268, 18, ArmorFraction, OliveGrey);
 
-        // Ammo pill (right) with crisp 3-cartridge geometric ammo icon
+        // Ammo box (right) using stock KillingFloorHUD.HUD.Hud_Bullets icon!
         DrawHudBox(Tex, 658, 52, 352, 168, Crimson, DarkGlass);
-        Tex.DrawTile(680, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(682, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(683, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(698, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(700, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(701, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(716, 114, 11, 42, 0, 0, 1, 1, White, GoldCol);
-        Tex.DrawTile(718, 102, 7, 12,  0, 0, 1, 1, White, MakeColor(228, 134, 62));
-        Tex.DrawTile(719, 96, 5, 6,    0, 0, 1, 1, White, MakeColor(246, 174, 96));
-        Tex.DrawTile(676, 162, 54, 5,  0, 0, 1, 1, White, Crimson);
+        if (IconBullets != None)
+            Tex.DrawTile(674, 86, 56, 56, 0, 0, IconBullets.USize, IconBullets.VSize, IconBullets, BoneInk);
         if (VisorFireModeLine != "")
         {
-            DrawFittedText(Tex, 740, 62, 258, 92, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
-            DrawFittedText(Tex, 738, 158, 262, 48, VisorFireModeLine, KFBodyFont, MakeColor(255, 224, 128), True);
+            DrawFittedText(Tex, 736, 62, 262, 92, AmmoLine, KFTitleFont, DigitRed, True);
+            DrawFittedText(Tex, 736, 158, 262, 46, VisorFireModeLine, KFBodyFont, BrassCol, True);
         }
         else
         {
-            DrawFittedText(Tex, 742, 76, 254, 112, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+            DrawFittedText(Tex, 736, 76, 262, 112, AmmoLine, KFTitleFont, DigitRed, True);
         }
         return;
     }
 
-    // Top thin Wave / Zeds / Trader bar (center)
+    // Top thin Wave / Zeds / Trader bar (center) with stock HUD_Bio_Circle emblem!
     if (VisorWaveLine != "")
     {
-        DrawHudBox(Tex, 262, 12, 500, 56, Crimson, DarkGlass);
-        DrawFittedText(Tex, 276, 16, 472, 48, VisorWaveLine, KFBodyFont, Ink, True);
+        DrawHudBox(Tex, 248, 10, 528, 58, Crimson, DarkGlass);
+        if (KFBioCircleTex != None)
+            Tex.DrawTile(262, 17, 44, 44, 0, 0, KFBioCircleTex.USize, KFBioCircleTex.VSize, KFBioCircleTex, DigitRed);
+        DrawFittedText(Tex, 312, 14, 448, 50, VisorWaveLine, KFBodyFont, BoneInk, True);
     }
 
-    // Bottom classic KF1 stat boxes: [HP] [ARMOR] [WEIGHT]   [DOSH] [WEAPON / AMMO]
+    // Bottom 1:1 classic KF1 Hud_Box_128x64 stat row: [HP] [ARMOR] [WEIGHT]  [£ DOSH] [WEAPON / AMMO]
     // 1. Health
     DrawHudBox(Tex, 12, 84, 178, 152, Crimson, DarkGlass);
     if (IconHealth != None)
-        Tex.DrawTile(24, 102, 48, 48, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, HpCol);
+        Tex.DrawTile(24, 102, 48, 48, 0, 0, IconHealth.USize, IconHealth.VSize, IconHealth, BoneInk);
     else
-        DrawFittedText(Tex, 24, 102, 48, 48, "+", TitleFont, HpCol, True);
-    DrawFittedText(Tex, 76, 94, 104, 68, string(DisplayedHealth), TitleFont, HpCol, True);
-    Tex.DrawTile(24, 182, 154, 16, 0, 0, 1, 1, White, MakeColor(40, 16, 18));
-    Tex.DrawTile(24, 182, 154.0 * HealthFraction, 16, 0, 0, 1, 1, White, HpCol);
-    DrawFittedText(Tex, 24, 202, 154, 26, "HEALTH", SmallFont, MakeColor(200, 160, 160), True);
+        DrawFittedText(Tex, 24, 102, 48, 48, "+", KFTitleFont, BoneInk, True);
+    DrawFittedText(Tex, 76, 94, 104, 68, string(DisplayedHealth), KFTitleFont, HpCol, True);
+    DrawKFProgressBar(Tex, 24, 180, 154, 16, HealthFraction, HpCol);
+    DrawFittedText(Tex, 24, 202, 154, 26, "HEALTH", SmallFont, OliveGrey, True);
 
     // 2. Armor
     DrawHudBox(Tex, 202, 84, 178, 152, Crimson, DarkGlass);
     if (IconShield != None)
-        Tex.DrawTile(214, 102, 48, 48, 0, 0, IconShield.USize, IconShield.VSize, IconShield, ArmorCol);
+        Tex.DrawTile(214, 102, 48, 48, 0, 0, IconShield.USize, IconShield.VSize, IconShield, BoneInk);
     else
-        DrawFittedText(Tex, 214, 102, 48, 48, "AR", KFBodyFont, ArmorCol, True);
-    DrawFittedText(Tex, 266, 94, 104, 68, string(DisplayedArmor), TitleFont, ArmorCol, True);
-    Tex.DrawTile(214, 182, 154, 16, 0, 0, 1, 1, White, MakeColor(18, 30, 44));
-    Tex.DrawTile(214, 182, 154.0 * ArmorFraction, 16, 0, 0, 1, 1, White, ArmorCol);
-    DrawFittedText(Tex, 214, 202, 154, 26, "ARMOR", SmallFont, MakeColor(160, 194, 224), True);
+        DrawFittedText(Tex, 214, 102, 48, 48, "AR", KFSubFont, BoneInk, True);
+    DrawFittedText(Tex, 266, 94, 104, 68, string(DisplayedArmor), KFTitleFont, DigitRed, True);
+    DrawKFProgressBar(Tex, 214, 180, 154, 16, ArmorFraction, OliveGrey);
+    DrawFittedText(Tex, 214, 202, 154, 26, "ARMOR", SmallFont, OliveGrey, True);
 
     // 3. Weight
     DrawHudBox(Tex, 392, 84, 148, 152, Crimson, DarkGlass);
     if (IconWeight != None)
-        Tex.DrawTile(442, 96, 48, 48, 0, 0, IconWeight.USize, IconWeight.VSize, IconWeight, WeightCol);
-    DrawFittedText(Tex, 400, 150, 132, 48, VisorWeight $ "/" $ VisorMaxWeight, KFBodyFont, WeightCol, True);
-    DrawFittedText(Tex, 400, 202, 132, 26, "WEIGHT", SmallFont, MakeColor(210, 182, 140), True);
+        Tex.DrawTile(442, 96, 48, 48, 0, 0, IconWeight.USize, IconWeight.VSize, IconWeight, BoneInk);
+    DrawFittedText(Tex, 400, 150, 132, 48, VisorWeight $ "/" $ VisorMaxWeight, KFSubFont, DigitRed, True);
+    DrawFittedText(Tex, 400, 202, 132, 26, "WEIGHT", SmallFont, OliveGrey, True);
 
-    // 4. Dosh
+    // 4. Dosh (£)
     DrawHudBox(Tex, 552, 84, 166, 152, Crimson, DarkGlass);
     if (IconDosh != None)
-        Tex.DrawTile(611, 96, 48, 48, 0, 0, IconDosh.USize, IconDosh.VSize, IconDosh, GoldCol);
-    DrawFittedText(Tex, 560, 150, 150, 48, string(DisplayedCashAmount), KFBodyFont, GoldCol, True);
-    DrawFittedText(Tex, 560, 202, 150, 26, "DOSH", SmallFont, GoldCol, True);
+        Tex.DrawTile(611, 96, 48, 48, 0, 0, IconDosh.USize, IconDosh.VSize, IconDosh, BoneInk);
+    DrawFittedText(Tex, 560, 150, 150, 48, string(DisplayedCashAmount), KFSubFont, DigitRed, True);
+    DrawFittedText(Tex, 560, 202, 150, 26, "DOSH", SmallFont, OliveGrey, True);
 
-    // 5. Weapon & Ammo (same 282x152 box; displays current fire rate right beneath ammo!)
+    // 5. Weapon & Ammo
     DrawHudBox(Tex, 730, 84, 282, 152, Crimson, DarkGlass);
     if (IconBullets != None)
-        Tex.DrawTile(744, 102, 44, 44, 0, 0, IconBullets.USize, IconBullets.VSize, IconBullets, Crimson);
-    DrawFittedText(Tex, 792, 98, 208, 52, WeaponLine, TextFont, Ink, False);
-    DrawFittedText(Tex, 744, 146, 256, 52, AmmoLine, TitleFont, MakeColor(255, 240, 188), True);
+        Tex.DrawTile(744, 102, 44, 44, 0, 0, IconBullets.USize, IconBullets.VSize, IconBullets, BoneInk);
+    DrawFittedText(Tex, 792, 98, 208, 50, WeaponLine, TextFont, BoneInk, False);
+    DrawFittedText(Tex, 744, 146, 256, 52, AmmoLine, KFTitleFont, DigitRed, True);
     if (VisorFireModeLine != "")
-        DrawFittedText(Tex, 744, 200, 256, 30, VisorFireModeLine, TextFont, MakeColor(255, 224, 128), True);
+        DrawFittedText(Tex, 744, 200, 256, 30, VisorFireModeLine, TextFont, BrassCol, True);
     else
-        DrawFittedText(Tex, 744, 208, 256, 22, "AMMO", SmallFont, MakeColor(214, 150, 150), True);
+        DrawFittedText(Tex, 744, 206, 256, 24, "AMMO", SmallFont, OliveGrey, True);
 }
 
 simulated function Destroyed()

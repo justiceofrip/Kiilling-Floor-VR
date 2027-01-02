@@ -300,7 +300,7 @@ simulated function UpdateHint(float RealDelta)
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color BgFill, HeaderFill, BorderRed, TitleRed, GoldCol, BodyInk, DoneGrn, DimInk;
+    local color BgFill, HeaderFill, BorderRed, TitleRed, BrassCol, BoneInk, OliveGrey, DimInk;
     local color Step1Col, Step2Col, Step3Col;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
@@ -308,60 +308,54 @@ simulated event RenderTexture(ScriptedTexture Tex)
     // Pure black is 100% transparent under FB_Translucent
     Tex.DrawTile(0, 0, 1024, 256, 0, 0, 1, 1, White, MakeColor(0, 0, 0));
 
-    BgFill     = MakeColor(24, 11, 12);
-    HeaderFill = MakeColor(40, 14, 15);
-    BorderRed  = MakeColor(186, 30, 34);
-    TitleRed   = MakeColor(238, 52, 48);
-    GoldCol    = MakeColor(255, 208, 70);
-    BodyInk    = MakeColor(234, 236, 240);
-    DoneGrn    = MakeColor(74, 224, 138);
-    DimInk     = MakeColor(148, 142, 142);
+    BgFill     = MakeColor(18, 17, 16);
+    HeaderFill = MakeColor(32, 22, 21);
+    BorderRed  = MakeColor(186, 36, 32);
+    TitleRed   = MakeColor(224, 52, 46);
+    BrassCol   = MakeColor(214, 182, 114);
+    BoneInk    = MakeColor(236, 234, 220);
+    OliveGrey  = MakeColor(175, 176, 158);
+    DimInk     = MakeColor(126, 126, 116);
 
-    // Compact weapon-side fire-rate selector pill (HintActiveStep == -2):
-    // Tight 360x80 centered box inside transparent 1024x256 canvas -> crisp ~10.5cm x 3.1cm pill
-    // where 24px TitleFont fills the pill boldly instead of looking tiny!
+    // Compact weapon-side fire-rate selector pill using stock Hud_Box_128x64!
     if (HintActiveStep == -2)
     {
-        Tex.DrawTile(332, 88, 360, 80, 0, 0, 1, 1, White, MakeColor(28, 10, 12));
-        Tex.DrawTile(332, 88, 360, 4, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(332, 164, 360, 4, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(332, 88, 4, 80, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(688, 88, 4, 80, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(342, 98, 8, 60, 0, 0, 1, 1, White, GoldCol);
-        DrawFittedText(Tex, 358, 96, 322, 64, HintHeadLine, TitleFont, MakeColor(255, 224, 118), True);
+        if (KFHudBoxTex != None && KFHudBoxTex.USize > 0 && KFHudBoxTex.VSize > 0)
+            Tex.DrawTile(332, 86, 360, 84, 0, 0, KFHudBoxTex.USize, KFHudBoxTex.VSize, KFHudBoxTex, MakeColor(210, 206, 198));
+        else
+            Tex.DrawTile(332, 86, 360, 84, 0, 0, 1, 1, White, BgFill);
+        Tex.DrawTile(340, 96, 6, 64, 0, 0, 1, 1, White, BorderRed);
+        DrawFittedText(Tex, 356, 94, 324, 68, HintHeadLine, KFSubFont, BoneInk, True);
         return;
     }
 
-    // Classic Killing Floor 1 HUD Hint box with weathered thin border
+    // 1:1 Stock Killing Floor 1 HUD Hint Box using 9-sliced thin_border_SlightTransparent + menu_grime!
     Tex.DrawTile(16, 10, 992, 236, 0, 0, 1, 1, White, BgFill);
+    if (KFGrimeTex != None)
+        Tex.DrawTile(20, 14, 984, 228, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 2, KFGrimeTex, MakeColor(48, 46, 42));
+    Tex.DrawTile(22, 16, 980, 52, 0, 0, 1, 1, White, HeaderFill);
     if (KFHintFrameTex != None)
-        Tex.DrawTile(16, 10, 992, 236, 0, 0, KFHintFrameTex.USize, KFHintFrameTex.VSize, KFHintFrameTex, MakeColor(142, 74, 74));
-    Tex.DrawTile(24, 18, 976, 220, 0, 0, 1, 1, White, BgFill);
-    Tex.DrawTile(24, 18, 976, 52, 0, 0, 1, 1, White, HeaderFill);
+        Draw9Slice(Tex, KFHintFrameTex, 16, 10, 992, 236, 14, 14, MakeColor(206, 204, 192));
+    else if (KFThinBorderTex != None)
+        Draw9Slice(Tex, KFThinBorderTex, 16, 10, 992, 236, 12, 12, MakeColor(206, 204, 192));
+    Tex.DrawTile(24, 68, 976, 2, 0, 0, 1, 1, White, BorderRed);
 
-    // Crisp 1:1 KF1 crimson border frame & header underline
-    Tex.DrawTile(16, 10, 992, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 242, 992, 4, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(16, 10, 4, 236, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(1004, 10, 4, 236, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(24, 70, 976, 3, 0, 0, 1, 1, White, BorderRed);
+    // Title in authentic KF1 distressed/drop-shadowed typography
+    DrawFittedText(Tex, 36, 18, 952, 48, HintHeadLine, HintTitleFont, TitleRed, True);
 
-    // Title in authentic KF1 ROArial18DS drop-shadowed font
-    DrawFittedText(Tex, 36, 20, 952, 46, HintHeadLine, HintTitleFont, TitleRed, True);
-
-    // Body hint lines in authentic KF1 ROBtsrmVr14 font (active action in KF1 hint amber-gold)
-    DrawFittedText(Tex, 36, 82, 952, 44, HintLine1, TextFont, GoldCol, True);
-    DrawFittedText(Tex, 36, 128, 952, 40, HintLine2, TextFont, BodyInk, True);
+    // Body hint lines in KF1 bone-white & weathered olive-parchment
+    DrawFittedText(Tex, 36, 80, 952, 44, HintLine1, TextFont, BoneInk, True);
+    DrawFittedText(Tex, 36, 126, 952, 40, HintLine2, TextFont, OliveGrey, True);
 
     // Subtle divider + live 3-step tracker bar along bottom (only for dual reload hints)
     if (HintActiveStep >= 0)
     {
-        Tex.DrawTile(40, 178, 944, 2, 0, 0, 1, 1, White, MakeColor(92, 24, 26));
+        Tex.DrawTile(40, 178, 944, 1, 0, 0, 1, 1, White, MakeColor(118, 36, 32));
 
         Step1Col = DimInk; Step2Col = DimInk; Step3Col = DimInk;
-        if (HintActiveStep == 1) { Step1Col = GoldCol; }
-        else if (HintActiveStep == 2) { Step1Col = DoneGrn; Step2Col = GoldCol; }
-        else if (HintActiveStep >= 3) { Step1Col = DoneGrn; Step2Col = DoneGrn; Step3Col = GoldCol; }
+        if (HintActiveStep == 1) { Step1Col = BrassCol; }
+        else if (HintActiveStep == 2) { Step1Col = BoneInk; Step2Col = BrassCol; }
+        else if (HintActiveStep >= 3) { Step1Col = BoneInk; Step2Col = BoneInk; Step3Col = BrassCol; }
 
         DrawFittedText(Tex, 36, 186, 300, 44, "1. EJECT MAG (B)", SmallFont, Step1Col, True);
         DrawFittedText(Tex, 340, 186, 32, 44, ">", SmallFont, BorderRed, True);

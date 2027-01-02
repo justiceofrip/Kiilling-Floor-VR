@@ -695,8 +695,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.58-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.58-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.59-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.59-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -1098,6 +1098,16 @@ function int Main(string Parms)
         && class'KFVRWeaponRig'.static.VoiceModeLabel(0) == "3D PROXIMITY"
         && class'KFVRWeaponRig'.static.MicModeLabel(1, False) == "CHIN PTT (HOLD GRIP)",
         "Voice transmit state machine cleanly gates Open Mic (VAD), quick-mute, Chin PTT, Muted, and Voice Off modes");
+
+    // 46. v0.2.59: 1:1 Stock Killing Floor 1 UX textures (Hud_Box_128x64, HUD_Rectangel weapon slots,
+    // KFWeightBar Progress, HUD_Bio_Circle, and kf_menu_seq backdrop unwrapping)
+    Check(Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Box_128x64", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KillingFloorHUD.HUD.HUD_Rectangel_W_Stroke", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KillingFloorHUD.HUD.HUD_Rectangel_selected", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Progress", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KillingFloorHud.HUD.HUD_Bio_Circle", class'Texture', True)) != None
+        && class'KFVRStatusDisplay'.static.UnwrapDrawableMaterial(Material(DynamicLoadObject("KillingFloorHUD.MainMenu.kf_menu_seq", class'Material', True))) != None,
+        "1:1 stock KF1 HUD boxes, inventory weapon wheel slots, weight/perk progress bar, bio circle, and main menu art resolve");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
