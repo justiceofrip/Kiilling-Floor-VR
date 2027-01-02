@@ -13,6 +13,7 @@ var vector PrevLeftLocal, PrevRightLocal, PrevMuzzleLocal, PrevLFootLocal, PrevR
 var vector PrevLeftWorld, PrevRightWorld, PrevMuzzleWorld, PrevLFootWorld, PrevRFootWorld;
 var bool bPrevLFootValid, bPrevRFootValid;
 var float NextLeftPunchTime, NextRightPunchTime, NextBashTime, NextLeftKickTime, NextRightKickTime;
+var float LeftTravelM, RightTravelM, MuzzleTravelM;
 var int PunchHits, BashHits, KickHits;
 var Sound FleshHitSound, WallHitSound;
 
@@ -49,6 +50,9 @@ function ResetMotion()
     bPrevRFootValid = False;
     LastInputSerial = 0;
     LastInputSec = 0;
+    LeftTravelM = 0.0;
+    RightTravelM = 0.0;
+    MuzzleTravelM = 0.0;
 }
 
 function EnsureSounds()
@@ -295,11 +299,12 @@ function Update(KFVRWeaponRig R, float RealDelta)
     MWorld = R.MuzzleLocation;
     LFWorld = R.FbtLFootWorld;
     RFWorld = R.FbtRFootWorld;
-    LLocal = ((LWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
-    RLocal = ((RWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
-    MLocal = ((MWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
-    LFLocal = ((LFWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
-    RFLocal = ((RFWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
+    // Head-relative local coordinates cancel 100% of thumbstick walking/sprinting/slopes!
+    LLocal = ((LWorld - R.Tracking.HeadPosition) << TorsoRot) / Units;
+    RLocal = ((RWorld - R.Tracking.HeadPosition) << TorsoRot) / Units;
+    MLocal = ((MWorld - R.Tracking.HeadPosition) << TorsoRot) / Units;
+    LFLocal = ((LFWorld - R.Tracking.HeadPosition) << TorsoRot) / Units;
+    RFLocal = ((RFWorld - R.Tracking.HeadPosition) << TorsoRot) / Units;
 
     if (!bPrevValid)
     {
@@ -320,17 +325,45 @@ function Update(KFVRWeaponRig R, float RealDelta)
 
     if (Dt >= 0.004 && Dt <= 0.15)
     {
+        // Accumulate head-relative physical strike travel (requires >= 10 cm intentional punch/shove!)
+        if (bLeftTracked && bPrevLeftValid)
+        {
+            LSpeed = VSize(LLocal - PrevLeftLocal) / Dt;
+            if (LSpeed >= 0.55) LeftTravelM = FMin(1.0, LeftTravelM + VSize(LLocal - PrevLeftLocal));
+            else LeftTravelM = 0.0;
+        }
+        else LeftTravelM = 0.0;
+
+        if (bRightTracked && bPrevRightValid)
+        {
+            RSpeed = VSize(RLocal - PrevRightLocal) / Dt;
+            if (RSpeed >= 0.55) RightTravelM = FMin(1.0, RightTravelM + VSize(RLocal - PrevRightLocal));
+            else RightTravelM = 0.0;
+        }
+        else RightTravelM = 0.0;
+
+        if (bMuzzleOk && bPrevMuzzleValid)
+        {
+            MSpeed = VSize(MLocal - PrevMuzzleLocal) / Dt;
+            if (MSpeed >= 0.55) MuzzleTravelM = FMin(1.0, MuzzleTravelM + VSize(MLocal - PrevMuzzleLocal));
+            else MuzzleTravelM = 0.0;
+        }
+        else MuzzleTravelM = 0.0;
+
         // 1. Left-hand fist punch
         if (bLeftTracked && bPrevLeftValid && Now >= NextLeftPunchTime
             && R.Tracking.LeftGrip > 0.65 && IsFreeForPunch(True))
         {
             LVelLocal = (LLocal - PrevLeftLocal) / Dt;
             LSpeed = VSize(LVelLocal);
-            if (LSpeed >= 2.0 && LSpeed <= 16.0)
+            if (LSpeed >= 2.0 && LSpeed <= 16.0 && LeftTravelM >= 0.10)
             {
                 LVelWorld = LVelLocal >> TorsoRot;
                 if (TryPunchSweep(True, PrevLeftWorld, LWorld, LVelWorld, LSpeed))
+                {
                     NextLeftPunchTime = Now + 0.38;
+                    LeftTravelM = 0.0;
+                }
             }
         }
 
@@ -340,11 +373,14 @@ function Update(KFVRWeaponRig R, float RealDelta)
         {
             RVelLocal = (RLocal - PrevRightLocal) / Dt;
             RSpeed = VSize(RVelLocal);
-            if (RSpeed >= 2.0 && RSpeed <= 16.0)
+            if (RSpeed >= 2.0 && RSpeed <= 16.0 && RightTravelM >= 0.10)
             {
                 RVelWorld = RVelLocal >> TorsoRot;
                 if (TryPunchSweep(False, PrevRightWorld, RWorld, RVelWorld, RSpeed))
+                {
                     NextRightPunchTime = Now + 0.38;
+                    RightTravelM = 0.0;
+                }
             }
         }
 
@@ -361,8 +397,12 @@ function Update(KFVRWeaponRig R, float RealDelta)
                 if (MSpeed >= RSpeed) BashVelWorld = MVelLocal >> TorsoRot;
                 else BashVelWorld = RVelLocal >> TorsoRot;
                 bHeavyBash = R.bSupportHeld || class'KFVRWeaponEffects'.static.IsHeavyWeapon(R.Gun);
-                if (BashSpeed <= 18.0 && TryWeaponBashSweep(PrevLeftWorld, LWorld, PrevMuzzleWorld, MWorld, BashVelWorld, BashSpeed, bHeavyBash))
+                if (BashSpeed <= 18.0 && FMax(LeftTravelM, MuzzleTravelM) >= 0.12
+                    && TryWeaponBashSweep(PrevLeftWorld, LWorld, PrevMuzzleWorld, MWorld, BashVelWorld, BashSpeed, bHeavyBash))
+                {
                     NextBashTime = Now + 0.46;
+                    LeftTravelM = 0.0; MuzzleTravelM = 0.0;
+                }
             }
             else if (!R.bCfgLeftHanded && bRightTracked && bPrevRightValid)
             {
@@ -374,8 +414,12 @@ function Update(KFVRWeaponRig R, float RealDelta)
                 if (MSpeed >= RSpeed) BashVelWorld = MVelLocal >> TorsoRot;
                 else BashVelWorld = RVelLocal >> TorsoRot;
                 bHeavyBash = R.bSupportHeld || class'KFVRWeaponEffects'.static.IsHeavyWeapon(R.Gun);
-                if (BashSpeed <= 18.0 && TryWeaponBashSweep(PrevRightWorld, RWorld, PrevMuzzleWorld, MWorld, BashVelWorld, BashSpeed, bHeavyBash))
+                if (BashSpeed <= 18.0 && FMax(RightTravelM, MuzzleTravelM) >= 0.12
+                    && TryWeaponBashSweep(PrevRightWorld, RWorld, PrevMuzzleWorld, MWorld, BashVelWorld, BashSpeed, bHeavyBash))
+                {
                     NextBashTime = Now + 0.46;
+                    RightTravelM = 0.0; MuzzleTravelM = 0.0;
+                }
             }
         }
         // 4. Physical FBT Zed Kicks (Left & Right Foot Trackers!)

@@ -55,15 +55,15 @@ defaultproperties
         AlphaTest=False
         ZTest=True
         ZWrite=False
-        MaxParticles=12
+        MaxParticles=10
         Name="VRDustMotes"
         StartLocationShape=PTLS_Box
         StartLocationRange=(X=(Min=-68.000000,Max=68.000000),Y=(Min=-68.000000,Max=68.000000),Z=(Min=-52.000000,Max=52.000000))
-        StartSizeRange=(X=(Min=1.250000,Max=2.650000),Y=(Min=1.250000,Max=2.650000),Z=(Min=1.250000,Max=2.650000))
+        StartSizeRange=(X=(Min=0.850000,Max=1.800000),Y=(Min=0.850000,Max=1.800000),Z=(Min=0.850000,Max=1.800000))
         StartVelocityRange=(X=(Min=-3.500000,Max=3.500000),Y=(Min=-3.500000,Max=3.500000),Z=(Min=-2.200000,Max=3.200000))
         LifetimeRange=(Min=5.000000,Max=9.000000)
         DrawStyle=PTDS_Translucent
-        Opacity=0.520000
+        Opacity=0.400000
         ColorScale(0)=(RelativeTime=0.000000,Color=(B=0,G=0,R=0,A=0))
         ColorScale(1)=(RelativeTime=0.250000,Color=(B=188,G=166,R=142,A=165))
         ColorScale(2)=(RelativeTime=0.720000,Color=(B=188,G=166,R=142,A=155))

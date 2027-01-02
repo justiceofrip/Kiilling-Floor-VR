@@ -22,6 +22,17 @@ struct GodrayRecord
 {
     var StaticMeshActor MeshActor;
     var bool bOrigHidden;
+    var EDrawType OrigDrawType;
+    var int OrigSkinsLen;
+    var Material OrigSkin0;
+};
+
+struct FlatSmokeEmitterRecord
+{
+    var Emitter SmokeActor;
+    var int SubIndex;
+    var bool bOrigHidden;
+    var bool bOrigSubDisabled;
 };
 
 struct BackdropRecord
@@ -60,6 +71,7 @@ var bool bPolishActive;
 var color MapHorizonFog;
 
 var array<GodrayRecord> Godrays;
+var array<FlatSmokeEmitterRecord> FlatSmokeEmitters;
 var array<BackdropRecord> Backdrops;
 var array<SkyZoneRecord> SkyZones;
 var array<WorldFogRecord> LongFogZones;
@@ -68,6 +80,7 @@ var array<LightRecord> HarshLights;
 var array<KFVRAtmosphereMotes> SpawnedMotes;
 var array<KFVRSoftFillLight> SpawnedLights;
 
+var FinalBlend InvisibleGodrayMat;
 var ColorModifier BackdropBuildingMat;
 var ColorModifier LondonSkylineMat;
 var ColorModifier ManorSkylineMat;
@@ -177,15 +190,31 @@ static function float ComputeTunedWorldFogEnd(float OrigEnd)
     return OrigEnd;
 }
 
+// Pure classifier for oversized indoor spinning flat smoke billboard cards (such as
+// West London Church's Emitter24: eight 3-4 m wide rotating KFX.KFSmoke planes right in the nave!).
+static function bool IsGiantFlatSmokeCard(string TexName, float MaxCardSizeUU, float OpacityVal)
+{
+    local string U;
+    if (MaxCardSizeUU < 110.0) return False;
+    U = Caps(TexName);
+    if (InStr(U, "KFSMOKE") >= 0 && OpacityVal <= 0.25)
+        return True;
+    return False;
+}
+
 function ScanLevelOnce()
 {
     local StaticMeshActor SMA;
     local SkyZoneInfo SZI;
     local ZoneInfo ZI;
     local Light L;
+    local Emitter Em;
+    local SpriteEmitter SE;
+    local int EIdx;
     local string MeshStr;
     local byte Kind;
     local GodrayRecord GR;
+    local FlatSmokeEmitterRecord FR;
     local BackdropRecord BR;
     local SkyZoneRecord SR;
     local WorldFogRecord WR;
@@ -243,6 +272,10 @@ function ScanLevelOnce()
         {
             GR.MeshActor = SMA;
             GR.bOrigHidden = SMA.bHidden;
+            GR.OrigDrawType = SMA.DrawType;
+            GR.OrigSkinsLen = SMA.Skins.Length;
+            if (SMA.Skins.Length > 0) GR.OrigSkin0 = SMA.Skins[0];
+            else GR.OrigSkin0 = None;
             Godrays[Godrays.Length] = GR;
             continue;
         }
@@ -256,6 +289,24 @@ function ScanLevelOnce()
             else BR.OrigSkin0 = None;
             BR.bOrigUnlit = SMA.bUnlit;
             Backdrops[Backdrops.Length] = BR;
+        }
+    }
+
+    foreach AllActors(class'Emitter', Em)
+    {
+        if (KFVRAtmosphereMotes(Em) != None) continue;
+        for (EIdx = 0; EIdx < Em.Emitters.Length; EIdx++)
+        {
+            SE = SpriteEmitter(Em.Emitters[EIdx]);
+            if (SE == None || SE.Texture == None) continue;
+            if (IsGiantFlatSmokeCard(string(SE.Texture), SE.StartSizeRange.X.Max, SE.Opacity))
+            {
+                FR.SmokeActor = Em;
+                FR.SubIndex = EIdx;
+                FR.bOrigHidden = Em.bHidden;
+                FR.bOrigSubDisabled = SE.Disabled;
+                FlatSmokeEmitters[FlatSmokeEmitters.Length] = FR;
+            }
         }
     }
 
@@ -279,6 +330,15 @@ function EnsureBackdropMaterials()
     BldgTint = ComputeSilhouetteTint(MapHorizonFog, False);
     SkyTint = ComputeSilhouetteTint(MapHorizonFog, True);
 
+    if (InvisibleGodrayMat == None)
+    {
+        InvisibleGodrayMat = new class'FinalBlend';
+        InvisibleGodrayMat.FrameBufferBlending = FB_Invisible;
+        InvisibleGodrayMat.ZWrite = False;
+        InvisibleGodrayMat.ZTest = False;
+        InvisibleGodrayMat.AlphaTest = False;
+        InvisibleGodrayMat.TwoSided = False;
+    }
     if (BackdropBuildingMat == None)
     {
         BaseMat = Material(DynamicLoadObject("KillingFloorTextures.Statics.BackDropBuildingsSkin", class'Material', True));
@@ -454,11 +514,33 @@ function ApplyPolish(bool bEnable, optional vector FocusOrigin, optional bool bH
     {
         EnsureBackdropMaterials();
 
-        // 1. Hide flat 2D godray / light-shaft cards and spawn 3D drifting dust motes + soft window sheen
+        // 1. Hide flat 2D godray / light-shaft cards completely (ResetStaticFilterState() is REQUIRED
+        //    in UE2 for bStatic=True StaticMeshActors so the octree immediately drops cached visibility!)
+        //    and spawn subtle 3D drifting dust motes + soft window sheen.
         for (I = 0; I < Godrays.Length; I++)
         {
             if (Godrays[I].MeshActor != None)
+            {
                 Godrays[I].MeshActor.bHidden = True;
+                Godrays[I].MeshActor.SetDrawType(DT_None);
+                if (InvisibleGodrayMat != None)
+                {
+                    if (Godrays[I].MeshActor.Skins.Length < 1)
+                        Godrays[I].MeshActor.Skins.Length = 1;
+                    Godrays[I].MeshActor.Skins[0] = InvisibleGodrayMat;
+                }
+                Godrays[I].MeshActor.ResetStaticFilterState();
+            }
+        }
+        // Also suppress giant 3-4 m spinning flat indoor smoke billboard cards (e.g. Church Emitter24)
+        for (I = 0; I < FlatSmokeEmitters.Length; I++)
+        {
+            if (FlatSmokeEmitters[I].SmokeActor == None) continue;
+            if (FlatSmokeEmitters[I].SubIndex >= 0 && FlatSmokeEmitters[I].SubIndex < FlatSmokeEmitters[I].SmokeActor.Emitters.Length
+                && FlatSmokeEmitters[I].SmokeActor.Emitters[FlatSmokeEmitters[I].SubIndex] != None)
+                FlatSmokeEmitters[I].SmokeActor.Emitters[FlatSmokeEmitters[I].SubIndex].Disabled = True;
+            FlatSmokeEmitters[I].SmokeActor.bHidden = True;
+            FlatSmokeEmitters[I].SmokeActor.ResetStaticFilterState();
         }
         SpawnClusteredAtmosphere(FocusOrigin, bHasFocus);
 
@@ -485,6 +567,7 @@ function ApplyPolish(bool bEnable, optional vector FocusOrigin, optional bool bH
                     Backdrops[I].MeshActor.Skins.Length = 1;
                 Backdrops[I].MeshActor.Skins[0] = OverrideMat;
                 Backdrops[I].MeshActor.bUnlit = False;
+                Backdrops[I].MeshActor.ResetStaticFilterState();
             }
         }
 
@@ -524,7 +607,23 @@ function ApplyPolish(bool bEnable, optional vector FocusOrigin, optional bool bH
         for (I = 0; I < Godrays.Length; I++)
         {
             if (Godrays[I].MeshActor != None)
+            {
+                Godrays[I].MeshActor.Skins.Length = Godrays[I].OrigSkinsLen;
+                if (Godrays[I].OrigSkinsLen > 0)
+                    Godrays[I].MeshActor.Skins[0] = Godrays[I].OrigSkin0;
+                Godrays[I].MeshActor.SetDrawType(Godrays[I].OrigDrawType);
                 Godrays[I].MeshActor.bHidden = Godrays[I].bOrigHidden;
+                Godrays[I].MeshActor.ResetStaticFilterState();
+            }
+        }
+        for (I = 0; I < FlatSmokeEmitters.Length; I++)
+        {
+            if (FlatSmokeEmitters[I].SmokeActor == None) continue;
+            if (FlatSmokeEmitters[I].SubIndex >= 0 && FlatSmokeEmitters[I].SubIndex < FlatSmokeEmitters[I].SmokeActor.Emitters.Length
+                && FlatSmokeEmitters[I].SmokeActor.Emitters[FlatSmokeEmitters[I].SubIndex] != None)
+                FlatSmokeEmitters[I].SmokeActor.Emitters[FlatSmokeEmitters[I].SubIndex].Disabled = FlatSmokeEmitters[I].bOrigSubDisabled;
+            FlatSmokeEmitters[I].SmokeActor.bHidden = FlatSmokeEmitters[I].bOrigHidden;
+            FlatSmokeEmitters[I].SmokeActor.ResetStaticFilterState();
         }
         for (I = 0; I < Backdrops.Length; I++)
         {
@@ -533,6 +632,7 @@ function ApplyPolish(bool bEnable, optional vector FocusOrigin, optional bool bH
             if (Backdrops[I].OrigSkinsLen > 0)
                 Backdrops[I].MeshActor.Skins[0] = Backdrops[I].OrigSkin0;
             Backdrops[I].MeshActor.bUnlit = Backdrops[I].bOrigUnlit;
+            Backdrops[I].MeshActor.ResetStaticFilterState();
         }
         for (I = 0; I < SkyZones.Length; I++)
         {
@@ -567,6 +667,7 @@ function string GetAuditSummary()
     if (SkyZones.Length > 0 && SkyZones[0].Zone != None) FirstSkyEnd = SkyZones[0].Zone.DistanceFogEnd;
     return "active=" $ bPolishActive
         $ " godrays=" $ Godrays.Length $ "(hidden=" $ HiddenOk $ ")"
+        $ " flatSmoke=" $ FlatSmokeEmitters.Length
         $ " motes=" $ SpawnedMotes.Length
         $ " fillLights=" $ SpawnedLights.Length
         $ " backdrops=" $ Backdrops.Length $ "(skinned=" $ SkinnedOk $ ")"
@@ -578,6 +679,7 @@ function string GetAuditSummary()
 function Destroyed()
 {
     ClearSpawnedAtmosphere();
+    InvisibleGodrayMat = None;
     BackdropBuildingMat = None;
     LondonSkylineMat = None;
     ManorSkylineMat = None;

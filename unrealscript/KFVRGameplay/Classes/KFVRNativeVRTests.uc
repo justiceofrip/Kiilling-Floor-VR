@@ -28,6 +28,8 @@ function int Main(string Parms)
     local Material NadeSkin;
     local KFVRMagazineState MagFlickState;
     local color FogIn, SilBldg, SilSky, SkyTuned;
+    local int TTab, TRow;
+    local vector WalkA, WalkB;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
     Vis = class'KFVRHoloSight'.static.IsEyeInsideAperture(
@@ -696,8 +698,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.64-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.64-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.65-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.65-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -1152,6 +1154,45 @@ function int Main(string Parms)
         && Abs(class'KFVRVisualPolish'.static.ComputeTunedWorldFogEnd(10000.0) - 4600.0) < 0.1
         && Abs(class'KFVRVisualPolish'.static.ComputeTunedWorldFogEnd(4500.0) - 4500.0) < 0.1,
         "Atmospheric silhouette tints, SkyZone fog tightening, and far-perimeter fog caps resolve cleanly");
+
+    // 48. v0.2.65: 1:1 Native KF1 Trader UV hit-testing, head-relative melee momentum cancellation,
+    // strict anti-waggle committed-swing gate, 1H Medic Gun alt-fire allowance, and giant indoor smoke card classifier
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.10, 180.0 / 1024.0, TTab);
+    Check(TRow == -1 && TTab == 0, "Trader perk tab strip hit-tests tab 0 cleanly");
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.50, 290.0 / 1024.0, TTab);
+    Check(TRow == 0 && TTab == -1, "Trader For Sale catalog row 0 hit-tests cleanly");
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.50, 620.0 / 1024.0, TTab);
+    Check(TRow == 4 && TTab == -1, "Trader For Sale catalog row 4 hit-tests cleanly");
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.50, 745.0 / 1024.0, TTab);
+    Check(TRow == 5 && TTab == -1, "Trader supply row 5 (Buy All Ammo) hit-tests cleanly");
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.50, 950.0 / 1024.0, TTab);
+    Check(TRow == 8 && TTab == -1, "Trader bottom pagination/exit bar hit-tests row 8 cleanly");
+    TRow = class'KFVRTraderPanel'.static.TraderHitAtUV(0.50, 48.0 / 1024.0, TTab);
+    Check(TRow == -1 && TTab == -1, "Trader header dead-zone returns no row or tab hit");
+
+    WalkA = class'KFVRPhysicalMelee'.static.ComputeHeadRelativeLocal(vect(100, 20, 60), vect(80, 10, 50), rot(0, 8192, 0), 50.0);
+    WalkB = class'KFVRPhysicalMelee'.static.ComputeHeadRelativeLocal(vect(450, -100, 100), vect(430, -110, 90), rot(0, 8192, 0), 50.0);
+    Check(VSize(WalkB - WalkA) < 0.0001, "Head-relative melee coordinates mathematically cancel 100% of walking/sprinting momentum");
+
+    Check(!class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(1.20, 0.30, 0.14, 10.0, 9.0, False)
+        && !class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(3.00, 0.30, 0.04, 10.0, 9.0, False)
+        && !class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(2.60, 0.14, 0.12, 10.0, 9.0, False)
+        && !class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(2.60, 0.32, 0.14, 10.20, 10.55, False)
+        && class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(2.60, 0.32, 0.14, 10.20, 10.55, True)
+        && class'KFVRPhysicalMelee'.static.CanCommitMeleeSwing(2.40, 0.28, 0.12, 10.60, 10.55, False),
+        "Committed melee swing gate blocks walking brushes and wrist-waggle spam while preserving multi-Zed cleave arcs");
+
+    Check(!class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(False, False, True)
+        && class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(True, False, True)
+        && class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(False, False, True, True)
+        && !class'KFVRWeaponRig'.static.CanTriggerWeaponAltFire(False, True, True, True),
+        "Medic Guns allow 1-handed healing darts when offhand is free while still yielding to held offhand grenades/syringes");
+
+    Check(class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("KFX.KFSmoke", 200.0, 0.08)
+        && !class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("KFX.KFSmoke", 42.0, 0.08)
+        && !class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("KFX.KFSmoke", 200.0, 0.65)
+        && !class'KFVRVisualPolish'.static.IsGiantFlatSmokeCard("Effects_Tex.BulletHits.glowfinal", 200.0, 0.08),
+        "Giant indoor flat smoke card classifier targets Church 4m rotating KFSmoke planes and spares normal combat FX");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

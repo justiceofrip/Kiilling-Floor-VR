@@ -104,9 +104,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     DrawControlRow(Tex, 418, "LEFT STICK", "Walk and Strafe", GoldCol, Parchment, False);
     DrawControlRow(Tex, 464, "RIGHT STICK", "L/R: Turn  -  Up: Jump  -  Down: Crouch", GoldCol, Parchment, True);
-    DrawControlRow(Tex, 510, "RIGHT STICK CLICK", "Toggle Fire Mode / Shotgun Choke / Laser", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 510, "RIGHT STICK CLICK", "Fire Mode / Choke / Laser  -  Medic Gun Dart", GoldCol, Parchment, False);
     DrawControlRow(Tex, 556, "RIGHT TRIGGER", "Fire Weapon  -  Click Menu and Trader Buttons", GoldCol, Parchment, True);
-    DrawControlRow(Tex, 602, "LEFT TRIGGER (2H)", "Alt-Fire (Medic Dart, M203, Both Barrels)", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 602, "LEFT TRIGGER", "Alt-Fire (2H)  -  Medic Gun Dart (1H or 2H)", GoldCol, Parchment, False);
     DrawControlRow(Tex, 648, "MELEE 2H / SLIDE", "Off Grip: 2H Hold  -  Grip+Trigger: Slide Shaft", GoldCol, Parchment, True);
     DrawControlRow(Tex, 694, "LEFT / RIGHT GRIP", "Holsters, 2H Foregrip, Mags, Bolts and Doors", GoldCol, Parchment, False);
     DrawControlRow(Tex, 740, "RIGHT A BUTTON", "Tap: Use / Doors / Trader  -  Hold: Weapon Wheel", GoldCol, Parchment, True);

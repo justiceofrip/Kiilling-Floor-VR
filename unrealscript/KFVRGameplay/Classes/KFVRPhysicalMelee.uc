@@ -13,7 +13,7 @@ var vector ArmPoint, BladeBase, BladeTip, GripOriginLocal, LiveSwingDir;
 var vector PrevLocalTip, PrevLocalBase, PrevLocalGrip, StrokeTipOrigin, StrokeGripOrigin;
 var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed, LastOriginTimeSynced, SlowHoldTime;
 var float PeakStrokeSpeed, StrokeTipTravelM, StrokeHandTravelM, NextWhooshTime, LastAnyHitTime, LastWorldHitTime;
-var float LastSwingCommitTime, ActiveStrokePower;
+var float LastSwingCommitTime, ActiveStrokePower, NextStrokeHitTime, ActiveCleaveUntil;
 var float SwingFatigue, LastFatigueUpdateTime, LastHandTravelM, LastTipTravelM, LastSwingQuality, LastCadenceScale;
 var int LastMotionSerial, SwingCount, HitCount, MaxCleaveTargets, StrokeCleaveCount;
 var Pawn HitPawns[8];
@@ -28,12 +28,36 @@ function ResetMotion()
     WindowUntil = 0; SwingSpeed = 0; SlowHoldTime = 0; LiveSwingDir = vect(0, 0, 0);
     PeakStrokeSpeed = 0; StrokeTipTravelM = 0; StrokeHandTravelM = 0;
     StrokeCleaveCount = 0; LastCadenceScale = 1.0; ActiveStrokePower = 1.0;
+    NextStrokeHitTime = 0.0; ActiveCleaveUntil = 0.0;
     bMotionArmed = False; bArmSettling = False; bPrevSampleValid = False;
     bMotionSampled = False; bHeavySwing = False;
     LastMotionSerial = 0; LastMotionTime = 0; LastOriginTimeSynced = -1.0;
     LastHandTravelM = 0; LastTipTravelM = 0; LastSwingQuality = 1.0; MaxCleaveTargets = 3;
     HitPawnsCount = 0;
     for (I = 0; I < 8; I++) { HitPawns[I] = None; HitPawnTimes[I] = -10.0; }
+}
+
+// Pure head-relative local coordinate helper: mathematically cancels 100% of thumbstick
+// walking, sprinting, slopes, stairs, and network position corrections because Tracking.HeadPosition
+// and Tracking.RightPosition/LeftPosition are solved from the exact same atomic frame!
+static function vector ComputeHeadRelativeLocal(vector WorldPos, vector HeadWorldPos, rotator BodyRot, float Units)
+{
+    if (Units < 1.0) return vect(0, 0, 0);
+    return ((WorldPos - HeadWorldPos) << BodyRot) / Units;
+}
+
+// Strict committed-swing gate (kills walking-forward false hits AND Wiimote wrist-waggle spam!):
+//  - Requires >= 1.55 m/s head-relative blade speed (walking/resting brushes never trigger)
+//  - Requires >= 20 cm blade-tip arc AND >= 8 cm real hand movement on THIS stroke (blocks tiny wrist flicks)
+//  - Enforces stock KF1 FireRate per-stroke cooldown (NextStrokeAllowedAt) while letting ONE committed
+//    wide sweep continue cleaving 3-5 Zeds inside its 0.22s active cleave arc (bInActiveCleave)!
+static function bool CanCommitMeleeSwing(float SwingSpeedMS, float TipTravelM, float HandTravelM,
+    float Now, float NextStrokeAllowedAt, bool bInActiveCleave)
+{
+    if (SwingSpeedMS < 1.55) return False;
+    if (TipTravelM < 0.20 || HandTravelM < 0.08) return False;
+    if (bInActiveCleave) return True;
+    return Now >= NextStrokeAllowedAt;
 }
 
 // Smooth cadence scaling (retained for compatibility + per-swing timer check).
@@ -399,9 +423,9 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     HeavyMode = KFMeleeFire(M.GetFireMode(1));
     if (LightMode == None) return;
 
-    LocalTip = ((TipPos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
-    LocalBase = ((BasePos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
-    LocalGrip = ((GripPos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
+    LocalTip  = ComputeHeadRelativeLocal(TipPos,  R.Tracking.HeadPosition, R.Tracking.BodyRotation, R.Tracking.UnitsPerMetre);
+    LocalBase = ComputeHeadRelativeLocal(BasePos, R.Tracking.HeadPosition, R.Tracking.BodyRotation, R.Tracking.UnitsPerMetre);
+    LocalGrip = ComputeHeadRelativeLocal(GripPos, R.Tracking.HeadPosition, R.Tracking.BodyRotation, R.Tracking.UnitsPerMetre);
 
     // Brief 0.12s flat equip guard ONLY on fresh weapon draw (NEVER requires freezing the tip still
     // and NEVER disarms when winding up overhead near the back holster!).
@@ -499,10 +523,14 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
             M.PlayOwnedSound(LightMode.FireSound, SLOT_Interact, FClamp(LightMode.TransientSoundVolume, 0.45, 1.2), , LightMode.TransientSoundRadius, , False);
     }
 
-    // Continuous physical blade contact: ANY deliberate blade motion (>= 0.75 m/s) registers reliably!
-    // One wide sweep cleaves up to MaxCleaveTargets (Scythe=5, Claymore/2H Axe=4, Katana=3) at the
-    // SAME locked swing power, while rapid wrist-waggling drops cleanly to glancing chip taps!
-    if (SwingSpeed >= 0.75 && StrokeCleaveCount < MaxCleaveTargets)
+    // Committed physical blade contact:
+    //  - Head-relative speed >= 1.55 m/s + real arm arc (>= 20 cm tip AND >= 8 cm hand) completely
+    //    eliminates false walking-forward hits AND rapid wrist-waggle spam / Machete HitStop lockup!
+    //  - One wide sweep cleaves up to MaxCleaveTargets (Scythe=5, Claymore/2H Axe=4, Katana/Machete=3)
+    //    inside its 0.22s cleave window, then waits for stock KF1 FireRate * 0.80 before the next stroke!
+    if (StrokeCleaveCount < MaxCleaveTargets
+        && CanCommitMeleeSwing(SwingSpeed, StrokeTipTravelM, StrokeHandTravelM, Now, NextStrokeHitTime,
+            StrokeCleaveCount > 0 && Now <= ActiveCleaveUntil))
     {
         if (StrokeCleaveCount == 0)
         {
@@ -524,10 +552,10 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
         UseMode = LightMode;
         if (bHeavySwing && HeavyMode != None) UseMode = HeavyMode;
 
-        StartTipW = R.PC.Pawn.Location + ((PrevLocalTip * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation);
-        StartBaseW = R.PC.Pawn.Location + ((PrevLocalBase * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation);
+        StartTipW = R.Tracking.HeadPosition + ((PrevLocalTip * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation);
+        StartBaseW = R.Tracking.HeadPosition + ((PrevLocalBase * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation);
         if (PerformSweep(M, Vis, UseMode, LightMode, bTwoHandedBonus, bDualActiveNow, WeaponWt,
-            PerZedCd, StartTipW, StartBaseW, GripPos, RealDt))
+            PerZedCd, FireRateInterval, StartTipW, StartBaseW, GripPos, RealDt))
         {
             HitCount++;
         }
@@ -598,7 +626,7 @@ function SpawnMeleeBloodSpray(vector ImpactPos, vector SlashDir, bool bHeavyOrHe
 }
 
 function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode, KFMeleeFire LightMode,
-    bool bTwoHandedBonus, bool bDualActiveNow, float WeaponWt, float PerZedCd,
+    bool bTwoHandedBonus, bool bDualActiveNow, float WeaponWt, float PerZedCd, float FireRateInterval,
     vector FromTip, vector FromBase, vector Grip, float Seconds)
 {
     local Pawn Inst, HitPawn;
@@ -742,17 +770,13 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     if (CleaveOrder == 0)
     {
         ActiveStrokePower = LastCadenceScale;
+        ActiveCleaveUntil = Now + 0.22;
+        NextStrokeHitTime = Now + FClamp(FireRateInterval * 0.80, 0.34, 0.95);
+        LastSwingCommitTime = Level.TimeSeconds;
         if (ActiveStrokePower >= 0.45)
-        {
-            LastSwingCommitTime = Level.TimeSeconds;
             SwingFatigue = FMin(2.0, SwingFatigue + 0.22);
-        }
         else
-        {
-            // Never drag LastSwingCommitTime forward on a glancing tap (avoids anti-waggle death spirals
-            // where one slightly early swing penalized the next full committed slash!).
             SwingFatigue = FMin(2.0, SwingFatigue + 0.12);
-        }
     }
 
     // Cohesive physical melee balance:
@@ -840,13 +864,13 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     else if (Level.NetMode != NM_DedicatedServer && !class'GameInfo'.static.NoBlood() && !class'GameInfo'.static.UseLowGore())
         Spawn(class'KFBloodPuff', , , BoneWorldPos, rotator(-Dir));
 
-    // Physical Hit-Stop ("Blade Bite") on Zed contact: brief visual freeze makes hits feel weighty & kills sawing!
-    if (Rig.DualMelee != None)
+    // Physical Hit-Stop ("Blade Bite") on committed clean Zed hits ONLY (never on weak taps so
+    // light weapons like Machete never stutter-lock on incidental contact!).
+    if (bCleanCut && Rig.DualMelee != None)
     {
-        if (!bCleanCut) HitStopDur = 0.016;
-        else if (bHeadHit || bKilledZed) HitStopDur = FClamp(0.052 + WeaponWt * 0.003, 0.052, 0.070);
-        else if (bHeavySwing) HitStopDur = FClamp(0.046 + WeaponWt * 0.003, 0.046, 0.064);
-        else HitStopDur = FClamp(0.036 + WeaponWt * 0.0025, 0.036, 0.050);
+        if (bHeadHit || bKilledZed) HitStopDur = FClamp(0.050 + WeaponWt * 0.003, 0.050, 0.068);
+        else if (bHeavySwing) HitStopDur = FClamp(0.044 + WeaponWt * 0.003, 0.044, 0.062);
+        else HitStopDur = FClamp(0.032 + WeaponWt * 0.0025, 0.032, 0.048);
         Rig.DualMelee.TriggerHitStop(bIsOffhand, HitStopDur);
     }
 

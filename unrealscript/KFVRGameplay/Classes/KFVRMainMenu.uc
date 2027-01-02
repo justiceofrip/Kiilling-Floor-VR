@@ -3404,21 +3404,22 @@ simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
     local string MapDisp, StatLine, LeadMap, VoteBanner;
     local int LeadVotes, TotalPlayers, CdSec, CurWave, FinalWave, Kills;
 
-    Crimson   = MakeColor(204, 44, 40);
-    Parchment = MakeColor(175, 176, 158);
-    MutedInk  = MakeColor(142, 142, 130);
-    ReadyInk  = MakeColor(236, 234, 220);
+    Crimson   = MakeColor(220, 48, 42);
+    Parchment = MakeColor(206, 204, 188);
+    MutedInk  = MakeColor(156, 154, 144);
+    ReadyInk  = MakeColor(246, 244, 232);
 
-    DrawClassicKFPanel(Tex, 1024, 1024, 210);
+    // 1:1 KF1 Thick_border brushed-steel header bar cleanly frames the title ABOVE the metallic ridge!
+    DrawClassicKFPanel(Tex, 1024, 1024, 150);
     if (MatchEndType == 2)
     {
-        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR VR  //  MISSION ACCOMPLISHED", SmallFont, ReadyInk, True);
-        DrawFittedText(Tex, 48, 58, 928, 76, "VICTORY  -  PATRIARCH DEFEATED!", KFTitleFont, GoldCol, True);
+        DrawFittedText(Tex, 48, 16, 928, 28, "KILLING FLOOR VR  //  MISSION ACCOMPLISHED", SmallFont, ReadyInk, True);
+        DrawFittedText(Tex, 48, 48, 928, 86, "VICTORY  -  PATRIARCH DEFEATED!", KFTitleFont, GoldCol, True);
     }
     else
     {
-        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR VR  //  END OF MATCH", SmallFont, MutedInk, True);
-        DrawFittedText(Tex, 48, 58, 928, 76, "SQUAD WIPED  -  GAME OVER", KFTitleFont, Crimson, True);
+        DrawFittedText(Tex, 48, 16, 928, 28, "KILLING FLOOR VR  //  END OF MATCH", SmallFont, MutedInk, True);
+        DrawFittedText(Tex, 48, 48, 928, 86, "SQUAD WIPED  -  GAME OVER", KFTitleFont, Crimson, True);
     }
 
     MapDisp = StripMapExtension(string(Level.Outer.Name));
@@ -3431,34 +3432,38 @@ simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
         if (KFPRI != None) Kills = KFPRI.Kills;
     }
     StatLine = "MAP: " $ MapDisp $ "   |   WAVE " $ CurWave $ "/" $ FinalWave $ "   |   KILLS: " $ Kills;
-    DrawFittedText(Tex, 48, 150, 928, 42, StatLine, KFBodyFont, Parchment, True);
+    DrawKFSectionBox(Tex, 64, 168, 896, 62);
+    DrawFittedText(Tex, 84, 174, 856, 50, StatLine, KFBodyFont, ReadyInk, True);
 
     LeadMap = LeadingVotedMap(LeadVotes, TotalPlayers);
     CdSec = ActiveVoteCountdownSec();
-    DrawKFSectionBox(Tex, 64, 252, 896, 172);
+    // Riveted Med_border status card (HeaderH=58 cleanly holds the title inside the riveted steel header!)
+    DrawKFSectionBox(Tex, 64, 248, 896, 198, 58);
     if (CdSec >= 0 && LeadMap != "")
     {
-        VoteBanner = "NEXT MAP VOTE ACTIVE:  " $ LeadMap $ "  (" $ FormatVoteBadge(LeadVotes, TotalPlayers) $ ")";
-        DrawFittedText(Tex, 88, 276, 848, 54, VoteBanner, KFBodyFont, GoldCol, True);
-        DrawFittedText(Tex, 88, 342, 848, 56, "TRAVELING IN " $ CdSec $ " SECONDS  -  OPEN MAP VOTE TO VOTE!", KFSubFont, ReadyInk, True);
+        VoteBanner = "NEXT MAP VOTE ACTIVE  (" $ CdSec $ "s REMAINING)";
+        DrawFittedText(Tex, 96, 254, 832, 46, VoteBanner, KFSubFont, GoldCol, True);
+        DrawFittedText(Tex, 96, 320, 832, 48, "LEADING MAP:  " $ LeadMap $ "  (" $ FormatVoteBadge(LeadVotes, TotalPlayers) $ ")", KFBodyFont, ReadyInk, True);
+        DrawFittedText(Tex, 96, 376, 832, 44, "OPEN NEXT MAP VOTE BELOW TO CAST OR CHANGE YOUR VOTE", TextFont, Parchment, True);
     }
     else
     {
-        DrawFittedText(Tex, 88, 276, 848, 52, "CHOOSE YOUR NEXT ACTION", KFSubFont, GoldCol, True);
-        DrawFittedText(Tex, 88, 338, 848, 56, "VOTE FOR THE NEXT MAP (30s TIMER ON 1ST VOTE) OR RETURN TO LOBBY", SmallFont, Parchment, True);
+        DrawFittedText(Tex, 96, 254, 832, 46, "CHOOSE YOUR NEXT ACTION", KFSubFont, GoldCol, True);
+        DrawFittedText(Tex, 96, 322, 832, 44, "VOTE FOR THE NEXT MAP  (30s TIMER STARTS ON 1ST VOTE)", TextFont, ReadyInk, True);
+        DrawFittedText(Tex, 96, 376, 832, 42, "OR RETURN TO THE WEST LONDON CHURCH HUB LOBBY", TextFont, Parchment, True);
     }
 
     DrawKFButton(Tex, 64, 476, 896, 180, HoverRow == 0, False, False, 1);
     Ink = ReadyInk; SubInk = Parchment;
     if (HoverRow == 0) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
-    DrawFittedText(Tex, 108, 496, 824, 80, "NEXT MAP VOTE  >", KFTitleFont, Ink, True);
-    DrawFittedText(Tex, 108, 584, 824, 48, "OPEN MAP SELECTION  |  30s COUNTDOWN STARTS ON FIRST VOTE", TextFont, SubInk, True);
+    DrawFittedText(Tex, 108, 496, 824, 78, "NEXT MAP VOTE  >", KFTitleFont, Ink, True);
+    DrawFittedText(Tex, 108, 582, 824, 48, "OPEN MAP SELECTION  |  30s COUNTDOWN STARTS ON FIRST VOTE", TextFont, SubInk, True);
 
     DrawKFButton(Tex, 64, 690, 896, 180, HoverRow == 1, False, False, 3);
-    Ink = Parchment; SubInk = MutedInk;
+    Ink = ReadyInk; SubInk = Parchment;
     if (HoverRow == 1) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
-    DrawFittedText(Tex, 108, 710, 824, 80, "RETURN TO LOBBY", KFTitleFont, Ink, True);
-    DrawFittedText(Tex, 108, 798, 824, 48, "RETURN TO WEST LONDON CHURCH HUB (TRADER, RIG EDITOR & CLASS SELECT)", TextFont, SubInk, True);
+    DrawFittedText(Tex, 108, 710, 824, 78, "RETURN TO LOBBY", KFTitleFont, Ink, True);
+    DrawFittedText(Tex, 108, 796, 824, 48, "RETURN TO WEST LONDON CHURCH HUB (TRADER, RIG EDITOR & CLASS SELECT)", TextFont, SubInk, True);
 
     DrawFittedText(Tex, 48, 922, 928, 42, "AIM WITH CONTROLLER LASER + PULL TRIGGER (OR POKE BUTTONS DIRECTLY)", SmallFont, MutedInk, True);
     DrawCrosshair(Tex, GoldCol);
@@ -3727,20 +3732,18 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (ActiveScreen == SCR_MAIN && KFLogoMat != None && KFLogoMat.MaterialUSize() > 0 && KFLogoMat.MaterialVSize() > 0)
     {
-        // Authentic 1:1 Killing Floor 1 Main Menu: darkened stock horror menu artwork + film grain +
-        // edge-to-edge cropped bloody KILLING FLOOR banner logo filling the full top header!
-        DrawClassicKFPanel(Tex, 1024, 1024, 210);
+        // Authentic 1:1 Killing Floor 1 Main Menu: asymmetric Thick_border steel header cleanly
+        // framing the edge-to-edge bloody KILLING FLOOR banner + darkened horror menu backdrop below!
+        DrawClassicKFPanel(Tex, 1024, 1024, 206);
         if (KFMenuBgMat != None && KFMenuBgMat.MaterialUSize() > 0 && KFMenuBgMat.MaterialVSize() > 0)
-            Tex.DrawTile(16, 212, 992, 796, 0, 0, KFMenuBgMat.MaterialUSize(), KFMenuBgMat.MaterialVSize(), KFMenuBgMat, MakeColor(52, 48, 46));
+            Tex.DrawTile(18, 210, 988, 796, 0, 0, KFMenuBgMat.MaterialUSize(), KFMenuBgMat.MaterialVSize(), KFMenuBgMat, MakeColor(58, 52, 50));
         if (KFGrimeTex != None)
-            Tex.DrawTile(16, 212, 992, 796, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(58, 54, 50));
-        if (KFBorderTex != None)
-            Draw9Slice(Tex, KFBorderTex, 0, 0, 1024, 1024, 28, 24, MakeColor(206, 204, 192));
-        Tex.DrawTile(20, 6, 984, 172,
+            Tex.DrawTile(18, 210, 988, 796, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(44, 40, 38));
+        Tex.DrawTile(20, 8, 984, 164,
             0, int(float(KFLogoMat.MaterialVSize()) * 0.14),
             KFLogoMat.MaterialUSize(), int(float(KFLogoMat.MaterialVSize()) * 0.72),
             KFLogoMat, MakeColor(255, 255, 255));
-        DrawFittedText(Tex, 48, 174, 928, 30, HintLine, SmallFont, Parchment, True);
+        DrawFittedText(Tex, 48, 170, 928, 30, HintLine, SmallFont, Parchment, True);
     }
     else
     {

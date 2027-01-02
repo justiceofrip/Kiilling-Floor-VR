@@ -173,40 +173,55 @@ simulated function bool Initialize(KFVRWeaponRig R)
     return True;
 }
 
-// Crisp 9-slice renderer matching stock UE2 GUIStyles: preserves sharp metal corners and
-// beveled edges of KF_InterfaceArt_tex.Menu.* textures at ANY button/box aspect ratio!
-simulated function Draw9Slice(ScriptedTexture Tex, Texture Src, int X, int Y, int W, int H, int SrcEdge, int DstEdge, color Tint)
+// Asymmetric 9-slice renderer matching stock UE2 GUIStyles: preserves Thick_border's
+// built-in 48px brushed-steel title bar and Med_border's 32px riveted header band so
+// metallic bevel ridges NEVER stretch across panel titles!
+simulated function Draw9SliceAsym(ScriptedTexture Tex, Texture Src, int X, int Y, int W, int H,
+    int SrcL, int SrcT, int SrcR, int SrcB, int DstL, int DstT, int DstR, int DstB, color Tint)
 {
-    local int SU, SV, SE, DE, MidW, MidH, SMidU, SMidV;
+    local int SU, SV, SL, ST, SR, SB, DL, DT, DR, DB, MidW, MidH, SMidU, SMidV;
     if (Tex == None || Src == None || W <= 0 || H <= 0) return;
     SU = Src.USize; SV = Src.VSize;
     if (SU <= 0 || SV <= 0) return;
-    SE = Clamp(SrcEdge, 1, Min(SU / 3, SV / 3));
-    DE = Clamp(DstEdge, 1, Min(W / 3, H / 3));
-    MidW = W - DE * 2;
-    MidH = H - DE * 2;
-    SMidU = SU - SE * 2;
-    SMidV = SV - SE * 2;
+    SL = Clamp(SrcL, 1, SU / 2 - 1);
+    SR = Clamp(SrcR, 1, SU / 2 - 1);
+    ST = Clamp(SrcT, 1, SV - 2);
+    SB = Clamp(SrcB, 1, SV - ST - 1);
+    DL = Clamp(DstL, 1, W / 2 - 1);
+    DR = Clamp(DstR, 1, W / 2 - 1);
+    DT = Clamp(DstT, 1, H - 2);
+    DB = Clamp(DstB, 1, H - DT - 1);
+    MidW = W - DL - DR;
+    MidH = H - DT - DB;
+    SMidU = SU - SL - SR;
+    SMidV = SV - ST - SB;
 
-    // 4 sharp corners
-    Tex.DrawTile(X,          Y,          DE, DE, 0,       0,       SE, SE, Src, Tint);
-    Tex.DrawTile(X + W - DE, Y,          DE, DE, SU - SE, 0,       SE, SE, Src, Tint);
-    Tex.DrawTile(X,          Y + H - DE, DE, DE, 0,       SV - SE, SE, SE, Src, Tint);
-    Tex.DrawTile(X + W - DE, Y + H - DE, DE, DE, SU - SE, SV - SE, SE, SE, Src, Tint);
-    // Top / Bottom / Left / Right straight edges
-    if (MidW > 0)
+    // 4 sharp corners (top corners preserve Thick_border / Med_border rivets & header bevel!)
+    Tex.DrawTile(X,          Y,          DL, DT, 0,       0,       SL, ST, Src, Tint);
+    Tex.DrawTile(X + W - DR, Y,          DR, DT, SU - SR, 0,       SR, ST, Src, Tint);
+    Tex.DrawTile(X,          Y + H - DB, DL, DB, 0,       SV - SB, SL, SB, Src, Tint);
+    Tex.DrawTile(X + W - DR, Y + H - DB, DR, DB, SU - SR, SV - SB, SR, SB, Src, Tint);
+    // Top header band & bottom edge
+    if (MidW > 0 && SMidU > 0)
     {
-        Tex.DrawTile(X + DE, Y,          MidW, DE, SE, 0,       SMidU, SE, Src, Tint);
-        Tex.DrawTile(X + DE, Y + H - DE, MidW, DE, SE, SV - SE, SMidU, SE, Src, Tint);
+        Tex.DrawTile(X + DL, Y,          MidW, DT, SL, 0,       SMidU, ST, Src, Tint);
+        Tex.DrawTile(X + DL, Y + H - DB, MidW, DB, SL, SV - SB, SMidU, SB, Src, Tint);
     }
-    if (MidH > 0)
+    // Left & right vertical borders
+    if (MidH > 0 && SMidV > 0)
     {
-        Tex.DrawTile(X,          Y + DE, DE, MidH, 0,       SE, SE, SMidV, Src, Tint);
-        Tex.DrawTile(X + W - DE, Y + DE, DE, MidH, SU - SE, SE, SE, SMidV, Src, Tint);
+        Tex.DrawTile(X,          Y + DT, DL, MidH, 0,       ST, SL, SMidV, Src, Tint);
+        Tex.DrawTile(X + W - DR, Y + DT, DR, MidH, SU - SR, ST, SR, SMidV, Src, Tint);
     }
-    // Center textured fill
-    if (MidW > 0 && MidH > 0)
-        Tex.DrawTile(X + DE, Y + DE, MidW, MidH, SE, SE, SMidU, SMidV, Src, Tint);
+    // Center body fill
+    if (MidW > 0 && MidH > 0 && SMidU > 0 && SMidV > 0)
+        Tex.DrawTile(X + DL, Y + DT, MidW, MidH, SL, ST, SMidU, SMidV, Src, Tint);
+}
+
+// Symmetric 9-slice convenience wrapper for uniform-edge textures (Thin_border, Button, Item_box_bar, Perk_box)
+simulated function Draw9Slice(ScriptedTexture Tex, Texture Src, int X, int Y, int W, int H, int SrcEdge, int DstEdge, color Tint)
+{
+    Draw9SliceAsym(Tex, Src, X, Y, W, H, SrcEdge, SrcEdge, SrcEdge, SrcEdge, DstEdge, DstEdge, DstEdge, DstEdge, Tint);
 }
 
 static function Material UnwrapDrawableMaterial(Material M)
@@ -226,34 +241,32 @@ static function Material UnwrapDrawableMaterial(Material M)
     return M;
 }
 
-// 1:1 Stock Killing Floor 1 dark weathered-steel panel (Thick_border + subtle menu_grime + Thin_border divider)
+// 1:1 Stock Killing Floor 1 dark brushed-steel window panel using native Thick_border
+// with exact asymmetric top header slicing (SrcT=48 -> DstT=HeaderH) so the metallic header
+// bar cleanly frames the panel title and NEVER cuts across text!
 simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
 {
-    local color PanelBg, HeaderBg, FrameTint;
+    local color FrameTint;
     if (Tex == None || White == None) return;
-    PanelBg   = MakeColor(16, 16, 15);
-    HeaderBg  = MakeColor(26, 20, 19);
-    FrameTint = MakeColor(206, 204, 192);
+    FrameTint = MakeColor(232, 228, 220);
 
-    Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
-    if (KFGrimeTex != None)
-        Tex.DrawTile(8, 8, W - 16, H - 16, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(48, 46, 42));
-    if (HeaderH > 20)
+    Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, MakeColor(14, 14, 13));
+    if (HeaderH >= 52 && KFBorderTex != None)
     {
-        Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, 1, 1, White, HeaderBg);
-        if (KFGrimeTex != None)
-            Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 2, KFGrimeTex, MakeColor(58, 40, 38));
+        // Thick_border (256x256): top 48px is Tripwire's brushed-steel title header band + ridge!
+        Draw9SliceAsym(Tex, KFBorderTex, 0, 0, W, H, 16, 48, 16, 16, 18, HeaderH, 18, 18, FrameTint);
+        // Subtle dried-blood hairline resting cleanly right below the metallic header ridge
+        Tex.DrawTile(18, HeaderH, W - 36, 2, 0, 0, 1, 1, White, MakeColor(142, 32, 28));
     }
-    if (KFBorderTex != None)
-        Draw9Slice(Tex, KFBorderTex, 0, 0, W, H, 28, 24, FrameTint);
-    else
-        Tex.DrawTile(0, 0, W, 6, 0, 0, 1, 1, White, MakeColor(164, 34, 30));
-
-    // Clean weathered divider line under header (1:1 KF1 dried-blood & gunmetal trim)
-    if (HeaderH > 20)
+    else if (KFThinBorderTex != None)
     {
-        Tex.DrawTile(20, HeaderH - 1, W - 40, 2, 0, 0, 1, 1, White, MakeColor(164, 36, 32));
-        Tex.DrawTile(20, HeaderH + 1, W - 40, 1, 0, 0, 1, 1, White, MakeColor(74, 72, 64));
+        Draw9Slice(Tex, KFThinBorderTex, 0, 0, W, H, 12, 14, MakeColor(210, 206, 198));
+        if (HeaderH > 20)
+            Tex.DrawTile(18, HeaderH, W - 36, 2, 0, 0, 1, 1, White, MakeColor(142, 32, 28));
+    }
+    else
+    {
+        Tex.DrawTile(0, 0, W, 6, 0, 0, 1, 1, White, MakeColor(164, 34, 30));
     }
 }
 
@@ -299,41 +312,46 @@ simulated function DrawKFProgressBar(ScriptedTexture Tex, int X, int Y, int W, i
     }
 }
 
-// 1:1 Stock Killing Floor 1 dark weathered steel button (zero white-on-tan clashes, zero neon greens!)
-// AccentKind: 0=standard dark steel, 1=primary confirm blood-crimson, 2=weathered brass-iron, 3=dark back/cancel
+// 1:1 Stock Killing Floor 1 textured button using native KF_InterfaceArt_tex.Menu.Button /
+// button_Highlight / Item_box_bar_Highlighted (zero flat vector stripes, authentic weathered metal!)
+// AccentKind: 0=standard weathered steel, 1=primary blood-crimson CTA, 2=weathered brass-gold, 3=dark steel cancel/back
 simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled, optional byte AccentKind)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFButtonTex;
-    Tint = MakeColor(58, 56, 52);
+    Tint = MakeColor(102, 98, 90);
     if (bDisabled)
     {
         UseTex = KFButtonDisabledTex;
-        Tint = MakeColor(44, 43, 40);
+        Tint = MakeColor(96, 94, 88);
     }
     else if (bHover)
     {
-        UseTex = KFButtonHoverTex;
-        Tint = MakeColor(162, 44, 38);
+        if (KFItemBarHoverTex != None) { UseTex = KFItemBarHoverTex; Tint = MakeColor(232, 206, 204); }
+        else { UseTex = KFButtonHoverTex; Tint = MakeColor(214, 152, 118); }
     }
     else if (bSelected)
     {
-        UseTex = KFButtonPressTex;
-        Tint = MakeColor(124, 42, 38);
+        if (KFItemBarHoverTex != None) { UseTex = KFItemBarHoverTex; Tint = MakeColor(172, 134, 132); }
+        else { UseTex = KFButtonPressTex; Tint = MakeColor(176, 128, 108); }
     }
     else if (AccentKind == 1)
     {
-        Tint = MakeColor(92, 36, 34);
+        if (KFItemBarHoverTex != None) { UseTex = KFItemBarHoverTex; Tint = MakeColor(152, 114, 112); }
+        else { UseTex = KFButtonTex; Tint = MakeColor(148, 86, 76); }
     }
     else if (AccentKind == 2)
     {
-        Tint = MakeColor(78, 68, 52);
+        UseTex = KFButtonHoverTex;
+        if (UseTex == None) UseTex = KFButtonTex;
+        Tint = MakeColor(176, 148, 102);
     }
     else if (AccentKind == 3)
     {
-        Tint = MakeColor(48, 46, 44);
+        UseTex = KFButtonTex;
+        Tint = MakeColor(78, 75, 70);
     }
 
     if (UseTex != None)
@@ -345,66 +363,73 @@ simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H,
         Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(74, 70, 66));
         Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(28, 27, 26));
     }
-    // Authentic KF1 dried-crimson left indicator bar on hover/active
-    if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(224, 48, 42));
-    else if ((bSelected || AccentKind == 1) && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(184, 40, 36));
 }
 
-// 1:1 Stock Killing Floor 1 dark weathered steel list/trader row (razor-crisp contrast on dark iron)
+// 1:1 Stock Killing Floor 1 chamfered list/trader row using native Item_box_bar / Item_box_bar_Highlighted!
 simulated function DrawKFItemBar(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFItemBarTex;
-    Tint = MakeColor(62, 59, 56);
+    Tint = MakeColor(118, 114, 108);
     if (bDisabled)
     {
         UseTex = KFItemBarDisabledTex;
-        Tint = MakeColor(52, 50, 48);
+        Tint = MakeColor(86, 84, 80);
     }
     else if (bHover)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(156, 46, 40);
+        Tint = MakeColor(228, 198, 196);
     }
     else if (bSelected)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(102, 44, 40);
+        Tint = MakeColor(156, 120, 118);
     }
     if (UseTex != None)
         Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
     else
         DrawKFButton(Tex, X, Y, W, H, bHover, bSelected, bDisabled);
-    if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(220, 44, 38));
-    else if (bSelected && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(172, 36, 32));
 }
 
-// 1:1 Stock Killing Floor 1 framed section box (Innerborder / Thin_border / Item_box_box)
+// 1:1 Stock Killing Floor 1 framed section box:
+//  - With HeaderH >= 24: uses native Med_border (256x256 with real metallic corner rivets, SrcT=32 -> DstT=HeaderH!)
+//  - Without header: uses native Thin_border (128x128) or Item_box_box_Highlighted on hover/selected!
 simulated function DrawKFSectionBox(ScriptedTexture Tex, int X, int Y, int W, int H, optional int HeaderH, optional bool bHover, optional bool bSelected)
 {
-    local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
-    Tex.DrawTile(X + 3, Y + 3, W - 6, H - 6, 0, 0, 1, 1, White, MakeColor(18, 17, 17));
-    if (HeaderH > 0)
-        Tex.DrawTile(X + 4, Y + 4, W - 8, HeaderH, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
-    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(196, 76, 70); }
-    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(156, 72, 68); }
-    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(188, 184, 178); }
-    else { UseTex = KFInnerBorderTex; Tint = MakeColor(188, 184, 178); }
-    if (UseTex != None)
+    if (HeaderH >= 24 && KFMedBorderTex != None)
     {
-        if (UseTex.USize >= 128) Draw9Slice(Tex, UseTex, X, Y, W, H, 16, 14, Tint);
-        else Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
+        Tint = MakeColor(232, 228, 220);
+        if (bHover) Tint = MakeColor(252, 206, 198);
+        else if (bSelected) Tint = MakeColor(242, 214, 208);
+        Draw9SliceAsym(Tex, KFMedBorderTex, X, Y, W, H, 14, 32, 14, 14, 12, HeaderH, 12, 12, Tint);
+        return;
     }
-    if (HeaderH > 0)
-        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(148, 34, 30));
+    if (bHover && KFItemBoxHoverTex != None)
+    {
+        Draw9Slice(Tex, KFItemBoxHoverTex, X, Y, W, H, 6, 10, MakeColor(224, 184, 180));
+        return;
+    }
+    if (bSelected && KFItemBoxHoverTex != None)
+    {
+        Draw9Slice(Tex, KFItemBoxHoverTex, X, Y, W, H, 6, 10, MakeColor(178, 138, 134));
+        return;
+    }
+    if (KFThinBorderTex != None)
+    {
+        Draw9Slice(Tex, KFThinBorderTex, X, Y, W, H, 12, 12, MakeColor(214, 210, 202));
+        return;
+    }
+    if (KFInnerBorderTex != None)
+    {
+        Draw9Slice(Tex, KFInnerBorderTex, X, Y, W, H, 10, 10, MakeColor(200, 196, 188));
+        return;
+    }
+    Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(24, 23, 22));
 }
 
 simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bool bActive, bool bHover)
@@ -414,15 +439,15 @@ simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bo
     if (Tex == None) return;
     if (bActive || bHover) UseTex = KFPerkBoxTex;
     else UseTex = KFPerkBoxUnselTex;
-    Tint = MakeColor(74, 70, 66);
-    if (bActive) Tint = MakeColor(138, 46, 42);
-    if (bHover) Tint = MakeColor(172, 52, 46);
+    Tint = MakeColor(176, 172, 166);
+    if (bActive) Tint = MakeColor(222, 186, 182);
+    if (bHover) Tint = MakeColor(255, 222, 216);
     if (UseTex != None)
-        Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 8, Tint);
+        Draw9Slice(Tex, UseTex, X, Y, W, H, 5, 7, Tint);
     else
         DrawKFButton(Tex, X, Y, W, H, bHover, bActive);
     if (bActive)
-        Tex.DrawTile(X + 4, Y + H - 4, W - 8, 3, 0, 0, 1, 1, White, MakeColor(214, 42, 36));
+        Tex.DrawTile(X + 4, Y + H - 4, W - 8, 3, 0, 0, 1, 1, White, MakeColor(224, 48, 42));
 }
 
 simulated function color MakeColor(byte R, byte G, byte B)

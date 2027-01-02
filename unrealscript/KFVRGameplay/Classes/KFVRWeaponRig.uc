@@ -155,6 +155,9 @@ var int UseCount;
 var bool bMeleeTest,bArmTest;
 var bool bGenericAimActive,bGenericWantsFire,bGenericWantsAltFire,bAltFiring,bAltTriggerArmed;
 var bool bFireModeArmed,bFireModePrevious;
+var bool bStockSyrPrevContact, bStockSyrTrigArmed, bStockWeldFiring;
+var int StockWeldMode;
+var float NextStockSyrHealTime;
 var KFVRMeleeTarget MeleeTarget;
 var KFVRSupportGripState SupportGrip;
 var bool bSupportHeld,bSupportArmed,bSupportPrevious,bUseGrabbedSupport,bFixedHandguardHold;
@@ -1432,12 +1435,26 @@ function SelectInventoryWeapon(int Index)
     if (ChamberReload!=None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload=None; }
     if (UniversalReload!=None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload=None; }
     if (LAW(Previous)!=None) Previous.bAimingRifle=False;
-    if (Previous!=None) { Previous.StopFire(0); Previous.StopFire(1); if (Previous!=InventoryWeapons[Index]) { Previous.SetTimer(0.0,False); Previous.ClientState=WS_Hidden; } }
-    bFiring=False; bTriggerArmed=False; Recoil=0.0; ResetSupport();
+    if (Previous!=None)
+    {
+        Previous.ClientStopFire(0); Previous.ClientStopFire(1);
+        if (Level.NetMode == NM_Client && BodyReplica != None)
+        {
+            BodyReplica.ServerVRStopFire(Previous, 0);
+            BodyReplica.ServerVRStopFire(Previous, 1);
+        }
+        if (Previous!=InventoryWeapons[Index]) { Previous.SetTimer(0.0,False); Previous.ClientState=WS_Hidden; }
+    }
+    bFiring=False; bAltFiring=False; bTriggerArmed=False; bAltTriggerArmed=False;
+    bStockSyrPrevContact=False; bStockSyrTrigArmed=False; bStockWeldFiring=False;
+    Recoil=0.0; ResetSupport();
     RecoilPitchDeg=0.0; RecoilKickM=0.0; RecoilYawDeg=0.0; LastAmmoGun=None;
     Gun=InventoryWeapons[Index]; ActiveIndex=Index; Visual=InventoryVisuals[Index]; ManualReload=InventoryManuals[Index];
     SanitizeWeaponAudio(Gun);
     PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
+    Gun.SetTimer(0.0,False); Gun.ClientState=WS_ReadyToFire;
+    if (Level.NetMode == NM_Client && BodyReplica != None)
+        BodyReplica.ServerVRSelectWeapon(Gun);
     bHolstered=False; SwitchCount++; DrawCount++; PulseRight(0.25,18);
 }
 // Preload hidden owned models/calibration before the first tracking packet, and immediately
@@ -3552,12 +3569,290 @@ static function bool CanToggleFireMode(KFWeapon W)
         || W.IsA('KSGShotgun') || W.IsA('M14EBRBattleRifle');
 }
 
-// Left/Offhand trigger only drives weapon alt-fire (Medic healing darts, M203 grenade,
-// BoomStick both barrels, SeekerSix salvo, etc.) while properly 2-handing the weapon so
-// offhand trigger stays 100% free for offhand grenades and med syringes!
-static function bool CanTriggerWeaponAltFire(bool bTwoHanded, bool bOffhandBusy, bool bHasRealAltFire)
+// Left/Offhand trigger drives weapon alt-fire (M203 grenade, BoomStick both barrels,
+// SeekerSix salvo, etc.) while 2-handing the weapon so offhand trigger stays 100% free
+// for offhand grenades and med syringes. Medic Guns (bAllowOneHanded=True) also allow
+// 1-handed healing darts whenever the offhand is not holding a utility/mag/door!
+static function bool CanTriggerWeaponAltFire(bool bTwoHanded, bool bOffhandBusy, bool bHasRealAltFire, optional bool bAllowOneHanded)
 {
-    return bTwoHanded && !bOffhandBusy && bHasRealAltFire;
+    return (bTwoHanded || bAllowOneHanded) && !bOffhandBusy && bHasRealAltFire;
+}
+
+// Reliable Medic Gun healing dart trigger (works Solo, Listen Server, Crossplay NM_Client,
+// AND vanilla MP servers without bWaitForRelease / bModeExclusive lockouts!).
+function bool FireMedicGunDart(KFMedicGun MedGun)
+{
+    local WeaponFire AltFM, PrimaryFM;
+    local rotator RemoteAim;
+    local float RemoteEyeZ;
+    if (MedGun == None || PC == None || PC.Pawn == None || MedGun.bIsReloading) return False;
+    AltFM = MedGun.GetFireMode(1);
+    if (AltFM == None) return False;
+    if (MedGun.HealAmmoCharge < AltFM.AmmoPerFire)
+    {
+        if (bCfgLeftHanded) PulseLeft(0.14, 14); else PulseRight(0.14, 14);
+        return False;
+    }
+
+    PrimaryFM = MedGun.GetFireMode(0);
+    if (PrimaryFM != None && PrimaryFM.bIsFiring)
+    {
+        MedGun.ClientStopFire(0);
+        if (Level.NetMode == NM_Client && BodyReplica != None)
+            BodyReplica.ServerVRStopFire(MedGun, 0);
+        bFiring = False;
+    }
+
+    MedGun.ClientState = WS_ReadyToFire;
+    AltFM.bIsFiring = False;
+    AltFM.bNowWaiting = False;
+    if (Level.NetMode == NM_Client)
+    {
+        if (BodyReplica != None)
+        {
+            ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+            BodyReplica.ServerVRMedicDart(MedGun, RemoteAim, RemoteEyeZ);
+            LastRemoteAimSendTime = Level.TimeSeconds;
+            MedGun.StartFire(1);
+            MedGun.StopFire(1);
+        }
+        else
+        {
+            MedGun.ClientStartFire(1);
+            MedGun.ClientStopFire(1);
+        }
+    }
+    else
+    {
+        MedGun.StartFire(1);
+        MedGun.StopFire(1);
+    }
+    PulseRight(0.42, 32);
+    if (bSupportHeld || bPistolSupportHeld) PulseLeft(0.28, 20);
+    return True;
+}
+
+// Held stock Syringe VR controller for Multiplayer (Listen Server & NM_Client where stock
+// KFMod.Syringe is preserved for flatscreen crossplay compatibility).
+// Supports both physical chest/arm jab self-heal AND Dominant Trigger team/self heal!
+function UpdateStockSyringe(Syringe Syr)
+{
+    local vector X, Y, Z, UpperChest, LowerChest, HandPos, OffPos, StartPos, EndPos, HitLoc, HitNorm;
+    local float Units, BestD, DOff, Potency;
+    local bool bSelfNow, bWantSelf;
+    local KFHumanPawn Mate, TargetHuman;
+    local Pawn TargetPawn;
+    local KFPlayerReplicationInfo KFPRI;
+    local int Cost, BaseBoost, HealAmt, EffectiveHeal, MedicReward;
+    local string HealeeName;
+    local Sound Snd;
+
+    if (Syr == None || PC == None || PC.Pawn == None || !DominantTracked() || bHolstered)
+    {
+        bStockSyrPrevContact = False;
+        bStockSyrTrigArmed = False;
+        bFiring = False;
+        return;
+    }
+
+    Units = Tracking.UnitsPerMetre;
+    GetAxes(GetTorsoRotation(), X, Y, Z);
+    UpperChest = Tracking.HeadPosition + (X * 0.05 - Z * 0.30) * Units;
+    LowerChest = Tracking.HeadPosition + (X * 0.05 - Z * 0.50) * Units;
+    HandPos = DominantHandPosition();
+    BestD = FMin(FMin(VSize(MuzzleLocation - UpperChest), VSize(HandPos - UpperChest)),
+                 FMin(VSize(MuzzleLocation - LowerChest), VSize(HandPos - LowerChest))) / Units;
+    if (OffhandTracked())
+    {
+        OffPos = OffhandPosition();
+        DOff = FMin(VSize(MuzzleLocation - OffPos), VSize(HandPos - OffPos)) / Units;
+        if (DOff < 0.22 && DOff < BestD) BestD = DOff;
+    }
+    bSelfNow = (BestD < 0.28);
+
+    if (DominantTrigger() < 0.15) bStockSyrTrigArmed = True;
+
+    TargetPawn = None;
+    bWantSelf = False;
+
+    // 1. Physical jab to own chest or forearm auto-heals when injured & charged
+    if (bSelfNow && !bStockSyrPrevContact)
+    {
+        if (bCfgLeftHanded) PulseLeft(0.15, 12); else PulseRight(0.15, 12);
+        if (Level.TimeSeconds >= NextStockSyrHealTime && PC.Pawn.Health > 0 && PC.Pawn.Health < PC.Pawn.HealthMax && Syr.AmmoAmount(0) >= 500)
+        {
+            TargetPawn = PC.Pawn;
+            bWantSelf = True;
+        }
+    }
+    bStockSyrPrevContact = bSelfNow;
+
+    // 2. Dominant Trigger heals aimed injured teammate (<1.45 m) OR self-heals when hurt
+    if (TargetPawn == None && bStockSyrTrigArmed && !IsUiPointerBlockingFire() && DominantTrigger() > 0.75)
+    {
+        bStockSyrTrigArmed = False;
+        if (Level.TimeSeconds >= NextStockSyrHealTime)
+        {
+            StartPos = HandPos;
+            EndPos = StartPos + vector(AimRotation) * (0.85 * Units);
+            Mate = KFHumanPawn(PC.Pawn.Trace(HitLoc, HitNorm, EndPos, StartPos, True, vect(8, 8, 8)));
+            if (Mate != None && Mate != PC.Pawn && Mate.Health > 0 && Mate.Health < Mate.HealthMax
+                && Mate.bCanBeHealed && VSize(Mate.Location - PC.Pawn.Location) <= 155.0 && !bSelfNow)
+            {
+                if (Syr.AmmoAmount(0) >= 250) { TargetPawn = Mate; bWantSelf = False; }
+                else { if (bCfgLeftHanded) PulseLeft(0.14, 14); else PulseRight(0.14, 14); }
+            }
+            else if (PC.Pawn.Health > 0 && PC.Pawn.Health < PC.Pawn.HealthMax)
+            {
+                if (Syr.AmmoAmount(0) >= 500) { TargetPawn = PC.Pawn; bWantSelf = True; }
+                else { if (bCfgLeftHanded) PulseLeft(0.14, 14); else PulseRight(0.14, 14); }
+            }
+            else
+            {
+                if (bCfgLeftHanded) PulseLeft(0.10, 10); else PulseRight(0.10, 10);
+            }
+        }
+    }
+
+    if (TargetPawn == None) { bFiring = False; return; }
+
+    if (bWantSelf) { Cost = 500; BaseBoost = Max(20, Syr.HealBoostAmount); }
+    else { Cost = 250; BaseBoost = Max(Syr.HealBoostAmount, 50); }
+
+    if (Level.NetMode == NM_Client)
+    {
+        if (BodyReplica != None)
+        {
+            BodyReplica.ServerVROffhandHeal(TargetPawn);
+        }
+        else if (bWantSelf)
+        {
+            Syr.ClientState = WS_ReadyToFire;
+            Syr.ClientStartFire(1);
+            Syr.ClientStopFire(1);
+        }
+        else
+        {
+            Syr.ServerAttemptHeal();
+        }
+    }
+    else
+    {
+        if (!Syr.ConsumeAmmo(0, Cost)) { bFiring = False; return; }
+        Potency = 1.0;
+        KFPRI = KFPlayerReplicationInfo(PC.PlayerReplicationInfo);
+        if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+            Potency = KFPRI.ClientVeteranSkill.static.GetHealPotency(KFPRI);
+        HealAmt = class'KFVROffhandTools'.static.ComputeOffhandHealAmount(BaseBoost, Potency);
+        TargetHuman = KFHumanPawn(TargetPawn);
+        EffectiveHeal = HealAmt;
+        if (TargetHuman != None && (TargetHuman.Health + TargetHuman.healthToGive + EffectiveHeal) > TargetHuman.HealthMax)
+            EffectiveHeal = Max(0, int(TargetHuman.HealthMax) - (TargetHuman.Health + int(TargetHuman.healthToGive)));
+        TargetPawn.GiveHealth(HealAmt, TargetPawn.HealthMax);
+        if (bWantSelf)
+        {
+            if (Level.NetMode != NM_StandAlone && Level.Game != None && Level.Game.NumPlayers > 1
+                && KFPlayerController(PC) != None
+                && KFSteamStatsAndAchievements(KFPlayerController(PC).SteamStatsAndAchievements) != None)
+                KFSteamStatsAndAchievements(KFPlayerController(PC).SteamStatsAndAchievements).AddSelfHeal();
+        }
+        else
+        {
+            if (KFPRI != None)
+            {
+                if (EffectiveHeal > 0 && KFSteamStatsAndAchievements(KFPRI.SteamStatsAndAchievements) != None)
+                    KFSteamStatsAndAchievements(KFPRI.SteamStatsAndAchievements).AddDamageHealed(EffectiveHeal);
+                MedicReward = int((FMin(float(EffectiveHeal), TargetPawn.HealthMax) / FMax(1.0, TargetPawn.HealthMax)) * 60.0);
+                if (TargetHuman != None) KFPRI.ReceiveRewardForHealing(MedicReward, TargetHuman);
+                else KFPRI.Score += Max(15, MedicReward);
+            }
+            if (TargetPawn.PlayerReplicationInfo != None && TargetPawn.PlayerReplicationInfo.PlayerName != "")
+                HealeeName = TargetPawn.PlayerReplicationInfo.PlayerName;
+            else
+                HealeeName = TargetPawn.MenuName;
+            Syr.ClientSuccessfulHeal(HealeeName);
+        }
+        Syr.NetUpdateTime = Level.TimeSeconds - 1.0;
+    }
+
+    if (bWantSelf) Snd = Sound(DynamicLoadObject("KF_InventorySnd.Injector_AltFire", class'Sound', True));
+    else Snd = Sound(DynamicLoadObject("KF_InventorySnd.Injector_Fire", class'Sound', True));
+    if (Snd != None) PC.Pawn.PlaySound(Snd, SLOT_Interact, 1.6, , 120.0);
+    if (bCfgLeftHanded) PulseLeft(0.55, 48); else PulseRight(0.55, 48);
+    NextStockSyrHealTime = Level.TimeSeconds + 0.90;
+    bFiring = False;
+}
+
+// Held stock Welder VR controller for Multiplayer (Listen Server & NM_Client).
+function UpdateStockWelder(Welder Weld)
+{
+    local int DesiredMode;
+    local rotator RemoteAim;
+    local float RemoteEyeZ;
+    if (Weld == None || PC == None || PC.Pawn == None || !DominantTracked() || bHolstered)
+    {
+        if (bStockWeldFiring && Weld != None)
+        {
+            Weld.ClientStopFire(StockWeldMode);
+            if (Level.NetMode == NM_Client && BodyReplica != None)
+                BodyReplica.ServerVRStopFire(Weld, StockWeldMode);
+        }
+        bStockWeldFiring = False;
+        bFiring = False;
+        return;
+    }
+    if (DominantTrigger() < 0.15) bTriggerArmed = True;
+    if (bTriggerArmed && !IsUiPointerBlockingFire() && DominantTrigger() > 0.75)
+    {
+        DesiredMode = 0;
+        if (OffhandTracked() && OffhandTrigger() > 0.75) DesiredMode = 1;
+        if (bStockWeldFiring && DesiredMode != StockWeldMode)
+        {
+            Weld.ClientStopFire(StockWeldMode);
+            if (Level.NetMode == NM_Client && BodyReplica != None)
+                BodyReplica.ServerVRStopFire(Weld, StockWeldMode);
+            bStockWeldFiring = False;
+        }
+        if (!bStockWeldFiring)
+        {
+            StockWeldMode = DesiredMode;
+            Weld.ClientState = WS_ReadyToFire;
+            if (Level.NetMode == NM_Client)
+            {
+                if (BodyReplica != None)
+                {
+                    ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                    BodyReplica.ServerVRAimedFire(Weld, StockWeldMode, RemoteAim, RemoteEyeZ);
+                    LastRemoteAimSendTime = Level.TimeSeconds;
+                    bStockWeldFiring = Weld.StartFire(StockWeldMode);
+                }
+                else
+                {
+                    Weld.ClientStartFire(StockWeldMode);
+                    bStockWeldFiring = (Weld.GetFireMode(StockWeldMode) != None && Weld.GetFireMode(StockWeldMode).bIsFiring);
+                }
+            }
+            else
+            {
+                bStockWeldFiring = Weld.StartFire(StockWeldMode);
+            }
+        }
+        else if (Level.NetMode == NM_Client && BodyReplica != None && (Level.TimeSeconds - LastRemoteAimSendTime) >= 0.045)
+        {
+            ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+            BodyReplica.ServerSetVRAim(RemoteAim, RemoteEyeZ);
+            LastRemoteAimSendTime = Level.TimeSeconds;
+        }
+        if (bStockWeldFiring) PulseRight(0.16, 15);
+    }
+    else if (bStockWeldFiring)
+    {
+        Weld.ClientStopFire(StockWeldMode);
+        if (Level.NetMode == NM_Client && BodyReplica != None)
+            BodyReplica.ServerVRStopFire(Weld, StockWeldMode);
+        bStockWeldFiring = False;
+    }
+    bFiring = bStockWeldFiring;
 }
 
 function PollFireModeToggle()
@@ -3569,8 +3864,16 @@ function PollFireModeToggle()
     else StickClick = (Tracking.Flags & 4096) != 0;
 
     if (!StickClick) bFireModeArmed = True;
-    if (bFireModeArmed && StickClick && !bFireModePrevious && !bHolstered && !bRigEditMode && Gun != None && CanToggleFireMode(Gun))
+    if (bFireModeArmed && StickClick && !bFireModePrevious && !bHolstered && !bRigEditMode && Gun != None)
     {
+        if (KFMedicGun(Gun) != None)
+        {
+            bFireModeArmed = False;
+            FireMedicGunDart(KFMedicGun(Gun));
+            bFireModePrevious = StickClick;
+            return;
+        }
+        if (!CanToggleFireMode(Gun)) { bFireModePrevious = StickClick; return; }
         bFireModeArmed = False;
         if (M14EBRBattleRifle(Gun) != None)
         {
@@ -4228,8 +4531,8 @@ function UpdateRig(float Delta)
             MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
     }
     AimRotation=GunRotation;
-    if (KFVRTrackedKnife(Gun)!=None || KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
-    if (KFVRTrackedSyringe(Gun)!=None || KFVRTrackedWelder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
+    if (KFVRTrackedKnife(Gun)!=None || Syringe(Gun)!=None || Welder(Gun)!=None) MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>Visual.Rotation);
+    if (Syringe(Gun)!=None || Welder(Gun)!=None) AimRotation=rotator(Visual.ToolAxis>>Visual.Rotation);
     // A missing tip must not silently turn an invalid origin into a shot.
     if (VSize(MuzzleLocation-Position)>1.4*Tracking.UnitsPerMetre) { ReleaseInput(); return; }
     // Physical VR fist punching & firearm weapon bashing (uses fresh same-frame MuzzleLocation)!
@@ -4315,8 +4618,12 @@ function UpdateRig(float Delta)
     }
     if (KFVRTrackedWelder(Gun)!=None)
     { KFVRTrackedWelder(Gun).UpdateControls(); bFiring=KFVRTrackedWelder(Gun).bWeldFiring; return; }
+    if (Welder(Gun)!=None)
+    { UpdateStockWelder(Welder(Gun)); return; }
     if (KFVRTrackedSyringe(Gun)!=None)
     { KFVRTrackedSyringe(Gun).UpdateControls(); bFiring=KFVRTrackedSyringe(Gun).bHealFiring; return; }
+    if (Syringe(Gun)!=None)
+    { UpdateStockSyringe(Syringe(Gun)); return; }
     if (KFVRTrackedKnife(Gun)!=None)
     {
         MuzzleLocation=Visual.Location+((Visual.TipLocal*Visual.DrawScale)>>GunRotation);
@@ -4341,13 +4648,21 @@ function UpdateRig(float Delta)
     }
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericReload(RealDelta);
+    if (Level.NetMode == NM_Client && Gun != None && PC.Pawn.Weapon == Gun && Gun.ClientState != WS_ReadyToFire && !Gun.bIsReloading)
+        Gun.ClientState = WS_ReadyToFire;
     if (DominantTrigger()<0.15) { bTriggerArmed=True; bDryClickLatched=False; }
     if (bTriggerArmed && !bHolstered && !IsUiPointerBlockingFire() && GenericReloadGun==None && DominantTrigger()>0.75)
     {
         if ((ChamberReload!=None && ChamberReload.Gun==Gun && !ChamberReload.CanFireNow())
             || (UniversalReload!=None && UniversalReload.Gun==Gun && !UniversalReload.CanFireNow()))
         {
-            if (bFiring) { Gun.StopFire(0); bFiring=False; }
+            if (bFiring)
+            {
+                Gun.ClientStopFire(0);
+                if (Level.NetMode == NM_Client && BodyReplica != None)
+                    BodyReplica.ServerVRStopFire(Gun, 0);
+                bFiring=False;
+            }
             if (!bDryClickLatched)
             {
                 bDryClickLatched=True;
@@ -4357,13 +4672,25 @@ function UpdateRig(float Delta)
         }
         else if (!bFiring)
         {
-            if (Level.NetMode == NM_Client && BodyReplica != None)
+            if (Level.NetMode == NM_Client)
             {
-                ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
-                BodyReplica.ServerVRAimedFire(Gun, 0, RemoteAim, RemoteEyeZ);
-                LastRemoteAimSendTime = Level.TimeSeconds;
+                if (BodyReplica != None)
+                {
+                    ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                    BodyReplica.ServerVRAimedFire(Gun, 0, RemoteAim, RemoteEyeZ);
+                    LastRemoteAimSendTime = Level.TimeSeconds;
+                    bFiring = Gun.StartFire(0);
+                }
+                else
+                {
+                    Gun.ClientStartFire(0);
+                    bFiring = (Gun.GetFireMode(0) != None && Gun.GetFireMode(0).bIsFiring);
+                }
             }
-            bFiring=Gun.StartFire(0);
+            else
+            {
+                bFiring = Gun.StartFire(0);
+            }
             if (bFiring && bGenericAimActive) PulseRight(0.35,28);
         }
         else if (Level.NetMode == NM_Client && BodyReplica != None && (Level.TimeSeconds - LastRemoteAimSendTime) >= 0.045)
@@ -4378,14 +4705,18 @@ function UpdateRig(float Delta)
     }
     else if (bFiring)
     {
-        // HuskGun fires on release (bFireOnRelease=True) via ClientStopFire(0)!
-        if (HuskGun(Gun)!=None) { Gun.ClientStopFire(0); PulseRight(0.65,45); }
-        else Gun.StopFire(0);
+        // Always call ClientStopFire(0) (not client-only StopFire) so NM_Client sends ServerStopFire(0)
+        // and never leaves FireMode[0].bIsFiring / bModeExclusive stuck on the server!
+        Gun.ClientStopFire(0);
+        if (HuskGun(Gun)!=None) PulseRight(0.65,45);
+        else if (Level.NetMode == NM_Client && BodyReplica != None)
+            BodyReplica.ServerVRStopFire(Gun, 0);
         bFiring=False;
     }
-    // Offhand trigger drives stock alt-fire (Medic healing darts, M4203 underbarrel grenade,
-    // BoomStick both barrels, SeekerSix salvo, NailGun/ZEDGun alt) ONLY when properly 2-handing
-    // the weapon so offhand trigger stays 100% free for offhand grenades and med syringes!
+    // Offhand trigger drives stock alt-fire (M4203 underbarrel grenade, BoomStick both barrels,
+    // SeekerSix salvo, NailGun/ZEDGun alt) while 2-handing, AND drives Medic Gun healing darts
+    // BOTH 1-handed & 2-handed whenever offhand is not holding a grenade/syringe/mag/door!
+    // (Medic Guns can ALSO fire darts 1-handed via Dominant Stick Click!)
     bTwoHandedNow = bSupportHeld || bPistolSupportHeld;
     bHasAltMode = (Gun != None && Gun.GetFireMode(1) != None && NoFire(Gun.GetFireMode(1)) == None);
     if (bGenericAimActive && OffhandTracked() && ManualReload==None
@@ -4393,7 +4724,8 @@ function UpdateRig(float Delta)
             (ChamberReload!=None && ChamberReload.bOpen)
             || (UniversalReload!=None && UniversalReload.ReservesOffhand())
             || (OffhandTools!=None && OffhandTools.IsHolding()),
-            bHasAltMode))
+            bHasAltMode,
+            KFMedicGun(Gun) != None))
     {
         if (OffhandTrigger()<0.15) bAltTriggerArmed=True;
         if (bAltTriggerArmed && OffhandTrigger()>0.75)
@@ -4402,18 +4734,37 @@ function UpdateRig(float Delta)
             {
                 if (!bAltFiring) { bAltFiring=True; ToggleFlashlight(); }
             }
+            else if (KFMedicGun(Gun)!=None)
+            {
+                bGenericWantsAltFire=True;
+                bAltTriggerArmed=False;
+                bAltFiring=True;
+                FireMedicGunDart(KFMedicGun(Gun));
+            }
             else
             {
                 bGenericWantsAltFire=True;
                 if (!bAltFiring)
                 {
-                    if (Level.NetMode == NM_Client && BodyReplica != None)
+                    if (Level.NetMode == NM_Client)
                     {
-                        ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
-                        BodyReplica.ServerVRAimedFire(Gun, 1, RemoteAim, RemoteEyeZ);
-                        LastRemoteAimSendTime = Level.TimeSeconds;
+                        if (BodyReplica != None)
+                        {
+                            ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                            BodyReplica.ServerVRAimedFire(Gun, 1, RemoteAim, RemoteEyeZ);
+                            LastRemoteAimSendTime = Level.TimeSeconds;
+                            bAltFiring=Gun.StartFire(1);
+                        }
+                        else
+                        {
+                            Gun.ClientStartFire(1);
+                            bAltFiring = (Gun.GetFireMode(1) != None && Gun.GetFireMode(1).bIsFiring);
+                        }
                     }
-                    bAltFiring=Gun.StartFire(1);
+                    else
+                    {
+                        bAltFiring=Gun.StartFire(1);
+                    }
                     if (bAltFiring) { PulseRight(0.4,30); PulseLeft(0.3,22); }
                 }
                 else if (Level.NetMode == NM_Client && BodyReplica != None && (Level.TimeSeconds - LastRemoteAimSendTime) >= 0.045)
@@ -4426,11 +4777,25 @@ function UpdateRig(float Delta)
         }
         else if (bAltFiring)
         {
-            if (ShotGunLightFire(Gun.GetFireMode(1))==None) Gun.StopFire(1);
+            if (ShotGunLightFire(Gun.GetFireMode(1))==None && KFMedicGun(Gun)==None)
+            {
+                Gun.ClientStopFire(1);
+                if (Level.NetMode == NM_Client && BodyReplica != None)
+                    BodyReplica.ServerVRStopFire(Gun, 1);
+            }
             bAltFiring=False;
         }
     }
-    else if (bAltFiring) { Gun.StopFire(1); bAltFiring=False; }
+    else if (bAltFiring)
+    {
+        if (Gun != None && ShotGunLightFire(Gun.GetFireMode(1))==None && KFMedicGun(Gun)==None)
+        {
+            Gun.ClientStopFire(1);
+            if (Level.NetMode == NM_Client && BodyReplica != None)
+                BodyReplica.ServerVRStopFire(Gun, 1);
+        }
+        bAltFiring=False;
+    }
     UpdateGenericShotWatcher();
 }
 function Destroyed()

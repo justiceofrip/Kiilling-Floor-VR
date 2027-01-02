@@ -6,7 +6,7 @@ namespace KfvrLauncher.Core
 {
     public sealed class KfvrLayout
     {
-        public const string CurrentVersion = "v0.2.64-preview";
+        public const string CurrentVersion = "v0.2.65-preview";
         public const string GithubRepo = "justiceofrip/Kiilling-Floor-VR";
 
         public string Root { get; }

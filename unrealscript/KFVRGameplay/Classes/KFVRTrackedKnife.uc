@@ -51,8 +51,8 @@ function UpdatePhysical(vector Tip)
     if (Motion==None) Motion=new(None) class'KFVRMeleeState';
     Mode=KFVRKnifeFire(FireMode[0]);
     if (Mode==None) return;
-    Point=((Tip-Instigator.Location)<<VRRig.Tracking.BodyRotation)/VRRig.Tracking.UnitsPerMetre;
-    BasePoint=((BladeBase-Instigator.Location)<<VRRig.Tracking.BodyRotation)/VRRig.Tracking.UnitsPerMetre;
+    Point=((Tip-VRRig.Tracking.HeadPosition)<<VRRig.Tracking.BodyRotation)/VRRig.Tracking.UnitsPerMetre;
+    BasePoint=((BladeBase-VRRig.Tracking.HeadPosition)<<VRRig.Tracking.BodyRotation)/VRRig.Tracking.UnitsPerMetre;
     if (!bMotionArmed)
     {
         if (!bArmSettling || VSize(Point-ArmPoint)>0.025)
@@ -79,9 +79,9 @@ function UpdatePhysical(vector Tip)
     }
     if ((Strike || Motion.ContactEligible()) && Now<WindowUntil)
     {
-        LastSweepFrom=Instigator.Location+((Start*VRRig.Tracking.UnitsPerMetre)>>VRRig.Tracking.BodyRotation);
+        LastSweepFrom=VRRig.Tracking.HeadPosition+((Start*VRRig.Tracking.UnitsPerMetre)>>VRRig.Tracking.BodyRotation);
         LastSweepTo=Tip;
-        LastSweepBaseFrom=Instigator.Location+((BaseStart*VRRig.Tracking.UnitsPerMetre)>>VRRig.Tracking.BodyRotation);
+        LastSweepBaseFrom=VRRig.Tracking.HeadPosition+((BaseStart*VRRig.Tracking.UnitsPerMetre)>>VRRig.Tracking.BodyRotation);
         LastSweepBaseTo=BladeBase;
         if (Mode.Sweep(LastSweepFrom,Tip,VRRig.DominantHandPosition(),LastSweepBaseFrom,BladeBase,SweepSeconds)) WindowUntil=0;
     }

@@ -13,7 +13,7 @@ const POSE_TWO_HANDED  = 32;
 const POSE_CROUCHING   = 64;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.90;  // Tolerate real internet jitter without snapping arms back
-const KFVR_NET_VERSION = "v0.2.64-preview";
+const KFVR_NET_VERSION = "v0.2.65-preview";
 const FBT_WAIST_VALID  = 1;
 const FBT_LFOOT_VALID  = 2;
 const FBT_RFOOT_VALID  = 4;
@@ -106,8 +106,9 @@ replication
     reliable if (Role < ROLE_Authority)
         ServerClearVRPose, ServerClearVRFbtPose, ServerSetLobbyReady, ServerHubFreeTopUp,
         ServerHostLobbySettings, ServerHostForceStart, ServerSpawnPdaWisp, ServerApplyCharacterLive,
-        ServerCastMapVote, ServerVRAimedFire, ServerVRDualFire, ServerVRMeleeStrike,
-        ServerVRBashStrike, ServerVROffhandHeal, ServerVROffhandThrowGrenade, ServerVRSyncMagAmmo;
+        ServerCastMapVote, ServerVRSelectWeapon, ServerVRAimedFire, ServerVRMedicDart, ServerVRStopFire,
+        ServerVRDualFire, ServerVRMeleeStrike, ServerVRBashStrike, ServerVROffhandHeal,
+        ServerVROffhandThrowGrenade, ServerVRSyncMagAmmo;
 }
 
 static function string GetModVersion()
@@ -220,18 +221,92 @@ function ServerSetVRAim(rotator AimRot, float EyeZ)
     PC.Pawn.EyeHeight = ServerEyeZ;
 }
 
-function ServerVRAimedFire(KFWeapon W, byte Mode, rotator AimRot, float EyeZ)
+// Synchronize server-side active weapon immediately when a VR client switches via holsters/wheel.
+function ServerVRSelectWeapon(KFWeapon W)
 {
     local PlayerController PC;
     PC = PlayerController(Owner);
     if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0) return;
-    if (W == None || W.Owner != PC.Pawn || PC.Pawn.Weapon != W || Mode > 1) return;
+    if (W == None || W.Owner != PC.Pawn || W.bDeleteMe) return;
+    if (PC.Pawn.Weapon != W)
+        PC.Pawn.ServerChangedWeapon(PC.Pawn.Weapon, W);
+    W.ClientState = WS_ReadyToFire;
+}
+
+function ServerVRAimedFire(KFWeapon W, byte Mode, rotator AimRot, float EyeZ)
+{
+    local PlayerController PC;
+    local WeaponFire FM, OtherFM;
+    PC = PlayerController(Owner);
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0) return;
+    if (W == None || W.Owner != PC.Pawn || W.bDeleteMe || Mode > 1) return;
+    if (PC.Pawn.Weapon != W)
+        PC.Pawn.ServerChangedWeapon(PC.Pawn.Weapon, W);
+    if (PC.Pawn.Weapon != W) return;
+
     ServerAimRot = AimRot;
     ServerEyeZ = FClamp(EyeZ, -18.0, 56.0);
     ServerAimUntil = Level.TimeSeconds + 0.22;
     PC.SetRotation(ServerAimRot);
     PC.Pawn.EyeHeight = ServerEyeZ;
+
+    W.ClientState = WS_ReadyToFire;
+    if (Mode == 0 && W.bIsReloading && W.MagAmmoRemaining > 0)
+        W.bIsReloading = False;
+    OtherFM = W.GetFireMode(1 - Mode);
+    if (OtherFM != None && OtherFM.bIsFiring)
+        W.StopFire(1 - Mode);
+    FM = W.GetFireMode(Mode);
+    if (FM != None && FM.bWaitForRelease)
+    {
+        FM.bIsFiring = False;
+        FM.bNowWaiting = False;
+    }
     W.ServerStartFire(Mode);
+}
+
+// Reliable single-shot Medic Gun healing dart execution on Listen & Dedicated Servers.
+// Prevents bWaitForRelease / bModeExclusive lockouts on MP7M, MP5M, M7A3M, and KrissM!
+function ServerVRMedicDart(KFMedicGun W, rotator AimRot, float EyeZ)
+{
+    local PlayerController PC;
+    local WeaponFire PrimaryFM, AltFM;
+    PC = PlayerController(Owner);
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0) return;
+    if (W == None || W.Owner != PC.Pawn || W.bDeleteMe) return;
+    if (PC.Pawn.Weapon != W)
+        PC.Pawn.ServerChangedWeapon(PC.Pawn.Weapon, W);
+    if (PC.Pawn.Weapon != W) return;
+
+    AltFM = W.GetFireMode(1);
+    if (AltFM == None || W.bIsReloading || W.HealAmmoCharge < AltFM.AmmoPerFire) return;
+
+    ServerAimRot = AimRot;
+    ServerEyeZ = FClamp(EyeZ, -18.0, 56.0);
+    ServerAimUntil = Level.TimeSeconds + 0.25;
+    PC.SetRotation(ServerAimRot);
+    PC.Pawn.EyeHeight = ServerEyeZ;
+
+    PrimaryFM = W.GetFireMode(0);
+    if (PrimaryFM != None && PrimaryFM.bIsFiring)
+        W.StopFire(0);
+
+    W.ClientState = WS_ReadyToFire;
+    AltFM.bIsFiring = False;
+    AltFM.bNowWaiting = False;
+    AltFM.bServerDelayStartFire = False;
+    AltFM.bServerDelayStopFire = False;
+    W.ServerStartFire(1);
+    W.ServerStopFire(1);
+    W.NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerVRStopFire(KFWeapon W, byte Mode)
+{
+    local PlayerController PC;
+    PC = PlayerController(Owner);
+    if (PC == None || PC.Pawn == None || W == None || W.Owner != PC.Pawn || Mode > 1) return;
+    W.ServerStopFire(Mode);
 }
 
 // Independent Left/Right Dualies shot execution on Dedicated & Listen Servers
@@ -390,25 +465,36 @@ function ServerVROffhandHeal(Pawn Target)
     local Inventory Inv;
     local Syringe Syr;
     local KFPlayerReplicationInfo KFPRI;
-    local int Cost, BaseBoost, HealAmt;
+    local KFHumanPawn TargetHuman;
+    local int Cost, BaseBoost, HealAmt, EffectiveHeal, MedicReward;
     local float Potency;
     local bool bSelf;
+    local string HealeeName;
     PC = PlayerController(Owner);
     if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0 || Level.TimeSeconds < NextServerHealTime) return;
     if (Target == None || Target.Health <= 0 || Target.Health >= Target.HealthMax) return;
     bSelf = (Target == PC.Pawn);
     if (!bSelf)
     {
-        if (KFHumanPawn(Target) == None) return;
-        if (VSize(Target.Location - PC.Pawn.Location) > 135.0) return;
+        TargetHuman = KFHumanPawn(Target);
+        if (TargetHuman == None || !TargetHuman.bCanBeHealed) return;
+        if (VSize(Target.Location - PC.Pawn.Location) > 155.0) return;
     }
     for (Inv = PC.Pawn.Inventory; Inv != None; Inv = Inv.Inventory)
     {
         if (Syringe(Inv) != None) { Syr = Syringe(Inv); break; }
     }
     if (Syr == None) return;
-    if (bSelf) { Cost = 500; BaseBoost = Max(Syr.HealBoostAmount, 50); }
-    else { Cost = 250; BaseBoost = Max(Syr.HealBoostAmount, 50); }
+    if (bSelf)
+    {
+        Cost = 500;
+        BaseBoost = Max(20, Syr.HealBoostAmount);
+    }
+    else
+    {
+        Cost = 250;
+        BaseBoost = Max(Syr.HealBoostAmount, 50);
+    }
     if (Syr.AmmoAmount(0) < Cost) return;
 
     Potency = 1.0;
@@ -418,8 +504,37 @@ function ServerVROffhandHeal(Pawn Target)
     HealAmt = class'KFVRBodyIKMath'.static.ComputeOffhandHealAmount(BaseBoost, Potency);
     if (!Syr.ConsumeAmmo(0, Cost)) return;
 
+    EffectiveHeal = HealAmt;
+    if (TargetHuman != None && (TargetHuman.Health + TargetHuman.healthToGive + EffectiveHeal) > TargetHuman.HealthMax)
+        EffectiveHeal = Max(0, int(TargetHuman.HealthMax) - (TargetHuman.Health + int(TargetHuman.healthToGive)));
+
     Target.GiveHealth(HealAmt, Target.HealthMax);
-    if (!bSelf && KFPRI != None) KFPRI.Score += 15;
+    if (bSelf)
+    {
+        if (Level.NetMode != NM_StandAlone && Level.Game != None && Level.Game.NumPlayers > 1
+            && KFPlayerController(PC) != None
+            && KFSteamStatsAndAchievements(KFPlayerController(PC).SteamStatsAndAchievements) != None)
+            KFSteamStatsAndAchievements(KFPlayerController(PC).SteamStatsAndAchievements).AddSelfHeal();
+    }
+    else
+    {
+        if (KFPRI != None)
+        {
+            if (EffectiveHeal > 0 && KFSteamStatsAndAchievements(KFPRI.SteamStatsAndAchievements) != None)
+                KFSteamStatsAndAchievements(KFPRI.SteamStatsAndAchievements).AddDamageHealed(EffectiveHeal);
+            MedicReward = int((FMin(float(EffectiveHeal), Target.HealthMax) / FMax(1.0, Target.HealthMax)) * 60.0);
+            if (TargetHuman != None)
+                KFPRI.ReceiveRewardForHealing(MedicReward, TargetHuman);
+            else
+                KFPRI.Score += Max(15, MedicReward);
+        }
+        if (Target.PlayerReplicationInfo != None && Target.PlayerReplicationInfo.PlayerName != "")
+            HealeeName = Target.PlayerReplicationInfo.PlayerName;
+        else
+            HealeeName = Target.MenuName;
+        Syr.ClientSuccessfulHeal(HealeeName);
+    }
+    Syr.NetUpdateTime = Level.TimeSeconds - 1.0;
     NextServerHealTime = Level.TimeSeconds + 0.85;
 }
 

@@ -55,7 +55,7 @@ var byte RowLocked[5]; // 0 = unlocked, 1 = DLC not owned, 2 = achievement locke
 var int RowBothPrice[5];
 var int RowDualMeleePrice[5];
 var int RowBuyWeight[5];
-var Texture PerkIcons[7], TraderDoshIcon, TraderWeightIcon;
+var Texture PerkIcons[7], TraderDoshIcon, TraderWeightIcon, TraderArmorIcon, TraderHealthIcon;
 
 static function Texture PerkIconForTab(int TabIdx)
 {
@@ -77,6 +77,8 @@ simulated function bool Initialize(KFVRWeaponRig R)
     for (I = 0; I < 7; I++) PerkIcons[I] = PerkIconForTab(I);
     TraderDoshIcon   = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Pound_Symbol", class'Texture', True));
     TraderWeightIcon = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Weight", class'Texture', True));
+    TraderArmorIcon  = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Shield", class'Texture', True));
+    TraderHealthIcon = Texture(DynamicLoadObject("KillingFloorHUD.HUD.Hud_Medical_Cross", class'Texture', True));
     StarFilledTex  = Texture'KFVRGameplay.Icons.KFVRStarFilled';
     StarOutlineTex = Texture'KFVRGameplay.Icons.KFVRStarOutline';
     NoDlcBadgeTex  = Texture'KFVRGameplay.Icons.KFVRNoDlcBadge';
@@ -1283,6 +1285,43 @@ function ExecuteRow(int Row)
     else Rig.PulseRight(0.28, 22);
 }
 
+// Pure UV hit-tester locked 1:1 to our native Killing Floor 1 Trader layout:
+//  - Perk Tabs:      Y = 152..210 -> sets OutTab = 0..9, returns -1
+//  - Weapons (0..4): Y = 258..668 (pitch 82px, height 74px) inside riveted Med_border FOR SALE panel
+//  - Supplies (5..7):Y = 720..892 (pitch 57px, height 51px) inside riveted Med_border SUPPLIES panel
+//  - Nav Bar (8):    Y = 910..992 (< PREV PAGE | PAGE X/Y > | EXIT TRADER)
+static function int TraderHitAtUV(float U, float V, out int OutTab)
+{
+    local float Px, Py;
+    local int Row;
+    OutTab = -1;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Px < 28.0 || Px > 996.0) return -1;
+    if (Py >= 150.0 && Py <= 212.0)
+    {
+        OutTab = Clamp(int((Px - 34.0) / 95.6), 0, 9);
+        return -1;
+    }
+    if (Py >= 256.0 && Py < 668.0)
+    {
+        Row = int((Py - 256.0) / 82.0);
+        if (Row >= 0 && Row <= 4 && (Py - (256.0 + float(Row) * 82.0)) <= 76.0)
+            return Row;
+        return -1;
+    }
+    if (Py >= 718.0 && Py < 892.0)
+    {
+        Row = int((Py - 718.0) / 57.0);
+        if (Row >= 0 && Row <= 2 && (Py - (718.0 + float(Row) * 57.0)) <= 53.0)
+            return 5 + Row;
+        return -1;
+    }
+    if (Py >= 908.0 && Py <= 996.0)
+        return 8;
+    return -1;
+}
+
 simulated function bool CastLaserPointer(vector Origin, vector Ray, vector Front, vector Right, vector Up, float Units, out float OutU, out float OutV, out vector OutHit, out float OutT)
 {
     local float Den, T, U, V, PanelWidthM, PanelHeightM;
@@ -1371,16 +1410,12 @@ simulated function UpdateDisplay()
     {
         CursorU = U; CursorV = V;
         HoverSubAction = 0;
-        if (U >= 0.03 && U <= 0.97 && V * 1024 >= 146 && V * 1024 <= 212)
+        HoverRow = TraderHitAtUV(U, V, HoverTab);
+        if (HoverRow >= 0)
         {
-            HoverTab = Clamp(int(((U * 1024.0) - 34.0) / 95.6), 0, 9);
-        }
-        else if (U >= 0.03 && U <= 0.97 && V * 1024 >= 220 && V * 1024 < 996)
-        {
-            HoverRow = Clamp(int((V * 1024 - 220) / 86), 0, 8);
-            if (HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && U >= 0.892)
+            if (HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && U >= 0.882)
                 HoverSubAction = 2;
-            else if (HoverRow < 5 && (RowHasSellBoth[HoverRow] != 0 || RowDualMeleeSub[HoverRow] != 0) && U >= 0.618)
+            else if (HoverRow < 5 && (RowHasSellBoth[HoverRow] != 0 || RowDualMeleeSub[HoverRow] != 0) && U >= 0.612)
                 HoverSubAction = 1;
             if (HoverRow == 8)
             {
@@ -1550,62 +1585,69 @@ simulated function DrawTraderWeightBar(ScriptedTexture Tex, int X, int Y, int Cu
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local int I, YPos, TabX, SplitPos, TitleX, HoverWt, CurWt, MaxWt;
+    local int I, YPos, TabX, SplitPos, TitleX, HoverWt, CurWt, MaxWt, SupplyIconX;
     local color Crimson, Parchment, MutedInk, ReadyInk, Ink, PriceInk, GoldCol, IconTint, StarCol;
-    local Texture TabIcon;
+    local Texture TabIcon, SupplyTex;
+    local string CatalogTitle;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    Crimson   = MakeColor(204, 44, 40);
-    Parchment = MakeColor(175, 176, 158);
-    MutedInk  = MakeColor(132, 132, 122);
-    ReadyInk  = MakeColor(236, 234, 220);
-    GoldCol   = MakeColor(214, 182, 114);
+    Crimson   = MakeColor(220, 48, 42);
+    Parchment = MakeColor(206, 204, 188);
+    MutedInk  = MakeColor(148, 146, 136);
+    ReadyInk  = MakeColor(246, 244, 232);
+    GoldCol   = MakeColor(224, 192, 118);
 
-    // 1:1 Stock Killing Floor 1 textured steel Trader console (Thick_border + menu_grime + KFWeightBar!)
-    DrawClassicKFPanel(Tex, 1024, 1024, 144);
+    // 1:1 Stock Killing Floor 1 brushed-steel Trader console (asymmetric Thick_border HeaderH=104, zero ridge overlap!)
+    DrawClassicKFPanel(Tex, 1024, 1024, 104);
 
-    TitleX = 42;
+    // Left Header: Active Perk Emblem + bold distressed TRADER title cleanly inside top brushed-steel band
+    TitleX = 34;
     if (ActiveTab >= 0 && ActiveTab < 7 && PerkIcons[ActiveTab] != None)
     {
-        Tex.DrawTile(40, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], ReadyInk);
-        TitleX = 90;
+        Tex.DrawTile(32, 24, 52, 52, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], ReadyInk);
+        TitleX = 94;
     }
     else if (ActiveTab == 8)
     {
-        DrawStarIcon(Tex, 60, 38, 17, GoldCol);
-        TitleX = 90;
+        DrawStarIcon(Tex, 56, 50, 20, GoldCol);
+        TitleX = 94;
     }
-    DrawFittedText(Tex, TitleX, 14, 510 - TitleX, 48, "TRADER  " $ TabTitleAt(ActiveTab), KFTitleFont, Crimson);
+    DrawFittedText(Tex, TitleX, 14, 412 - TitleX, 46, "TRADER", KFTitleFont, Crimson);
+    DrawFittedText(Tex, TitleX, 58, 412 - TitleX, 32, TabTitleAt(ActiveTab), KFSubFont, ReadyInk);
 
-    // Top-right 1:1 stock KF1 £ Dosh readout + segmented 15-block KFWeightBar!
+    // Right Header: Recessed KF1 Dosh (£) + Weight + 15-block KFWeightBar cleanly framed with ZERO overlap!
     CurWt = int(DisplayedWeight);
     MaxWt = Max(1, int(DisplayedMaxWeight));
     HoverWt = 0;
     if (HoverRow >= 0 && HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && HoverSubAction == 0)
         HoverWt = RowBuyWeight[HoverRow];
 
+    DrawKFSectionBox(Tex, 424, 14, 570, 78);
     if (TraderDoshIcon != None)
-        Tex.DrawTile(526, 20, 34, 34, 0, 0, TraderDoshIcon.USize, TraderDoshIcon.VSize, TraderDoshIcon, GoldCol);
+        Tex.DrawTile(438, 30, 42, 42, 0, 0, TraderDoshIcon.USize, TraderDoshIcon.VSize, TraderDoshIcon, GoldCol);
     if (IsFreeHubMode())
-        DrawFittedText(Tex, 566, 16, 152, 42, "FREE HUB", KFSubFont, GoldCol);
+        DrawFittedText(Tex, 486, 26, 134, 50, "FREE HUB", KFSubFont, GoldCol);
     else
-        DrawFittedText(Tex, 566, 16, 152, 42, string(int(DisplayedCash)), KFSubFont, MakeColor(244, 68, 64));
+        DrawFittedText(Tex, 486, 26, 134, 50, string(int(DisplayedCash)), KFSubFont, MakeColor(246, 78, 70));
 
+    Tex.DrawTile(628, 22, 1, 62, 0, 0, 1, 1, White, MakeColor(92, 88, 82));
     if (TraderWeightIcon != None)
-        Tex.DrawTile(726, 20, 30, 30, 0, 0, TraderWeightIcon.USize, TraderWeightIcon.VSize, TraderWeightIcon, ReadyInk);
-    DrawFittedText(Tex, 760, 20, 224, 30, "WEIGHT: " $ CurWt $ "/" $ MaxWt, SmallFont, Parchment, False, True);
-    DrawTraderWeightBar(Tex, 622, 62, CurWt, MaxWt, HoverWt);
+        Tex.DrawTile(642, 21, 24, 24, 0, 0, TraderWeightIcon.USize, TraderWeightIcon.VSize, TraderWeightIcon, ReadyInk);
+    DrawFittedText(Tex, 672, 20, 306, 26, "CARRY WEIGHT:  " $ CurWt $ " / " $ MaxWt $ " BLOCKS", SmallFont, Parchment);
+    DrawTraderWeightBar(Tex, 642, 54, CurWt, MaxWt, HoverWt);
 
-    DrawFittedText(Tex, 42, 62, 566, 36, HeaderLine, SmallFont, ReadyInk);
-    DrawFittedText(Tex, 42, 102, 940, 32, HighlightLine, SmallFont, GoldCol);
+    // Selected Item & Wave Status Strip (Y=110..146, Thin_border)
+    DrawKFSectionBox(Tex, 32, 110, 960, 36);
+    DrawFittedText(Tex, 48, 114, 460, 28, HeaderLine, SmallFont, ReadyInk);
+    DrawFittedText(Tex, 514, 114, 462, 28, HighlightLine, SmallFont, GoldCol, False, True);
 
-    // 10 Clickable Stock KF1 Perk Tabs (Perk_box / Perk_box_unselected)
+    // 10 Clickable Stock KF1 Perk Tabs (Y=152..210)
     for (I = 0; I < 10; I++)
     {
         TabX = 34 + I * 95;
-        DrawKFTab(Tex, TabX, 150, 92, 58, ActiveTab == I, HoverTab == I);
+        DrawKFTab(Tex, TabX, 152, 92, 58, ActiveTab == I, HoverTab == I);
         Ink = Parchment;
-        IconTint = MakeColor(216, 212, 204);
+        IconTint = MakeColor(224, 220, 212);
         if (I == 8) Ink = GoldCol;
         else if (I == 9) Ink = ReadyInk;
         if (ActiveTab == I || HoverTab == I)
@@ -1617,137 +1659,175 @@ simulated event RenderTexture(ScriptedTexture Tex)
         if (I < 7) TabIcon = PerkIcons[I];
         if (TabIcon != None)
         {
-            Tex.DrawTile(TabX + 31, 153, 30, 30, 0, 0, TabIcon.USize, TabIcon.VSize, TabIcon, IconTint);
-            DrawFittedText(Tex, TabX + 3, 182, 86, 18, TabLabelAt(I), TinyFont, Ink, True);
+            Tex.DrawTile(TabX + 31, 155, 30, 30, 0, 0, TabIcon.USize, TabIcon.VSize, TabIcon, IconTint);
+            DrawFittedText(Tex, TabX + 3, 185, 86, 18, TabLabelAt(I), TinyFont, Ink, True);
         }
         else if (I == 8)
         {
-            DrawStarIcon(Tex, TabX + 46, 168, 15, GoldCol, False);
-            DrawFittedText(Tex, TabX + 3, 182, 86, 18, "FAVS", TinyFont, Ink, True);
+            DrawStarIcon(Tex, TabX + 46, 170, 14, GoldCol, False);
+            DrawFittedText(Tex, TabX + 3, 185, 86, 18, "FAVS", TinyFont, Ink, True);
         }
         else
         {
-            DrawFittedText(Tex, TabX + 3, 152, 86, 48, TabLabelAt(I), SmallFont, Ink, True);
+            DrawFittedText(Tex, TabX + 3, 156, 86, 48, TabLabelAt(I), SmallFont, Ink, True);
         }
     }
 
-    for (I = 0; I < 8; I++)
+    // Riveted Med_border Weapons Catalog Container (Y=216..676, HeaderH=36)
+    DrawKFSectionBox(Tex, 32, 216, 960, 460, 36);
+    if (ActiveTab == 9) CatalogTitle = "YOUR EQUIPPED ARSENAL  (CLICK TO SELL)";
+    else if (ActiveTab == 8) CatalogTitle = "FAVOURITE WEAPONS";
+    else CatalogTitle = "FOR SALE  -  " $ TabTitleAt(ActiveTab);
+    DrawFittedText(Tex, 58, 220, 620, 28, CatalogTitle, SmallFont, GoldCol);
+    DrawFittedText(Tex, 688, 220, 276, 28, "PRICE / WEIGHT   |   FAV", SmallFont, MutedInk, False, True);
+
+    // 5 Chamfered KF1 Weapon Rows (Y=258..668, pitch 82px, height 74px)
+    for (I = 0; I < 5; I++)
     {
-        YPos = 222 + I * 86;
-        Ink = Parchment;
+        YPos = 258 + I * 82;
+        Ink = ReadyInk;
         PriceInk = GoldCol;
         if (!StateRows[I].Enabled)
         {
             Ink = MutedInk;
             PriceInk = MutedInk;
         }
-        if (I < 5 && RowHasWeapon[I] != 0)
+        if (RowHasWeapon[I] != 0)
         {
             if (RowHasSellBoth[I] != 0 || RowDualMeleeSub[I] != 0)
             {
-                // Split row: [SELL 1] | [SELL BOTH / + BUY 2ND / SELL 2ND] | [STAR]
-                DrawKFItemBar(Tex, 38, YPos - 2, 588, 78, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
-                if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
+                DrawKFItemBar(Tex, 48, YPos, 568, 74, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
+                if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 232, 168); }
                 SplitPos = InStr(Rows[I], "   ");
                 if (SplitPos > 0)
                 {
-                    DrawFittedText(Tex, 58, YPos, 410, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-                    DrawFittedText(Tex, 472, YPos, 140, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                    DrawFittedText(Tex, 66, YPos + 2, 396, 70, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                    DrawFittedText(Tex, 468, YPos + 2, 134, 70, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
                 }
-                else DrawFittedText(Tex, 58, YPos, 554, 74, Rows[I], KFBodyFont, Ink);
+                else DrawFittedText(Tex, 66, YPos + 2, 536, 70, Rows[I], KFBodyFont, Ink);
 
                 if (RowHasSellBoth[I] != 0)
                 {
-                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 3);
-                    Ink = Parchment; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "REMOVE BOTH", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 646, YPos, 252, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+                    DrawKFButton(Tex, 624, YPos, 272, 74, HoverRow == I && HoverSubAction == 1, False, False, 1);
+                    Ink = ReadyInk; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 636, YPos + 2, 248, 70, "REMOVE BOTH", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 636, YPos + 2, 248, 70, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
                 }
                 else if (RowDualMeleeSub[I] == 1)
                 {
-                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 1);
+                    DrawKFButton(Tex, 624, YPos, 272, 74, HoverRow == I && HoverSubAction == 1, False, False, 1);
                     Ink = ReadyInk; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "+ DUAL FREE", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 646, YPos, 252, 74, "+ BUY 2ND " $ RowDualMeleePrice[I], TextFont, Ink, True);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 636, YPos + 2, 248, 70, "+ DUAL FREE", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 636, YPos + 2, 248, 70, "+ BUY 2ND " $ RowDualMeleePrice[I], TextFont, Ink, True);
                 }
                 else if (RowDualMeleeSub[I] == 2)
                 {
-                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 3);
-                    Ink = Parchment; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "REMOVE 2ND", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 646, YPos, 252, 74, "SELL 2ND +" $ RowDualMeleePrice[I], TextFont, Ink, True);
+                    DrawKFButton(Tex, 624, YPos, 272, 74, HoverRow == I && HoverSubAction == 1, False, False, 3);
+                    Ink = ReadyInk; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 636, YPos + 2, 248, 70, "REMOVE 2ND", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 636, YPos + 2, 248, 70, "SELL 2ND +" $ RowDualMeleePrice[I], TextFont, Ink, True);
                 }
                 else
                 {
-                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, False, False, True);
-                    DrawFittedText(Tex, 646, YPos, 252, 74, "+2ND (" $ RowDualMeleePrice[I] $ ")", SmallFont, MutedInk, True);
+                    DrawKFButton(Tex, 624, YPos, 272, 74, False, False, True);
+                    DrawFittedText(Tex, 636, YPos + 2, 248, 70, "+2ND (" $ RowDualMeleePrice[I] $ ")", SmallFont, MutedInk, True);
+                }
+            }
+            else if (RowLocked[I] != 0)
+            {
+                DrawKFItemBar(Tex, 48, YPos, 848, 74, False, False, True);
+                DrawFittedText(Tex, 66, YPos + 2, 668, 70, Rows[I], KFBodyFont, MutedInk);
+                if (RowLocked[I] == 1 && NoDlcBadgeTex != None)
+                {
+                    Tex.DrawTile(746, YPos + 7, 132, 60, 0, 0, NoDlcBadgeTex.USize, NoDlcBadgeTex.VSize, NoDlcBadgeTex, MakeColor(255, 255, 255));
+                }
+                else
+                {
+                    DrawKFButton(Tex, 746, YPos + 12, 132, 50, False, False, True);
+                    DrawFittedText(Tex, 752, YPos + 15, 120, 44, "LOCKED", SmallFont, MakeColor(196, 86, 82), True);
                 }
             }
             else
             {
-                if (RowLocked[I] != 0)
+                DrawKFItemBar(Tex, 48, YPos, 848, 74, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
+                if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 232, 168); }
+                SplitPos = InStr(Rows[I], "   ");
+                if (SplitPos > 0)
                 {
-                    DrawKFItemBar(Tex, 38, YPos - 2, 870, 78, False, False, True);
-                    DrawFittedText(Tex, 60, YPos, 680, 74, Rows[I], KFBodyFont, MutedInk);
-                    if (RowLocked[I] == 1 && NoDlcBadgeTex != None)
-                    {
-                        Tex.DrawTile(754, YPos + 7, 132, 60, 0, 0, NoDlcBadgeTex.USize, NoDlcBadgeTex.VSize, NoDlcBadgeTex, MakeColor(255, 255, 255));
-                    }
-                    else
-                    {
-                        DrawKFButton(Tex, 754, YPos + 12, 132, 50, False, False, True);
-                        DrawFittedText(Tex, 760, YPos + 15, 120, 44, "LOCKED", SmallFont, MakeColor(196, 86, 82), True);
-                    }
+                    DrawFittedText(Tex, 66, YPos + 2, 616, 70, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                    DrawFittedText(Tex, 688, YPos + 2, 192, 70, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
                 }
-                else
-                {
-                    DrawKFItemBar(Tex, 38, YPos - 2, 870, 78, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
-                    if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
-                    SplitPos = InStr(Rows[I], "   ");
-                    if (SplitPos > 0)
-                    {
-                        DrawFittedText(Tex, 60, YPos, 640, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-                        DrawFittedText(Tex, 706, YPos, 184, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
-                    }
-                    else DrawFittedText(Tex, 60, YPos, 830, 74, Rows[I], KFBodyFont, Ink);
-                }
+                else DrawFittedText(Tex, 66, YPos + 2, 812, 70, Rows[I], KFBodyFont, Ink);
             }
 
             // Clickable Favourite Star tile
-            DrawKFTab(Tex, 916, YPos - 2, 70, 78, RowIsFav[I] != 0, HoverRow == I && HoverSubAction == 2);
+            DrawKFTab(Tex, 904, YPos, 72, 74, RowIsFav[I] != 0, HoverRow == I && HoverSubAction == 2);
             StarCol = MutedInk;
             if (RowIsFav[I] != 0) StarCol = GoldCol;
             if (HoverRow == I && HoverSubAction == 2) StarCol = MakeColor(255, 255, 255);
-            DrawStarIcon(Tex, 951, YPos + 37, 22, StarCol, RowIsFav[I] == 0);
-            continue;
-        }
-        DrawKFItemBar(Tex, 38, YPos - 2, 948, 78, HoverRow == I, False, !StateRows[I].Enabled);
-        if (HoverRow == I) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
-        SplitPos = InStr(Rows[I], "   ");
-        if (SplitPos > 0)
-        {
-            DrawFittedText(Tex, 60, YPos, 700, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-            DrawFittedText(Tex, 768, YPos, 194, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+            DrawStarIcon(Tex, 940, YPos + 37, 21, StarCol, RowIsFav[I] == 0);
         }
         else
         {
-            DrawFittedText(Tex, 60, YPos, 902, 74, Rows[I], KFBodyFont, Ink);
+            DrawKFItemBar(Tex, 48, YPos, 928, 74, False, False, True);
+            DrawFittedText(Tex, 66, YPos + 2, 892, 70, Rows[I], SmallFont, MutedInk, True);
         }
     }
 
-    // Bottom navigation bar: 3 textured stock KF1 buttons (< PREV PAGE | PAGE X/Y > | CLOSE)
-    YPos = 222 + 8 * 86;
-    DrawKFButton(Tex, 38, YPos - 2, 304, 78, HoverRow == 8 && BottomSubButton == 0);
-    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 0) Ink = MakeColor(255, 255, 255);
-    DrawFittedText(Tex, 52, YPos, 280, 74, "< PREV PAGE", KFSubFont, Ink, True);
+    // Riveted Med_border Supplies & Gear Container (Y=684..898, HeaderH=32)
+    DrawKFSectionBox(Tex, 32, 684, 960, 214, 32);
+    DrawFittedText(Tex, 58, 686, 908, 26, "AMMO, BODY ARMOR & MEDICAL SUPPLIES", SmallFont, GoldCol);
 
-    DrawKFButton(Tex, 354, YPos - 2, 326, 78, HoverRow == 8 && BottomSubButton == 1);
-    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 1) Ink = MakeColor(255, 255, 255);
-    DrawFittedText(Tex, 368, YPos, 302, 74, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFSubFont, Ink, True);
+    // 3 Stock-Icon Supply Rows (Rows 5..7: Y=720..892, pitch 57px, height 51px)
+    for (I = 5; I < 8; I++)
+    {
+        YPos = 720 + (I - 5) * 57;
+        Ink = ReadyInk;
+        PriceInk = GoldCol;
+        if (!StateRows[I].Enabled)
+        {
+            Ink = MutedInk;
+            PriceInk = MutedInk;
+        }
+        DrawKFItemBar(Tex, 48, YPos, 928, 51, HoverRow == I, False, !StateRows[I].Enabled);
+        if (HoverRow == I) { Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 232, 168); }
 
-    DrawKFButton(Tex, 692, YPos - 2, 294, 78, HoverRow == 8 && BottomSubButton == 2, False, False, 3);
-    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 2) Ink = MakeColor(255, 255, 255);
-    DrawFittedText(Tex, 706, YPos, 270, 74, "CLOSE", KFSubFont, Ink, True);
+        SupplyTex = None;
+        if (I == 5) SupplyTex = TraderDoshIcon;
+        else if (I == 6) SupplyTex = TraderArmorIcon;
+        else if (I == 7) SupplyTex = TraderHealthIcon;
+        SupplyIconX = 64;
+        if (SupplyTex != None)
+        {
+            Tex.DrawTile(62, YPos + 10, 30, 30, 0, 0, SupplyTex.USize, SupplyTex.VSize, SupplyTex, Ink);
+            SupplyIconX = 104;
+        }
+
+        SplitPos = InStr(Rows[I], "   ");
+        if (SplitPos > 0)
+        {
+            DrawFittedText(Tex, SupplyIconX, YPos + 2, 646 - (SupplyIconX - 64), 47, Left(Rows[I], SplitPos), TextFont, Ink);
+            DrawFittedText(Tex, 756, YPos + 2, 202, 47, Mid(Rows[I], SplitPos + 3), TextFont, PriceInk, False, True);
+        }
+        else
+        {
+            DrawFittedText(Tex, SupplyIconX, YPos + 2, 856 - (SupplyIconX - 64), 47, Rows[I], TextFont, Ink);
+        }
+    }
+
+    // Bottom Action Bar (Y=910..990): 3 native KF1 buttons (< PREV PAGE | PAGE X/Y > | EXIT TRADER)
+    YPos = 910;
+    DrawKFButton(Tex, 32, YPos, 308, 80, HoverRow == 8 && BottomSubButton == 0);
+    Ink = ReadyInk; if (HoverRow == 8 && BottomSubButton == 0) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 46, YPos + 4, 280, 72, "< PREV PAGE", KFSubFont, Ink, True);
+
+    DrawKFButton(Tex, 354, YPos, 316, 80, HoverRow == 8 && BottomSubButton == 1);
+    Ink = ReadyInk; if (HoverRow == 8 && BottomSubButton == 1) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 368, YPos + 4, 288, 72, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFSubFont, Ink, True);
+
+    DrawKFButton(Tex, 684, YPos, 308, 80, HoverRow == 8 && BottomSubButton == 2, False, False, 1);
+    Ink = ReadyInk; if (HoverRow == 8 && BottomSubButton == 2) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 698, YPos + 4, 280, 72, "EXIT TRADER", KFSubFont, Ink, True);
 }
 
 simulated function Destroyed()
@@ -1766,7 +1846,7 @@ simulated function Destroyed()
     for (I = 0; I < 8; I++)
         if (RackProps[I] != None) { RackProps[I].Destroy(); RackProps[I] = None; }
     for (I = 0; I < 7; I++) PerkIcons[I] = None;
-    TraderDoshIcon = None; TraderWeightIcon = None;
+    TraderDoshIcon = None; TraderWeightIcon = None; TraderArmorIcon = None; TraderHealthIcon = None;
     AmmoBoxMesh = None; VestMesh = None; MedkitMesh = None;
     Shop = None; Rules = None; Customer = None; PreviousGun = None;
     Super.Destroyed();
