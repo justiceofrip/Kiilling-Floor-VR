@@ -426,10 +426,11 @@ static function vector DefaultSlotOffset(int Slot)
     // Body-relative metres (X=forward, Y=right, Z=up from HeadPosition):
     // 0: Right hip sidearm | 1: Left hip secondary | 2: Right shoulder primary | 3: Left shoulder melee
     // 4: Upper-left chest Syringe | 5: Upper-right chest Welder | 6: Front-right vest Frag | 7: Lower-left Mag Pouch
+    // 4: Upper-left collarbone Syringe (tucked back so left hand never snags it during 2H/reloads!)
     if (Slot == 7) return vect(0.16, -0.15, -0.50);
     if (Slot == 6) return vect(0.13, 0.13, -0.44);
     if (Slot == 5) return vect(0.10, 0.14, -0.36);
-    if (Slot == 4) return vect(0.11, -0.14, -0.34);
+    if (Slot == 4) return vect(0.04, -0.17, -0.25);
     if (Slot == 3) return vect(-0.07, -0.21, -0.02);
     if (Slot == 2) return vect(-0.07, 0.21, -0.02);
     if (Slot == 1) return vect(0.03, -0.21, -0.66);
@@ -700,8 +701,9 @@ function SetSlotOffset(int Slot, vector BodyOffsetM, optional bool bDeferSave)
 static function float DefaultSlotRadius(int Slot)
 {
     if (Slot == 2 || Slot == 3) return 0.27;
-    if (Slot == 4 || Slot == 6) return 0.19;
-    if (Slot == 5) return 0.20;
+    if (Slot == 4) return 0.115; // Deliberate collarbone reach — prevents accidental grabs while aiming/2-handing!
+    if (Slot == 6) return 0.17;
+    if (Slot == 5) return 0.18;
     return 0.22;
 }
 
@@ -1866,14 +1868,14 @@ function UpdateSirenEffect(float RealDelta)
 
     if (BestScale > 0.01)
     {
-        SirenIntensity = FMin(1.0, SirenIntensity + (BestScale - SirenIntensity) * FClamp(RealDelta * 12.0, 0.0, 1.0));
-        if (SirenIntensity < BestScale * 0.65) SirenIntensity = BestScale * 0.65;
+        SirenIntensity = FMin(1.0, SirenIntensity + (BestScale - SirenIntensity) * FClamp(RealDelta * 18.0, 0.0, 1.0));
+        if (SirenIntensity < BestScale * 0.78) SirenIntensity = BestScale * 0.78;
         SirenSourceLoc = BestLoc;
         if (Level.TimeSeconds >= NextSirenHapticTime)
         {
-            NextSirenHapticTime = Level.TimeSeconds + 0.07;
-            PulseLeft(FClamp(0.30 + SirenIntensity * 0.58, 0.30, 0.88), 55);
-            PulseRight(FClamp(0.30 + SirenIntensity * 0.58, 0.30, 0.88), 55);
+            NextSirenHapticTime = Level.TimeSeconds + 0.055;
+            PulseLeft(FClamp(0.55 + SirenIntensity * 0.45, 0.55, 1.0), 50);
+            PulseRight(FClamp(0.55 + SirenIntensity * 0.45, 0.55, 1.0), 50);
         }
     }
     else
@@ -2311,7 +2313,11 @@ function int HandGripRole(bool Left)
 {
     local bool bIsOffhand;
     bIsOffhand=(Left!=bCfgLeftHanded);
-    if (bIsOffhand && OffhandTools!=None && OffhandTools.IsHolding()) return 2;
+    if (bIsOffhand && OffhandTools!=None && OffhandTools.IsHolding())
+    {
+        if (OffhandTools.HeldTool == 1) return 1; // Pistol-grip trigger hold for offhand Med Syringe!
+        return 2;
+    }
     if (bHolstered || Gun==None) return 0;
     if (!bIsOffhand)
     {

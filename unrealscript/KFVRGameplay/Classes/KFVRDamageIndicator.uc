@@ -137,15 +137,15 @@ simulated function UpdateDisplay(float RealDelta)
         // and Comfort tunnel-blindness genuinely warn & impair vision without clipping weapons!
         if (bSirenComfortMode)
         {
-            Pos = Rig.Tracking.HeadPosition + HX * (0.42 * Units);
+            Pos = Rig.Tracking.HeadPosition + HX * (0.40 * Units);
             RingRot = OrthoRotation(-HX, -HY, HZ);
-            SetDrawScale(Units * 0.72 / 100.0);
+            SetDrawScale(Units * 0.80 / 100.0);
         }
         else
         {
-            Pos = Rig.Tracking.HeadPosition + HX * (0.48 * Units);
+            Pos = Rig.Tracking.HeadPosition + HX * (0.42 * Units);
             RingRot = OrthoRotation(-HX, -HY, HZ);
-            SetDrawScale(Units * 0.62 / 100.0);
+            SetDrawScale(Units * 0.78 / 100.0);
         }
         SetLocation(Pos);
         SetRotation(RingRot);
@@ -225,26 +225,36 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         else
         {
-            // Standard Mode: subtle crimson-violet haze + 3 expanding high-frequency sonic shockwave rings
-            RedVal = byte(Clamp(int(68.0 * Alpha), 0, 110));
-            GrnVal = byte(Clamp(int(18.0 * Alpha), 0, 48));
-            BluVal = byte(Clamp(int(36.0 * Alpha), 0, 72));
+            // Standard Mode: intense pulsing crimson-violet sonic haze + 5 thick jagged concentric shockwave rings
+            // + pulsing perimeter distortion so Siren screams unmistakably warn & disrupt your aim!
+            RedVal = byte(Clamp(int(162.0 * Alpha), 0, 215));
+            GrnVal = byte(Clamp(int(30.0 * Alpha), 0, 72));
+            BluVal = byte(Clamp(int(78.0 * Alpha), 0, 128));
             Tex.DrawTile(0, 0, 256, 256, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
 
-            for (RingIdx = 0; RingIdx < 3; RingIdx++)
+            // Pulsing bright perimeter distortion band
+            RedVal = byte(Clamp(int(245.0 * Alpha), 0, 255));
+            GrnVal = byte(Clamp(int(58.0 * Alpha), 0, 120));
+            BluVal = byte(Clamp(int(110.0 * Alpha), 0, 165));
+            Tex.DrawTile(0, 0, 256, 18, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
+            Tex.DrawTile(0, 238, 256, 18, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
+            Tex.DrawTile(0, 18, 18, 220, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
+            Tex.DrawTile(238, 18, 18, 220, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
+
+            for (RingIdx = 0; RingIdx < 5; RingIdx++)
             {
-                WaveRad = 32.0 + ((((SirenPulsePhase * 11.0) + float(RingIdx) * 34.0) % 94.0));
+                WaveRad = 22.0 + ((((SirenPulsePhase * 18.0) + float(RingIdx) * 22.0) % 104.0));
                 Weight = 1.0 - (WaveRad / 132.0);
-                RedVal = byte(Clamp(int(245.0 * Alpha * (0.45 + 0.55 * Weight)), 0, 255));
-                GrnVal = byte(Clamp(int(96.0 * Alpha * (0.45 + 0.55 * Weight)), 0, 180));
-                BluVal = byte(Clamp(int(142.0 * Alpha * (0.45 + 0.55 * Weight)), 0, 215));
-                for (Step = 0; Step < 28; Step++)
+                RedVal = byte(Clamp(int(255.0 * Alpha * (0.55 + 0.45 * Weight)), 0, 255));
+                GrnVal = byte(Clamp(int(115.0 * Alpha * (0.45 + 0.55 * Weight)), 0, 210));
+                BluVal = byte(Clamp(int(175.0 * Alpha * (0.50 + 0.50 * Weight)), 0, 240));
+                for (Step = 0; Step < 32; Step++)
                 {
-                    AngleRad = float(Step) * (6.2831853 / 28.0);
-                    ROuter = WaveRad + Sin(AngleRad * 6.0 + SirenPulsePhase) * (4.0 * SirenIntensity);
+                    AngleRad = float(Step) * (6.2831853 / 32.0);
+                    ROuter = WaveRad + Sin(AngleRad * 7.0 + SirenPulsePhase * 1.6) * (6.5 * SirenIntensity);
                     Px = 128.0 + Sin(AngleRad) * ROuter;
                     Py = 128.0 - Cos(AngleRad) * ROuter;
-                    Tex.DrawTile(Px - 5.5, Py - 5.5, 11.0, 11.0, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
+                    Tex.DrawTile(Px - 9.0, Py - 9.0, 18.0, 18.0, 0, 0, 1, 1, White, MakeColor(RedVal, GrnVal, BluVal));
                 }
             }
         }

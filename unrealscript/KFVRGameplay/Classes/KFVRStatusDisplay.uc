@@ -225,37 +225,34 @@ simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int Hea
     }
 }
 
-// 1:1 Stock Killing Floor 1 textured steel button (Button / button_Highlight / button_pressed / button_Disabled)
+// 1:1 Stock Killing Floor 1 weathered dark-steel button (Button / button_Highlight / button_pressed / button_Disabled)
+// Pure neutral gunmetal steel with zero cartoon green/yellow tints — matches stock KF1 GUIStyles 1:1!
 simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled, optional byte AccentKind)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFButtonTex;
-    Tint = MakeColor(210, 206, 198);
+    Tint = MakeColor(218, 214, 208);
     if (bDisabled)
     {
         UseTex = KFButtonDisabledTex;
-        Tint = MakeColor(145, 142, 138);
+        Tint = MakeColor(128, 126, 122);
     }
     else if (bHover)
     {
         UseTex = KFButtonHoverTex;
-        Tint = MakeColor(255, 242, 236);
-        if (AccentKind == 1) Tint = MakeColor(220, 255, 224); // subtle KF1 ready/go tint
-        else if (AccentKind == 2) Tint = MakeColor(255, 226, 184); // subtle amber tint
+        Tint = MakeColor(255, 250, 246);
     }
     else if (bSelected)
     {
         UseTex = KFButtonPressTex;
-        Tint = MakeColor(235, 228, 212);
-        if (AccentKind == 1) Tint = MakeColor(186, 228, 192);
+        Tint = MakeColor(238, 232, 224);
     }
-    else
+    else if (AccentKind == 3)
     {
-        if (AccentKind == 1) Tint = MakeColor(176, 214, 182);
-        else if (AccentKind == 2) Tint = MakeColor(224, 200, 162);
-        else if (AccentKind == 3) Tint = MakeColor(224, 178, 174);
+        // Subtle dried-blood dark tint only on destructive/exit actions
+        Tint = MakeColor(218, 198, 194);
     }
 
     if (UseTex != None)
@@ -267,11 +264,11 @@ simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H,
         Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(74, 70, 66));
         Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(32, 30, 30));
     }
-    // Thin authentic KF1 blood-red left indicator bar on hover/active (never chunky 16px blocks)
+    // Authentic KF1 blood-red left highlight edge on hover/active (neutral dark steel at rest!)
     if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(206, 44, 38));
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(188, 34, 30));
     else if (bSelected && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(168, 188, 146));
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(168, 38, 34));
 }
 
 // 1:1 Stock Killing Floor 1 list/trader item row (Item_box_bar / Highlighted / Disabled)
@@ -281,28 +278,30 @@ simulated function DrawKFItemBar(ScriptedTexture Tex, int X, int Y, int W, int H
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFItemBarTex;
-    Tint = MakeColor(210, 206, 198);
+    Tint = MakeColor(214, 210, 204);
     if (bDisabled)
     {
         UseTex = KFItemBarDisabledTex;
-        Tint = MakeColor(142, 138, 134);
+        Tint = MakeColor(132, 128, 124);
     }
     else if (bHover)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(255, 240, 234);
+        Tint = MakeColor(255, 248, 244);
     }
     else if (bSelected)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(208, 224, 196);
+        Tint = MakeColor(232, 224, 216);
     }
     if (UseTex != None)
         Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
     else
         DrawKFButton(Tex, X, Y, W, H, bHover, bSelected, bDisabled);
     if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(206, 44, 38));
+        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(188, 34, 30));
+    else if (bSelected && !bDisabled)
+        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(162, 36, 32));
 }
 
 // 1:1 Stock Killing Floor 1 framed section box (Innerborder / Thin_border / Item_box_box)
@@ -311,20 +310,20 @@ simulated function DrawKFSectionBox(ScriptedTexture Tex, int X, int Y, int W, in
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
-    Tex.DrawTile(X + 3, Y + 3, W - 6, H - 6, 0, 0, 1, 1, White, MakeColor(20, 19, 19));
+    Tex.DrawTile(X + 3, Y + 3, W - 6, H - 6, 0, 0, 1, 1, White, MakeColor(18, 17, 17));
     if (HeaderH > 0)
-        Tex.DrawTile(X + 4, Y + 4, W - 8, HeaderH, 0, 0, 1, 1, White, MakeColor(36, 28, 26));
-    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(245, 230, 220); }
-    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(196, 222, 188); }
-    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(206, 202, 194); }
-    else { UseTex = KFInnerBorderTex; Tint = MakeColor(206, 202, 194); }
+        Tex.DrawTile(X + 4, Y + 4, W - 8, HeaderH, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
+    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(250, 242, 236); }
+    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(228, 220, 212); }
+    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(208, 204, 198); }
+    else { UseTex = KFInnerBorderTex; Tint = MakeColor(208, 204, 198); }
     if (UseTex != None)
     {
         if (UseTex.USize >= 128) Draw9Slice(Tex, UseTex, X, Y, W, H, 16, 14, Tint);
         else Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
     }
     if (HeaderH > 0)
-        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
+        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(136, 34, 30));
 }
 
 simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bool bActive, bool bHover)

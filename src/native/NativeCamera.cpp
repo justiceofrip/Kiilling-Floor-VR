@@ -334,10 +334,12 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
             if(eye==0)gStereoSirenPhaseSec=static_cast<double>(GetTickCount64())*0.001;
             const double t=gStereoSirenPhaseSec;
             const float s=std::clamp(live.sirenTremorIntensity,0.f,1.f);
-            const float sideAmp=0.016f*units*s;
-            const float vertAmp=0.007f*units*s;
-            const float dx=static_cast<float>(std::sin(t*175.0)*0.65+std::sin(t*241.0)*0.35)*sideAmp;
-            const float dz=static_cast<float>(std::cos(t*193.0)*0.70+std::sin(t*137.0)*0.30)*vertAmp;
+            // Intense stereo-locked translational sonic rattle (zero horizon roll/pitch nausea!)
+            // scaled to genuinely shake your sight picture like flatscreen Siren screams.
+            const float sideAmp=0.042f*units*s;
+            const float vertAmp=0.022f*units*s;
+            const float dx=static_cast<float>(std::sin(t*135.0)*0.55+std::sin(t*211.0)*0.30+std::sin(t*47.0)*0.15)*sideAmp;
+            const float dz=static_cast<float>(std::cos(t*163.0)*0.60+std::sin(t*119.0)*0.25+std::cos(t*39.0)*0.15)*vertAmp;
             const auto& rightAxis=body->camera.values[0];
             const auto& upAxis=body->camera.values[2];
             body->camera.values[3][0]+=rightAxis[0]*dx+upAxis[0]*dz;

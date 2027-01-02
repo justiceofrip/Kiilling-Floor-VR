@@ -57,7 +57,7 @@ var float DualRevChamberSep;
 // Measured B&S-style melee handle shaft, CoG balance point, blade flat normal, and cutting geometry!
 var bool bMeleeCalibrated, bMeleeBlunt;
 var name MeleeBoneName;
-var vector MeleeShaftOrigin, MeleeShaftAxis, MeleeFlatNormal;
+var vector MeleeShaftOrigin, MeleeShaftAxis, MeleeFlatNormal, MeleeCtrlShaftAxis;
 var float MeleeShaftMin, MeleeShaftMax, MeleeCoG, MeleeBladeStart, MeleeBladeEnd, MeleeDefaultGrip, MeleeWeight;
 
 // Measured directly from KF1 stock UKX meshes: rifles sit near real-world scale at 300 UU/m,
@@ -605,7 +605,7 @@ simulated function bool Initialize(Weapon Source)
 simulated function CalibrateMeleeShaft(Weapon Source)
 {
     local coords C;
-    local vector LocShaft, LocFlat;
+    local vector LocShaft, LocFlat, PalmFwd, EdgeAxis, FlatAxis, TargetShaft, TargetEdge;
     local KFWeapon KFW;
     if (Source == None) return;
     bMeleeCalibrated = False;
@@ -613,6 +613,7 @@ simulated function CalibrateMeleeShaft(Weapon Source)
     LocShaft = vect(0, 0, 1);
     LocFlat = vect(0, 1, 0);
     MeleeBoneName = '';
+    MeleeCtrlShaftAxis = vect(0, 0, 1);
     KFW = KFWeapon(Source);
     if (KFW != None) MeleeWeight = KFW.Weight;
     else MeleeWeight = 2.0;
@@ -673,6 +674,7 @@ simulated function CalibrateMeleeShaft(Weapon Source)
         MeleeShaftOrigin = PalmLocal;
         MeleeShaftAxis = vect(1, 0, 0);
         MeleeFlatNormal = vect(0, 1, 0);
+        MeleeCtrlShaftAxis = MeleeShaftAxis;
         MeleeDefaultGrip = 0.0;
         bMeleeCalibrated = True;
         return;
@@ -690,6 +692,58 @@ simulated function CalibrateMeleeShaft(Weapon Source)
         MeleeFlatNormal = vect(0, 0, 0);
     }
     MeleeDefaultGrip = FClamp((PalmLocal - MeleeShaftOrigin) dot MeleeShaftAxis, MeleeShaftMin, MeleeShaftMax);
+
+    // B&S-style natural VR sword/axe controller grip alignment:
+    // Cancels crooked 2009 flatscreen Idle camera angles (especially Katana!) so every melee handle
+    // sits naturally straight along your VR controller grip with the cutting edge facing straight ahead!
+    if (class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(KFWeapon(Source)))
+    {
+        if (bRightPalmPose && VSize(GripPose[16].XAxis) > 0.5) PalmFwd = Normal(GripPose[16].XAxis);
+        else PalmFwd = vect(1, 0, 0);
+
+        if (!bMeleeBlunt && VSize(MeleeFlatNormal) > 0.5)
+        {
+            EdgeAxis = Normal(MeleeFlatNormal cross MeleeShaftAxis);
+            if ((EdgeAxis dot PalmFwd) < 0.0) EdgeAxis = -EdgeAxis;
+        }
+        else
+        {
+            EdgeAxis = PalmFwd - MeleeShaftAxis * (PalmFwd dot MeleeShaftAxis);
+            if (VSize(EdgeAxis) < 0.1) EdgeAxis = vect(1, 0, 0) - MeleeShaftAxis * MeleeShaftAxis.X;
+            EdgeAxis = Normal(EdgeAxis);
+        }
+        FlatAxis = Normal(MeleeShaftAxis cross EdgeAxis);
+
+        if (Source.IsA('Katana') || Source.IsA('ClaymoreSword') || Source.IsA('Machete'))
+        {
+            // Natural B&S sword/katana hold: ~30 deg forward cant from vertical (+Z toward +X), 0 deg sideways roll!
+            TargetShaft = Normal(vect(0.500, 0.0, 0.866));
+            TargetEdge  = Normal(vect(0.866, 0.0, -0.500));
+        }
+        else
+        {
+            // Natural B&S Fire Axe / Dwarf Axe / Scythe / Pipe hold: ~18 deg upright chop cant, 0 deg sideways roll!
+            TargetShaft = Normal(vect(0.309, 0.0, 0.951));
+            TargetEdge  = Normal(vect(0.951, 0.0, -0.309));
+        }
+
+        if (VSize(EdgeAxis) > 0.5 && VSize(FlatAxis) > 0.5)
+        {
+            ToolFrameX = Normal(EdgeAxis * TargetEdge.X + MeleeShaftAxis * TargetShaft.X);
+            ToolFrameY = FlatAxis;
+            ToolFrameZ = Normal(EdgeAxis * TargetEdge.Z + MeleeShaftAxis * TargetShaft.Z);
+            bToolAligned = True;
+            MeleeCtrlShaftAxis = TargetShaft;
+        }
+        else
+        {
+            MeleeCtrlShaftAxis = MeleeShaftAxis;
+        }
+    }
+    else
+    {
+        MeleeCtrlShaftAxis = MeleeShaftAxis;
+    }
     bMeleeCalibrated = True;
 }
 

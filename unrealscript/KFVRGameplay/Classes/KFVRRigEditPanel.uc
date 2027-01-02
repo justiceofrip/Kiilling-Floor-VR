@@ -296,11 +296,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    Crimson   = MakeColor(208, 46, 40);
-    AmberInk  = MakeColor(232, 198, 128);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
-    ReadyInk  = MakeColor(168, 218, 154);
+    Crimson   = MakeColor(196, 38, 34);
+    AmberInk  = MakeColor(216, 210, 194);
+    Parchment = MakeColor(212, 210, 196);
+    MutedInk  = MakeColor(148, 145, 138);
+    ReadyInk  = MakeColor(238, 234, 222);
     Prof = 0; OpPct = 0;
     if (Rig != None)
     {

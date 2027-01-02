@@ -302,6 +302,7 @@ int wmain(int argc,wchar_t** argv){
             const DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",localApp,MAX_PATH);
             if(n&&n<MAX_PATH)logDir=fs::path(localApp)/L"KFVR"/L"logs";
         }
+        SetEnvironmentVariableW(L"KFVR_GAME_DIR",game.c_str());
         if(!logDir.empty()){
             std::error_code ec;fs::create_directories(logDir,ec);
             SetEnvironmentVariableW(L"KFVR_LOG_DIR",logDir.c_str());

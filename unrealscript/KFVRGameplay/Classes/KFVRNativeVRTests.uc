@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.52-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.52-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.53-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.53-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -965,6 +965,17 @@ function int Main(string Parms)
         && Sound(DynamicLoadObject("KF_EnemyGlobalSndTwo.Impact_Skull", class'Sound', True)) != None
         && class<Actor>(DynamicLoadObject("ROEffects.ROBulletHitFleshEffect", class'Class', True)) != None,
         "Zero-snap 2H pivot blend curve, KF1 Impact_Skull headshot crunch, and ROBulletHitFleshEffect gore burst resolve");
+
+    // 41. v0.2.53: Continuous-contact melee cadence scaling, chest Syringe collarbone tuck & left-hand palm pose
+    Check(Abs(class'KFVRPhysicalMelee'.static.ComputeCadenceDamageScale(0.10, 1.00) - 0.42) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeCadenceDamageScale(0.60, 1.00) - 0.60) < 0.01
+        && class'KFVRPhysicalMelee'.static.ComputeCadenceDamageScale(1.20, 1.00) == 1.00
+        && class'KFVRWeaponRig'.static.DefaultSlotRadius(4) <= 0.12
+        && class'KFVRWeaponRig'.static.DefaultSlotOffset(4).X <= 0.05,
+        "Continuous melee cadence scaling and tucked collarbone chest-Syringe slot radius/offset resolve cleanly");
+    class'KFVROffhandTools'.static.PoseOffhandSyringe(vect(0, 0, 0), rot(0, 0, 0), 50.0, False, FragLoc, FragRot);
+    Check(Abs(FragLoc.X - 4.4) < 0.1 && Abs(FragLoc.Y - 1.2) < 0.1 && Abs(FragLoc.Z - 0.9) < 0.1,
+        "Offhand Syringe PoseOffhandSyringe seats handle cleanly inside curled left-hand palm pocket (+8.8cm X, +2.4cm Y)");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -105,6 +105,7 @@ if(WIN32)
 
     add_executable(LoadingPlateTests tests/LoadingPlateTests.cpp)
     target_include_directories(LoadingPlateTests PRIVATE src/xr)
+    target_link_libraries(LoadingPlateTests PRIVATE gdi32)
     add_test(NAME LoadingPlate COMMAND LoadingPlateTests)
 
     add_executable(DesktopMirrorTests tests/DesktopMirrorTests.cpp)

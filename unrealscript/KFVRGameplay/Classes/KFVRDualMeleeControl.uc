@@ -300,11 +300,11 @@ static function rotator BlendRotationWithSag(rotator CurRot, rotator TargetRot, 
 function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator OutDomAimRot)
 {
     local KFMeleeGun DomMelee, AltMelee;
-    local vector DomPos, OffPos, CurShaft, ShaftMinW, ShaftMaxW, TargetShaft, BlendedShaft, AnchorOffPos;
+    local vector DomPos, OffPos, CurShaft, ShaftMinW, ShaftMaxW, TargetShaft, BlendedShaft, AnchorOffPos, RawDiff, PerpOff;
     local vector HandDelta, SX, SY, SZ, DomUp, RawAxis;
     local rotator DomRot, OffRot, DesiredDomRot, DesiredOffRot, TwoHandTargetRot;
     local float Units, DomTrig, DomGrip, OffTrig, OffGrip, DistToShaft, ProjAlong, DeltaAlong, FollowR, SagDeg, SpeedMulDom, SpeedMulOff;
-    local float MinHandGapModel, AvailSideRoom, HandSepM, PivotW, HandSign;
+    local float MinHandGapModel, HandSepM, PivotW, HandSign;
     local bool bOffTracked, bDomSlideNow, bOffSlideNow, bNearMeleeHolster, bOffHandBusy, bCanTwoHand;
 
     Rig = R;
@@ -469,31 +469,17 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
             ShaftMaxW = R.Visual.GetMeleeWorldPoint(R.Visual.MeleeShaftMax);
             DistToShaft = class'KFVRPhysicalMelee'.static.PointToSegmentDist(OffPos, ShaftMinW, ShaftMaxW);
             HandSepM = VSize(OffPos - DomPos) / Units;
-            if (DistToShaft <= 0.13 * Units && HandSepM >= 0.075)
+            if (DistToShaft <= 0.14 * Units && HandSepM >= 0.075)
             {
-                CurShaft = Normal(ShaftMaxW - ShaftMinW);
+                CurShaft = R.Visual.GetMeleeShaftWorldAxis();
+                RawDiff = OffPos - DomPos;
                 // Lock side strictly from where your offhand PHYSICALLY is relative to your dominant hand!
-                if (((OffPos - DomPos) dot CurShaft) >= 0.0)
-                {
-                    TwoHandSideSign = 1.0;
-                    AvailSideRoom = R.Visual.MeleeShaftMax - DomGripAlong;
-                }
-                else
-                {
-                    TwoHandSideSign = -1.0;
-                    AvailSideRoom = DomGripAlong - R.Visual.MeleeShaftMin;
-                }
-                // Only engage 2H if there is genuine room on the side you grabbed (or gently slide DomGrip
-                // up to 3 cm to make room if DomGrip was sitting right near the end of a long shaft).
-                if (AvailSideRoom < MinHandGapModel && (R.Visual.MeleeShaftMax - R.Visual.MeleeShaftMin) >= MinHandGapModel + 8.0)
-                {
-                    if (TwoHandSideSign >= 0.0)
-                        DomGripAlong = ClampMeleeSlide(R.Visual.MeleeShaftMax - MinHandGapModel, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
-                    else
-                        DomGripAlong = ClampMeleeSlide(R.Visual.MeleeShaftMin + MinHandGapModel, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
-                    AvailSideRoom = MinHandGapModel;
-                }
-                if (AvailSideRoom >= MinHandGapModel - 0.5)
+                if ((RawDiff dot CurShaft) >= 0.0) TwoHandSideSign = 1.0;
+                else TwoHandSideSign = -1.0;
+
+                // Never jump or force DomGripAlong! Only engage 2H if there is real handle space on that side.
+                if ((TwoHandSideSign >= 0.0 && (R.Visual.MeleeShaftMax - DomGripAlong) >= 16.0)
+                    || (TwoHandSideSign < 0.0 && (DomGripAlong - R.Visual.MeleeShaftMin) >= 16.0))
                 {
                     bOffShaftGripArmed = False;
                     bTwoHandedMelee = True;
@@ -503,10 +489,14 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
                         OffhandShaftAlong = ClampMeleeSlide(ProjAlong, DomGripAlong + MinHandGapModel, R.Visual.MeleeShaftMax);
                     else
                         OffhandShaftAlong = ClampMeleeSlide(ProjAlong, R.Visual.MeleeShaftMin, DomGripAlong - MinHandGapModel);
-                    // Capture lateral grab offset perpendicular to the shaft at grab time so grabbing slightly
-                    // beside the handle NEVER snaps or twists the weapon into a new angle!
-                    AnchorOffPos = R.Visual.GetMeleeWorldPoint(OffhandShaftAlong);
-                    TwoHandGrabOffsetLocal = (OffPos - AnchorOffPos) << DomRot;
+
+                    // Capture the CONSTANT perpendicular wrist-to-shaft offset at grab time (NEVER decayed to zero!):
+                    // Guarantees 0.000 deg angle yank at grab AND while holding steady, while moving your hands
+                    // steers the blade 1:1 naturally just like Blade & Sorcery!
+                    PerpOff = RawDiff - CurShaft * (RawDiff dot CurShaft);
+                    if (VSize(PerpOff) > 0.12 * Units) PerpOff = Normal(PerpOff) * (0.12 * Units);
+                    TwoHandGrabOffsetLocal = PerpOff << DomRot;
+
                     LastOffShaftTickAlong = OffhandShaftAlong;
                     PulseOff(0.24, 18);
                     PulseDom(0.14, 12);
@@ -520,27 +510,28 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         bTwoHandedMelee = False;
     }
 
-    // 4. SOLVE DOMINANT WEAPON ORIENTATION (zero-snap 2H pivot OR dual-wield leverage CoG inertia OR 1:1!)
+    // 4. SOLVE DOMINANT WEAPON ORIENTATION (true B&S zero-yank 2H pivot OR dual-wield leverage CoG OR 1:1!)
     DesiredDomRot = DomRot;
     if (bTwoHandedMelee)
     {
-        // Decay the initial lateral grab offset smoothly over the first 0.25s so initial grab has ZERO snap
-        // while subsequent steering responds naturally to your two hands!
-        TwoHandGrabOffsetLocal *= FClamp(1.0 - RealDelta * 5.0, 0.0, 1.0);
         AnchorOffPos = OffPos - (TwoHandGrabOffsetLocal >> DomRot);
         HandSepM = VSize(AnchorOffPos - DomPos) / Units;
         PivotW = ComputeTwoHandPivotBlend(HandSepM, Level.TimeSeconds - TwoHandGrabTime);
-        if (PivotW > 0.01 && HandSepM > 0.05)
+        if (PivotW > 0.01 && HandSepM > 0.06)
         {
             if (TwoHandSideSign >= 0.0) TargetShaft = Normal(AnchorOffPos - DomPos);
             else TargetShaft = Normal(DomPos - AnchorOffPos);
-            RawAxis = Normal(R.Visual.MeleeShaftAxis >> DomRot);
-            // Smoothly blend between dominant hand's natural shaft axis and the two-hand line
-            BlendedShaft = Normal(RawAxis * (1.0 - PivotW) + TargetShaft * PivotW);
-            if (VSize(BlendedShaft) > 0.1)
+            // CRITICAL: Align controller-space MeleeCtrlShaftAxis (NOT model-space MeleeShaftAxis!)
+            // so bToolAligned B&S melee grips rotate smoothly with ZERO axis distortion or angle yank!
+            RawAxis = Normal(R.Visual.MeleeCtrlShaftAxis >> DomRot);
+            if ((TargetShaft dot RawAxis) > 0.15)
             {
-                TwoHandTargetRot = class'KFVRWeaponVisual'.static.AlignAxisPreservingTwist(DomRot, R.Visual.MeleeShaftAxis, BlendedShaft);
-                DesiredDomRot = TwoHandTargetRot;
+                BlendedShaft = Normal(RawAxis * (1.0 - PivotW) + TargetShaft * PivotW);
+                if (VSize(BlendedShaft) > 0.1)
+                {
+                    TwoHandTargetRot = class'KFVRWeaponVisual'.static.AlignAxisPreservingTwist(DomRot, R.Visual.MeleeCtrlShaftAxis, BlendedShaft);
+                    DesiredDomRot = TwoHandTargetRot;
+                }
             }
         }
     }

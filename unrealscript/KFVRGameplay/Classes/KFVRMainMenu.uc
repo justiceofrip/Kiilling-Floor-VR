@@ -2711,11 +2711,11 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     local class<KFVeterancyTypes> SelVet;
     local bool bCanHostEdit, bHasForceStart, bOtherReady;
 
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
-    ReadyInk  = MakeColor(168, 218, 154);
-    AmberInk  = MakeColor(232, 198, 128);
+    Crimson   = MakeColor(196, 38, 34);
+    Parchment = MakeColor(212, 210, 196);
+    MutedInk  = MakeColor(148, 145, 138);
+    ReadyInk  = MakeColor(238, 234, 222);
+    AmberInk  = MakeColor(212, 204, 186);
     bCanHostEdit = CanEditHostMatchSettings(Level.NetMode);
     bHasForceStart = CanForceStartMatch(Level.NetMode);
 
@@ -3382,11 +3382,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     local byte BtnAccent;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    GoldCol   = MakeColor(232, 208, 146);
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
-    ReadyInk  = MakeColor(168, 218, 154);
+    GoldCol   = MakeColor(216, 210, 194);
+    Crimson   = MakeColor(196, 38, 34);
+    Parchment = MakeColor(212, 210, 196);
+    MutedInk  = MakeColor(148, 145, 138);
+    ReadyInk  = MakeColor(238, 234, 222);
 
     if (ActiveScreen == SCR_MATCH_END) { DrawMatchEndScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
@@ -3651,25 +3651,23 @@ simulated event RenderTexture(ScriptedTexture Tex)
         if (bDisabledRow)
         {
             Ink = MakeColor(118, 116, 112);
-            SubInk = MakeColor(96, 94, 92);
+            SubInk = MakeColor(94, 92, 90);
         }
         else if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
         {
-            BtnAccent = 1;
-            Ink = ReadyInk;
+            Ink = MakeColor(242, 238, 228);
             SubInk = Parchment;
         }
         else if (ActiveScreen == SCR_MAIN && I == 1)
         {
-            BtnAccent = 2;
-            Ink = GoldCol;
-            SubInk = Parchment;
+            Ink = MakeColor(226, 222, 210);
+            SubInk = MutedInk;
         }
         if (!bDisabledRow && HoverRow == I)
         {
             Ink = MakeColor(255, 255, 255);
-            ValInk = GoldCol;
-            SubInk = GoldCol;
+            ValInk = MakeColor(255, 244, 238);
+            SubInk = MakeColor(214, 210, 198);
         }
 
         DrawKFButton(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, False, bDisabledRow, BtnAccent);

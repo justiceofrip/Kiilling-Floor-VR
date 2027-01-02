@@ -1511,11 +1511,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
     local Texture TabIcon;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(136, 134, 128);
-    ReadyInk  = MakeColor(168, 218, 154);
-    GoldCol   = MakeColor(232, 208, 146);
+    Crimson   = MakeColor(196, 38, 34);
+    Parchment = MakeColor(212, 210, 196);
+    MutedInk  = MakeColor(138, 135, 128);
+    ReadyInk  = MakeColor(238, 234, 222);
+    GoldCol   = MakeColor(216, 210, 194);
 
     // 1:1 Stock Killing Floor 1 textured steel Trader console (Thick_border + menu_grime + KFFonts!)
     DrawClassicKFPanel(Tex, 1024, 1024, 144);

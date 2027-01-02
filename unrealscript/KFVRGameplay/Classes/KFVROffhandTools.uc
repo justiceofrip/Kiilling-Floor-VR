@@ -109,7 +109,23 @@ function int CandidateToolInReach()
     {
         S = FindOwnedSyringe();
         if (S != None && (Rig.bHolstered || Rig.Gun != S))
+        {
             DSyr = VSize(OffPos - Rig.DockPosition(4));
+            // Never accidentally snatch the chest Syringe when reaching for your active weapon's
+            // foregrip or 2-handed melee shaft if your offhand is closer to the weapon!
+            if (!Rig.bHolstered && Rig.Visual != None && !Rig.Visual.bHidden)
+            {
+                if (Rig.Visual.bGenericOffhandSupport
+                    && VSize(OffPos - (Rig.Visual.Location + ((Rig.Visual.SupportLocal * Rig.Visual.DrawScale) >> Rig.Visual.Rotation))) < DSyr)
+                    DSyr = 99999.0;
+                else if (Rig.Gun != None && class'KFVRDualMeleeControl'.static.CanTwoHandMeleeWeapon(Rig.Gun.Class)
+                    && Rig.Visual.bMeleeCalibrated
+                    && class'KFVRPhysicalMelee'.static.PointToSegmentDist(OffPos,
+                        Rig.Visual.GetMeleeWorldPoint(Rig.Visual.MeleeShaftMin),
+                        Rig.Visual.GetMeleeWorldPoint(Rig.Visual.MeleeShaftMax)) < DSyr)
+                    DSyr = 99999.0;
+            }
+        }
     }
 
     F = FindOwnedFrag();
@@ -161,7 +177,7 @@ function EnsurePropFor(int ToolType)
         if (SyringeMesh == None)
             SyringeMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Syringe_pickup", class'StaticMesh', True));
         SM = SyringeMesh;
-        Sc = 0.72;
+        Sc = 0.68;
     }
     else if (ToolType == 2)
     {
@@ -253,6 +269,20 @@ static function PoseOffhandFrag(vector OffPos, rotator OffRot, float Units, bool
     OutLoc = OffPos + X * (0.082 * Units) + Y * (InwardY * 0.024 * Units) - Z * (0.044 * Units);
     if (InwardY > 0.0) OutRot = OffRot;
     else OutRot = OrthoRotation(-X, -Y, Z);
+}
+
+static function PoseOffhandSyringe(vector OffPos, rotator OffRot, float Units, bool bLeftHanded, out vector OutLoc, out rotator OutRot)
+{
+    local vector X, Y, Z;
+    local float InwardY;
+    GetAxes(OffRot, X, Y, Z);
+    // NativeHand origin sits at the wrist cut (X=0); the curled grip center sits +8.8 cm ahead along +X
+    // and +2.4 cm inward into the palm (+Y for Left hand, -Y for Right hand). Placing the Syringe
+    // handle directly at this palm-grip pocket clears the back of the hand & thumb with zero clipping!
+    InwardY = 1.0;
+    if (bLeftHanded) InwardY = -1.0;
+    OutLoc = OffPos + X * (0.088 * Units) + Y * (InwardY * 0.024 * Units) + Z * (0.018 * Units);
+    OutRot = AlignSyringePickupRotation(OffRot);
 }
 
 static function rotator AlignSyringePickupRotation(rotator HandRot)
@@ -544,10 +574,9 @@ function Update(KFVRWeaponRig R, float RealDelta)
     {
         if (HeldTool == 1)
         {
-            PropRot = AlignSyringePickupRotation(OffRot);
+            PoseOffhandSyringe(OffPos, OffRot, R.Tracking.UnitsPerMetre, R.bCfgLeftHanded, RelPos, PropRot);
             ToolProp.SetRotation(PropRot);
-            // Center the pistol-grip syringe handle inside the fist with needle pointing straight forward (+X)!
-            ToolProp.SetLocation(OffPos + X * (0.045 * R.Tracking.UnitsPerMetre) + Z * (0.015 * R.Tracking.UnitsPerMetre));
+            ToolProp.SetLocation(RelPos);
         }
         else
         {
