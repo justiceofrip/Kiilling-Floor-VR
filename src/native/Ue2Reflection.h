@@ -25,7 +25,7 @@ struct ReflectedOffsets {
     std::uint32_t pawnHealth=0,pawnController=0,pawnEyeHeight=0,pawnWeapon=0;
     std::uint32_t weaponFireMode=0;
     // KFVRWeaponRig fields (resolved lazily once KFVRGameplay.u is loaded)
-    std::uint32_t rigTracking=0,rigFeedback=0,rigSettings=0,rigHoloData=0,rigHoloSight=0,rigMuzzle=0,rigAim=0,rigGun=0;
+    std::uint32_t rigTracking=0,rigFeedback=0,rigSettings=0,rigHoloData=0,rigFbtData=0,rigHoloSight=0,rigMuzzle=0,rigAim=0,rigGun=0;
     BoolField rigGenericAim{},rigGenericWantsFire{},rigGenericWantsAltFire{};
     // FName IDs for hot-path event/function checks
     std::uint32_t fnPlayerTick=0,fnUpdateRotation=0,fnRigTick=0,fnPlayerCalcView=0;

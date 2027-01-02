@@ -43,12 +43,30 @@ struct HoloRenderPacket
     var float HalfH;
     var float AngularScale;
 };
+struct FbtPacket
+{
+    var vector WaistPos;
+    var rotator WaistRot;
+    var vector LeftFootPos;
+    var rotator LeftFootRot;
+    var vector RightFootPos;
+    var rotator RightFootRot;
+    var int Flags, Serial, Reserved;
+};
 var TrackingPacket Tracking;
 var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
+var FbtPacket FbtData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
 var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgSirenComfort, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
+var config bool bCfgFbtEnabled;
+var config int CfgFbtWaistSlot, CfgFbtLFootSlot, CfgFbtRFootSlot;
+var config vector CfgFbtWaistMX, CfgFbtWaistMY, CfgFbtWaistMZ;
+var config vector CfgFbtLFootMX, CfgFbtLFootMY, CfgFbtLFootMZ;
+var config vector CfgFbtRFootMX, CfgFbtRFootMY, CfgFbtRFootMZ;
+var config vector CfgFbtWaistOff;
+var config float CfgFbtLFootZOff, CfgFbtRFootZOff;
 var config int CfgVignetteLevel, CfgVisorSize, CfgRigSlotOpacity;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
@@ -146,6 +164,13 @@ var float LastRemoteAimSendTime;
 var int LastSerial, AppliedFrames, TraceCount, HolsterCount, DrawCount;
 var float LastInputTime, Recoil, SavedHandedness;
 var bool bTracking, bTriggerArmed, bFiring, bHolstered, bGripPrevious, bGripArmed, bHandednessOverridden;
+// Runtime Full-Body Tracking (FBT) calibration & solved tracker state
+var bool bFbtCalibrating, bFbtCalTrigArmed, bFbtCalCancelArmed, bFbtCalCancelPrev, bFbtCalClearArmed, bFbtCalClearPrev;
+var float FbtCalStartTime, FbtNextToastTime;
+var byte FbtActiveFlags;
+var int FbtCandidateMask;
+var vector FbtWaistWorld, FbtLFootWorld, FbtRFootWorld;
+var rotator FbtWaistRot, FbtLFootRot, FbtRFootRot;
 
 // Immutable shot-time data for the read-only observer. Current hand poses can
 // change after a shot; they must never be used to diagnose an older trace.
@@ -377,7 +402,7 @@ function rotator GetViewForwardRotation()
 }
 function UpdateTorsoRotation(float RealDelta)
 {
-    local int BodyDelta, HeadDelta, Pull;
+    local int BodyDelta, HeadDelta, Pull, WaistDelta;
     if ((Tracking.Flags & 64) == 0)
     {
         TorsoRotation = Tracking.BodyRotation;
@@ -400,6 +425,19 @@ function UpdateTorsoRotation(float RealDelta)
     BodyDelta = NormalizeYawDelta(Tracking.BodyRotation.Yaw, LastBodyYaw);
     LastBodyYaw = Tracking.BodyRotation.Yaw;
     TorsoRotation.Yaw = (TorsoRotation.Yaw + BodyDelta) & 65535;
+    // When calibrated FBT Waist tracker is live & within human neck range (+/-125 deg of HMD),
+    // drive torso/holster yaw directly from real hips so holsters follow your body naturally!
+    if (bCfgFbtEnabled && (FbtActiveFlags & 1) != 0)
+    {
+        WaistDelta = NormalizeYawDelta(FbtWaistRot.Yaw, Tracking.HeadRotation.Yaw);
+        if (Abs(WaistDelta) <= 22755)
+        {
+            TorsoRotation.Yaw = class'KFVRBodyIKMath'.static.LerpAngle(TorsoRotation.Yaw, FbtWaistRot.Yaw, FClamp(RealDelta * 18.0, 0.0, 1.0));
+            TorsoRotation.Pitch = 0;
+            TorsoRotation.Roll = 0;
+            return;
+        }
+    }
     // Follow physical IRL roomscale head yaw with a +/-28 deg comfort deadzone
     // so glancing at a holster doesn't swing it away while body turns rotate the rig.
     HeadDelta = NormalizeYawDelta(Tracking.HeadRotation.Yaw, TorsoRotation.Yaw);
@@ -420,6 +458,306 @@ function UpdateTorsoRotation(float RealDelta)
     }
     TorsoRotation.Pitch = 0;
     TorsoRotation.Roll = 0;
+}
+
+function bool GetRawFbtSlot(int Slot, out vector OutPos, out rotator OutRot)
+{
+    if (Slot < 0 || Slot > 2 || (FbtData.Flags & (1 << Slot)) == 0) return False;
+    if (Slot == 0) { OutPos = FbtData.WaistPos; OutRot = FbtData.WaistRot; return True; }
+    if (Slot == 1) { OutPos = FbtData.LeftFootPos; OutRot = FbtData.LeftFootRot; return True; }
+    OutPos = FbtData.RightFootPos; OutRot = FbtData.RightFootRot;
+    return True;
+}
+
+function bool HasAnyCalibratedFbtSlot()
+{
+    return (CfgFbtWaistSlot >= 0 && CfgFbtWaistSlot <= 2)
+        || (CfgFbtLFootSlot >= 0 && CfgFbtLFootSlot <= 2)
+        || (CfgFbtRFootSlot >= 0 && CfgFbtRFootSlot <= 2);
+}
+
+function string GetFbtStatusText()
+{
+    local int RawCnt, ActCnt, I;
+    if (bFbtCalibrating) return "CALIBRATING (PULL TRIGGERS)";
+    for (I = 0; I < 3; I++)
+    {
+        if ((FbtData.Flags & (1 << I)) != 0) RawCnt++;
+        if ((FbtActiveFlags & (1 << I)) != 0) ActCnt++;
+    }
+    if (bCfgFbtEnabled && HasAnyCalibratedFbtSlot())
+    {
+        if (ActCnt > 0) return "ACTIVE (" $ ActCnt $ " PT) [RECAL]";
+        return "CALIBRATED (WAITING) [RECAL]";
+    }
+    if (RawCnt > 0) return RawCnt $ " TRACKER(S) READY [CALIBRATE]";
+    return "START T-POSE [NO TRACKERS]";
+}
+
+function string GetFbtModeText()
+{
+    if (bCfgFbtEnabled && HasAnyCalibratedFbtSlot()) return "ON (CLICK TO PAUSE)";
+    if (HasAnyCalibratedFbtSlot()) return "OFF (SAVED - CLICK TO ENABLE)";
+    return "OFF (UNCALIBRATED)";
+}
+
+function ToggleFbtEnabled()
+{
+    if (!HasAnyCalibratedFbtSlot())
+    {
+        ShowRigToast("FBT NOT CALIBRATED", "Run FBT CALIBRATION (T-POSE) first!", "Never auto-hijacks stray trackers", 2.6);
+        return;
+    }
+    bCfgFbtEnabled = !bCfgFbtEnabled;
+    if (!bCfgFbtEnabled)
+    {
+        FbtActiveFlags = 0;
+        if (LocalFullBody != None) LocalFullBody.ClearLocalFbtBones();
+        if (BodyReplica != None) BodyReplica.ClearLocalFbtPose();
+    }
+    SaveConfig();
+}
+
+function StartFbtCalibration()
+{
+    bFbtCalibrating = True;
+    FbtCalStartTime = Level.TimeSeconds;
+    FbtNextToastTime = 0.0;
+    bFbtCalTrigArmed = False;
+    bFbtCalCancelArmed = False; bFbtCalCancelPrev = True;
+    bFbtCalClearArmed = False; bFbtCalClearPrev = True;
+    if (Gun != None) { Gun.StopFire(0); Gun.StopFire(1); }
+    bFiring = False; bAltFiring = False; bTriggerArmed = False;
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 0.85, , 80.0);
+    PulseLeft(0.28, 22); PulseRight(0.28, 22);
+    ShowRigToast("FBT T-POSE CALIBRATION", "Stand straight, look forward, pull BOTH TRIGGERS!", "Cyan orbs = valid | Red = ignored | B = Cancel | Y = Clear", 3.2);
+}
+
+function CancelFbtCalibration(optional bool bSilent)
+{
+    if (!bFbtCalibrating) return;
+    bFbtCalibrating = False;
+    bTriggerArmed = False;
+    bReloadArmed = False; bReloadPrevious = True;
+    if (LocalFullBody != None) LocalFullBody.HideCalibrationOrbs();
+    if (!bSilent)
+    {
+        PulseLeft(0.18, 14); PulseRight(0.18, 14);
+        ShowRigToast("FBT CALIBRATION CANCELLED", "Existing calibration unchanged", "", 2.0);
+    }
+}
+
+function ClearFbtCalibration()
+{
+    bFbtCalibrating = False;
+    bCfgFbtEnabled = False;
+    CfgFbtWaistSlot = -1; CfgFbtLFootSlot = -1; CfgFbtRFootSlot = -1;
+    CfgFbtWaistOff = vect(0, 0, 0);
+    CfgFbtLFootZOff = 0.0; CfgFbtRFootZOff = 0.0;
+    FbtActiveFlags = 0;
+    bTriggerArmed = False;
+    bReloadArmed = False; bReloadPrevious = True;
+    if (LocalFullBody != None)
+    {
+        LocalFullBody.HideCalibrationOrbs();
+        LocalFullBody.ClearLocalFbtBones();
+    }
+    if (BodyReplica != None) BodyReplica.ClearLocalFbtPose();
+    SaveConfig();
+    if (VRMenu != None && VRMenu.bOpen) VRMenu.Snapshot();
+    PulseLeft(0.26, 20); PulseRight(0.26, 20);
+    ShowRigToast("FBT CALIBRATION CLEARED", "All trackers unbound - standard IK restored", "", 2.4);
+}
+
+function bool CompleteFbtCalibration()
+{
+    local vector RawPos[3], TX, TY, TZ, Delta, Off;
+    local rotator RawRot[3], TargetRot;
+    local float Units, FloorZ;
+    local int I, HeadYaw, CandMask, WSlot, LSlot, RSlot, Assigned;
+    local string Summary;
+
+    bFbtCalibrating = False;
+    bTriggerArmed = False;
+    if (LocalFullBody != None) LocalFullBody.HideCalibrationOrbs();
+    if (!bTracking || Tracking.UnitsPerMetre < 1.0 || PC == None || PC.Pawn == None) return False;
+
+    Units = Tracking.UnitsPerMetre;
+    FloorZ = PC.Pawn.Location.Z - PC.Pawn.CollisionHeight;
+    if ((Tracking.Flags & 64) != 0) HeadYaw = Tracking.HeadRotation.Yaw;
+    else HeadYaw = GetTorsoRotation().Yaw;
+
+    CandMask = 0;
+    for (I = 0; I < 3; I++)
+    {
+        if (GetRawFbtSlot(I, RawPos[I], RawRot[I])
+            && class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(RawPos[I], Tracking.HeadPosition,
+                Tracking.LeftPosition, (Tracking.Flags & 1) != 0, Tracking.RightPosition, (Tracking.Flags & 2) != 0, Units))
+        {
+            CandMask = CandMask | (1 << I);
+        }
+    }
+
+    Assigned = class'KFVRBodyIKMath'.static.AssignFbtRoles(CandMask, RawPos[0], RawPos[1], RawPos[2],
+        Tracking.HeadPosition, HeadYaw, FloorZ, Units, WSlot, LSlot, RSlot);
+
+    if (Assigned <= 0)
+    {
+        PulseLeft(0.20, 18); PulseRight(0.20, 18);
+        ShowRigToast("FBT: NO VALID TRACKERS", "Turn on SteamVR/SlimeVR Waist or Foot trackers", "HMD, desk & gunstock trackers are auto-ignored", 3.5);
+        if (VRMenu != None && VRMenu.bOpen) VRMenu.Snapshot();
+        return False;
+    }
+
+    TargetRot.Pitch = 0; TargetRot.Yaw = HeadYaw & 65535; TargetRot.Roll = 0;
+    GetAxes(TargetRot, TX, TY, TZ);
+
+    CfgFbtWaistSlot = WSlot;
+    CfgFbtLFootSlot = LSlot;
+    CfgFbtRFootSlot = RSlot;
+    CfgFbtWaistOff = vect(0, 0, 0);
+    CfgFbtLFootZOff = 0.0;
+    CfgFbtRFootZOff = 0.0;
+
+    if (WSlot >= 0)
+    {
+        class'KFVRBodyIKMath'.static.CaptureMountCalibration(RawRot[WSlot], TargetRot, CfgFbtWaistMX, CfgFbtWaistMY, CfgFbtWaistMZ);
+        Delta = Tracking.HeadPosition - RawPos[WSlot];
+        Delta.Z = 0.0;
+        Off.X = FClamp((Delta dot TX) / Units, -0.20, 0.20);
+        Off.Y = FClamp((Delta dot TY) / Units, -0.20, 0.20);
+        Off.Z = 0.0;
+        CfgFbtWaistOff = Off;
+    }
+    if (LSlot >= 0)
+    {
+        class'KFVRBodyIKMath'.static.CaptureMountCalibration(RawRot[LSlot], TargetRot, CfgFbtLFootMX, CfgFbtLFootMY, CfgFbtLFootMZ);
+        CfgFbtLFootZOff = FClamp(((FloorZ + 0.08 * Units) - RawPos[LSlot].Z) / Units, -0.18, 0.18);
+    }
+    if (RSlot >= 0)
+    {
+        class'KFVRBodyIKMath'.static.CaptureMountCalibration(RawRot[RSlot], TargetRot, CfgFbtRFootMX, CfgFbtRFootMY, CfgFbtRFootMZ);
+        CfgFbtRFootZOff = FClamp(((FloorZ + 0.08 * Units) - RawPos[RSlot].Z) / Units, -0.18, 0.18);
+    }
+
+    bCfgFbtEnabled = True;
+    bCfgFullBodyIK = True;
+    PublishLiveSettings();
+    SaveConfig();
+
+    if (WSlot >= 0) Summary = "WAIST";
+    if (LSlot >= 0) { if (Summary != "") Summary = Summary $ "+"; Summary = Summary $ "L-FOOT"; }
+    if (RSlot >= 0) { if (Summary != "") Summary = Summary $ "+"; Summary = Summary $ "R-FOOT"; }
+
+    if (FlashlightClickSound == None)
+        FlashlightClickSound = Sound(DynamicLoadObject("KF_MenuSnd.msfxMouseClick", class'Sound', True));
+    if (FlashlightClickSound != None && PC.Pawn != None)
+        PC.Pawn.PlaySound(FlashlightClickSound, SLOT_Interact, 1.0, , 90.0);
+    PulseLeft(0.60, 42); PulseRight(0.60, 42);
+    ShowRigToast("FBT LOCKED: " $ Summary, "Hips rotate holsters | Legs + Kicks live in Solo & MP!", "Recalibrate or toggle OFF anytime in Options > Body", 3.6);
+    if (VRMenu != None && VRMenu.bOpen) VRMenu.Snapshot();
+    return True;
+}
+
+function UpdateFbtTracking(float RealDelta)
+{
+    local vector RawPos, WX, WY, WZ;
+    local rotator RawRot;
+    local float Units;
+    local int I, CandCount, RejCount;
+    local bool bBothDown, bBothUp, bCancelDown, bClearDown;
+
+    FbtActiveFlags = 0;
+    FbtCandidateMask = 0;
+    if (!bTracking || Tracking.UnitsPerMetre < 1.0 || PC == None || PC.Pawn == None)
+    {
+        if (LocalFullBody != None) LocalFullBody.HideCalibrationOrbs();
+        return;
+    }
+    Units = Tracking.UnitsPerMetre;
+
+    if (bFbtCalibrating)
+    {
+        for (I = 0; I < 3; I++)
+        {
+            if (GetRawFbtSlot(I, RawPos, RawRot))
+            {
+                if (class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(RawPos, Tracking.HeadPosition,
+                    Tracking.LeftPosition, (Tracking.Flags & 1) != 0, Tracking.RightPosition, (Tracking.Flags & 2) != 0, Units))
+                {
+                    FbtCandidateMask = FbtCandidateMask | (1 << I);
+                    CandCount++;
+                }
+                else
+                {
+                    RejCount++;
+                }
+            }
+        }
+        if (LocalFullBody == None) LocalFullBody = Spawn(class'KFVRLocalFullBody', self);
+        if (LocalFullBody != None) LocalFullBody.UpdateCalibrationOrbs(self);
+
+        if (Level.TimeSeconds >= FbtNextToastTime)
+        {
+            FbtNextToastTime = Level.TimeSeconds + 2.4;
+            ShowRigToast("FBT T-POSE (" $ CandCount $ " VALID, " $ RejCount $ " IGNORED)",
+                "Stand straight & pull BOTH TRIGGERS to lock!",
+                "Cyan = body tracker | Red = ignored | B = Cancel | Y = Clear", 2.6);
+        }
+
+        bCancelDown = (Tracking.Flags & 32) != 0;
+        bClearDown  = (Tracking.Flags & 16) != 0;
+        if (!bCancelDown) bFbtCalCancelArmed = True;
+        if (!bClearDown)  bFbtCalClearArmed = True;
+        if (bFbtCalCancelArmed && bCancelDown && !bFbtCalCancelPrev) { CancelFbtCalibration(); return; }
+        if (bFbtCalClearArmed && bClearDown && !bFbtCalClearPrev)    { ClearFbtCalibration(); return; }
+        bFbtCalCancelPrev = bCancelDown;
+        bFbtCalClearPrev = bClearDown;
+
+        if ((Tracking.Flags & 3) == 3)
+        {
+            bBothUp   = (Tracking.LeftTrigger < 0.25 && Tracking.RightTrigger < 0.25);
+            bBothDown = (Tracking.LeftTrigger > 0.75 && Tracking.RightTrigger > 0.75);
+        }
+        else
+        {
+            bBothUp   = (DominantTrigger() < 0.25);
+            bBothDown = (DominantTrigger() > 0.75);
+        }
+        if (bBothUp) bFbtCalTrigArmed = True;
+        if (bFbtCalTrigArmed && bBothDown) { CompleteFbtCalibration(); return; }
+        if ((Level.TimeSeconds - FbtCalStartTime) > 45.0) { CancelFbtCalibration(); return; }
+        return;
+    }
+
+    if (LocalFullBody != None) LocalFullBody.HideCalibrationOrbs();
+    if (!bCfgFbtEnabled || !HasAnyCalibratedFbtSlot()) return;
+
+    if (CfgFbtWaistSlot >= 0 && GetRawFbtSlot(CfgFbtWaistSlot, RawPos, RawRot)
+        && class'KFVRBodyIKMath'.static.IsFbtTrackerSane(RawPos, Tracking.HeadPosition, Units))
+    {
+        FbtWaistRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(RawRot, CfgFbtWaistMX, CfgFbtWaistMY, CfgFbtWaistMZ);
+        GetAxes(FbtWaistRot, WX, WY, WZ);
+        FbtWaistWorld = RawPos + (WX * CfgFbtWaistOff.X + WY * CfgFbtWaistOff.Y + WZ * CfgFbtWaistOff.Z) * Units;
+        FbtActiveFlags = FbtActiveFlags | 1;
+    }
+    if (CfgFbtLFootSlot >= 0 && GetRawFbtSlot(CfgFbtLFootSlot, RawPos, RawRot)
+        && class'KFVRBodyIKMath'.static.IsFbtTrackerSane(RawPos, Tracking.HeadPosition, Units))
+    {
+        FbtLFootRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(RawRot, CfgFbtLFootMX, CfgFbtLFootMY, CfgFbtLFootMZ);
+        FbtLFootWorld = RawPos + vect(0, 0, 1) * (CfgFbtLFootZOff * Units);
+        FbtActiveFlags = FbtActiveFlags | 2;
+    }
+    if (CfgFbtRFootSlot >= 0 && GetRawFbtSlot(CfgFbtRFootSlot, RawPos, RawRot)
+        && class'KFVRBodyIKMath'.static.IsFbtTrackerSane(RawPos, Tracking.HeadPosition, Units))
+    {
+        FbtRFootRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(RawRot, CfgFbtRFootMX, CfgFbtRFootMY, CfgFbtRFootMZ);
+        FbtRFootWorld = RawPos + vect(0, 0, 1) * (CfgFbtRFootZOff * Units);
+        FbtActiveFlags = FbtActiveFlags | 4;
+    }
 }
 static function vector DefaultSlotOffset(int Slot)
 {
@@ -1314,7 +1652,8 @@ function bool IsModalMenuOpen()
 }
 function bool IsUiPointerBlockingFire()
 {
-    return (StatusDisplay != None && StatusDisplay.bLaserHoverPad)
+    return bFbtCalibrating
+        || (StatusDisplay != None && StatusDisplay.bLaserHoverPad)
         || (WeaponWheel != None && WeaponWheel.bOpen)
         || (bChurchHubMode && VRMenu != None && VRMenu.bOpen && VRMenu.bLaserHoverBoard)
         || (HolsterProps != None && HolsterProps.IsHubRigEditorBlockingFire());
@@ -2237,6 +2576,8 @@ function ReleaseInput()
 {
     local int I;
     RestoreVrHandedness();
+    bFbtCalibrating = False;
+    FbtActiveFlags = 0;
     if (LocalFullBody!=None)
         LocalFullBody.ApplyLocalFullBodyPose(False, 0, 0, vect(0,0,0), rot(0,0,0), vect(0,0,0), rot(0,0,0));
     if (BodyReplica!=None)
@@ -2459,6 +2800,11 @@ function PublishMultiplayerBodyPose(float Delta)
     }
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
         Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot, FingerPack);
+    if ((FbtActiveFlags & 7) != 0)
+        BodyReplica.SubmitLocalFbtPose(Delta, FbtActiveFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
+            FbtWaistWorld, FbtWaistRot, FbtLFootWorld, FbtLFootRot, FbtRFootWorld, FbtRFootRot);
+    else
+        BodyReplica.ClearLocalFbtPose();
 }
 
 // Compute converged server-side aim & eye height from a 6DoF VR barrel on remote NM_Client
@@ -3163,7 +3509,10 @@ function UpdateRig(float Delta)
         bTracking=(Tracking.Flags & 3)!=0;
     }
     if (Level.TimeSeconds-LastInputTime<=0.1 && Tracking.UnitsPerMetre>=1 && Tracking.UnitsPerMetre<=200)
+    {
+        UpdateFbtTracking(RealDelta);
         UpdateTorsoRotation(RealDelta);
+    }
     if (!bTracking || Level.TimeSeconds-LastInputTime>0.1 || Tracking.UnitsPerMetre<1 || Tracking.UnitsPerMetre>200)
     {
         // Show the 3D Safe-Room Menu as soon as HMD head tracking (bit 64) is live,
@@ -3498,7 +3847,7 @@ function UpdateRig(float Delta)
     {
         ToggleRigEditMode();
     }
-    else if (bReloadArmed && ReloadDown && !bReloadPrevious && !bHolstered)
+    else if (bReloadArmed && ReloadDown && !bReloadPrevious && !bHolstered && !bFbtCalibrating)
     {
         Gun.StopFire(0); bFiring=False; bTriggerArmed=False;
         if (KFVRTrackedDualies(Gun)!=None)
@@ -3881,6 +4230,10 @@ defaultproperties
     bCfgWheelSlowMo=False
     bCfgDualAutoReload=False
     bCfgHideBileBlood=True
+    bCfgFbtEnabled=False
+    CfgFbtWaistSlot=-1
+    CfgFbtLFootSlot=-1
+    CfgFbtRFootSlot=-1
     CfgSnapDegrees=30.0
     CfgSmoothSpeed=150.0
     CfgJoinAddress="127.0.0.1:7777"

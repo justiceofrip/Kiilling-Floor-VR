@@ -33,11 +33,11 @@ struct Mock {
 XrResult XRAPI_CALL StringToPath(XrInstance,const char* s,XrPath* p){auto [it,added]=m.paths.emplace(s,m.next);if(added)++m.next;*p=it->second;return XR_SUCCESS;}
 XrResult XRAPI_CALL CreateActionSet(XrInstance,const XrActionSetCreateInfo* i,XrActionSet* p){VALID(i->type==XR_TYPE_ACTION_SET_CREATE_INFO);*p=Handle<XrActionSet>(m.next++);++m.createdSets;return XR_SUCCESS;}
 XrResult XRAPI_CALL DestroyActionSet(XrActionSet){VALID(m.spaces.empty());++m.destroyedSets;m.actions.clear();return XR_SUCCESS;}
-XrResult XRAPI_CALL CreateAction(XrActionSet,const XrActionCreateInfo* i,XrAction* p){VALID(i->type==XR_TYPE_ACTION_CREATE_INFO&&i->countSubactionPaths==2);VALID(m.Path(i->subactionPaths[0])=="/user/hand/left"&&m.Path(i->subactionPaths[1])=="/user/hand/right");*p=Handle<XrAction>(m.next++);m.actions.emplace(*p,Action{i->actionName,i->actionType});return XR_SUCCESS;}
+XrResult XRAPI_CALL CreateAction(XrActionSet,const XrActionCreateInfo* i,XrAction* p){VALID(i->type==XR_TYPE_ACTION_CREATE_INFO&&(i->countSubactionPaths==2||i->countSubactionPaths==3));if(i->countSubactionPaths==2){VALID(m.Path(i->subactionPaths[0])=="/user/hand/left"&&m.Path(i->subactionPaths[1])=="/user/hand/right");}*p=Handle<XrAction>(m.next++);m.actions.emplace(*p,Action{i->actionName,i->actionType});return XR_SUCCESS;}
 XrResult XRAPI_CALL SuggestInteractionProfileBindings(XrInstance,const XrInteractionProfileSuggestedBinding* i){VALID(i->type==XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING);const auto profile=m.Path(i->interactionProfile);auto& bindings=m.profiles[profile];for(unsigned n=0;n<i->countSuggestedBindings;++n){const auto& b=i->suggestedBindings[n];VALID(m.actions.contains(b.action));bindings.push_back({m.actions.at(b.action).name,m.Path(b.binding)});}if(m.rejectTouch)for(unsigned n=0;n<i->countSuggestedBindings;++n)if(m.Path(i->suggestedBindings[n].binding).ends_with("/touch")){++m.touchRejections;return XR_ERROR_PATH_UNSUPPORTED;}return profile==m.unsupported?XR_ERROR_PATH_UNSUPPORTED:XR_SUCCESS;}
 XrResult XRAPI_CALL CreateActionSpace(XrSession,const XrActionSpaceCreateInfo* i,XrSpace* p){if(m.failSpace&&m.createdSpaces+1==m.failSpace)return XR_ERROR_OUT_OF_MEMORY;VALID(i->type==XR_TYPE_ACTION_SPACE_CREATE_INFO&&i->poseInActionSpace.orientation.w==1);*p=Handle<XrSpace>(m.next++);m.spaces.emplace(*p,Space{i->action,i->subactionPath});++m.createdSpaces;return XR_SUCCESS;}
 XrResult XRAPI_CALL DestroySpace(XrSpace p){VALID(m.spaces.erase(p)==1);++m.destroyedSpaces;return XR_SUCCESS;}
-XrResult XRAPI_CALL AttachSessionActionSets(XrSession,const XrSessionActionSetsAttachInfo* i){VALID(i->type==XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO&&i->countActionSets==1&&m.spaces.size()==4);++m.attached;return XR_SUCCESS;}
+XrResult XRAPI_CALL AttachSessionActionSets(XrSession,const XrSessionActionSetsAttachInfo* i){VALID(i->type==XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO&&i->countActionSets==1&&(m.spaces.size()==4||m.spaces.size()==7));++m.attached;return XR_SUCCESS;}
 XrResult XRAPI_CALL SyncActions(XrSession,const XrActionsSyncInfo* i){VALID(i->type==XR_TYPE_ACTIONS_SYNC_INFO&&i->countActiveActionSets==1);return m.sync;}
 XrResult XRAPI_CALL GetActionStatePose(XrSession,const XrActionStateGetInfo* i,XrActionStatePose* s){VALID(s->type==XR_TYPE_ACTION_STATE_POSE);++m.poseReads;s->isActive=m.active&&(m.actions.at(i->action).name!="grip_pose"||m.gripActive);return XR_SUCCESS;}
 XrResult XRAPI_CALL GetActionStateFloat(XrSession,const XrActionStateGetInfo* i,XrActionStateFloat* s){VALID(s->type==XR_TYPE_ACTION_STATE_FLOAT);s->isActive=m.active;s->currentState=m.actions.at(i->action).name=="trigger"?m.trigger:m.squeeze;return XR_SUCCESS;}
@@ -98,6 +98,19 @@ int main(){
  m={};m.rejectTouch=true;{Actions a;Start(a);CHECK(a.suggestedProfiles==10&&m.touchRejections==5);}CHECK(m.valid&&m.destroyedSets==1);
  m={};m.failSpace=3;bool failed=false;{Actions a;try{Start(a);}catch(const std::exception&){failed=true;}}CHECK(failed&&m.createdSpaces==2&&m.destroyedSpaces==2&&m.destroyedSets==1&&m.valid);
  m={};m.missing="xrCreateActionSpace";failed=false;{Actions a;try{Start(a);}catch(const std::exception&){failed=true;}}CHECK(failed&&m.createdSets==0&&m.destroyedSets==0);
- std::puts("XR actions: profiles, prediction, focus, invalid tracking, haptics, errors and partial cleanup verified (mock runtime)");
+ // Verify optional XR_HTCX_vive_tracker_interaction binding (waist + left_foot + right_foot ONLY) & clean teardown
+ m={};
+ {
+  Actions fbt;
+  fbt.Start(Resolve,Handle<XrInstance>(1000),Handle<XrSession>(1001),true);
+  CHECK(m.valid&&fbt.viveTrackersEnabled&&m.spaces.size()==7&&m.profiles.contains("/interaction_profiles/htc/vive_tracker_htcx"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_tracker_htcx"),"fbt_tracker_pose","/user/vive_tracker_htcx/role/waist/input/grip/pose"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_tracker_htcx"),"fbt_tracker_pose","/user/vive_tracker_htcx/role/left_foot/input/grip/pose"));
+  CHECK(Has(m.profiles.at("/interaction_profiles/htc/vive_tracker_htcx"),"fbt_tracker_pose","/user/vive_tracker_htcx/role/right_foot/input/grip/pose"));
+  auto f=fbt.Sample(Handle<XrSpace>(1002),9223372000000000LL,22,true);
+  CHECK(f.trackers[0].valid&&f.trackers[1].valid&&f.trackers[2].valid);
+ }
+ CHECK(m.destroyedSpaces==7&&m.destroyedSets==1&&m.valid);
+ std::puts("XR actions: profiles, FBT vive trackers, prediction, focus, invalid tracking, haptics, errors and partial cleanup verified (mock runtime)");
  return 0;
 }

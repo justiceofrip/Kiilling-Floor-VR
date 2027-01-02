@@ -9,11 +9,18 @@ var KFVRWeaponRig Rig;
 var bool bPrevValid, bPrevLeftValid, bPrevRightValid, bPrevMuzzleValid;
 var int LastInputSerial;
 var float LastInputSec;
-var vector PrevLeftLocal, PrevRightLocal, PrevMuzzleLocal;
-var vector PrevLeftWorld, PrevRightWorld, PrevMuzzleWorld;
-var float NextLeftPunchTime, NextRightPunchTime, NextBashTime;
-var int PunchHits, BashHits;
+var vector PrevLeftLocal, PrevRightLocal, PrevMuzzleLocal, PrevLFootLocal, PrevRFootLocal;
+var vector PrevLeftWorld, PrevRightWorld, PrevMuzzleWorld, PrevLFootWorld, PrevRFootWorld;
+var bool bPrevLFootValid, bPrevRFootValid;
+var float NextLeftPunchTime, NextRightPunchTime, NextBashTime, NextLeftKickTime, NextRightKickTime;
+var int PunchHits, BashHits, KickHits;
 var Sound FleshHitSound, WallHitSound;
+
+static function int ComputeKickDamage(float SpeedMps)
+{
+    if (SpeedMps < 2.3) return 0;
+    return Clamp(int(28.0 + (SpeedMps - 2.3) * 7.5), 30, 48);
+}
 
 static function int ComputePunchDamage(float SpeedMps)
 {
@@ -38,6 +45,8 @@ function ResetMotion()
     bPrevLeftValid = False;
     bPrevRightValid = False;
     bPrevMuzzleValid = False;
+    bPrevLFootValid = False;
+    bPrevRFootValid = False;
     LastInputSerial = 0;
     LastInputSec = 0;
 }
@@ -146,6 +155,40 @@ function bool ApplyImpact(Actor Hit, vector Pos, vector Dir, int Damage, float P
     return True;
 }
 
+function bool TryKickSweep(bool bLeftFoot, vector PrevWorld, vector CurWorld, vector VelWorld, float SpeedMps)
+{
+    local Pawn Inst;
+    local Actor Hit, Blocker;
+    local vector HitLoc, HitNorm, OccLoc, OccNorm, EndPos, Extent, PelvisPos;
+    local float Units;
+    local int Dmg;
+
+    Inst = Rig.PC.Pawn;
+    if (Inst == None) return False;
+    Dmg = ComputeKickDamage(SpeedMps);
+    if (Dmg <= 0) return False;
+
+    Units = Rig.Tracking.UnitsPerMetre;
+    PelvisPos = Inst.Location + vect(0, 0, 10.0);
+    Blocker = Inst.Trace(OccLoc, OccNorm, CurWorld, PelvisPos, False);
+    if (Blocker != None) return False;
+
+    Extent = vect(1, 1, 1) * (0.12 * Units);
+    EndPos = CurWorld + Normal(VelWorld) * (0.10 * Units);
+    Hit = Inst.Trace(HitLoc, HitNorm, EndPos, PrevWorld, True, Extent);
+    if (Hit == None || Hit == Inst) return False;
+
+    Blocker = Inst.Trace(OccLoc, OccNorm, HitLoc, PelvisPos, False);
+    if (Blocker != None && Blocker != Hit && Blocker != Hit.Base) return False;
+
+    if (ApplyImpact(Hit, HitLoc, VelWorld, Dmg, 26000.0, True, bLeftFoot, True))
+    {
+        KickHits++;
+        return True;
+    }
+    return False;
+}
+
 function bool TryPunchSweep(bool bLeft, vector PrevWorld, vector CurWorld, vector VelWorld, float SpeedMps)
 {
     local Pawn Inst;
@@ -215,15 +258,16 @@ function bool TryWeaponBashSweep(vector PrevGrip, vector CurGrip, vector PrevMuz
 
 function Update(KFVRWeaponRig R, float RealDelta)
 {
-    local float Now, Dt, Units, LSpeed, RSpeed, MSpeed, BashSpeed;
-    local bool bLeftTracked, bRightTracked, bMuzzleOk, bHeavyBash;
+    local float Now, Dt, Units, LSpeed, RSpeed, MSpeed, BashSpeed, LFSpeed, RFSpeed;
+    local bool bLeftTracked, bRightTracked, bMuzzleOk, bHeavyBash, bLFootTracked, bRFootTracked;
     local vector LWorld, RWorld, MWorld, LLocal, RLocal, MLocal;
+    local vector LFWorld, RFWorld, LFLocal, RFLocal, LFVelLocal, RFVelLocal;
     local vector LVelLocal, RVelLocal, MVelLocal, LVelWorld, RVelWorld, BashVelWorld;
     local rotator TorsoRot;
 
     Rig = R;
     if (R == None || !R.bTracking || R.PC == None || R.PC.Pawn == None || R.PC.Pawn.Health <= 0
-        || R.bRigEditMode || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
+        || R.bRigEditMode || R.bFbtCalibrating || (R.Trader != None && R.Trader.bOpen) || R.IsModalMenuOpen())
     {
         ResetMotion();
         return;
@@ -242,14 +286,20 @@ function Update(KFVRWeaponRig R, float RealDelta)
     TorsoRot = R.GetTorsoRotation();
     bLeftTracked = (R.Tracking.Flags & 1) != 0;
     bRightTracked = (R.Tracking.Flags & 2) != 0;
+    bLFootTracked = (R.FbtActiveFlags & 2) != 0;
+    bRFootTracked = (R.FbtActiveFlags & 4) != 0;
     bMuzzleOk = !R.bHolstered && R.DominantTracked() && IsBashableFirearm(R.Gun) && VSize(R.MuzzleLocation - R.DominantHandPosition()) < 1.3 * Units;
 
     LWorld = R.Tracking.LeftPosition;
     RWorld = R.Tracking.RightPosition;
     MWorld = R.MuzzleLocation;
+    LFWorld = R.FbtLFootWorld;
+    RFWorld = R.FbtRFootWorld;
     LLocal = ((LWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
     RLocal = ((RWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
     MLocal = ((MWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
+    LFLocal = ((LFWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
+    RFLocal = ((RFWorld - R.PC.Pawn.Location) << TorsoRot) / Units;
 
     if (!bPrevValid)
     {
@@ -259,6 +309,8 @@ function Update(KFVRWeaponRig R, float RealDelta)
         bPrevLeftValid = bLeftTracked; PrevLeftLocal = LLocal; PrevLeftWorld = LWorld;
         bPrevRightValid = bRightTracked; PrevRightLocal = RLocal; PrevRightWorld = RWorld;
         bPrevMuzzleValid = bMuzzleOk; PrevMuzzleLocal = MLocal; PrevMuzzleWorld = MWorld;
+        bPrevLFootValid = bLFootTracked; PrevLFootLocal = LFLocal; PrevLFootWorld = LFWorld;
+        bPrevRFootValid = bRFootTracked; PrevRFootLocal = RFLocal; PrevRFootWorld = RFWorld;
         return;
     }
 
@@ -326,11 +378,34 @@ function Update(KFVRWeaponRig R, float RealDelta)
                     NextBashTime = Now + 0.46;
             }
         }
+        // 4. Physical FBT Zed Kicks (Left & Right Foot Trackers!)
+        if (bLFootTracked && bPrevLFootValid && Now >= NextLeftKickTime)
+        {
+            LFVelLocal = (LFLocal - PrevLFootLocal) / Dt;
+            LFSpeed = VSize(LFVelLocal);
+            if (LFSpeed >= 2.3 && LFSpeed <= 16.0)
+            {
+                if (TryKickSweep(True, PrevLFootWorld, LFWorld, LFVelLocal >> TorsoRot, LFSpeed))
+                    NextLeftKickTime = Now + 0.48;
+            }
+        }
+        if (bRFootTracked && bPrevRFootValid && Now >= NextRightKickTime)
+        {
+            RFVelLocal = (RFLocal - PrevRFootLocal) / Dt;
+            RFSpeed = VSize(RFVelLocal);
+            if (RFSpeed >= 2.3 && RFSpeed <= 16.0)
+            {
+                if (TryKickSweep(False, PrevRFootWorld, RFWorld, RFVelLocal >> TorsoRot, RFSpeed))
+                    NextRightKickTime = Now + 0.48;
+            }
+        }
     }
 
     bPrevLeftValid = bLeftTracked; PrevLeftLocal = LLocal; PrevLeftWorld = LWorld;
     bPrevRightValid = bRightTracked; PrevRightLocal = RLocal; PrevRightWorld = RWorld;
     bPrevMuzzleValid = bMuzzleOk; PrevMuzzleLocal = MLocal; PrevMuzzleWorld = MWorld;
+    bPrevLFootValid = bLFootTracked; PrevLFootLocal = LFLocal; PrevLFootWorld = LFWorld;
+    bPrevRFootValid = bRFootTracked; PrevRFootLocal = RFLocal; PrevRFootWorld = RFWorld;
 }
 
 defaultproperties

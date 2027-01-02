@@ -11,7 +11,7 @@ bool ValidPose(const PoseWire& p){for(float v:p.values)if(!std::isfinite(v))retu
 }
 bool DecodeControls(const ControlWire& wire,std::int64_t now,xr::ControllerFrame& out,std::uint64_t& sequence)noexcept{
  out={};sequence=0;
- if(wire.magic!=0x3149464b||wire.version!=2||wire.bytes!=sizeof(wire)||wire.flags>1||!wire.sequence||now<=0||wire.expiresQpc<=now)return false;
+ if(wire.magic!=0x3149464b||wire.version!=3||wire.bytes!=sizeof(wire)||wire.flags>1||!wire.sequence||now<=0||wire.expiresQpc<=now)return false;
  const bool focused=wire.flags==1;if(focused&&(!wire.spaceGeneration||wire.predictedNs<=0))return false;
  xr::ControllerFrame frame{};frame.focused=focused;frame.spaceGeneration=wire.spaceGeneration;frame.predictedNs=wire.predictedNs;
  for(unsigned hand=0;hand<2;++hand){const auto& w=wire.hands[hand];auto& h=frame.hands[hand];
@@ -21,11 +21,20 @@ bool DecodeControls(const ControlWire& wire,std::int64_t now,xr::ControllerFrame
   else if(!Empty(w.grip)||w.trigger||w.squeeze||w.stickX||w.stickY||(w.flags&~2u))return false;
   if(h.aimValid){if(!ValidPose(w.aim))return false;h.aimPose=Unpack(w.aim);}else if(!Empty(w.aim))return false;
  }
+ for(unsigned t=0;t<3;++t){const auto& w=wire.trackers[t];auto& dst=frame.trackers[t];
+  if(w.flags>1||(!focused&&w.flags))return false;
+  dst.valid=(w.flags&1)!=0;
+  if(dst.valid){if(!ValidPose(w.pose))return false;dst.pose=Unpack(w.pose);}
+  else if(!Empty(w.pose))return false;
+ }
  out=frame;sequence=wire.sequence;return true;
 }
 bool EncodeControls(const xr::ControllerFrame& frame,std::uint64_t sequence,std::int64_t expires,ControlWire& out)noexcept{
  ControlWire wire{};wire.sequence=sequence;wire.expiresQpc=expires;wire.spaceGeneration=frame.spaceGeneration;wire.predictedNs=frame.predictedNs;wire.flags=frame.focused?1:0;
- if(frame.focused)for(unsigned hand=0;hand<2;++hand){auto& w=wire.hands[hand];const auto& h=frame.hands[hand];if(h.gripValid){w.flags|=1;w.grip=Pack(h.gripPose);w.trigger=h.trigger;w.squeeze=h.squeeze;w.stickX=h.stickX;w.stickY=h.stickY;if(h.menu)w.flags|=4;if(h.triggerTouchActive)w.flags|=8;if(h.triggerTouched)w.flags|=16;if(h.thumbTouchActive)w.flags|=32;if(h.thumbTouched)w.flags|=64;if(h.primary)w.flags|=128;if(h.secondary)w.flags|=256;if(h.stickClick)w.flags|=512;}if(h.aimValid){w.flags|=2;w.aim=Pack(h.aimPose);}}
+ if(frame.focused){
+  for(unsigned hand=0;hand<2;++hand){auto& w=wire.hands[hand];const auto& h=frame.hands[hand];if(h.gripValid){w.flags|=1;w.grip=Pack(h.gripPose);w.trigger=h.trigger;w.squeeze=h.squeeze;w.stickX=h.stickX;w.stickY=h.stickY;if(h.menu)w.flags|=4;if(h.triggerTouchActive)w.flags|=8;if(h.triggerTouched)w.flags|=16;if(h.thumbTouchActive)w.flags|=32;if(h.thumbTouched)w.flags|=64;if(h.primary)w.flags|=128;if(h.secondary)w.flags|=256;if(h.stickClick)w.flags|=512;}if(h.aimValid){w.flags|=2;w.aim=Pack(h.aimPose);}}
+  for(unsigned t=0;t<3;++t){const auto& src=frame.trackers[t];if(src.valid){wire.trackers[t].flags=1;wire.trackers[t].pose=Pack(src.pose);}}
+ }
  xr::ControllerFrame check;std::uint64_t id;if(!DecodeControls(wire,1,check,id))return false;out=wire;return true;
 }
 bool EncodeHaptics(const ControlWire& input,std::uint64_t sequence,std::int64_t now,const std::array<xr::HapticPulse,2>& pulses,HapticWire& out)noexcept{

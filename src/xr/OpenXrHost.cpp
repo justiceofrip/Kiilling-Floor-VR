@@ -78,7 +78,7 @@ struct Host {
     std::array<XrCompositionLayerProjectionView,2> retainedViews{};
     std::uint64_t emptyRun=0;
     HostReport& report;
-    bool running=false,exit=false,frameOpen=false,referenceValid=false,startupRecenterComplete=false,logPoses=true;
+    bool running=false,exit=false,frameOpen=false,referenceValid=false,startupRecenterComplete=false,logPoses=true,viveTrackerSupported=false;
     XrSessionState prevSessionState=XR_SESSION_STATE_UNKNOWN;
     XrTime frameTime=0;
     std::vector<XrTime> spaceChanges;
@@ -119,7 +119,11 @@ struct Host {
         uint32_t count=0;Check(enumerate(nullptr,0,&count,nullptr),"Enumerate extension count");Require(count<=4096,"Invalid OpenXR extension count");
         std::vector<XrExtensionProperties> extensions(count,{XR_TYPE_EXTENSION_PROPERTIES});
         Check(enumerate(nullptr,count,&count,extensions.data()),"Enumerate extensions");
-        bool d3d11=false;for(const auto& extension:extensions)d3d11|=std::strcmp(extension.extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME)==0;
+        bool d3d11=false,viveTrackerExt=false;
+        for(const auto& extension:extensions){
+            d3d11|=std::strcmp(extension.extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME)==0;
+            viveTrackerExt|=std::strcmp(extension.extensionName,XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME)==0;
+        }
         Require(d3d11,"Active runtime does not expose XR_KHR_D3D11_enable");
         PFN_xrCreateInstance create=nullptr;api.Load(XR_NULL_HANDLE,"xrCreateInstance",create);
         XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -128,8 +132,11 @@ struct Host {
         // 2142 compatibility lesson: core 1.0 + advertised extensions, not an
         // unnecessary 1.1 requirement merely because the headers are newer.
         info.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
-        const char* enabled[]={XR_KHR_D3D11_ENABLE_EXTENSION_NAME};info.enabledExtensionCount=1;info.enabledExtensionNames=enabled;
+        std::vector<const char*> enabled={XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+        if(viveTrackerExt)enabled.push_back(XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
+        info.enabledExtensionCount=std::uint32_t(enabled.size());info.enabledExtensionNames=enabled.data();
         Check(create(&info,&instance),"Create OpenXR instance");report.instanceCreated=true;api.LoadInstance(instance);
+        viveTrackerSupported=viveTrackerExt;
         XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};Check(api.GetInstanceProperties(instance,&props),"Runtime properties");report.runtimeName=props.runtimeName;
         XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};systemInfo.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
         Check(api.GetSystem(instance,&systemInfo,&system),"Find HMD system");report.systemAvailable=true;
@@ -203,7 +210,8 @@ struct Host {
         XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};binding.device=device.Get();
         XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO};sessionInfo.next=&binding;sessionInfo.systemId=system;
         Check(api.CreateSession(instance,&sessionInfo,&session),"Create OpenXR session");report.sessionCreated=true;
-        actions.Start(api.get,instance,session);report.suggestedControllerProfiles=actions.suggestedProfiles;
+        actions.Start(api.get,instance,session,viveTrackerSupported);report.suggestedControllerProfiles=actions.suggestedProfiles;
+        std::cerr<<"xr_fbt_vive_trackers="<<(actions.viveTrackersEnabled?"enabled":(viveTrackerSupported?"ext_advertised_bind_skipped":"unavailable"))<<std::endl;
         XrReferenceSpaceCreateInfo spaceInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};spaceInfo.poseInReferenceSpace.orientation.w=1;spaceInfo.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;
         Check(api.CreateReferenceSpace(session,&spaceInfo,&local),"Create LOCAL reference space");spaceInfo.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
         Check(api.CreateReferenceSpace(session,&spaceInfo,&headSpace),"Create VIEW reference space");

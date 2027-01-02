@@ -13,7 +13,7 @@ struct Handle {
     void Set(HANDLE value){if(h)CloseHandle(h);h=value;}
 };
 struct alignas(8) Shared {
-    std::uint32_t magic=0x3243464b,version=4,bytes=784,reserved0=0;
+    std::uint32_t magic=0x3243464b,version=5,bytes=880,reserved0=0;
     std::array<std::uint8_t,16> session{};
     std::uint32_t hostPid=0,producerPid=0;
     std::uint64_t hostStarted=0,producerStarted=0;
@@ -21,7 +21,7 @@ struct alignas(8) Shared {
     std::array<std::uint64_t,5> reserved{};
     ControlWire input{};HapticWire haptics{};
 };
-static_assert(sizeof(Shared)==784 && offsetof(Shared,slot)==56);
+static_assert(sizeof(Shared)==880 && offsetof(Shared,slot)==56);
 std::int64_t Now(){LARGE_INTEGER n{};return QueryPerformanceCounter(&n)?n.QuadPart:0;}
 std::uint64_t Started(HANDLE process){FILETIME created{},exited{},kernel{},user{};if(!GetProcessTimes(process,&created,&exited,&kernel,&user))return 0;return (std::uint64_t(created.dwHighDateTime)<<32)|created.dwLowDateTime;}
 bool TokenBytes(const std::wstring& token,std::array<std::uint8_t,16>& bytes){
@@ -40,7 +40,7 @@ struct FrameChannel::State {
     std::int64_t frequency=0;
     ~State(){if(shared)UnmapViewOfFile(shared);}
     bool Header()const {
-        if(shared->magic!=0x3243464b||shared->version!=4||shared->bytes!=sizeof(Shared)||shared->session!=session||shared->reserved0||!shared->hostPid||!shared->hostStarted)return false;
+        if(shared->magic!=0x3243464b||shared->version!=5||shared->bytes!=sizeof(Shared)||shared->session!=session||shared->reserved0||!shared->hostPid||!shared->hostStarted)return false;
         for(auto v:shared->reserved)if(v)return false;
         return std::uint32_t(shared->slot.phase)<=std::uint32_t(Phase::Closed)&&shared->slot.consumed<=1&&(!shared->slot.consumed||shared->slot.completedId);
     }

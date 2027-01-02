@@ -226,6 +226,212 @@ static function rotator ComputeConvergedAim(vector PawnLoc, float ClampedEyeZ, v
     return rotator(Normal(Delta));
 }
 
+// ============================================================================
+// Full-Body Tracking (FBT) Mount Calibration, Lunatic-Proof Sanity Guards & Leg IK
+// ============================================================================
+
+// Gimbal-lock-free 3x3 orthonormal mount calibration: captures the rigid rotation between
+// any arbitrarily strapped tracker (upside-down, sideways, angled on ankle/shoelace/belt)
+// and the desired upright T-Pose world frame (TargetRot).
+static function CaptureMountCalibration(rotator RawRot, rotator TargetRot, out vector MountX, out vector MountY, out vector MountZ)
+{
+    local vector TX, TY, TZ, WX, WY, WZ;
+    GetAxes(RawRot, TX, TY, TZ);
+    GetAxes(TargetRot, WX, WY, WZ);
+    MountX.X = WX dot TX; MountX.Y = WX dot TY; MountX.Z = WX dot TZ;
+    MountY.X = WY dot TX; MountY.Y = WY dot TY; MountY.Z = WY dot TZ;
+    MountZ.X = WZ dot TX; MountZ.Y = WZ dot TY; MountZ.Z = WZ dot TZ;
+}
+
+// Apply a captured 3x3 mount basis to any live raw tracker rotation -> exact anatomical world rotator.
+static function rotator ApplyMountCalibration(rotator RawRot, vector MountX, vector MountY, vector MountZ)
+{
+    local vector TX, TY, TZ, OX, OY, OZ;
+    if (VSize(MountX) < 0.25 || VSize(MountY) < 0.25) return RawRot;
+    GetAxes(RawRot, TX, TY, TZ);
+    OX = Normal(TX * MountX.X + TY * MountX.Y + TZ * MountX.Z);
+    OY = Normal(TX * MountY.X + TY * MountY.Y + TZ * MountY.Z);
+    if (VSize(OX) < 0.05 || VSize(OY) < 0.05) return RawRot;
+    OZ = Normal(OX cross OY);
+    if (VSize(OZ) < 0.05) return RawRot;
+    OY = Normal(OZ cross OX);
+    return OrthoRotation(OX, OY, OZ);
+}
+
+// Runtime optical-flyaway & garbage-pose watchdog: allows full kicks, crouching & prone leans
+// while rejecting lighthouse reflections, NaNs, zeroed trackers, and across-the-room stray pucks.
+static function bool IsFbtTrackerSane(vector TrackerWorld, vector HeadWorld, float Units)
+{
+    local vector Delta;
+    local float Horiz, Dz;
+    if (Units < 1.0) return False;
+    // NaN-safe finite checks (NaN fails <= comparisons in IEEE-754)
+    if (!(TrackerWorld.X >= -500000.0 && TrackerWorld.X <= 500000.0)
+        || !(TrackerWorld.Y >= -500000.0 && TrackerWorld.Y <= 500000.0)
+        || !(TrackerWorld.Z >= -500000.0 && TrackerWorld.Z <= 500000.0))
+        return False;
+    if (VSize(TrackerWorld) < 0.001 && VSize(HeadWorld) > 10.0)
+        return False;
+    Delta = TrackerWorld - HeadWorld;
+    Dz = Delta.Z;
+    Delta.Z = 0.0;
+    Horiz = VSize(Delta);
+    if (Horiz > 1.45 * Units) return False;
+    if (Dz > 0.20 * Units || Dz < -2.35 * Units) return False;
+    return True;
+}
+
+// Strict T-Pose calibration candidate gate: filters out OpenVR Space Calibrator HMD pucks (<22cm from head),
+// ceiling/headset trackers (> HeadZ - 12cm), desk/bed charger pucks (>1.25m horizontal),
+// and gunstock/wrist trackers (<16cm from either tracked hand controller).
+static function bool IsFbtCalibrationCandidate(vector TrackerWorld, vector HeadWorld,
+    vector LeftHand, bool bHasLeft, vector RightHand, bool bHasRight, float Units)
+{
+    local vector Delta;
+    local float Horiz, Dz;
+    if (!IsFbtTrackerSane(TrackerWorld, HeadWorld, Units)) return False;
+    if (VSize(TrackerWorld - HeadWorld) < 0.22 * Units) return False;
+    Delta = TrackerWorld - HeadWorld;
+    Dz = Delta.Z;
+    Delta.Z = 0.0;
+    Horiz = VSize(Delta);
+    if (Horiz > 1.25 * Units) return False;
+    if (Dz > -0.12 * Units || Dz < -2.25 * Units) return False;
+    if (bHasLeft && VSize(TrackerWorld - LeftHand) < 0.16 * Units) return False;
+    if (bHasRight && VSize(TrackerWorld - RightHand) < 0.16 * Units) return False;
+    return True;
+}
+
+// VRChat-style geometric T-Pose auto-role solver (supports 3-point Waist+Feet, 2-point Feet-Only,
+// 1-point Waist-Only, and automatically un-swaps left/right shoe trackers or misassigned SteamVR roles!).
+static function int AssignFbtRoles(int ValidMask, vector P0, vector P1, vector P2,
+    vector HeadWorld, int HeadYaw, float FloorZ, float Units,
+    out int WaistSlot, out int LeftFootSlot, out int RightFootSlot)
+{
+    local vector Pos[3], HFwd, HRight, HUp;
+    local float HFrac[3], LatY[3], StandH, BestWaistErr, Err;
+    local int I, ValidCount, Idx[3], F0, F1, Assigned;
+    local rotator HeadYawRot;
+
+    WaistSlot = -1;
+    LeftFootSlot = -1;
+    RightFootSlot = -1;
+    if (Units < 1.0 || (ValidMask & 7) == 0) return 0;
+
+    Pos[0] = P0; Pos[1] = P1; Pos[2] = P2;
+    HeadYawRot.Yaw = HeadYaw;
+    GetAxes(HeadYawRot, HFwd, HRight, HUp);
+    StandH = FMax(0.85 * Units, HeadWorld.Z - FloorZ);
+
+    ValidCount = 0;
+    for (I = 0; I < 3; I++)
+    {
+        if ((ValidMask & (1 << I)) == 0) continue;
+        HFrac[I] = (Pos[I].Z - FloorZ) / StandH;
+        LatY[I] = (Pos[I] - HeadWorld) dot HRight;
+        Idx[ValidCount] = I;
+        ValidCount++;
+    }
+
+    if (ValidCount == 3)
+    {
+        // Highest / closest to anatomical waist height (~56% of HMD standing height) wins WaistSlot.
+        BestWaistErr = 999.0;
+        for (I = 0; I < 3; I++)
+        {
+            if (HFrac[Idx[I]] >= 0.28)
+            {
+                Err = Abs(HFrac[Idx[I]] - 0.56);
+                if (Err < BestWaistErr) { BestWaistErr = Err; WaistSlot = Idx[I]; }
+            }
+        }
+        if (WaistSlot < 0)
+        {
+            // Fallback: pick highest tracker as Waist if all 3 are low
+            WaistSlot = Idx[0];
+            if (HFrac[Idx[1]] > HFrac[WaistSlot]) WaistSlot = Idx[1];
+            if (HFrac[Idx[2]] > HFrac[WaistSlot]) WaistSlot = Idx[2];
+        }
+        F0 = -1; F1 = -1;
+        for (I = 0; I < 3; I++)
+        {
+            if (Idx[I] == WaistSlot) continue;
+            if (F0 < 0) F0 = Idx[I];
+            else F1 = Idx[I];
+        }
+        if (LatY[F0] <= LatY[F1]) { LeftFootSlot = F0; RightFootSlot = F1; }
+        else { LeftFootSlot = F1; RightFootSlot = F0; }
+    }
+    else if (ValidCount == 2)
+    {
+        F0 = Idx[0]; F1 = Idx[1];
+        if (HFrac[F0] < 0.34 && HFrac[F1] < 0.34)
+        {
+            // Feet-only FBT! Sort strictly left vs right in HMD frame.
+            if (LatY[F0] <= LatY[F1]) { LeftFootSlot = F0; RightFootSlot = F1; }
+            else { LeftFootSlot = F1; RightFootSlot = F0; }
+        }
+        else if (HFrac[F0] >= 0.34 && HFrac[F1] < 0.34)
+        {
+            WaistSlot = F0;
+            if (LatY[F1] < 0.0) LeftFootSlot = F1; else RightFootSlot = F1;
+        }
+        else if (HFrac[F1] >= 0.34 && HFrac[F0] < 0.34)
+        {
+            WaistSlot = F1;
+            if (LatY[F0] < 0.0) LeftFootSlot = F0; else RightFootSlot = F0;
+        }
+        else
+        {
+            // Both high: pick closer to 56% waist height, ignore stray second high tracker
+            if (Abs(HFrac[F0] - 0.56) <= Abs(HFrac[F1] - 0.56)) WaistSlot = F0;
+            else WaistSlot = F1;
+        }
+    }
+    else if (ValidCount == 1)
+    {
+        F0 = Idx[0];
+        if (HFrac[F0] >= 0.34) WaistSlot = F0;
+        else if (LatY[F0] < 0.0) LeftFootSlot = F0;
+        else RightFootSlot = F0;
+    }
+
+    Assigned = 0;
+    if (WaistSlot >= 0) Assigned++;
+    if (LeftFootSlot >= 0) Assigned++;
+    if (RightFootSlot >= 0) Assigned++;
+    return Assigned;
+}
+
+// Anatomical forward knee-bend pole hint: blends foot forward with body forward & subtle
+// natural outward knee splay so knees NEVER bend backward like a flamingo!
+static function vector LegPoleHint(int BodyYaw, bool bLeft, vector Hip, vector Ankle, rotator FootRot)
+{
+    local vector BFwd, BRight, BUp, FFwd, FRight, FUp, Hint;
+    local rotator YawRot;
+    local float Sign;
+    YawRot.Yaw = BodyYaw;
+    GetAxes(YawRot, BFwd, BRight, BUp);
+    GetAxes(FootRot, FFwd, FRight, FUp);
+    FFwd.Z = 0.0;
+    if (VSize(FFwd) < 0.15 || (FFwd dot BFwd) < -0.15) FFwd = BFwd;
+    else FFwd = Normal(FFwd);
+    Sign = 1.0; if (bLeft) Sign = -1.0;
+    Hint = BFwd * 0.58 + FFwd * 0.42 + BRight * (Sign * 0.14);
+    if ((Hint dot BFwd) < 0.25) Hint = BFwd + BRight * (Sign * 0.14);
+    return Normal(Hint);
+}
+
+// Clamp pelvis pitch (+/-42 deg) & roll (+/-35 deg) so extreme tracker flips never pretzel the torso.
+static function rotator ClampPelvisRotation(rotator WaistRot, int BodyYaw)
+{
+    local rotator OutRot;
+    OutRot.Pitch = Clamp(NormalizeAngle(WaistRot.Pitch), -7645, 7645) & 65535;
+    OutRot.Yaw = WaistRot.Yaw & 65535;
+    OutRot.Roll = Clamp(NormalizeAngle(WaistRot.Roll), -6372, 6372) & 65535;
+    return OutRot;
+}
+
 // Shared pure crossplay helpers (keep KFVRNetCrossplay.u 100% self-contained with zero KFVRGameplay import!)
 static function int ComputeOffhandHealAmount(int BaseBoost, float PerkPotency)
 {

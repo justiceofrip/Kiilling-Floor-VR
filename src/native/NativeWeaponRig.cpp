@@ -27,6 +27,14 @@ struct Feedback {
 };
 static_assert(sizeof(Feedback)==28);
 
+struct FbtWire {
+    math::Vec3 waistPos{};ue2::Rotator waistRot{};
+    math::Vec3 leftFootPos{};ue2::Rotator leftFootRot{};
+    math::Vec3 rightFootPos{};ue2::Rotator rightFootRot{};
+    int flags=0,serial=0,reserved=0;
+};
+static_assert(sizeof(FbtWire)==84);
+
 runtime::TrackingFrame gTracking{};
 DWORD gThread=0;
 bool gAnchor=false;
@@ -119,6 +127,8 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
     Packet packet{};
     packet.units=unitsPerMetre;
     packet.serial=++gSerial;
+    FbtWire fbt{};
+    fbt.serial=packet.serial;
 
     std::uint32_t pawn=0;
     xr::ControllerFrame controls{};std::uint64_t sequence=0;
@@ -201,6 +211,25 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                 }
             }
             if((packet.flags&3)==0)packet.flags|=0x200000;
+            // Solve optional OpenXR FBT trackers (0=waist, 1=left_foot, 2=right_foot) in the exact same
+            // body-relative world coordinate space as hands & HMD, with a 3.0m safety box clamp!
+            if(!usingFallbackCam&&o.rigFbtData){
+                for(unsigned t=0;t<3;++t){
+                    const auto& tr=controls.trackers[t];
+                    if(!tr.valid)continue;
+                    const auto relative=math::MakeRelativePose(gTracking.referenceHead,tr.pose);
+                    if(!relative||std::hypot(relative->position.x,relative->position.y,relative->position.z)>3.0f)continue;
+                    const auto solved=interaction::SolveTrackedWeapon(*body,gTracking.referenceHead,tr.pose,{},unitsPerMetre);
+                    if(!solved)continue;
+                    const auto rot=Rotation(solved->weaponWorld);
+                    if(!rot)continue;
+                    if(!std::isfinite(solved->fireOrigin.x)||!std::isfinite(solved->fireOrigin.y)||!std::isfinite(solved->fireOrigin.z))continue;
+                    fbt.flags|=(1<<t);
+                    if(t==0){fbt.waistPos=solved->fireOrigin;fbt.waistRot=*rot;}
+                    else if(t==1){fbt.leftFootPos=solved->fireOrigin;fbt.leftFootRot=*rot;}
+                    else{fbt.rightFootPos=solved->fireOrigin;fbt.rightFootRot=*rot;}
+                }
+            }
         }else{
             if(!currentBody)packet.flags|=0x80000;
             if(changedSpace||!sample.valid||sample.neutralReset)packet.flags|=0x100000;
@@ -247,6 +276,7 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
     }
 
     std::memcpy(reinterpret_cast<void*>(world.rig+o.rigTracking),&packet,sizeof(packet));
+    if(o.rigFbtData)std::memcpy(reinterpret_cast<void*>(world.rig+o.rigFbtData),&fbt,sizeof(fbt));
 }
 
 void RefreshGenericAim(const Ue2Reflection& refl,const ActiveWorld& world) noexcept {

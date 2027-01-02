@@ -10,7 +10,12 @@ struct HandInput {
  bool menu=false,primary=false,secondary=false,stickClick=false;
  bool triggerTouchActive=false,triggerTouched=false,thumbTouchActive=false,thumbTouched=false;
 };
-struct ControllerFrame {std::uint64_t spaceGeneration=0;std::int64_t predictedNs=0;bool focused=false;std::array<HandInput,2> hands{};};
+struct TrackerInput {
+ math::Pose pose{};
+ bool valid=false;
+};
+// trackers: 0 = waist, 1 = left_foot, 2 = right_foot (XR_HTCX_vive_tracker_interaction)
+struct ControllerFrame {std::uint64_t spaceGeneration=0;std::int64_t predictedNs=0;bool focused=false;std::array<HandInput,2> hands{};std::array<TrackerInput,3> trackers{};};
 struct HapticPulse {float amplitude=0;std::uint32_t milliseconds=0;};
 class IInputConsumer {
 public:

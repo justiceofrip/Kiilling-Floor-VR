@@ -7,11 +7,16 @@ struct HandWire {
  float trigger=0,squeeze=0,stickX=0,stickY=0;
  std::uint32_t flags=0,reserved=0;
 };
+struct TrackerWire {
+ PoseWire pose{};
+ std::uint32_t flags=0;
+};
 struct alignas(8) ControlWire {
- std::uint32_t magic=0x3149464b,version=2,bytes=208,flags=0;
+ std::uint32_t magic=0x3149464b,version=3,bytes=304,flags=0;
  std::uint64_t sequence=0,spaceGeneration=0;
  std::int64_t predictedNs=0,expiresQpc=0;
  std::array<HandWire,2> hands{};
+ std::array<TrackerWire,3> trackers{};
 };
 struct PulseWire {float amplitude=0;std::uint32_t milliseconds=0;};
 struct alignas(8) HapticWire {
@@ -20,7 +25,7 @@ struct alignas(8) HapticWire {
  std::int64_t expiresQpc=0;
  std::array<PulseWire,2> hands{};
 };
-static_assert(sizeof(HandWire)==80&&sizeof(ControlWire)==208&&offsetof(ControlWire,hands)==48);
+static_assert(sizeof(HandWire)==80&&sizeof(TrackerWire)==32&&sizeof(ControlWire)==304&&offsetof(ControlWire,hands)==48&&offsetof(ControlWire,trackers)==208);
 static_assert(sizeof(HapticWire)==64&&offsetof(HapticWire,hands)==48);
 static_assert(std::is_trivially_copyable_v<ControlWire>&&std::is_trivially_copyable_v<HapticWire>);
 // Invalid, unfocused or expired input always clears the receiver's output.

@@ -20,7 +20,9 @@ function int Main(string Parms)
     local coords CurlC;
     local bool Vis;
     local byte LobbyR;
-    local int AddR, AddL, HStep;
+    local int AddR, AddL, HStep, FbtWSlot, FbtLSlot, FbtRSlot, FbtAssigned;
+    local vector FbtMX, FbtMY, FbtMZ, FbtPole;
+    local rotator FbtCalRot, FbtClampedPelvis;
     local string HTitle, HLine1, HLine2;
     local array<string> PerkLines, VoteList;
     local Material NadeSkin;
@@ -693,8 +695,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.56-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.56-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.57-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.57-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -867,8 +869,8 @@ function int Main(string Parms)
     Check(Abs(class'KFVRWeaponRig'.static.ComputeSirenProximityScale(100.0, 700.0, True) - 0.907) < 0.02
         && Abs(class'KFVRWeaponRig'.static.ComputeSirenProximityScale(350.0, 700.0, False) - 0.125) < 0.01
         && class'KFVRWeaponRig'.static.ComputeSirenProximityScale(750.0, 700.0, True) == 0.0
-        && class'KFVRMainMenu'.static.CategoryItemCount(3) == 6,
-        "Siren scream proximity scale matches stock LOS vs wall occlusion (0.25x) and Body & Comfort has 6 items");
+        && class'KFVRMainMenu'.static.CategoryItemCount(3) == 8,
+        "Siren scream proximity scale matches stock LOS vs wall occlusion (0.25x) and Body & Comfort has 8 items (with FBT)");
     TipRotA = class'KFVRWeaponVisual'.static.AlignAxisPreservingTwist(rot(0, 0, 0), vect(0, 0, 1), vect(1, 0, 0));
     Check(VSize((vect(0, 0, 1) >> TipRotA) - vect(1, 0, 0)) < 0.02
         && Abs(class'KFVRPhysicalMelee'.static.PointToSegmentDist(vect(5, 3, 0), vect(0, 0, 0), vect(10, 0, 0)) - 3.0) < 0.01
@@ -1011,6 +1013,66 @@ function int Main(string Parms)
         && vector(class'KFVRBodyIKMath'.static.ComputeSpineLeanRotation(0, vect(2, 0, 34))).Z > 0.95
         && (vector(class'KFVRBodyIKMath'.static.ComputeConvergedAim(vect(0, 0, 0), 32.0, vect(10, 15, 32), rot(0, 0, 0), vect(500, 0, 82))) dot Normal(vect(500, 0, 50))) > 0.999,
         "Networked 3P spine-lean IK tilts cleanly forward/sideways with HMD offset and remote VR aim convergence aligns shots dead-on");
+
+    // 44. v0.2.57: Full-Body Tracking (FBT) — VRChat-style T-Pose mount calibration, lunatic-proof
+    // stray tracker rejection, geometric role auto-assignment, forward knee pole, pelvis clamp & kicks!
+    Check(!class'KFVRWeaponRig'.default.bCfgFbtEnabled
+        && class'KFVRWeaponRig'.default.CfgFbtWaistSlot == -1
+        && class'KFVRWeaponRig'.default.CfgFbtLFootSlot == -1
+        && class'KFVRWeaponRig'.default.CfgFbtRFootSlot == -1,
+        "FBT defaults strictly OFF with unbound slots (-1) so stray Vive trackers NEVER auto-hijack body");
+
+    // Upside-down & sideways tracker mounts calibrate cleanly to upright forward (0,0,0) with zero gimbal lock!
+    class'KFVRBodyIKMath'.static.CaptureMountCalibration(rot(0, 0, 32768), rot(0, 0, 0), FbtMX, FbtMY, FbtMZ);
+    FbtCalRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(rot(0, 0, 32768), FbtMX, FbtMY, FbtMZ);
+    Check(VSize(vector(FbtCalRot) - vect(1, 0, 0)) < 0.02,
+        "Upside-down Roll=180 tracker mount calibrates back to exact forward (1,0,0)");
+    FbtCalRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(rot(0, 16384, 32768), FbtMX, FbtMY, FbtMZ);
+    Check(VSize(vector(FbtCalRot) - vect(0, 1, 0)) < 0.02,
+        "Upside-down tracker yawed +90 deg maps cleanly to anatomical +Y right");
+    class'KFVRBodyIKMath'.static.CaptureMountCalibration(rot(16384, 8192, 16384), rot(0, 16384, 0), FbtMX, FbtMY, FbtMZ);
+    FbtCalRot = class'KFVRBodyIKMath'.static.ApplyMountCalibration(rot(16384, 8192, 16384), FbtMX, FbtMY, FbtMZ);
+    Check(VSize(vector(FbtCalRot) - vect(0, 1, 0)) < 0.02,
+        "Sideways pitched ankle/shin tracker mount calibrates cleanly to HeadYaw=+90 deg");
+
+    // Lunatic-proof candidate filter: accept waist & feet; reject HMD Space Calibrator, desk charger & gunstock trackers!
+    Check(class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(vect(0, 0, 50), vect(0, 0, 85), vect(15, -18, 60), True, vect(15, 18, 60), True, 50.0)
+        && class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(vect(0, -10, 4), vect(0, 0, 85), vect(15, -18, 60), True, vect(15, 18, 60), True, 50.0)
+        && !class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(vect(0, 0, 88), vect(0, 0, 85), vect(15, -18, 60), True, vect(15, 18, 60), True, 50.0)
+        && !class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(vect(95, 0, 45), vect(0, 0, 85), vect(15, -18, 60), True, vect(15, 18, 60), True, 50.0)
+        && !class'KFVRBodyIKMath'.static.IsFbtCalibrationCandidate(vect(15, 17, 60), vect(0, 0, 85), vect(15, -18, 60), True, vect(15, 18, 60), True, 50.0),
+        "IsFbtCalibrationCandidate accepts body trackers and rejects Space Calibrator HMD pucks, desk chargers, and gunstock trackers");
+
+    // Geometric T-Pose role solver un-swaps misassigned SteamVR roles (Slot0=RightFoot, Slot1=Waist, Slot2=LeftFoot)!
+    FbtAssigned = class'KFVRBodyIKMath'.static.AssignFbtRoles(7, vect(0, 12, 4), vect(0, 0, 48), vect(0, -12, 4),
+        vect(0, 0, 85), 0, 0.0, 50.0, FbtWSlot, FbtLSlot, FbtRSlot);
+    Check(FbtAssigned == 3 && FbtWSlot == 1 && FbtLSlot == 2 && FbtRSlot == 0,
+        "AssignFbtRoles geometrically un-swaps misassigned Waist/LeftFoot/RightFoot tracker straps");
+
+    // Feet-only (2-point) and Waist-only (1-point) partial FBT setups
+    FbtAssigned = class'KFVRBodyIKMath'.static.AssignFbtRoles(6, vect(0, 0, 0), vect(0, 11, 5), vect(0, -11, 5),
+        vect(0, 0, 85), 0, 0.0, 50.0, FbtWSlot, FbtLSlot, FbtRSlot);
+    Check(FbtAssigned == 2 && FbtWSlot == -1 && FbtLSlot == 2 && FbtRSlot == 1,
+        "AssignFbtRoles handles 2-point Feet-Only FBT and sorts Left/Right strictly by HMD lateral axis");
+    FbtAssigned = class'KFVRBodyIKMath'.static.AssignFbtRoles(4, vect(0, 0, 0), vect(0, 0, 0), vect(0, 0, 47),
+        vect(0, 0, 85), 0, 0.0, 50.0, FbtWSlot, FbtLSlot, FbtRSlot);
+    Check(FbtAssigned == 1 && FbtWSlot == 2 && FbtLSlot == -1 && FbtRSlot == -1,
+        "AssignFbtRoles handles 1-point Waist-Only FBT cleanly");
+
+    // Runtime flyaway watchdog, forward knee pole, pelvis clamp, and physical FBT Zed kick damage!
+    FbtPole = class'KFVRBodyIKMath'.static.LegPoleHint(0, True, vect(0, -6, 45), vect(0, -6, 4), rot(0, 32768, 0));
+    FbtClampedPelvis = class'KFVRBodyIKMath'.static.ClampPelvisRotation(rot(14000, 20000, -14000), 0);
+    Check(class'KFVRBodyIKMath'.static.IsFbtTrackerSane(vect(40, 0, 65), vect(0, 0, 85), 50.0)
+        && !class'KFVRBodyIKMath'.static.IsFbtTrackerSane(vect(110, 0, 45), vect(0, 0, 85), 50.0)
+        && !class'KFVRBodyIKMath'.static.IsFbtTrackerSane(vect(0, 0, -60), vect(0, 0, 85), 50.0)
+        && FbtPole.X > 0.50
+        && Abs(class'KFVRBodyIKMath'.static.NormalizeAngle(FbtClampedPelvis.Pitch)) <= 7645
+        && Abs(class'KFVRBodyIKMath'.static.NormalizeAngle(FbtClampedPelvis.Roll)) <= 6372
+        && FbtClampedPelvis.Yaw == 20000
+        && class'KFVRBashAndPunch'.static.ComputeKickDamage(1.8) == 0
+        && class'KFVRBashAndPunch'.static.ComputeKickDamage(3.2) >= 34
+        && class'KFVRBashAndPunch'.static.ComputeKickDamage(6.0) == 48,
+        "Runtime flyaway watchdog, forward-only LegPoleHint, pelvis pitch/roll clamp, and FBT kick damage all resolve accurately");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -14,7 +14,10 @@ class Actions {
  XrInstance instance_=XR_NULL_HANDLE;XrSession session_=XR_NULL_HANDLE;XrActionSet set_=XR_NULL_HANDLE;
  XrAction triggerTouch_=XR_NULL_HANDLE,thumbTouch_=XR_NULL_HANDLE,primary_=XR_NULL_HANDLE,secondary_=XR_NULL_HANDLE;
  XrAction grip_=XR_NULL_HANDLE,aim_=XR_NULL_HANDLE,trigger_=XR_NULL_HANDLE,select_=XR_NULL_HANDLE,squeeze_=XR_NULL_HANDLE,grab_=XR_NULL_HANDLE,stick_=XR_NULL_HANDLE,stickClick_=XR_NULL_HANDLE,menu_=XR_NULL_HANDLE,haptic_=XR_NULL_HANDLE;
+ XrAction trackerPose_=XR_NULL_HANDLE;
  std::array<XrPath,2> paths_{};std::array<XrSpace,2> gripSpaces_{},aimSpaces_{};
+ std::array<XrPath,3> trackerPaths_{};std::array<XrSpace,3> trackerSpaces_{};
+ bool viveTrackersActive_=false;
 #define KFVR_ACTION_APIS(F) F(StringToPath) F(CreateActionSet) F(DestroyActionSet) F(CreateAction) F(SuggestInteractionProfileBindings) F(CreateActionSpace) F(DestroySpace) F(AttachSessionActionSets) F(SyncActions) F(GetActionStatePose) F(GetActionStateFloat) F(GetActionStateBoolean) F(GetActionStateVector2f) F(LocateSpace) F(ApplyHapticFeedback) F(StopHapticFeedback)
 #define FIELD(n) PFN_xr##n n=nullptr;
  KFVR_ACTION_APIS(FIELD)
@@ -54,12 +57,28 @@ class Actions {
   if(!PoseActive(a,hand))return false;XrSpaceLocation p{XR_TYPE_SPACE_LOCATION};Check(LocateSpace(actionSpace,local,time,&p),"Locate controller");constexpr auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
   if((p.locationFlags&valid)!=valid)return false;const math::Pose candidate{{p.pose.position.x,p.pose.position.y,p.pose.position.z},{p.pose.orientation.x,p.pose.orientation.y,p.pose.orientation.z,p.pose.orientation.w}};if(!math::MakeRelativePose(candidate,candidate))return false;result=candidate;return true;
  }
+ bool LocatePath(XrAction a,XrPath subPath,XrSpace actionSpace,XrSpace local,XrTime time,math::Pose& result){
+  XrActionStateGetInfo i{XR_TYPE_ACTION_STATE_GET_INFO};i.action=a;i.subactionPath=subPath;XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+  if(XR_FAILED(GetActionStatePose(session_,&i,&state))||state.isActive!=XR_TRUE)return false;
+  XrSpaceLocation p{XR_TYPE_SPACE_LOCATION};if(XR_FAILED(LocateSpace(actionSpace,local,time,&p)))return false;
+  constexpr auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+  if((p.locationFlags&valid)!=valid)return false;
+  const math::Pose candidate{{p.pose.position.x,p.pose.position.y,p.pose.position.z},{p.pose.orientation.x,p.pose.orientation.y,p.pose.orientation.z,p.pose.orientation.w}};
+  if(!math::MakeRelativePose(candidate,candidate))return false;
+  result=candidate;return true;
+ }
 public:
  unsigned suggestedProfiles=0;
+ bool viveTrackersEnabled=false;
  Actions()=default;Actions(const Actions&)=delete;Actions& operator=(const Actions&)=delete;
  ~Actions(){Reset();}
- void Reset()noexcept{for(auto& s:gripSpaces_)if(s&&DestroySpace){DestroySpace(s);s=XR_NULL_HANDLE;}for(auto& s:aimSpaces_)if(s&&DestroySpace){DestroySpace(s);s=XR_NULL_HANDLE;}if(set_&&DestroyActionSet)DestroyActionSet(set_);set_=XR_NULL_HANDLE;session_=XR_NULL_HANDLE;instance_=XR_NULL_HANDLE;}
- void Start(PFN_xrGetInstanceProcAddr get,XrInstance instance,XrSession session){
+ void Reset()noexcept{
+  for(auto& s:trackerSpaces_)if(s&&DestroySpace){DestroySpace(s);s=XR_NULL_HANDLE;}
+  for(auto& s:gripSpaces_)if(s&&DestroySpace){DestroySpace(s);s=XR_NULL_HANDLE;}
+  for(auto& s:aimSpaces_)if(s&&DestroySpace){DestroySpace(s);s=XR_NULL_HANDLE;}
+  if(set_&&DestroyActionSet)DestroyActionSet(set_);set_=XR_NULL_HANDLE;trackerPose_=XR_NULL_HANDLE;viveTrackersActive_=false;viveTrackersEnabled=false;session_=XR_NULL_HANDLE;instance_=XR_NULL_HANDLE;
+ }
+ void Start(PFN_xrGetInstanceProcAddr get,XrInstance instance,XrSession session,bool enableViveTrackers=false){
   Reset();suggestedProfiles=0;instance_=instance;session_=session;
 #define LOAD(n) {PFN_xrVoidFunction fn=nullptr;Check(get(instance,"xr" #n,&fn),"Resolve controller API");if(!fn)throw std::runtime_error("Missing controller API");n=reinterpret_cast<PFN_xr##n>(fn);}
   KFVR_ACTION_APIS(LOAD)
@@ -80,6 +99,50 @@ public:
   Suggest("/interaction_profiles/microsoft/motion_controller","/input/trigger/value","/input/squeeze/click","/input/thumbstick","/input/menu/click",true,false,false,false,"/input/trackpad/click","/input/thumbstick/click");
   Suggest("/interaction_profiles/htc/vive_controller","/input/trigger/value","/input/squeeze/click","/input/trackpad","/input/menu/click",true,false,false,false,"/input/trackpad/click",nullptr);
   for(unsigned hand=0;hand<2;++hand){XrActionSpaceCreateInfo s{XR_TYPE_ACTION_SPACE_CREATE_INFO};s.subactionPath=paths_[hand];s.poseInActionSpace.orientation.w=1;s.action=grip_;Check(CreateActionSpace(session_,&s,&gripSpaces_[hand]),"Create grip space");s.action=aim_;Check(CreateActionSpace(session_,&s,&aimSpaces_[hand]),"Create aim space");}
+  // Optional Full-Body Tracking (XR_HTCX_vive_tracker_interaction): binds ONLY waist + left_foot + right_foot!
+  // Deliberately ignores camera / handheld_object / keyboard / shoulder trackers so gunstocks, MR cameras,
+  // and Space Calibrator trackers never pollute body pose data!
+  if(enableViveTrackers){
+   static constexpr const char* kTrackerRoles[3]={
+    "/user/vive_tracker_htcx/role/waist",
+    "/user/vive_tracker_htcx/role/left_foot",
+    "/user/vive_tracker_htcx/role/right_foot"
+   };
+   bool ok=true;
+   for(unsigned t=0;t<3;++t){
+    if(XR_FAILED(StringToPath(instance_,kTrackerRoles[t],&trackerPaths_[t]))){ok=false;break;}
+   }
+   if(ok){
+    XrActionCreateInfo ti{XR_TYPE_ACTION_CREATE_INFO};
+    strcpy_s(ti.actionName,"fbt_tracker_pose");strcpy_s(ti.localizedActionName,"Full-body tracker pose");
+    ti.actionType=XR_ACTION_TYPE_POSE_INPUT;ti.countSubactionPaths=3;ti.subactionPaths=trackerPaths_.data();
+    if(XR_SUCCEEDED(CreateAction(set_,&ti,&trackerPose_))){
+     std::vector<XrActionSuggestedBinding> tb;
+     XrPath profilePath=XR_NULL_PATH;
+     if(XR_SUCCEEDED(StringToPath(instance_,"/interaction_profiles/htc/vive_tracker_htcx",&profilePath))){
+      for(unsigned t=0;t<3;++t){
+       XrPath bp=XR_NULL_PATH;
+       const std::string full=std::string(kTrackerRoles[t])+"/input/grip/pose";
+       if(XR_SUCCEEDED(StringToPath(instance_,full.c_str(),&bp)))tb.push_back({trackerPose_,bp});
+      }
+      if(tb.size()==3){
+       XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+       sb.interactionProfile=profilePath;sb.countSuggestedBindings=3;sb.suggestedBindings=tb.data();
+       if(XR_SUCCEEDED(SuggestInteractionProfileBindings(instance_,&sb))){
+        bool spacesOk=true;
+        for(unsigned t=0;t<3;++t){
+         XrActionSpaceCreateInfo ts{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+         ts.action=trackerPose_;ts.subactionPath=trackerPaths_[t];ts.poseInActionSpace.orientation.w=1;
+         if(XR_FAILED(CreateActionSpace(session_,&ts,&trackerSpaces_[t]))){spacesOk=false;break;}
+        }
+        if(spacesOk){viveTrackersActive_=true;viveTrackersEnabled=true;}
+        else{for(auto& s:trackerSpaces_)if(s){DestroySpace(s);s=XR_NULL_HANDLE;}}
+       }
+      }
+     }
+    }
+   }
+  }
   XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};attach.countActionSets=1;attach.actionSets=&set_;Check(AttachSessionActionSets(session_,&attach),"Attach controller actions");
  }
  ControllerFrame Sample(XrSpace local,XrTime time,std::uint64_t generation,bool focused){
@@ -88,7 +151,13 @@ public:
   for(unsigned h=0;h<2;++h){auto& hand=result.hands[h];hand.gripValid=Locate(grip_,gripSpaces_[h],local,time,h,hand.gripPose);hand.aimValid=Locate(aim_,aimSpaces_[h],local,time,h,hand.aimPose);
    if(!hand.gripValid)continue;hand.trigger=std::max(Float(trigger_,h),Bool(select_,h)?1.f:0.f);hand.squeeze=std::max(Float(squeeze_,h),Bool(grab_,h)?1.f:0.f);hand.menu=Bool(menu_,h);hand.primary=Bool(primary_,h);hand.secondary=Bool(secondary_,h);hand.stickClick=Bool(stickClick_,h);Touch(triggerTouch_,h,hand.triggerTouchActive,hand.triggerTouched);Touch(thumbTouch_,h,hand.thumbTouchActive,hand.thumbTouched);
    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};info.action=stick_;info.subactionPath=paths_[h];XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};Check(GetActionStateVector2f(session_,&info,&state),"Read movement action");if(state.isActive&&std::isfinite(state.currentState.x)&&std::isfinite(state.currentState.y)){float length=std::hypot(state.currentState.x,state.currentState.y);float divisor=std::max(1.f,length);hand.stickX=state.currentState.x/divisor;hand.stickY=state.currentState.y/divisor;}
-  }return result;
+  }
+  if(viveTrackersActive_&&trackerPose_){
+   for(unsigned t=0;t<3;++t){
+    if(trackerSpaces_[t])result.trackers[t].valid=LocatePath(trackerPose_,trackerPaths_[t],trackerSpaces_[t],local,time,result.trackers[t].pose);
+   }
+  }
+  return result;
  }
  void Feedback(const ControllerFrame& frame,const std::array<HapticPulse,2>& requests)noexcept{
   for(unsigned h=0;h<2;++h){XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=haptic_;info.subactionPath=paths_[h];const auto& r=requests[h];

@@ -314,7 +314,7 @@ static function string CategorySubtitleAt(int Cat)
     if (Cat == 0) return "HANDEDNESS, SNAP/SMOOTH TURN, STICK MODE";
     if (Cat == 1) return "PHYSICAL RELOADS, DUAL PISTOLS, 3D RIG EDITOR";
     if (Cat == 2) return "VISOR HUD SIZE/STYLE, HOLO SIGHTS, SCOPES, PDA";
-    return "FOREARMS / FULL BODY IK, HEIGHT, SEATED, VIGNETTE";
+    return "FULL BODY IK, FBT TRACKERS, HEIGHT, SEATED, VIGNETTE";
 }
 
 static function int CategoryItemCount(int Cat)
@@ -322,7 +322,7 @@ static function int CategoryItemCount(int Cat)
     if (Cat == 0) return 5;
     if (Cat == 1) return 6;
     if (Cat == 2) return 7;
-    return 6;
+    return 8;
 }
 
 static function int ClampScrollOffset(int Offset, int TotalItems, int VisibleRows)
@@ -1555,7 +1555,9 @@ function string OptionItemLabel(int Cat, int Idx)
     if (Idx == 2) return "POSTURE";
     if (Idx == 3) return "CALIBRATE HEIGHT";
     if (Idx == 4) return "COMFORT VIGNETTE";
-    return "SIREN SCREAM FX";
+    if (Idx == 5) return "SIREN SCREAM FX";
+    if (Idx == 6) return "FBT CALIBRATION (T-POSE)";
+    return "FBT TRACKING";
 }
 
 function string OptionItemValue(int Cat, int Idx)
@@ -1611,8 +1613,13 @@ function string OptionItemValue(int Cat, int Idx)
         if (Rig.CfgVignetteLevel >= 2) return "HIGH";
         return "OFF";
     }
-    if (Rig.bCfgSirenComfort) return "COMFORT (BLIND / NO SHAKE)";
-    return "STANDARD (SHAKE + HAZE)";
+    if (Idx == 5)
+    {
+        if (Rig.bCfgSirenComfort) return "COMFORT (BLIND / NO SHAKE)";
+        return "STANDARD (SHAKE + HAZE)";
+    }
+    if (Idx == 6) return Rig.GetFbtStatusText();
+    return Rig.GetFbtModeText();
 }
 
 function ExecuteOptionItem(int Cat, int Idx)
@@ -1706,6 +1713,20 @@ function ExecuteOptionItem(int Cat, int Idx)
         else if (Idx == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
         else if (Idx == 4) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
         else if (Idx == 5) Rig.bCfgSirenComfort = !Rig.bCfgSirenComfort;
+        else if (Idx == 6)
+        {
+            if (!bChurchHubFixed) CloseMenu();
+            Rig.StartFbtCalibration();
+            if (bChurchHubFixed) Snapshot();
+            return;
+        }
+        else if (Idx == 7)
+        {
+            Rig.ToggleFbtEnabled();
+            PulseDominant(0.24, 18);
+            Snapshot();
+            return;
+        }
     }
     Rig.PublishLiveSettings();
     Rig.SaveConfig();
@@ -2470,6 +2491,17 @@ simulated function UpdateDisplay()
     }
 
     CloseDown = (Rig.Tracking.Flags & 32) != 0;
+    if (Rig.bFbtCalibrating)
+    {
+        bLaserHoverBoard = False;
+        if (PointerBeam != None) PointerBeam.bHidden = True;
+        if (PointerDot != None) PointerDot.bHidden = True;
+        bSelectArmed = False;
+        bSelectPrevious = Down;
+        bCloseArmed = False;
+        bClosePrevious = CloseDown;
+        return;
+    }
     if (!Down) bSelectArmed = True;
     if (!CloseDown) bCloseArmed = True;
 

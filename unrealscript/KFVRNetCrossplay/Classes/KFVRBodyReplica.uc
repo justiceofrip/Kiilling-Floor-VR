@@ -13,7 +13,10 @@ const POSE_TWO_HANDED  = 32;
 const POSE_CROUCHING   = 64;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.90;  // Tolerate real internet jitter without snapping arms back
-const KFVR_NET_VERSION = "v0.2.56-preview";
+const KFVR_NET_VERSION = "v0.2.57-preview";
+const FBT_WAIST_VALID  = 1;
+const FBT_LFOOT_VALID  = 2;
+const FBT_RFOOT_VALID  = 4;
 
 var Pawn BoundPawn;
 var string ServerModVersion;
@@ -33,6 +36,11 @@ var byte PoseFlags;
 var int NetBodyYaw, NetFingerPack;
 var vector NetHeadLocal, NetLeftLocal, NetRightLocal;
 var rotator NetHeadRot, NetLeftRot, NetRightRot;
+// Optional replicated Full-Body Tracking (FBT) channel (zero overhead when FbtFlags == 0)
+var int FbtSeq;
+var byte FbtFlags;
+var vector NetWaistLocal, NetLFootLocal, NetRFootLocal;
+var rotator NetWaistRot, NetLFootRot, NetRFootRot;
 
 // Server-side authoritative VR combat & rate-limit state (Listen & Dedicated Servers)
 var rotator ServerAimRot;
@@ -43,49 +51,60 @@ var float ServerMeleeHitTimes[8];
 var int ServerMeleeHitCursor;
 
 // Client-side interpolation & presentation state
-var int LastSeenSeq;
-var float StaleAge;
-var bool bHasInterp, bIKApplied;
+var int LastSeenSeq, LastSeenFbtSeq;
+var float StaleAge, FbtStaleAge;
+var bool bHasInterp, bHasFbtInterp, bIKApplied, bFbtIKApplied;
 var int CurBodyYaw;
 var vector CurHeadLocal, CurLeftLocal, CurRightLocal;
 var rotator CurHeadRot, CurLeftRot, CurRightRot;
+var vector CurWaistLocal, CurLFootLocal, CurRFootLocal;
+var rotator CurWaistRot, CurLFootRot, CurRFootRot;
 var Actor LastRepWeaponAtt;
 var name LastRepWeaponBone;
 var bool bRepWeaponHidden;
 
 // Owner-side upload throttling & local VR rig reference (dynamically loaded ONLY on VR clients!)
-var float SendAccum;
-var bool bLocalWasActive, bLocalFullBodyActive;
+var float SendAccum, FbtSendAccum;
+var bool bLocalWasActive, bLocalFbtWasActive, bLocalFullBodyActive;
 var KFVRNetRigBase LocalRig;
 
 // Per-mesh runtime bone calibration (auto-measured from BoundPawn's stock skeleton)
 var Mesh CalibratedMesh;
 var Pawn CalibratedPawn;
-var bool bCalibrated;
+var bool bCalibrated, bLegsCalibrated;
 var float LeftUpperLen, LeftLowerLen, RightUpperLen, RightLowerLen;
+var float LeftThighLen, LeftCalfLen, RightThighLen, RightCalfLen;
 var vector HeadBindX, HeadBindY, HeadBindZ;
 var vector NeckBindX, NeckBindY, NeckBindZ;
+var vector PelvisBindX, PelvisBindY, PelvisBindZ;
 var vector LUppBindX, LUppBindY, LUppBindZ;
 var vector LForeBindX, LForeBindY, LForeBindZ;
 var vector LPalmBindX, LPalmBindY, LPalmBindZ;
 var vector RUppBindX, RUppBindY, RUppBindZ;
 var vector RForeBindX, RForeBindY, RForeBindZ;
 var vector RPalmBindX, RPalmBindY, RPalmBindZ;
+var vector LThighBindX, LThighBindY, LThighBindZ;
+var vector LCalfBindX, LCalfBindY, LCalfBindZ;
+var vector LAnkleBindX, LAnkleBindY, LAnkleBindZ;
+var vector RThighBindX, RThighBindY, RThighBindZ;
+var vector RCalfBindX, RCalfBindY, RCalfBindZ;
+var vector RAnkleBindX, RAnkleBindY, RAnkleBindZ;
 
 replication
 {
     reliable if (bNetDirty && Role == ROLE_Authority)
         BoundPawn, ServerModVersion, bNetIsVRPlayer, PoseSeq, PoseFlags, NetBodyYaw, NetFingerPack,
         NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot,
+        FbtSeq, FbtFlags, NetWaistLocal, NetWaistRot, NetLFootLocal, NetLFootRot, NetRFootLocal, NetRFootRot,
         bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive,
         NetLobbyMapIndex, NetLobbyMapName, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths,
         NetVotedMapName, NetMapVoteCountdownTenths, bNetMapVoteStarted, NetMatchEndType;
 
     unreliable if (Role < ROLE_Authority)
-        ServerSendVRPose, ServerSetVRAim;
+        ServerSendVRPose, ServerSendVRFbtPose, ServerSetVRAim;
 
     reliable if (Role < ROLE_Authority)
-        ServerClearVRPose, ServerSetLobbyReady, ServerHubFreeTopUp,
+        ServerClearVRPose, ServerClearVRFbtPose, ServerSetLobbyReady, ServerHubFreeTopUp,
         ServerHostLobbySettings, ServerHostForceStart, ServerSpawnPdaWisp, ServerApplyCharacterLive,
         ServerCastMapVote, ServerVRAimedFire, ServerVRDualFire, ServerVRMeleeStrike,
         ServerVRBashStrike, ServerVROffhandHeal, ServerVROffhandThrowGrenade, ServerVRSyncMagAmmo;
@@ -147,9 +166,43 @@ function ServerSendVRPose(byte Flags, int BodyYaw, vector HeadLocal, rotator Hea
 
 function ServerClearVRPose()
 {
-    if (PoseFlags == 0) return;
+    if (PoseFlags == 0 && FbtFlags == 0) return;
     PoseFlags = 0;
     PoseSeq++;
+    if (FbtFlags != 0)
+    {
+        FbtFlags = 0;
+        FbtSeq++;
+    }
+    NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerSendVRFbtPose(byte Flags, vector WaistLocal, rotator WaistRot,
+    vector LFootLocal, rotator LFootRot, vector RFootLocal, rotator RFootRot)
+{
+    local PlayerController PC;
+    PC = PlayerController(Owner);
+    if (PC == None || PC.Pawn == None || PC.Pawn.Health <= 0 || (Flags & 7) == 0)
+    {
+        ServerClearVRFbtPose();
+        return;
+    }
+    FbtFlags = Flags & 7;
+    NetWaistLocal = class'KFVRBodyIKMath'.static.ClampVectorBox(WaistLocal, MAX_LOCAL_OFFSET);
+    NetWaistRot = WaistRot;
+    NetLFootLocal = class'KFVRBodyIKMath'.static.ClampVectorBox(LFootLocal, MAX_LOCAL_OFFSET);
+    NetLFootRot = LFootRot;
+    NetRFootLocal = class'KFVRBodyIKMath'.static.ClampVectorBox(RFootLocal, MAX_LOCAL_OFFSET);
+    NetRFootRot = RFootRot;
+    FbtSeq++;
+    NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerClearVRFbtPose()
+{
+    if (FbtFlags == 0) return;
+    FbtFlags = 0;
+    FbtSeq++;
     NetUpdateTime = Level.TimeSeconds - 1.0;
 }
 
@@ -569,10 +622,38 @@ simulated function SubmitLocalPose(float Delta, byte Flags, vector PawnRoot, int
 
 simulated function ClearLocalPose()
 {
+    ClearLocalFbtPose();
     if (!bLocalWasActive) return;
     bLocalWasActive = False;
     SendAccum = 0.0;
     ServerClearVRPose();
+}
+
+// Optional 20 Hz FBT uploader (zero RPCs sent when FBT is off or uncalibrated).
+simulated function SubmitLocalFbtPose(float Delta, byte Flags, vector PawnRoot, int BodyYaw,
+    vector WaistW, rotator WaistR, vector LFootW, rotator LFootR, vector RFootW, rotator RFootR)
+{
+    local float RealDelta;
+    local vector WLoc, LLoc, RLoc;
+    if ((Flags & 7) == 0) { ClearLocalFbtPose(); return; }
+    RealDelta = Delta / FMax(Level.TimeDilation, 0.05);
+    FbtSendAccum += RealDelta;
+    if (bLocalFbtWasActive && FbtSendAccum < 0.05) return;
+    FbtSendAccum = 0.0;
+    bLocalFbtWasActive = True;
+
+    WLoc = class'KFVRBodyIKMath'.static.WorldToPawnLocal(WaistW, PawnRoot, BodyYaw);
+    LLoc = class'KFVRBodyIKMath'.static.WorldToPawnLocal(LFootW, PawnRoot, BodyYaw);
+    RLoc = class'KFVRBodyIKMath'.static.WorldToPawnLocal(RFootW, PawnRoot, BodyYaw);
+    ServerSendVRFbtPose(Flags, WLoc, WaistR, LLoc, LFootR, RLoc, RFootR);
+}
+
+simulated function ClearLocalFbtPose()
+{
+    if (!bLocalFbtWasActive) return;
+    bLocalFbtWasActive = False;
+    FbtSendAccum = 0.0;
+    ServerClearVRFbtPose();
 }
 
 simulated function RestoreRemoteWeaponAttachment(Pawn P)
@@ -661,9 +742,25 @@ simulated function ClearFingerBones(Pawn P, bool bLeft)
     }
 }
 
+simulated function ClearFbtBones(Pawn P)
+{
+    if (P != None && !P.bDeleteMe)
+    {
+        P.SetBoneDirection('CHR_Pelvis', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_LThigh', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_LCalf', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_LAnkle', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_RThigh', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_RCalf', rot(0,0,0), , 0.0, 1);
+        P.SetBoneDirection('CHR_RAnkle', rot(0,0,0), , 0.0, 1);
+    }
+    bFbtIKApplied = False;
+}
+
 simulated function ClearIK(Pawn P)
 {
     RestoreRemoteWeaponAttachment(P);
+    ClearFbtBones(P);
     if (P != None && !P.bDeleteMe)
     {
         P.SetBoneDirection('CHR_Spine1', rot(0,0,0), , 0.0, 1);
@@ -764,8 +861,106 @@ simulated function bool CalibratePawn(Pawn P)
 
     CalibratedMesh = P.Mesh;
     CalibratedPawn = P;
+    CalibrateLegBones(P, PX, PY, PZ);
     bCalibrated = True;
     return True;
+}
+
+simulated function CalibrateLegBones(Pawn P, vector PX, vector PY, vector PZ)
+{
+    local coords CPel, CLT, CLC, CLA, CLToe, CRT, CRC, CRA, CRToe;
+    local vector FX, FY, FZ, FootFwd, FootRight;
+
+    bLegsCalibrated = False;
+    if (P == None || P.Mesh == None) return;
+
+    CPel  = P.GetBoneCoords('CHR_Pelvis');
+    CLT   = P.GetBoneCoords('CHR_LThigh');
+    CLC   = P.GetBoneCoords('CHR_LCalf');
+    CLA   = P.GetBoneCoords('CHR_LAnkle');
+    CLToe = P.GetBoneCoords('CHR_LToe1');
+    CRT   = P.GetBoneCoords('CHR_RThigh');
+    CRC   = P.GetBoneCoords('CHR_RCalf');
+    CRA   = P.GetBoneCoords('CHR_RAnkle');
+    CRToe = P.GetBoneCoords('CHR_RToe1');
+
+    LeftThighLen  = VSize(CLC.Origin - CLT.Origin);
+    LeftCalfLen   = VSize(CLA.Origin - CLC.Origin);
+    RightThighLen = VSize(CRC.Origin - CRT.Origin);
+    RightCalfLen  = VSize(CRA.Origin - CRC.Origin);
+    if (LeftThighLen < 5.0 || LeftCalfLen < 5.0 || RightThighLen < 5.0 || RightCalfLen < 5.0) return;
+    if (LeftThighLen > 75.0 || LeftCalfLen > 75.0 || RightThighLen > 75.0 || RightCalfLen > 75.0) return;
+
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CPel, PX, PY, PZ, PelvisBindX, PelvisBindY, PelvisBindZ);
+
+    class'KFVRBodyIKMath'.static.MakeFrame(CLC.Origin - CLT.Origin, PX, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLT, FX, FY, FZ, LThighBindX, LThighBindY, LThighBindZ);
+    class'KFVRBodyIKMath'.static.MakeFrame(CLA.Origin - CLC.Origin, PX, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLC, FX, FY, FZ, LCalfBindX, LCalfBindY, LCalfBindZ);
+    FootFwd = CLToe.Origin - CLA.Origin;
+    FootFwd.Z = 0.0;
+    if (VSize(FootFwd) < 0.25) FootFwd = PX; else FootFwd = Normal(FootFwd);
+    FootRight = Normal(PZ cross FootFwd);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CLA, FootFwd, FootRight, PZ, LAnkleBindX, LAnkleBindY, LAnkleBindZ);
+
+    class'KFVRBodyIKMath'.static.MakeFrame(CRC.Origin - CRT.Origin, PX, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRT, FX, FY, FZ, RThighBindX, RThighBindY, RThighBindZ);
+    class'KFVRBodyIKMath'.static.MakeFrame(CRA.Origin - CRC.Origin, PX, FX, FY, FZ);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRC, FX, FY, FZ, RCalfBindX, RCalfBindY, RCalfBindZ);
+    FootFwd = CRToe.Origin - CRA.Origin;
+    FootFwd.Z = 0.0;
+    if (VSize(FootFwd) < 0.25) FootFwd = PX; else FootFwd = Normal(FootFwd);
+    FootRight = Normal(PZ cross FootFwd);
+    class'KFVRBodyIKMath'.static.CaptureBindBasis(CRA, FootFwd, FootRight, PZ, RAnkleBindX, RAnkleBindY, RAnkleBindZ);
+
+    bLegsCalibrated = True;
+}
+
+simulated function ApplyLegIK(Pawn P, bool bLeft, vector FootTarget, rotator FootRot)
+{
+    local name ThighBone, CalfBone, AnkleBone;
+    local float ThighLen, CalfLen;
+    local coords CHip;
+    local vector Hip, ClampedAnkle, Knee, Pole, KneeFwd, FX, FY, FZ, AX, AY, AZ;
+    local rotator ThighRot, CalfRot, AnkleRot;
+
+    if (!bLegsCalibrated || P == None || P.bDeleteMe) return;
+    if (bLeft)
+    {
+        ThighBone = 'CHR_LThigh'; CalfBone = 'CHR_LCalf'; AnkleBone = 'CHR_LAnkle';
+        ThighLen = LeftThighLen; CalfLen = LeftCalfLen;
+    }
+    else
+    {
+        ThighBone = 'CHR_RThigh'; CalfBone = 'CHR_RCalf'; AnkleBone = 'CHR_RAnkle';
+        ThighLen = RightThighLen; CalfLen = RightCalfLen;
+    }
+
+    CHip = P.GetBoneCoords(ThighBone);
+    Hip = CHip.Origin;
+    Pole = class'KFVRBodyIKMath'.static.LegPoleHint(CurBodyYaw, bLeft, Hip, FootTarget, FootRot);
+    if (!class'KFVRBodyIKMath'.static.SolveArm(Hip, FootTarget, Pole, ThighLen, CalfLen, ClampedAnkle, Knee))
+        return;
+
+    KneeFwd = Knee - (Hip + ClampedAnkle) * 0.5;
+    if (VSize(KneeFwd) < 1.0) KneeFwd = Pole;
+    else KneeFwd = Normal(KneeFwd);
+
+    class'KFVRBodyIKMath'.static.MakeFrame(Knee - Hip, KneeFwd, FX, FY, FZ);
+    if (bLeft) ThighRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, LThighBindX, LThighBindY, LThighBindZ);
+    else ThighRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, RThighBindX, RThighBindY, RThighBindZ);
+
+    class'KFVRBodyIKMath'.static.MakeFrame(ClampedAnkle - Knee, KneeFwd, FX, FY, FZ);
+    if (bLeft) CalfRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, LCalfBindX, LCalfBindY, LCalfBindZ);
+    else CalfRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(FX, FY, FZ, RCalfBindX, RCalfBindY, RCalfBindZ);
+
+    GetAxes(FootRot, AX, AY, AZ);
+    if (bLeft) AnkleRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(AX, AY, AZ, LAnkleBindX, LAnkleBindY, LAnkleBindZ);
+    else AnkleRot = class'KFVRBodyIKMath'.static.ApplyBindBasis(AX, AY, AZ, RAnkleBindX, RAnkleBindY, RAnkleBindZ);
+
+    P.SetBoneDirection(ThighBone, ThighRot, , 1.0, 1);
+    P.SetBoneDirection(CalfBone, CalfRot, , 1.0, 1);
+    P.SetBoneDirection(AnkleBone, AnkleRot, , 1.0, 1);
 }
 
 simulated function PoseRemoteFingers(Pawn P, bool bLeft, rotator VRHandRot, int FingerPack)
@@ -1110,8 +1305,10 @@ simulated function EnsureClientLocalRig()
 simulated function Tick(float Delta)
 {
     local float RealDelta, Alpha;
-    local vector LeftWorld, RightWorld;
+    local vector LeftWorld, RightWorld, LFootWorld, RFootWorld, PX, PY, PZ;
+    local rotator ClampedPelvis, PelvisTarget;
     local PlayerController PC;
+    local bool bFbtLive;
 
     if (Role == ROLE_Authority)
     {
@@ -1183,6 +1380,7 @@ simulated function Tick(float Delta)
     if ((PoseFlags & 7) == 0 || !bHasInterp || StaleAge > STALE_TIMEOUT_S)
     {
         if (bIKApplied) ClearIK(BoundPawn);
+        bHasFbtInterp = False;
         return;
     }
 
@@ -1197,8 +1395,79 @@ simulated function Tick(float Delta)
     CurRightLocal = CurRightLocal + (NetRightLocal - CurRightLocal) * Alpha;
     CurRightRot = class'KFVRBodyIKMath'.static.LerpRotator(CurRightRot, NetRightRot, Alpha);
 
+    if (FbtSeq != LastSeenFbtSeq)
+    {
+        LastSeenFbtSeq = FbtSeq;
+        FbtStaleAge = 0.0;
+        if ((FbtFlags & 7) == 0) bHasFbtInterp = False;
+        else if (!bHasFbtInterp)
+        {
+            CurWaistLocal = NetWaistLocal; CurWaistRot = NetWaistRot;
+            CurLFootLocal = NetLFootLocal; CurLFootRot = NetLFootRot;
+            CurRFootLocal = NetRFootLocal; CurRFootRot = NetRFootRot;
+            bHasFbtInterp = True;
+        }
+    }
+    else
+    {
+        FbtStaleAge += RealDelta;
+    }
+    bFbtLive = bLegsCalibrated && (FbtFlags & 7) != 0 && bHasFbtInterp && FbtStaleAge <= STALE_TIMEOUT_S;
+
+    if (bFbtLive)
+    {
+        CurWaistLocal = CurWaistLocal + (NetWaistLocal - CurWaistLocal) * Alpha;
+        CurWaistRot = class'KFVRBodyIKMath'.static.LerpRotator(CurWaistRot, NetWaistRot, Alpha);
+        CurLFootLocal = CurLFootLocal + (NetLFootLocal - CurLFootLocal) * Alpha;
+        CurLFootRot = class'KFVRBodyIKMath'.static.LerpRotator(CurLFootRot, NetLFootRot, Alpha);
+        CurRFootLocal = CurRFootLocal + (NetRFootLocal - CurRFootLocal) * Alpha;
+        CurRFootRot = class'KFVRBodyIKMath'.static.LerpRotator(CurRFootRot, NetRFootRot, Alpha);
+        if ((FbtFlags & FBT_WAIST_VALID) != 0)
+        {
+            ClampedPelvis = class'KFVRBodyIKMath'.static.ClampPelvisRotation(CurWaistRot, CurBodyYaw);
+            GetAxes(ClampedPelvis, PX, PY, PZ);
+            PelvisTarget = class'KFVRBodyIKMath'.static.ApplyBindBasis(PX, PY, PZ, PelvisBindX, PelvisBindY, PelvisBindZ);
+            BoundPawn.SetBoneDirection('CHR_Pelvis', PelvisTarget, , 1.0, 1);
+        }
+        else
+        {
+            BoundPawn.SetBoneDirection('CHR_Pelvis', rot(0,0,0), , 0.0, 1);
+        }
+    }
+    else if (bFbtIKApplied)
+    {
+        ClearFbtBones(BoundPawn);
+    }
+
     ApplySpineIK(BoundPawn);
     BoundPawn.BoneRefresh();
+
+    if (bFbtLive)
+    {
+        if ((FbtFlags & FBT_LFOOT_VALID) != 0)
+        {
+            LFootWorld = class'KFVRBodyIKMath'.static.PawnLocalToWorld(CurLFootLocal, BoundPawn.Location, CurBodyYaw);
+            ApplyLegIK(BoundPawn, True, LFootWorld, CurLFootRot);
+        }
+        else
+        {
+            BoundPawn.SetBoneDirection('CHR_LThigh', rot(0,0,0), , 0.0, 1);
+            BoundPawn.SetBoneDirection('CHR_LCalf', rot(0,0,0), , 0.0, 1);
+            BoundPawn.SetBoneDirection('CHR_LAnkle', rot(0,0,0), , 0.0, 1);
+        }
+        if ((FbtFlags & FBT_RFOOT_VALID) != 0)
+        {
+            RFootWorld = class'KFVRBodyIKMath'.static.PawnLocalToWorld(CurRFootLocal, BoundPawn.Location, CurBodyYaw);
+            ApplyLegIK(BoundPawn, False, RFootWorld, CurRFootRot);
+        }
+        else
+        {
+            BoundPawn.SetBoneDirection('CHR_RThigh', rot(0,0,0), , 0.0, 1);
+            BoundPawn.SetBoneDirection('CHR_RCalf', rot(0,0,0), , 0.0, 1);
+            BoundPawn.SetBoneDirection('CHR_RAnkle', rot(0,0,0), , 0.0, 1);
+        }
+        bFbtIKApplied = True;
+    }
 
     if ((PoseFlags & POSE_HEAD_VALID) != 0)
         ApplyHeadIK(BoundPawn, CurHeadRot);
