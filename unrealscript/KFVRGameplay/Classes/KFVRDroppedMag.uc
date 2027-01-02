@@ -9,7 +9,9 @@ class KFVRDroppedMag extends Actor;
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagFDE   FILE=Textures\KFVRDroppedMagFDE.tga   GROUP=MagProps MIPS=ON
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagGold  FILE=Textures\KFVRDroppedMagGold.tga  GROUP=MagProps MIPS=ON
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagCamo  FILE=Textures\KFVRDroppedMagCamo.tga  GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeon  FILE=Textures\KFVRDroppedMagNeon.tga  GROUP=MagProps MIPS=ON
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeon    FILE=Textures\KFVRDroppedMagNeon.tga    GROUP=MagProps MIPS=ON
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeonRed FILE=Textures\KFVRDroppedMagNeonRed.tga GROUP=MagProps MIPS=ON
+#exec TEXTURE IMPORT NAME=KFVRFlameNadeTex      FILE=Textures\KFVRFlameNadeTex.tga      GROUP=MagProps MIPS=ON
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagBrass FILE=Textures\KFVRDroppedMagBrass.tga GROUP=MagProps MIPS=ON
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagMedic FILE=Textures\KFVRDroppedMagMedic.tga GROUP=MagProps MIPS=ON
 #exec TEXTURE IMPORT NAME=KFVRDroppedMagRed   FILE=Textures\KFVRDroppedMagRed.tga   GROUP=MagProps MIPS=ON
@@ -124,11 +126,21 @@ static function StaticMesh StaticMeshForWeapon(Weapon W)
     return StaticMeshForArchetype(MagArchetypeFor(W));
 }
 
-static function bool IsNeonWeapon(Weapon W)
+static function bool IsRedNeonWeapon(Weapon W)
 {
     if (W == None) return False;
-    return W.IsA('NeonSCARMK17AssaultRifle') || W.IsA('NeonAK47AssaultRifle')
-        || W.IsA('NeonKSGShotgun') || W.IsA('NeonKrissMMedicGun');
+    return W.IsA('NeonAK47AssaultRifle') || W.IsA('NeonKSGShotgun');
+}
+
+static function bool IsBlueNeonWeapon(Weapon W)
+{
+    if (W == None) return False;
+    return W.IsA('NeonSCARMK17AssaultRifle') || W.IsA('NeonKrissMMedicGun');
+}
+
+static function bool IsNeonWeapon(Weapon W)
+{
+    return IsRedNeonWeapon(W) || IsBlueNeonWeapon(W);
 }
 
 static function bool IsGoldWeapon(Weapon W)
@@ -139,13 +151,15 @@ static function bool IsGoldWeapon(Weapon W)
         || W.IsA('GoldenFlamethrower');
 }
 
-// Variant-matched low-poly magazine skin texture for every Neon / Gold / Camo /
+// Variant-matched low-poly magazine skin texture for every Neon (Red vs Blue) / Gold / Camo /
 // Steampunk / SCAR FDE / Horzine Medic / Fuel Tank weapon in Killing Floor 1!
 static function Texture SkinForWeapon(Weapon W)
 {
     if (W == None) return Texture'KFVRGameplay.MagProps.KFVRDroppedMagTex';
 
-    if (IsNeonWeapon(W))
+    if (IsRedNeonWeapon(W))
+        return Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeonRed';
+    if (IsBlueNeonWeapon(W))
         return Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeon';
     if (IsGoldWeapon(W))
         return Texture'KFVRGameplay.MagProps.KFVRDroppedMagGold';

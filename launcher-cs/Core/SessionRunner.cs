@@ -29,6 +29,24 @@ namespace KfvrLauncher.Core
 
     public static class SessionRunner
     {
+        public static void AtomicCopyFile(string sourcePath, string destPath)
+        {
+            var srcInfo = new FileInfo(sourcePath);
+            if (!srcInfo.Exists || srcInfo.Length <= 0)
+                throw new InvalidOperationException($"Source file missing or empty: {sourcePath}");
+            string tmpPath = destPath + ".kfvr_tmp";
+            if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            File.Copy(sourcePath, tmpPath, true);
+            var tmpInfo = new FileInfo(tmpPath);
+            if (!tmpInfo.Exists || tmpInfo.Length != srcInfo.Length)
+            {
+                try { File.Delete(tmpPath); } catch { }
+                throw new IOException($"Incomplete copy staging {Path.GetFileName(destPath)} ({tmpInfo.Length}/{srcInfo.Length} bytes).");
+            }
+            if (File.Exists(destPath)) File.Delete(destPath);
+            File.Move(tmpPath, destPath);
+        }
+
         public static List<string> GetDetectedOverlays()
         {
             var watch = new (string Proc, string Label)[]
@@ -261,7 +279,7 @@ namespace KfvrLauncher.Core
 
             onStatus?.Invoke("Staging KFVRGameplay.u and syncing persistent VR INI profile...");
             if (!File.Exists(layout.PackageSrc)) throw new InvalidOperationException($"Missing required mod file: {layout.PackageSrc}");
-            File.Copy(layout.PackageSrc, Path.Combine(kfGame, @"System\KFVRGameplay.u"), true);
+            AtomicCopyFile(layout.PackageSrc, Path.Combine(kfGame, @"System\KFVRGameplay.u"));
 
             // Seamlessly upgrade any pre-v0.2.45 KFVRLocalHands.u (1.18x hands / 1.00x forearms) or pre-v0.2.38 KFVRLocalWeapons.u in pure C# (zero Python!)
             var assets = SteamLocator.GetLocalAssetsStatus(kfGame);
@@ -422,7 +440,7 @@ namespace KfvrLauncher.Core
                 notes.Add("3. Verified stock Killing Floor 1 (build 1065) binaries are intact and unmodified.");
                 if (File.Exists(layout.PackageSrc))
                 {
-                    File.Copy(layout.PackageSrc, Path.Combine(settings.game_dir, @"System\KFVRGameplay.u"), true);
+                    AtomicCopyFile(layout.PackageSrc, Path.Combine(settings.game_dir, @"System\KFVRGameplay.u"));
                     notes.Add($"4. Re-staged fresh KFVRGameplay.u ({layout.Version}).");
                 }
                 settings.PrepareProfile(layout, rebuildEngineIni: true);

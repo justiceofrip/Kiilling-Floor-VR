@@ -11,8 +11,12 @@ var KFVRHubGameRules HubRules;
 var array<Pawn> HubPositionedPawns;
 var int HubMapIndex, HubDiffIndex, HubLengthIndex, RequestedPerkIndex;
 var string HubMapName;
-var bool bRequestedPerkApplied;
+var bool bRequestedPerkApplied, bSteamPerkSynced;
+var class<KFVeterancyTypes> LastSyncedVet;
 var float HubCountdown;
+var bool bMatchVoteStarted, bMatchVoteTraveling;
+var float MatchVoteCountdown;
+var byte MatchEndResult; // 0 = running, 1 = Squad Wiped / Defeat, 2 = Victory / Boss Defeated
 
 static function bool IsWestLondonMapName(string MapName)
 {
@@ -91,6 +95,37 @@ static function int UrlIntValue(string Url, string Key, int DefaultVal)
     return OutVal;
 }
 
+// Deterministically pick the map with the highest number of votes (tie-breaker: first voted map).
+static function string PickWinningVotedMap(array<string> Votes)
+{
+    local int I, J, Count, BestCount;
+    local string BestMap;
+    BestCount = 0;
+    BestMap = "";
+    for (I = 0; I < Votes.Length; I++)
+    {
+        if (Votes[I] == "") continue;
+        Count = 0;
+        for (J = 0; J < Votes.Length; J++)
+            if (Votes[J] ~= Votes[I]) Count++;
+        if (Count > BestCount)
+        {
+            BestCount = Count;
+            BestMap = Votes[I];
+        }
+    }
+    return BestMap;
+}
+
+static function int DiffIndexFromGameDifficulty(float GameDiff)
+{
+    if (GameDiff <= 1.5) return 0; // Beginner (1)
+    if (GameDiff <= 3.0) return 1; // Normal (2)
+    if (GameDiff <= 4.5) return 2; // Hard (4)
+    if (GameDiff <= 6.0) return 3; // Suicidal (5)
+    return 4;                      // Hell on Earth (7)
+}
+
 function ApplyRequestedPerkTo(PlayerController PC)
 {
     local KFPlayerController KFPC;
@@ -114,9 +149,113 @@ function ApplyRequestedPerkTo(PlayerController PC)
         {
             Lv = Stats.PerkHighestLevelAvailable(DesiredVet.default.PerkIndex);
             if (Lv >= 0) KFPRI.ClientVeteranSkillLevel = Clamp(Lv, 0, 6);
+            LastSyncedVet = DesiredVet;
+            bSteamPerkSynced = True;
         }
     }
     bRequestedPerkApplied = True;
+}
+
+// Continuously synchronize the player's authentic Steam base-game perk level (0..6) once
+// SteamStatsAndAchievements finishes async initialization, AND whenever switching classes!
+function SyncSteamPerkLevel(PlayerController PC)
+{
+    local KFPlayerController KFPC;
+    local KFPlayerReplicationInfo KFPRI;
+    local KFSteamStatsAndAchievements Stats;
+    local class<KFVeterancyTypes> ActiveVet;
+    local KFHumanPawn KFP;
+    local int Lv;
+    if (PC == None) return;
+    KFPC = KFPlayerController(PC);
+    if (KFPC == None) return;
+    Stats = KFSteamStatsAndAchievements(KFPC.SteamStatsAndAchievements);
+    if (Stats == None || !Stats.bInitialized) return;
+    KFPRI = KFPlayerReplicationInfo(KFPC.PlayerReplicationInfo);
+    if (KFPRI == None) return;
+
+    ActiveVet = KFPRI.ClientVeteranSkill;
+    if (ActiveVet == None) ActiveVet = KFPC.SelectedVeterancy;
+    if (ActiveVet == None && RequestedPerkIndex >= 0 && RequestedPerkIndex < 7)
+        ActiveVet = class'KFVRStatusDisplay'.static.PerkClassAt(RequestedPerkIndex);
+    if (ActiveVet == None) return;
+
+    if (!bSteamPerkSynced || LastSyncedVet != ActiveVet)
+    {
+        Lv = Stats.PerkHighestLevelAvailable(ActiveVet.default.PerkIndex);
+        if (Lv >= 0)
+        {
+            KFPRI.ClientVeteranSkill = ActiveVet;
+            KFPRI.ClientVeteranSkillLevel = Clamp(Lv, 0, 6);
+            LastSyncedVet = ActiveVet;
+            bSteamPerkSynced = True;
+            KFP = KFHumanPawn(PC.Pawn);
+            if (KFP != None) KFP.VeterancyChanged();
+        }
+    }
+}
+
+function NotifyMapVoteCast(string MapName)
+{
+    local KFVRBodyReplica Rep;
+    if (bChurchHub || bMatchVoteTraveling || MapName == "") return;
+    if (!bMatchVoteStarted)
+    {
+        bMatchVoteStarted = True;
+        MatchVoteCountdown = 30.0;
+    }
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+    {
+        Rep.bNetMapVoteStarted = True;
+        Rep.NetMapVoteCountdownTenths = int(MatchVoteCountdown * 10.0 + 0.5);
+        Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+    }
+}
+
+function TravelToVotedMap(string WinMap)
+{
+    local string Url;
+    local int CurDiffIdx, CurLenIdx, LaunchMode, CurPerkIdx;
+    local bool bNativeH, bPhysR;
+    local KFGameType KFG;
+    local PlayerController LocalPC;
+    local KFPlayerReplicationInfo KFPRI;
+    if (bMatchVoteTraveling || WinMap == "") return;
+    bMatchVoteTraveling = True;
+
+    KFG = KFGameType(Level.Game);
+    if (KFG != None)
+    {
+        CurDiffIdx = DiffIndexFromGameDifficulty(KFG.GameDifficulty);
+        CurLenIdx = Clamp(KFG.KFGameLength, 0, 2);
+    }
+    else
+    {
+        CurDiffIdx = 1;
+        CurLenIdx = 1;
+    }
+    if (Level.NetMode == NM_ListenServer || Level.NetMode == NM_DedicatedServer) LaunchMode = 1;
+    else LaunchMode = 0;
+
+    CurPerkIdx = 0;
+    if (Rig != None)
+    {
+        bNativeH = Rig.bNativeHandTest;
+        bPhysR = Rig.bPhysicalReloadDefault;
+        LocalPC = Rig.PC;
+        if (LocalPC != None)
+        {
+            KFPRI = KFPlayerReplicationInfo(LocalPC.PlayerReplicationInfo);
+            if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+                CurPerkIdx = class'KFVRMainMenu'.static.PerkIndexOf(KFPRI.ClientVeteranSkill) + 1;
+        }
+        Rig.PrepareForLevelTravel();
+    }
+    Url = class'KFVRMainMenu'.static.BuildDeployUrlForMap(WinMap, CurDiffIdx, LaunchMode, bNativeH, bPhysR, CurLenIdx, CurPerkIdx);
+    if (Level.NetMode == NM_Standalone && LocalPC != None)
+        LocalPC.ClientTravel(Url, TRAVEL_Absolute, False);
+    else
+        Level.ServerTravel(Url, False);
 }
 
 function PostBeginPlay()
@@ -132,6 +271,12 @@ function PostBeginPlay()
     bSandbox = (Level.NetMode == NM_Standalone) && (UrlFlagEnabled(Url, "KFVRSandbox") || bUnattended);
     RequestedPerkIndex = UrlIntValue(Url, "KFVRPerk", -1);
     bRequestedPerkApplied = False;
+    bSteamPerkSynced = False;
+    LastSyncedVet = None;
+    bMatchVoteStarted = False;
+    bMatchVoteTraveling = False;
+    MatchVoteCountdown = 0.0;
+    MatchEndResult = 0;
     HubMapIndex = 0; HubMapName = class'KFVRMainMenu'.static.MapAt(0); HubDiffIndex = 1; HubLengthIndex = 1; HubCountdown = 0.0; bHubLaunching = False;
     if (Level.NetMode != NM_DedicatedServer && !bDesktopCompanion)
         SanitizeStereoLevelActors();
@@ -622,8 +767,12 @@ function Timer()
     local RedWhisp Wisp;
     local KFGameType KFG;
     local KFGameReplicationInfo KFGRI;
+    local KFPlayerController LocalKFPC;
+    local KFSteamStatsAndAchievements LocalStats;
     local int PlayerSlot, HumanCount, ReadyCount;
-    local string Url;
+    local string Url, WinMap;
+    local array<string> VotedMaps;
+    local bool bMatchEndedNow, bWaitSteamInit;
 
     local KFVRMainMenu AuditMenu;
     local string AuditCustomNames;
@@ -731,9 +880,24 @@ function Timer()
         }
         if (!bRequestedPerkApplied && RequestedPerkIndex >= 0 && RequestedPerkIndex < 7)
             ApplyRequestedPerkTo(PC);
+        SyncSteamPerkLevel(PC);
+        // On real matches, wait up to 2.0s for SteamStatsAndAchievements.bInitialized before
+        // auto-spawning Wave 1 so your base Steam perk level (0..6) and Level 5/6 starting gear
+        // transfer cleanly into KFVR on Frame 0!
+        bWaitSteamInit = False;
+        if (!bChurchHub && !bSandbox && !bUnattended && Level.TimeSeconds < 2.0)
+        {
+            LocalKFPC = KFPlayerController(PC);
+            if (LocalKFPC != None)
+            {
+                LocalStats = KFSteamStatsAndAchievements(LocalKFPC.SteamStatsAndAchievements);
+                if (LocalStats != None && !LocalStats.bInitialized)
+                    bWaitSteamInit = True;
+            }
+        }
         // Auto-ready the local VR player so Standalone and Listen matches never hang behind
         // KF1's flat 2D desktop LobbyMenu (without enabling godmode/cheats in real matches).
-        if ((Level.NetMode==NM_Standalone || Level.NetMode==NM_ListenServer)
+        if (!bWaitSteamInit && (Level.NetMode==NM_Standalone || Level.NetMode==NM_ListenServer)
             && PC.Pawn==None && Level.Game!=None && Level.Game.bWaitingToStartMatch
             && PC.PlayerReplicationInfo!=None && !PC.PlayerReplicationInfo.bReadyToPlay)
         {
@@ -892,6 +1056,57 @@ function Timer()
                 $ " thumb0=" $ (AuditMenu.DynMapThumbnails.Length > 0 && AuditMenu.DynMapThumbnails[0] != None)
                 $ " customNames=" $ AuditCustomNames);
             AuditMenu.Destroy();
+        }
+    }
+
+    // End-of-Match hold & authoritative 30-second Next Map Vote (triggers on Death OR Boss Victory!)
+    if (!bChurchHub && !bSandbox && Level.Game != None)
+    {
+        KFGRI = KFGameReplicationInfo(Level.Game.GameReplicationInfo);
+        bMatchEndedNow = Level.Game.bGameEnded || (KFGRI != None && KFGRI.EndGameType != 0);
+        if (bMatchEndedNow)
+        {
+            if (KFGRI != None && KFGRI.EndGameType == 2) MatchEndResult = 2;
+            else MatchEndResult = 1;
+
+            // Keep DeathMatch.state MatchOver from auto-restarting at 10s while players choose
+            // Return to Lobby or complete the 30-second Next Map Vote!
+            if (!bMatchVoteTraveling && DeathMatch(Level.Game) != None)
+                DeathMatch(Level.Game).EndTime = Level.TimeSeconds + 120.0;
+
+            VotedMaps.Length = 0;
+            foreach DynamicActors(class'KFVRBodyReplica', Rep)
+            {
+                if (Rep.NetVotedMapName != "")
+                    VotedMaps[VotedMaps.Length] = Rep.NetVotedMapName;
+            }
+            if (!bMatchVoteStarted && VotedMaps.Length > 0)
+            {
+                bMatchVoteStarted = True;
+                MatchVoteCountdown = 30.0;
+            }
+            if (bMatchVoteStarted && !bMatchVoteTraveling)
+            {
+                MatchVoteCountdown = FMax(0.0, MatchVoteCountdown - 0.25);
+                if (MatchVoteCountdown <= 0.0)
+                {
+                    WinMap = PickWinningVotedMap(VotedMaps);
+                    if (WinMap == "") WinMap = class'KFVRMainMenu'.static.MapAt(0);
+                    TravelToVotedMap(WinMap);
+                }
+            }
+            foreach DynamicActors(class'KFVRBodyReplica', Rep)
+            {
+                if (Rep.NetMatchEndType != MatchEndResult
+                    || Rep.bNetMapVoteStarted != bMatchVoteStarted
+                    || Rep.NetMapVoteCountdownTenths != int(MatchVoteCountdown * 10.0 + 0.5))
+                {
+                    Rep.NetMatchEndType = MatchEndResult;
+                    Rep.bNetMapVoteStarted = bMatchVoteStarted;
+                    Rep.NetMapVoteCountdownTenths = int(MatchVoteCountdown * 10.0 + 0.5);
+                    Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
+                }
+            }
         }
     }
 

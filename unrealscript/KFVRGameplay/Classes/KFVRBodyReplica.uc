@@ -8,15 +8,19 @@ const POSE_RIGHT_VALID = 2;
 const POSE_HEAD_VALID  = 4;
 const MAX_LOCAL_OFFSET = 125.0; // +/- 2.5m clamp around Pawn.Location (50 UU/m)
 const STALE_TIMEOUT_S  = 0.35;
-const KFVR_NET_VERSION = "v0.2.46-preview";
+const KFVR_NET_VERSION = "v0.2.47-preview";
 
 var Pawn BoundPawn;
 var string ServerModVersion;
 var bool bVersionChecked;
-// Replicated West London Church Hub & Co-op Lobby state
+// Replicated West London Church Hub & Co-op Lobby state + End-of-Match Map Vote state
 var bool bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive, bClientHubInit;
 var int NetLobbyMapIndex, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
 var string NetLobbyMapName;
+var string NetVotedMapName;
+var int NetMapVoteCountdownTenths;
+var bool bNetMapVoteStarted;
+var byte NetMatchEndType; // 0 = active match, 1 = Squad Wiped / Defeat, 2 = Victory / Boss Defeated
 var KFVRDevMutator ServerMutator;
 var int PoseSeq;
 var byte PoseFlags;
@@ -78,14 +82,16 @@ replication
         BoundPawn, ServerModVersion, PoseSeq, PoseFlags, NetBodyYaw,
         NetHeadLocal, NetHeadRot, NetLeftLocal, NetLeftRot, NetRightLocal, NetRightRot,
         bNetChurchHub, bNetLobbyReady, bNetLobbyHostActive,
-        NetLobbyMapIndex, NetLobbyMapName, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths;
+        NetLobbyMapIndex, NetLobbyMapName, NetLobbyDiffIndex, NetLobbyLengthIndex, NetLobbyCountdownTenths,
+        NetVotedMapName, NetMapVoteCountdownTenths, bNetMapVoteStarted, NetMatchEndType;
 
     unreliable if (Role < ROLE_Authority)
         ServerSendVRPose;
 
     reliable if (Role < ROLE_Authority)
         ServerClearVRPose, ServerSetLobbyReady, ServerHubFreeTopUp,
-        ServerHostLobbySettings, ServerHostForceStart, ServerSpawnPdaWisp, ServerApplyCharacterLive;
+        ServerHostLobbySettings, ServerHostForceStart, ServerSpawnPdaWisp, ServerApplyCharacterLive,
+        ServerCastMapVote;
 }
 
 static function string GetModVersion()
@@ -135,6 +141,18 @@ function ServerSetLobbyReady(bool bReady)
     if (!bNetChurchHub) return;
     bNetLobbyReady = bReady;
     NetUpdateTime = Level.TimeSeconds - 1.0;
+}
+
+function ServerCastMapVote(string MapName)
+{
+    local string Clean;
+    if (bNetChurchHub) return;
+    Clean = class'KFVRMainMenu'.static.StripMapExtension(MapName);
+    if (Clean == "" || class'KFVRMainMenu'.static.IsExcludedSystemMap(Clean)) return;
+    NetVotedMapName = Clean;
+    NetUpdateTime = Level.TimeSeconds - 1.0;
+    if (ServerMutator != None)
+        ServerMutator.NotifyMapVoteCast(Clean);
 }
 
 function ServerHubFreeTopUp()

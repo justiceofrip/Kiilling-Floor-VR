@@ -125,14 +125,24 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
     const bool haveControls=vrReady&&ReadEyeBridgeControls(controls,sequence)&&controls.focused&&controls.spaceGeneration==gTracking.spaceGeneration;
     const bool playing=vrReady&&refl.IsLivingLocalPawn(world,pawn);
 
-    if(playing&&haveControls){
+    if(vrReady&&haveControls){
         const auto sample=gInputClock.Update(sequence,controls.predictedNs);
         packet.inputSeconds=sample.seconds;
         if(sample.valid&&sample.fresh)++gInputSerial;
         const bool changedSpace=gControlSpace&&gControlSpace!=controls.spaceGeneration;
         gControlSpace=controls.spaceGeneration;
         const float extraHeightUU=gLiveSettings.valid?(gLiveSettings.heightOffsetMetres*unitsPerMetre):0.f;
-        const auto currentBody=ReadTrackedBody(refl,world,extraHeightUU);
+        // When alive on the local pawn, solve against the full tracked body. When dead,
+        // spectating, or on MatchOver/Boss victory cameras, fall back to the exact same
+        // horizon-leveled stereo camera used by RenderTrackedCamera so 3D VR menus
+        // (End-of-Match popup, Next Map Vote, Pause menu) keep live HMD + hand laser tracking!
+        std::optional<TrackedBody> currentBody=playing?ReadTrackedBody(refl,world,extraHeightUU):std::nullopt;
+        bool usingFallbackCam=false;
+        if(!currentBody){
+            currentBody=ReadLeveledFallbackCamera(refl,world,nullptr);
+            usingFallbackCam=true;
+            packet.flags|=0x40000; // bit 18: pawn dead or non-pawn ViewTarget (menu/laser only, no live guns)
+        }
         if(currentBody&&!changedSpace&&sample.valid&&!sample.neutralReset){
             packet.bodyRotation=currentBody->heading;
             const auto* body=&currentBody->camera;
@@ -145,7 +155,7 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
                 }
             }
             // Bit 10 (1024): physical HMD crouch when headset drops >28 cm below standing reference (disabled in seated mode).
-            if(!gLiveSettings.seatedMode){
+            if(!usingFallbackCam&&!gLiveSettings.seatedMode){
                 if(const auto headRel=math::MakeRelativePose(gTracking.referenceHead,gTracking.head)){
                     if(headRel->position.y<-0.28f)packet.flags|=1024;
                 }

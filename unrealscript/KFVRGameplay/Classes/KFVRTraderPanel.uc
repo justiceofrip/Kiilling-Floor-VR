@@ -536,15 +536,34 @@ function bool OpenShop(ShopVolume S)
     return True;
 }
 
+function ReleasePreviewResources()
+{
+    local int I;
+    HideRackProps();
+    for (I = 0; I < 5; I++)
+    {
+        if (RackProps[I] != None)
+        {
+            RackProps[I].Skins.Length = 0;
+            RackProps[I].SetStaticMesh(None);
+            RackProps[I].Destroy();
+            RackProps[I] = None;
+        }
+    }
+    Catalog.Length = 0;
+    LastShowcaseIdx = -1;
+}
+
 function CloseShop()
 {
+    local bool bWasFreeHub;
     if (!bOpen) return;
+    bWasFreeHub = IsFreeHubMode();
     bOpen = False; bHidden = True; bCheatAnyShop = False; CloseCount++; HoverRow = -1; LastHoverRow = -1;
     bSelectArmed = False; bCloseArmed = False;
     if (PointerBeam != None) PointerBeam.bHidden = True;
     if (PointerDot != None) PointerDot.bHidden = True;
-    HideRackProps();
-    Catalog.Length = 0;
+    ReleasePreviewResources();
     if (Rig != None)
     {
         Rig.RestoreTraderWeapon(PreviousGun);
@@ -566,6 +585,10 @@ function CloseShop()
         Rig.bGripPrevious = True;
         Rig.bReloadArmed = False;
         Rig.bReloadPrevious = True;
+        // Free unreferenced weapon pickup meshes/textures from browsed Trader tabs in Church Hub
+        // so browsing & buying dozens of weapons (like the Musket) never exhausts 32-bit VA!
+        if (bWasFreeHub && Rig.PC != None)
+            Rig.PC.ConsoleCommand("OBJ GARBAGE");
     }
 }
 

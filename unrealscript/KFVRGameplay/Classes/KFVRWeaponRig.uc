@@ -107,6 +107,8 @@ var float GenericReloadElapsed, GenericReloadDur;
 var bool bHoldingGenericMag, bGenericMagGripPrev;
 var Sound SndGenMagOut, SndGenMagIn, SndGenBolt, SndKsgOut, SndKsgIn, SndRevOpen, SndRevIn, SndRevClose, SndShellLoad;
 var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bChurchHubMode, bHostLobbyStart, bSandboxMode, bDualHipDipLatched;
+var bool bMatchEndPopupShown;
+var float MatchEndDetectTime;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
 var bool bMenuBtnArmed, bMenuBtnPrev;
 var bool bCheatInfAmmo, bCheatInfDosh, bCheatGhost;
@@ -1040,11 +1042,12 @@ function SelectInventoryWeapon(int Index)
     PC.Pawn.PendingWeapon=Gun; PC.Pawn.ChangedWeapon();
     bHolstered=False; SwitchCount++; DrawCount++; PulseRight(0.25,18);
 }
-// Preload hidden owned models/calibration before the first tracking packet.
-// World transforms, visibility and interactions still require valid tracking.
+// Preload hidden owned models/calibration before the first tracking packet, and immediately
+// destroy orphaned visuals for weapons sold/dropped so Hub testing never leaks 32-bit VA!
 function EnsureInventoryVisuals()
 {
     local int I;
+    PruneInventory();
     for (I=0;I<InventoryCount;I++)
     {
         if (InventoryWeapons[I]==None || InventoryWeapons[I].Owner!=PC.Pawn) continue;
@@ -1055,6 +1058,55 @@ function EnsureInventoryVisuals()
             { InventoryVisuals[I].Destroy(); InventoryVisuals[I]=None; InventoryVisualFailed[I]=1; }
         }
     }
+}
+
+// Release all heavy VR visuals, Trader showcase props, dropped magazines, and menu galleries
+// right before ClientTravel/ServerTravel so LoadMap starts with maximum free 32-bit virtual memory!
+function PrepareForLevelTravel()
+{
+    local int I;
+    local KFVRDroppedMag Mag;
+    ReleaseInput();
+    if (Trader != None)
+    {
+        Trader.CloseShop();
+        Trader.ReleasePreviewResources();
+    }
+    if (VRMenu != None)
+        VRMenu.CloseMenu();
+    foreach DynamicActors(class'KFVRDroppedMag', Mag)
+        if (!Mag.bDeleteMe) Mag.Destroy();
+    if (ChamberReload != None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload = None; }
+    if (UniversalReload != None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload = None; }
+    if (ScopeLens != None) { ScopeLens.UnbindCurrent(); }
+    for (I = 0; I < InventoryCount; I++)
+    {
+        if (InventoryVisuals[I] != None) { InventoryVisuals[I].Destroy(); InventoryVisuals[I] = None; }
+        if (InventoryManuals[I] != None) { InventoryManuals[I].Destroy(); InventoryManuals[I] = None; }
+        InventoryWeapons[I] = None;
+        InventoryVisualFailed[I] = 0;
+    }
+    InventoryCount = 0;
+    Gun = None; Visual = None; ManualReload = None; LastAmmoGun = None;
+    if (PC != None)
+        PC.ConsoleCommand("OBJ GARBAGE");
+}
+
+function byte DetectMatchEndState()
+{
+    local KFGameReplicationInfo KFGRI;
+    if (bChurchHubMode || bSandboxMode || PC == None) return 0;
+    if (BodyReplica != None && BodyReplica.NetMatchEndType != 0)
+        return BodyReplica.NetMatchEndType;
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    if (KFGRI != None && KFGRI.EndGameType != 0)
+    {
+        if (KFGRI.EndGameType == 2) return 2;
+        return 1;
+    }
+    if ((Level.Game != None && Level.Game.bGameEnded) || PC.IsInState('GameEnded'))
+        return 1;
+    return 0;
 }
 function UpdateInventoryVisuals()
 {
@@ -2204,18 +2256,39 @@ function Tick(float Delta)
     if (RightHand!=None) { RightHand.bActionAttached=False; RightHand.bBarrelCradlePose=False; RightHand.bMKb42LowCradle=False; RightHand.PalmSlideOffset=vect(0,0,0); }
     if (bTracking)
     {
-        UpdateHands();
-        // Run Local Full-Body IK BEFORE StatusDisplay so:
-        //  1) Duplicate 1P hands + forearms are hidden cleanly on the very same frame!
-        //  2) StatusDisplay locks the SINGLE Wrist PDA 0-frame 1:1 onto the 3P character's actual wrist!
-        PublishMultiplayerBodyPose(Delta);
-        if (bCfgFullBodyIK && BodyReplica != None && BodyReplica.bLocalFullBodyActive)
+        if (PC != None && PC.Pawn != None && PC.Pawn.Health > 0 && (Tracking.Flags & 0x40000) == 0)
         {
-            if (LeftHand != None) { LeftHand.bHidden = True; LeftHand.HideForearm(); }
-            if (RightHand != None) { RightHand.bHidden = True; RightHand.HideForearm(); }
+            UpdateHands();
+            // Run Local Full-Body IK BEFORE StatusDisplay so:
+            //  1) Duplicate 1P hands + forearms are hidden cleanly on the very same frame!
+            //  2) StatusDisplay locks the SINGLE Wrist PDA 0-frame 1:1 onto the 3P character's actual wrist!
+            PublishMultiplayerBodyPose(Delta);
+            if (bCfgFullBodyIK && BodyReplica != None && BodyReplica.bLocalFullBodyActive)
+            {
+                if (LeftHand != None) { LeftHand.bHidden = True; LeftHand.HideForearm(); }
+                if (RightHand != None) { RightHand.bHidden = True; RightHand.HideForearm(); }
+            }
+            if (StatusDisplay!=None && (Trader==None || !Trader.bOpen))
+                StatusDisplay.UpdateDisplay();
         }
-        if (StatusDisplay!=None && (Trader==None || !Trader.bOpen))
-            StatusDisplay.UpdateDisplay();
+        else if (VRMenu != None && VRMenu.bOpen && DetectMatchEndState() != 0)
+        {
+            // End-of-Match popup / Next Map Vote while dead or on Boss Victory cam:
+            // pose empty VR hands so the player sees their laser hand cleanly!
+            EnsureHandVisuals();
+            if (LeftHand != None)
+            {
+                LeftHand.bHidden = (Tracking.Flags & 1) == 0;
+                if (LeftHand.bHidden) LeftHand.HideForearm();
+                else LeftHand.PoseHand(Tracking.LeftPosition, Tracking.LeftRotation, Tracking.UnitsPerMetre, Tracking.LeftThumb, Tracking.LeftIndex, Tracking.LeftCurl, 0, None, True);
+            }
+            if (RightHand != None)
+            {
+                RightHand.bHidden = (Tracking.Flags & 2) == 0;
+                if (RightHand.bHidden) RightHand.HideForearm();
+                else RightHand.PoseHand(Tracking.RightPosition, Tracking.RightRotation, Tracking.UnitsPerMetre, Tracking.RightThumb, Tracking.RightIndex, Tracking.RightCurl, 0, None, False);
+            }
+        }
     }
     PresentationSerial=Tracking.Serial;
 }
@@ -2747,6 +2820,7 @@ function UpdateRig(float Delta)
     local rotator GunRotation;
     local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown,bHasAltMode,bTwoHandedNow;
     local int I, BestHolsterIdx;
+    local byte MatchEndType;
     local float RealDelta, RecoilDecay;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
@@ -2761,7 +2835,71 @@ function UpdateRig(float Delta)
         PulseRight(1.0,100);
         LastKnownHealth=0;
     }
-    if (Level.NetMode==NM_DedicatedServer || PC==None || PC.Pawn==None || PC.Pawn.Health<=0 || Level.Pauser!=None)
+    if (Level.NetMode==NM_DedicatedServer || PC==None || Level.Pauser!=None)
+    { ReleaseInput(); return; }
+
+    // End-of-Match (Squad Wiped OR Patriarch Defeated): keep HMD + controller tracking live
+    // even when Pawn is dead or camera switched to Boss death cam, and auto-open the 3D
+    // End-of-Match Popup (Return to Lobby / Next Map Vote with 30s countdown)!
+    MatchEndType = DetectMatchEndState();
+    if (MatchEndType != 0)
+    {
+        if (Tracking.Serial != LastSerial)
+        {
+            LastSerial = Tracking.Serial;
+            LastInputTime = Level.TimeSeconds;
+            bTracking = (Tracking.Flags & 3) != 0;
+        }
+        if (Level.TimeSeconds - LastInputTime <= 0.1 && Tracking.UnitsPerMetre >= 1 && Tracking.UnitsPerMetre <= 200)
+            UpdateTorsoRotation(RealDelta);
+
+        if (MatchEndDetectTime <= 0.0) MatchEndDetectTime = Level.TimeSeconds;
+        if (!bMatchEndPopupShown && (Level.TimeSeconds - MatchEndDetectTime) >= 1.8
+            && Level.TimeSeconds - LastInputTime <= 0.1
+            && Tracking.UnitsPerMetre >= 1 && Tracking.UnitsPerMetre <= 200
+            && (Tracking.Flags & 67) != 0)
+        {
+            bMatchEndPopupShown = True;
+            if (VRMenu == None)
+            {
+                VRMenu = Spawn(class'KFVRMainMenu', self);
+                if (VRMenu != None && !VRMenu.Initialize(self)) { VRMenu.Destroy(); VRMenu = None; }
+            }
+            if (VRMenu != None)
+                VRMenu.OpenMatchEndPopup(MatchEndType);
+        }
+        if (VRMenu != None && VRMenu.bOpen)
+        {
+            if (Flashlight != None) Flashlight.SetLightActive(False);
+            if (WeaponEffects != None) WeaponEffects.ClearLight();
+            if (HoloSight != None) HoloSight.HideAll();
+            if (ScopeLens != None) ScopeLens.UnbindCurrent();
+            if (HolsterProps != None) HolsterProps.HideAll();
+            if (WeaponWheel != None) WeaponWheel.CloseWheel(False);
+            if (VisorHUD != None) VisorHUD.HideDisplay();
+            if (HintTooltip != None) HintTooltip.HideDisplay();
+            if (StatusDisplay != None) StatusDisplay.HideDisplay();
+            if (DamageIndicator != None) DamageIndicator.HideDisplay();
+            if (GenericDual != None) GenericDual.HideVisual();
+            if (AmmoSupply != None) AmmoSupply.HideDisplay();
+            if (Trader != None && Trader.bOpen) Trader.CloseShop();
+            if (ChamberReload != None) ChamberReload.ClearPose();
+            if (UniversalReload != None) UniversalReload.ClearPose();
+            for (I = 0; I < InventoryCount; I++) if (InventoryVisuals[I] != None) InventoryVisuals[I].bHidden = True;
+            ResetSupport();
+            if (bFiring && Gun != None) Gun.StopFire(0);
+            if (bAltFiring && Gun != None) Gun.StopFire(1);
+            bFiring = False; bAltFiring = False;
+            VRMenu.UpdateDisplay();
+            return;
+        }
+        if (PC.Pawn == None || PC.Pawn.Health <= 0 || (Tracking.Flags & 0x40000) != 0)
+        {
+            ReleaseInput();
+            return;
+        }
+    }
+    if (PC.Pawn==None || PC.Pawn.Health<=0 || (Tracking.Flags & 0x40000)!=0)
     { ReleaseInput(); return; }
     if (Level.NetMode==NM_Client) SyncClientInventory();
     // Prevent flat desktop view-shake, recoil aimpunch, and nauseating FOV iron-sight zoom in VR.

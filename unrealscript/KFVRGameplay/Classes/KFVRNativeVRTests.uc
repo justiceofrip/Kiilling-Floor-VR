@@ -22,7 +22,8 @@ function int Main(string Parms)
     local byte LobbyR;
     local int AddR, AddL, HStep;
     local string HTitle, HLine1, HLine2;
-    local array<string> PerkLines;
+    local array<string> PerkLines, VoteList;
+    local Material NadeSkin;
     local KFVRMagazineState MagFlickState;
 
     // 1. Collimated 3D VR sight aperture & parallax tests
@@ -692,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.46-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.46-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.47-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.47-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -813,6 +814,53 @@ function int Main(string Parms)
         && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(200.0 / 1024.0, 70.0 / 1024.0) == -1
         && class'KFVRMainMenu'.static.MapGalleryHeaderHitAtUV(710.0 / 1024.0, 200.0 / 1024.0) == -1,
         "Map Gallery header ALL / CUSTOM / REFRESH filter pills hit-test cleanly without colliding with tiles");
+
+    // 36. v0.2.47: Neon Red vs Blue mags, Benelli bolt-bone reset, Double Barrel flush breech offset,
+    // Class-specific rig grenades (Medic/Firebug/Frag), End-of-Match popup & 30s Next Map Vote tallies!
+    Check(Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeonRed' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeon' != None
+        && Texture'KFVRGameplay.MagProps.KFVRFlameNadeTex' != None
+        && Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeonRed' != Texture'KFVRGameplay.MagProps.KFVRDroppedMagNeon',
+        "Separate Neon Red, Neon Blue, and Firebug FlameNade textures import and resolve distinctly");
+    Check(Abs(class'KFVRChamberReload'.static.BoomStickFlushShellOffsetX(6.683) - (-11.42793)) < 0.05,
+        "Double Barrel BoomStickFlushShellOffsetX pulls brass rim flush to exact breech face (-1.71 * sep)");
+    Check(class'KFVRChamberReload'.static.CanTriggerBenelliBoltReset(vect(10, 0, 0), vect(16, 0, 0), 50.0, True, False)
+        && class'KFVRChamberReload'.static.CanTriggerBenelliBoltReset(vect(10, 0, 0), vect(14, 0, 0), 50.0, True, True)
+        && !class'KFVRChamberReload'.static.CanTriggerBenelliBoltReset(vect(10, 0, 0), vect(22, 0, 0), 50.0, True, False)
+        && !class'KFVRChamberReload'.static.CanTriggerBenelliBoltReset(vect(10, 0, 0), vect(12, 0, 0), 50.0, False, False),
+        "M4 Combat Shotgun (Benelli) bolt-reset zone triggers cleanly on Bolt bone press (15cm) or slap (9.5cm)");
+    Check(class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetFieldMedic') == 1
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetFirebug') == 2
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetSharpshooter') == 0
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetCommando') == 0
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetSupportSpec') == 0
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetBerserker') == 0
+        && class'KFVRHolsterProps'.static.PerkGrenadeKindForClass(class'KFVetDemolitions') == 0,
+        "PerkGrenadeKindForClass maps Field Medic -> 1 (MedicNade), Firebug -> 2 (FlameNade), others -> 0 (Frag)");
+    Check(class'KFVRHolsterProps'.static.GrenadePickupMeshForKind(1, PScale, NadeSkin) != None && NadeSkin == None
+        && class'KFVRHolsterProps'.static.GrenadePickupMeshForKind(2, PScale, NadeSkin) != None
+        && NadeSkin == Texture'KFVRGameplay.MagProps.KFVRFlameNadeTex'
+        && class'KFVRHolsterProps'.static.GrenadePickupMeshForKind(0, PScale, NadeSkin) != None && NadeSkin == None,
+        "Class-specific chest-rig grenade meshes & Firebug incendiary skin resolve cleanly for all 3 types");
+    Check(class'KFVRMainMenu'.static.FormatVoteBadge(2, 5) == "2/5 VOTES"
+        && class'KFVRMainMenu'.static.FormatVoteBadge(1, 1) == "1/1 VOTES"
+        && class'KFVRMainMenu'.static.HitTestMatchEndRow(0.5, 560.0 / 1024.0) == 0
+        && class'KFVRMainMenu'.static.HitTestMatchEndRow(0.5, 780.0 / 1024.0) == 1
+        && class'KFVRMainMenu'.static.HitTestMatchEndRow(0.5, 300.0 / 1024.0) == -1,
+        "End-of-Match popup buttons hit-test cleanly and FormatVoteBadge renders exact X/N VOTES counts");
+    VoteList.Length = 5;
+    VoteList[0] = "KF-Offices";
+    VoteList[1] = "KF-BioticsLab";
+    VoteList[2] = "KF-BioticsLab";
+    VoteList[3] = "KFO-Transit";
+    VoteList[4] = "KF-WestLondon";
+    Check(class'KFVRDevMutator'.static.PickWinningVotedMap(VoteList) == "KF-BioticsLab"
+        && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(1.0) == 0
+        && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(2.0) == 1
+        && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(4.0) == 2
+        && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(5.0) == 3
+        && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(7.0) == 4,
+        "PickWinningVotedMap picks majority winning map (2/5) and DiffIndexFromGameDifficulty preserves difficulty");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

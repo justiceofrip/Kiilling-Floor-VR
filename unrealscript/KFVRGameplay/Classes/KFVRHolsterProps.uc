@@ -13,6 +13,7 @@ var KFVRTraderProp Props[16];
 var StaticMesh BoundMeshes[16];
 var class<KFWeapon> BoundClasses[16];
 var float BoundScales[16];
+var int BoundGrenadeKind, PreviewGrenadeKind;
 var int LastHoverIndex, LastOffhandHoverIndex;
 
 // Interactive 3D Tactical Mannequin Rig / Holster Editor state
@@ -83,6 +84,56 @@ static function bool SlotVisibleInProfile(int Slot, int Profile)
 {
     if (Profile == 1) return (Slot == 6 || Slot == 7);
     return (Slot >= 0 && Slot < 8);
+}
+
+// Classify active perk's signature grenade visual for chest rig & offhand grenade holds:
+//   0 = Standard Frag Grenade (Sharpshooter / Commando / Support / Berserker / Demolitions)
+//   1 = Field Medic Healing Grenade (MedicNade_Pickup)
+//   2 = Firebug Incendiary / Flame Grenade (Frag_pickup with red/orange thermal skin)
+static function int PerkGrenadeKindForClass(class<KFVeterancyTypes> VetClass)
+{
+    if (VetClass == None) return 0;
+    if (ClassIsChildOf(VetClass, class'KFVetFieldMedic')) return 1;
+    if (ClassIsChildOf(VetClass, class'KFVetFirebug')) return 2;
+    return 0;
+}
+
+static function int PerkGrenadeKindForRig(KFVRWeaponRig R)
+{
+    local KFPlayerReplicationInfo KFPRI;
+    local class<KFVeterancyTypes> Vet;
+    if (R == None) return 0;
+    if (R.PC != None)
+    {
+        KFPRI = KFPlayerReplicationInfo(R.PC.PlayerReplicationInfo);
+        if (KFPRI != None && KFPRI.ClientVeteranSkill != None)
+            Vet = KFPRI.ClientVeteranSkill;
+    }
+    if (Vet == None && R.VRMenu != None)
+        Vet = class'KFVRMainMenu'.static.PerkClassAt(R.VRMenu.MenuPerkIndex);
+    return PerkGrenadeKindForClass(Vet);
+}
+
+static function StaticMesh GrenadePickupMeshForKind(int Kind, out float OutScale, out Material OutSkinOverride)
+{
+    local StaticMesh SM;
+    OutSkinOverride = None;
+    if (Kind == 1)
+    {
+        SM = StaticMesh(DynamicLoadObject("KF_pickups5_Trip.nades.MedicNade_Pickup", class'StaticMesh', True));
+        if (SM != None)
+        {
+            OutScale = 0.72;
+            return SM;
+        }
+    }
+    SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
+    if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
+    if (SM == None) SM = StaticMesh(DynamicLoadObject("KF_generic_sm.pickups.Frag_Pickup", class'StaticMesh', True));
+    OutScale = 0.58;
+    if (Kind == 2)
+        OutSkinOverride = Texture'KFVRGameplay.MagProps.KFVRFlameNadeTex';
+    return SM;
 }
 
 static function StaticMesh PickupMeshFor(KFWeapon W, out float OutScale)
@@ -756,6 +807,7 @@ function UpdateRigEditor(KFVRWeaponRig R, float RealDelta)
 function UpdatePermanentChurchRigEditor(KFVRWeaponRig R, float RealDelta)
 {
     local int S, HoverSlot, ActiveSlot, CurCm, Profile, Slot;
+    local Material SkinOv;
     local float Units, RefUnits, BestD, D, GrabGrip, PickRad, CurRad, NewRad, TrigVal, PropScaleMul;
     local vector LPos, RPos, ActivePos, DockPos, BodyOff;
     local rotator MannequinRot, DockRot;
@@ -1035,6 +1087,13 @@ function UpdatePermanentChurchRigEditor(KFVRWeaponRig R, float RealDelta)
     }
 
     // Show clean preview weapon models on every visible slot of the permanent alcove mannequin
+    // Refresh Slot 6 grenade preview immediately whenever player switches perk class!
+    if (PreviewGrenadeKind != PerkGrenadeKindForRig(R))
+    {
+        PreviewGrenadeKind = PerkGrenadeKindForRig(R);
+        PreviewMeshes[6] = None;
+        if (PreviewProps[6] != None) { PreviewProps[6].Destroy(); PreviewProps[6] = None; }
+    }
     for (Slot = 0; Slot < 7; Slot++)
     {
         if (!SlotVisibleInProfile(Slot, Profile))
@@ -1043,13 +1102,26 @@ function UpdatePermanentChurchRigEditor(KFVRWeaponRig R, float RealDelta)
             continue;
         }
         if (PreviewMeshes[Slot] == None)
-            PreviewMeshes[Slot] = PreviewMeshForSlot(Slot, PreviewScales[Slot]);
+        {
+            if (Slot == 6)
+                PreviewMeshes[6] = GrenadePickupMeshForKind(PreviewGrenadeKind, PreviewScales[6], SkinOv);
+            else
+                PreviewMeshes[Slot] = PreviewMeshForSlot(Slot, PreviewScales[Slot]);
+        }
         if (PreviewMeshes[Slot] == None) continue;
         if (PreviewProps[Slot] == None)
         {
             PreviewProps[Slot] = Spawn(class'KFVRTraderProp', self, , MannequinHead);
             if (PreviewProps[Slot] != None)
+            {
                 PreviewProps[Slot].SetupMesh(PreviewMeshes[Slot], PreviewScales[Slot]);
+                if (Slot == 6)
+                {
+                    GrenadePickupMeshForKind(PreviewGrenadeKind, PreviewScales[6], SkinOv);
+                    if (SkinOv != None) { PreviewProps[Slot].Skins.Length = 1; PreviewProps[Slot].Skins[0] = SkinOv; }
+                    else PreviewProps[Slot].Skins.Length = 0;
+                }
+            }
         }
         if (PreviewProps[Slot] == None) continue;
         DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(Slot), RefUnits);
@@ -1133,9 +1205,10 @@ function UpdateLiveSlotVisibility(KFVRWeaponRig R, rotator BodyRot, float Units,
 
 function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
 {
-    local int I, Slot, HoverIdx, OffHoverIdx, Profile;
+    local int I, Slot, HoverIdx, OffHoverIdx, Profile, NadeKind;
     local int SlotUsed[8];
     local StaticMesh SM;
+    local Material NadeSkin;
     local float Sc, Units, EditUnits, D, BestOffD, SlotRad;
     local vector DockPos, HandPos, OffPos, BX, BY, BZ;
     local rotator DockRot, RefBodyRot;
@@ -1258,7 +1331,12 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
             continue;
         }
 
-        SM = PickupMeshFor(W, Sc);
+        NadeKind = PerkGrenadeKindForRig(R);
+        NadeSkin = None;
+        if (W.Class == class'Frag')
+            SM = GrenadePickupMeshForKind(NadeKind, Sc, NadeSkin);
+        else
+            SM = PickupMeshFor(W, Sc);
         if (SM == None)
         {
             if (Props[I] != None) Props[I].bHidden = True;
@@ -1269,11 +1347,23 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
             Props[I] = Spawn(class'KFVRTraderProp', self, , R.PC.Pawn.Location);
         if (Props[I] == None) continue;
 
-        if (BoundMeshes[I] != SM || BoundClasses[I] != W.Class)
+        if (BoundMeshes[I] != SM || BoundClasses[I] != W.Class || (W.Class == class'Frag' && BoundGrenadeKind != NadeKind))
         {
             Props[I].SetupMesh(SM, Sc);
-            if (W.PickupClass != None && W.PickupClass.default.Skins.Length > 0)
+            if (W.Class == class'Frag')
+            {
+                if (NadeSkin != None) { Props[I].Skins.Length = 1; Props[I].Skins[0] = NadeSkin; }
+                else Props[I].Skins.Length = 0;
+                BoundGrenadeKind = NadeKind;
+            }
+            else if (W.PickupClass != None && W.PickupClass.default.Skins.Length > 0)
+            {
                 Props[I].ApplySkins(W.PickupClass.default.Skins);
+            }
+            else
+            {
+                Props[I].Skins.Length = 0;
+            }
             BoundMeshes[I] = SM;
             BoundClasses[I] = W.Class;
             BoundScales[I] = Sc;
@@ -1307,6 +1397,13 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
     // (In permanent Church Hub mode, UpdatePermanentChurchRigEditor manages PreviewProps[0..6] independently.)
     if (!bPermanentHubActive)
     {
+    NadeKind = PerkGrenadeKindForRig(R);
+    if (PreviewGrenadeKind != NadeKind)
+    {
+        PreviewGrenadeKind = NadeKind;
+        PreviewMeshes[6] = None;
+        if (PreviewProps[6] != None) { PreviewProps[6].Destroy(); PreviewProps[6] = None; }
+    }
     for (Slot = 0; Slot < 7; Slot++)
     {
         if (!R.bRigEditMode || SlotUsed[Slot] > 0 || !SlotVisibleInProfile(Slot, Profile))
@@ -1315,13 +1412,26 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
             continue;
         }
         if (PreviewMeshes[Slot] == None)
-            PreviewMeshes[Slot] = PreviewMeshForSlot(Slot, PreviewScales[Slot]);
+        {
+            if (Slot == 6)
+                PreviewMeshes[6] = GrenadePickupMeshForKind(PreviewGrenadeKind, PreviewScales[6], NadeSkin);
+            else
+                PreviewMeshes[Slot] = PreviewMeshForSlot(Slot, PreviewScales[Slot]);
+        }
         if (PreviewMeshes[Slot] == None) continue;
         if (PreviewProps[Slot] == None)
         {
             PreviewProps[Slot] = Spawn(class'KFVRTraderProp', self, , R.PC.Pawn.Location);
             if (PreviewProps[Slot] != None)
+            {
                 PreviewProps[Slot].SetupMesh(PreviewMeshes[Slot], PreviewScales[Slot]);
+                if (Slot == 6)
+                {
+                    GrenadePickupMeshForKind(PreviewGrenadeKind, PreviewScales[6], NadeSkin);
+                    if (NadeSkin != None) { PreviewProps[Slot].Skins.Length = 1; PreviewProps[Slot].Skins[0] = NadeSkin; }
+                    else PreviewProps[Slot].Skins.Length = 0;
+                }
+            }
         }
         if (PreviewProps[Slot] == None) continue;
         DockPos = MannequinSlotWorldPos(MannequinHead, MannequinYaw, R.GetSlotOffset(Slot), EditUnits);
@@ -1379,6 +1489,8 @@ function Destroyed()
 
 defaultproperties
 {
+    BoundGrenadeKind=-1
+    PreviewGrenadeKind=-1
     LastHoverIndex=-1
     LastOffhandHoverIndex=-1
     EditHoverSlot=-1

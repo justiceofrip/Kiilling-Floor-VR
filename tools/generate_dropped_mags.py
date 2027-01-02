@@ -61,14 +61,15 @@ def build_noise_fields(size, seed=4242):
 def write_variant_tga(path, variant, fine, med, size=256):
     # Palettes: (body_rgb, poly_rgb, accent_rgb)
     palettes = {
-        'steel': ((56.0, 60.0, 66.0), (44.0, 46.0, 49.0), (84.0, 90.0, 98.0)),
-        'fde':   ((168.0, 142.0, 102.0), (118.0, 98.0, 70.0), (192.0, 168.0, 126.0)),
-        'gold':  ((218.0, 174.0, 56.0), (146.0, 112.0, 34.0), (252.0, 224.0, 112.0)),
-        'camo':  ((78.0, 86.0, 58.0), (54.0, 60.0, 44.0), (112.0, 104.0, 74.0)),
-        'neon':  ((24.0, 28.0, 36.0), (20.0, 24.0, 32.0), (38.0, 212.0, 255.0)),
-        'brass': ((166.0, 118.0, 54.0), (96.0, 66.0, 34.0), (208.0, 152.0, 76.0)),
-        'medic': ((44.0, 50.0, 58.0), (34.0, 40.0, 46.0), (56.0, 198.0, 216.0)),
-        'red':   ((156.0, 36.0, 32.0), (52.0, 48.0, 46.0), (204.0, 66.0, 44.0)),
+        'steel':    ((56.0, 60.0, 66.0), (44.0, 46.0, 49.0), (84.0, 90.0, 98.0)),
+        'fde':      ((168.0, 142.0, 102.0), (118.0, 98.0, 70.0), (192.0, 168.0, 126.0)),
+        'gold':     ((218.0, 174.0, 56.0), (146.0, 112.0, 34.0), (252.0, 224.0, 112.0)),
+        'camo':     ((78.0, 86.0, 58.0), (54.0, 60.0, 44.0), (112.0, 104.0, 74.0)),
+        'neon':     ((24.0, 28.0, 36.0), (20.0, 24.0, 32.0), (18.0, 236.0, 255.0)),
+        'neon_red': ((28.0, 20.0, 22.0), (24.0, 18.0, 20.0), (252.0, 24.0, 32.0)),
+        'brass':    ((166.0, 118.0, 54.0), (96.0, 66.0, 34.0), (208.0, 152.0, 76.0)),
+        'medic':    ((44.0, 50.0, 58.0), (34.0, 40.0, 46.0), (56.0, 198.0, 216.0)),
+        'red':      ((156.0, 36.0, 32.0), (52.0, 48.0, 46.0), (204.0, 66.0, 44.0)),
     }
     body_col, poly_col, accent_col = palettes[variant]
     bgr = bytearray(size * size * 3)
@@ -121,8 +122,8 @@ def write_variant_tga(path, variant, fine, med, size=256):
                         c = body_col                 # olive drab base
                     l2 = max(0.45, min(1.30, 1.0 + ribs * 0.7 + 0.04 * f - 0.42 * hole))
                     r, g, b = c[0] * l2, c[1] * l2, c[2] * l2
-                elif variant == 'neon':
-                    # Matte black carbon-weave + vivid glowing electric cyan/blue neon strips!
+                elif variant in ('neon', 'neon_red'):
+                    # Matte black carbon-weave + vivid glowing electric blue (SCAR/Kriss) or crimson red (AK47/KSG) neon strips!
                     weave = 0.07 * math.sin(x * 1.3) * math.sin(y * 1.3)
                     r = body_col[0] * (1.0 + weave + 0.04 * f)
                     g = body_col[1] * (1.0 + weave + 0.04 * f)
@@ -136,9 +137,14 @@ def write_variant_tga(path, variant, fine, med, size=256):
                     glow = math.exp(-d_stripe * 34.0)
                     core = 1.0 if d_stripe < 0.026 else 0.0
                     if glow > 0.04:
-                        r = r * (1.0 - glow) + accent_col[0] * glow + 70.0 * core
-                        g = g * (1.0 - glow) + accent_col[1] * glow + 42.0 * core
-                        b = b * (1.0 - glow) + accent_col[2] * glow + 20.0 * core
+                        if variant == 'neon_red':
+                            r = r * (1.0 - glow) + accent_col[0] * glow + 55.0 * core
+                            g = g * (1.0 - glow) + accent_col[1] * glow + 18.0 * core
+                            b = b * (1.0 - glow) + accent_col[2] * glow + 14.0 * core
+                        else:
+                            r = r * (1.0 - glow) + accent_col[0] * glow + 32.0 * core
+                            g = g * (1.0 - glow) + accent_col[1] * glow + 42.0 * core
+                            b = b * (1.0 - glow) + accent_col[2] * glow + 20.0 * core
                 elif variant == 'brass':
                     # Riveted weathered steampunk bronze/brass plates + verdigris patina hints
                     patina = max(0.0, m - 0.7) * 0.35
@@ -172,7 +178,7 @@ def write_variant_tga(path, variant, fine, med, size=256):
                 r = poly_col[0] * luma
                 g = poly_col[1] * luma
                 b = poly_col[2] * luma
-                if variant == 'neon':
+                if variant in ('neon', 'neon_red'):
                     ring_glow = math.exp(-abs(rad - 0.34) * 32.0) + math.exp(-abs(rad - 0.14) * 42.0) * 0.8
                     ring_glow = min(1.0, ring_glow)
                     r = r * (1.0 - ring_glow) + accent_col[0] * ring_glow
@@ -724,22 +730,65 @@ def export_lwo2(mb, path, name_str):
     path.write_bytes(chunk('FORM', body))
 
 
+def write_flame_nade_tga(path, fine, med, size=256):
+    """Incendiary Firebug grenade skin: crimson/charcoal canister with bright orange-yellow thermal bands."""
+    bgr = bytearray(size * size * 3)
+    inv = 1.0 / size
+    for y in range(size):
+        v = y * inv
+        row_tga = (size - 1 - y) * size * 3
+        row_idx = y * size
+        for x in range(size):
+            u = x * inv
+            f = fine[row_idx + x]
+            m = med[row_idx + x]
+            luma = max(0.45, min(1.35, 1.0 + 0.06 * m + 0.04 * f))
+            # Crisp crimson incendiary canister body + fiery orange warning bands + charred steel spoon/cap
+            if (0.18 < v < 0.28) or (0.64 < v < 0.74):
+                # Bright flame-orange thermal hazard band with diagonal caution stripes
+                diag = ((u * 10.0 + v * 6.0) % 1.0)
+                if diag < 0.28:
+                    r, g, b = 34.0 * luma, 22.0 * luma, 18.0 * luma
+                else:
+                    r, g, b = 248.0 * luma, 118.0 * luma, 22.0 * luma
+            elif (0.28 <= v <= 0.64):
+                # Deep incendiary crimson-red painted hull with subtle ribbed texture
+                rib = 0.08 * math.sin(u * math.pi * 16.0)
+                r = 188.0 * (luma + rib)
+                g = 34.0 * (luma + rib)
+                b = 20.0 * (luma + rib)
+            else:
+                # Scorched gunmetal fuse / top cap / spoon
+                r, g, b = 62.0 * luma, 56.0 * luma, 54.0 * luma
+            idx = row_tga + x * 3
+            bgr[idx] = clamp_byte(b)
+            bgr[idx + 1] = clamp_byte(g)
+            bgr[idx + 2] = clamp_byte(r)
+    header = struct.pack('<BBBHHBHHHHBB', 0, 0, 2, 0, 0, 0, 0, 0, size, size, 24, 0x00)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(header + bytes(bgr))
+
+
 def main():
     fine, med = build_noise_fields(256, seed=4242)
     tex_variants = [
-        ('KFVRDroppedMagTex.tga',   'steel'),
-        ('KFVRDroppedMagFDE.tga',   'fde'),
-        ('KFVRDroppedMagGold.tga',  'gold'),
-        ('KFVRDroppedMagCamo.tga',  'camo'),
-        ('KFVRDroppedMagNeon.tga',  'neon'),
-        ('KFVRDroppedMagBrass.tga', 'brass'),
-        ('KFVRDroppedMagMedic.tga', 'medic'),
-        ('KFVRDroppedMagRed.tga',   'red'),
+        ('KFVRDroppedMagTex.tga',     'steel'),
+        ('KFVRDroppedMagFDE.tga',     'fde'),
+        ('KFVRDroppedMagGold.tga',    'gold'),
+        ('KFVRDroppedMagCamo.tga',    'camo'),
+        ('KFVRDroppedMagNeon.tga',    'neon'),
+        ('KFVRDroppedMagNeonRed.tga', 'neon_red'),
+        ('KFVRDroppedMagBrass.tga',   'brass'),
+        ('KFVRDroppedMagMedic.tga',   'medic'),
+        ('KFVRDroppedMagRed.tga',     'red'),
     ]
     for fname, variant in tex_variants:
         out = TEXTURES / fname
         write_variant_tga(out, variant, fine, med, 256)
         print(f'Wrote {out.name}: 256x256 24-bit TGA ({out.stat().st_size} bytes)')
+    flame_out = TEXTURES / 'KFVRFlameNadeTex.tga'
+    write_flame_nade_tga(flame_out, fine, med, 256)
+    print(f'Wrote {flame_out.name}: 256x256 24-bit TGA ({flame_out.stat().st_size} bytes)')
 
     specs = [
         # Backward-compatible core archetype names + 13 bespoke weapon-family models!

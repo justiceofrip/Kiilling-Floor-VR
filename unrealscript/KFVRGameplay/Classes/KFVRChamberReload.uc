@@ -874,6 +874,30 @@ function EnsureChamberShellProps()
     }
 }
 
+// Exact Double Barrel (BoomStick_Trip) flush shell X offset relative to the Barrel hinge bone.
+// Measured from KF_Weapons_Trip.ukx :: BoomStick_Trip:
+//   Barrel hinge X=13.506, Barrel breech face X=10.090 (-3.416 = -2.556 * BarrelSep),
+//   12Guage_Shell (diameter 1.005 scaled to 0.84*BarrelSep) has brass rim at -1.180 (-0.883 * BarrelSep)
+//   behind its origin when oriented with crimp forward. Assigning X = -1.71 * BarrelSep seats the brass
+//   rim right flush (~1.2 mm proud lip) at X=10.04 against the 10.09 breech face instead of deep inside!
+static function float BoomStickFlushShellOffsetX(float BarrelSep)
+{
+    return -BarrelSep * 1.71;
+}
+
+// Generous, bolt-anchored M4 Combat Shotgun (BenelliShotgun + GoldenBenelliShotgun) bolt-reset check.
+// Triggers cleanly on either a Grip press within 15 cm of the real right-side Bolt bone OR touching/slapping
+// the bolt directly within 9.5 cm with Grip held (never finicky or reliant on a dead-center barrel guess).
+static function bool CanTriggerBenelliBoltReset(vector HandPos, vector BoltPos, float Units, bool bGripNow, bool bGripPrev)
+{
+    local float Dist;
+    if (!bGripNow || Units < 1.0) return False;
+    Dist = VSize(HandPos - BoltPos);
+    if (!bGripPrev && Dist < 0.15 * Units) return True;
+    if (Dist < 0.095 * Units) return True;
+    return False;
+}
+
 function ApplyVisualHinge(float Delta)
 {
     local float TargetDeg, Scale, Units;
@@ -909,11 +933,9 @@ function ApplyVisualHinge(float Delta)
                     ChamberBarrelSep = VSize(SR.Origin - SL.Origin) / Rig.Visual.DrawScale;
                     ChamberRel[0] = ((SL.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
                     ChamberRel[1] = ((SR.Origin - C.Origin) << VisRot) / Rig.Visual.DrawScale;
-                    // 12Guage_Shell brass rim is at +X (+1.056) and plastic crimp nose at -X (-1.453).
-                    // When flipped 180 deg around Z so crimp points down the barrel, shifting +0.96*sep
-                    // forward places the brass rim flush with the open breech face inside the twin barrels!
-                    ChamberRel[0].X += ChamberBarrelSep * 0.96;
-                    ChamberRel[1].X += ChamberBarrelSep * 0.96;
+                    // Seat both shells coaxially on the twin bore Y/Z centerlines with brass rims flush at the breech!
+                    ChamberRel[0].X = BoomStickFlushShellOffsetX(ChamberBarrelSep);
+                    ChamberRel[1].X = BoomStickFlushShellOffsetX(ChamberBarrelSep);
                     bChamberRelCaptured = True;
                 }
             }
@@ -1193,7 +1215,7 @@ function UpdateHeldShellVisual(bool bShow, vector HandPos, rotator HandRot, floa
 
 function Update(float Delta)
 {
-    local vector ChestPos, BreechPos, AimDir, RelHand, HandPos, GunPos, HeldShellPos, HX, HY, HZ, GX, GY, GZ;
+    local vector ChestPos, BreechPos, PortPos, AimDir, RelHand, HandPos, GunPos, HeldShellPos, HX, HY, HZ, GX, GY, GZ;
     local rotator CurAim, LocalTurn;
     local float Units, Dt, Now, InsertRad, DistInsert, InwardY, PumpPerpM;
     local bool LeftGrip, bReloadBtn, bCanLoadTubeNow, bOnPumpNow;
@@ -1570,13 +1592,22 @@ function Update(float Delta)
             }
             else
             {
-                // Semi-auto Benelli: after dropping 1st shell in open right-side breech, tap/pull bolt handle
-                // (or press B) to slam bolt forward & unlock the animated bottom loading port!
+                // Semi-auto M4 Combat Shotgun (BenelliShotgun & GoldenBenelliShotgun variants):
+                // Anchor interaction directly on the real right-side 'Bolt' bone (fallback: right side of receiver)
+                // so slapping/tapping the bolt handle with Grip (or pressing B) reliably slams the bolt forward!
                 if (bEmptyBreechOpen || bBreechShellWaitingClose)
                     PumpSlide01 = 1.0;
                 if (bBreechShellWaitingClose || (bNeedsPump && CountState(CH_Live) > 0))
                 {
-                    if (LeftGrip && !bPumpPrevious && VSize(HandPos - (GunPos + AimDir * (0.16 * Units))) < 0.16 * Units)
+                    PortPos = vect(0, 0, 0);
+                    if (Rig.Visual != None && Rig.Visual.bGenActionFound)
+                    {
+                        PortPos = Rig.Visual.GetBoneCoords(Rig.Visual.GenActionBone).Origin;
+                        if (VSize(PortPos) < 1.0) PortPos = Rig.Visual.GenActionRest();
+                    }
+                    if (VSize(PortPos) < 1.0)
+                        PortPos = GunPos + ((vect(0.11, 0.025, 0.045) * Units) >> CurAim);
+                    if (CanTriggerBenelliBoltReset(HandPos, PortPos, Units, LeftGrip, bPumpPrevious))
                     {
                         bNeedsPump = False; bPumpPulled = False; bEmptyBreechOpen = False; bBreechShellWaitingClose = False;
                         PumpSlide01 = 0.0; PumpCount++;

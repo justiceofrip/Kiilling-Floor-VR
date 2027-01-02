@@ -103,6 +103,17 @@ std::uint32_t Ue2Reflection::ObjectClassNameId(std::uint32_t obj) const noexcept
     const std::uint32_t cls=*reinterpret_cast<const std::uint32_t*>(obj+0x28u);
     return cls>=0x10000u?*reinterpret_cast<const std::uint32_t*>(cls+0x24u):0u;
 }
+bool Ue2Reflection::IsObjectA(std::uint32_t obj,std::uint32_t targetClassNameId) const noexcept {
+    if(obj<0x10000u||!targetClassNameId)return false;
+    std::uint32_t cls=SafeU32(obj+0x28u);
+    for(unsigned depth=0;depth<16&&cls>=0x10000u;++depth){
+        if(SafeU32(cls+0x24u)==targetClassNameId)return true;
+        const std::uint32_t superCls=SafeU32(cls+0x2cu);
+        if(superCls==cls)break;
+        cls=superCls;
+    }
+    return false;
+}
 std::uint32_t Ue2Reflection::ObjectOuterNameId(std::uint32_t obj) const noexcept {
     if(obj<0x10000u)return 0;
     const std::uint32_t outer=*reinterpret_cast<const std::uint32_t*>(obj+0x1cu);
@@ -373,7 +384,9 @@ bool Ue2Reflection::TryBindRig(ActiveWorld& world,std::uint32_t candidateRig,boo
     const std::uint32_t ownerPc=SafeU32(candidateRig+offsets_.actorOwner);
     const std::uint32_t lvl=SafeU32(candidateRig+offsets_.actorLevel);
     if(ownerPc<0x10000u||lvl<0x10000u)return false;
-    if(ObjectClassNameId(ownerPc)!=offsets_.clsKFPlayerController)return false;
+    // Walk UClass::SuperField (+0x2C) so subclasses like KFStoryGame.KFPlayerController_Story
+    // (used by all KFO-* Objective maps!) and custom mod PlayerControllers bind identically!
+    if(!IsObjectA(ownerPc,offsets_.clsKFPlayerController))return false;
     if(IsActorDeleting(ownerPc)||IsActorDeleting(lvl))return false;
     const std::uint32_t vp=SafeU32(ownerPc+offsets_.pcPlayer);
     if(vp<0x10000u)return false;
@@ -448,7 +461,7 @@ bool Ue2Reflection::RefreshWorld(ActiveWorld& world,bool allowScan) noexcept {
         const std::uint32_t obj=objs[i];
         if(obj<0x10000u)continue;
         if(*reinterpret_cast<const std::uint32_t*>(obj+4u)!=i)continue;
-        if(ObjectClassNameId(obj)!=offsets_.clsKFPlayerController)continue;
+        if(!IsObjectA(obj,offsets_.clsKFPlayerController))continue;
         if(IsActorDeleting(obj))continue;
         const std::uint32_t vp=SafeU32(obj+offsets_.pcPlayer);
         const std::uint32_t lvl=SafeU32(obj+offsets_.actorLevel);

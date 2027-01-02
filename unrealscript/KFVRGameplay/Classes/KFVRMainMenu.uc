@@ -14,6 +14,8 @@ const SCR_PAUSE        = 6;
 const SCR_CHEATS       = 7;
 const SCR_CHAR_GALLERY = 8;
 const SCR_CLASS_SELECT = 9;
+const SCR_MATCH_END    = 10;
+const SCR_MAP_VOTE     = 11;
 
 const OPTIONS_VISIBLE_ROWS = 5;
 const GALLERY_VISIBLE_ROWS = 3;
@@ -43,6 +45,10 @@ var int MapFilterMode;                  // 0=ALL, 1=CUSTOM ONLY
 var array<Material> DynMapThumbnails;
 var array<byte> DynMapThumbLoaded;
 var string SelectedMapName;
+var byte MatchEndType; // 1 = Squad Wiped / Defeat, 2 = Victory / Boss Defeated
+var string LocalVotedMap;
+var bool bLocalVoteStarted;
+var float LocalVoteCountdown;
 var bool bWorkshopSyncRequested;
 var string LastWorkshopCompletedTitle;
 var Material PerkIcons[7];
@@ -389,6 +395,26 @@ static function int MapGalleryHeaderHitAtUV(float U, float V)
     if (Px >= 452.0 && Px <= 616.0) return 4;
     if (Px >= 626.0 && Px <= 804.0) return 5;
     if (Px >= 814.0 && Px <= 988.0) return 6;
+    return -1;
+}
+
+static function string FormatVoteBadge(int Votes, int TotalPlayers)
+{
+    if (TotalPlayers < 1) TotalPlayers = 1;
+    if (Votes < 0) Votes = 0;
+    return Votes $ "/" $ TotalPlayers $ " VOTES";
+}
+
+// Pure hit-tester for the 2 big End-of-Match Popup buttons on the 1024x1024 board:
+//   0 = NEXT MAP VOTE >,  1 = RETURN TO LOBBY
+static function int HitTestMatchEndRow(float U, float V)
+{
+    local float Px, Py;
+    Px = U * 1024.0;
+    Py = V * 1024.0;
+    if (Px < 64.0 || Px > 960.0) return -1;
+    if (Py >= 476.0 && Py <= 656.0) return 0;
+    if (Py >= 690.0 && Py <= 870.0) return 1;
     return -1;
 }
 
@@ -967,14 +993,14 @@ function RefreshMapPreview()
     local float BoardH;
     local int PreviewIdx, FiltIdx;
     if (MapPreviewScreen == None || MapPreviewMat == None || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
-    // Show side 3D Map Preview monitor ONLY in Map Gallery
-    if (!bOpen || bHidden || ActiveScreen != SCR_MAP_GALLERY)
+    // Show side 3D Map Preview monitor ONLY in Map Gallery or Next Map Vote
+    if (!bOpen || bHidden || (ActiveScreen != SCR_MAP_GALLERY && ActiveScreen != SCR_MAP_VOTE))
     {
         HideMapPreview();
         return;
     }
     PreviewIdx = MapIndex;
-    if (ActiveScreen == SCR_MAP_GALLERY && HoverGalleryTile >= 0)
+    if ((ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE) && HoverGalleryTile >= 0)
     {
         FiltIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
         if (FiltIdx >= 0 && FiltIdx < FilteredMapIndices.Length)
@@ -1108,7 +1134,7 @@ function StepCharacter(int Delta)
 
 function SanitizeScreenState()
 {
-    if (ActiveScreen < SCR_MAIN || ActiveScreen > SCR_CLASS_SELECT)
+    if (ActiveScreen < SCR_MAIN || ActiveScreen > SCR_MAP_VOTE)
     {
         if (bSafeRoomMode) ActiveScreen = SCR_MAIN;
         else ActiveScreen = SCR_PAUSE;
@@ -1175,6 +1201,7 @@ function SelectPerk(int NewIdx)
 {
     local KFPlayerController KFPC;
     local KFPlayerReplicationInfo KFPRI;
+    local KFHumanPawn KFP;
     local class<KFVeterancyTypes> Vet;
     MenuPerkIndex = NewIdx % 7;
     if (MenuPerkIndex < 0) MenuPerkIndex += 7;
@@ -1190,8 +1217,147 @@ function SelectPerk(int NewIdx)
         }
         KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
         if (KFPRI != None)
+        {
             KFPRI.ClientVeteranSkill = Vet;
+            KFPRI.ClientVeteranSkillLevel = CurrentPerkLevelFor(MenuPerkIndex);
+        }
+        KFP = KFHumanPawn(Rig.PC.Pawn);
+        if (KFP != None) KFP.VeterancyChanged();
     }
+}
+
+function int ConnectedPlayerCount()
+{
+    local int I, Count;
+    local PlayerReplicationInfo PRI;
+    if (Level != None && Level.GRI != None)
+    {
+        for (I = 0; I < Level.GRI.PRIArray.Length; I++)
+        {
+            PRI = Level.GRI.PRIArray[I];
+            if (PRI != None && !PRI.bOnlySpectator && !PRI.bBot)
+                Count++;
+        }
+    }
+    if (Count < 1) Count = 1;
+    return Count;
+}
+
+function int VoteCountForMap(string MapName)
+{
+    local KFVRBodyReplica Rep;
+    local int Count;
+    local bool bFoundReplica;
+    if (MapName == "") return 0;
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+    {
+        bFoundReplica = True;
+        if (Rep.NetVotedMapName ~= MapName)
+            Count++;
+    }
+    if (!bFoundReplica && LocalVotedMap ~= MapName)
+        Count = 1;
+    return Count;
+}
+
+function string LeadingVotedMap(out int OutVotes, out int OutTotal)
+{
+    local KFVRBodyReplica Rep;
+    local array<string> Votes;
+    local string WinMap;
+    local int I;
+    OutTotal = ConnectedPlayerCount();
+    OutVotes = 0;
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+    {
+        if (Rep.NetVotedMapName != "")
+            Votes[Votes.Length] = Rep.NetVotedMapName;
+    }
+    if (Votes.Length == 0 && LocalVotedMap != "")
+        Votes[0] = LocalVotedMap;
+    WinMap = class'KFVRDevMutator'.static.PickWinningVotedMap(Votes);
+    if (WinMap != "")
+    {
+        for (I = 0; I < Votes.Length; I++)
+            if (Votes[I] ~= WinMap) OutVotes++;
+    }
+    return WinMap;
+}
+
+function int ActiveVoteCountdownSec()
+{
+    if (Rig != None && Rig.BodyReplica != None && Rig.BodyReplica.bNetMapVoteStarted)
+        return Clamp((Rig.BodyReplica.NetMapVoteCountdownTenths + 9) / 10, 0, 30);
+    if (bLocalVoteStarted)
+        return Clamp(int(LocalVoteCountdown + 0.99), 0, 30);
+    return -1;
+}
+
+function string VoteSignature()
+{
+    local KFVRBodyReplica Rep;
+    local string Sig;
+    Sig = MatchEndType $ "|" $ LocalVotedMap $ "|" $ ActiveVoteCountdownSec() $ "|" $ ConnectedPlayerCount();
+    foreach DynamicActors(class'KFVRBodyReplica', Rep)
+        if (Rep.NetVotedMapName != "") Sig = Sig $ ";" $ Rep.NetVotedMapName;
+    return Sig;
+}
+
+function OpenMatchEndPopup(byte EndType)
+{
+    if (Rig == None || Rig.PC == None || Rig.Tracking.UnitsPerMetre < 1.0) return;
+    if (bSoloPaused)
+    {
+        Level.TimeDilation = FClamp(SavedTimeDilation, 0.1, 2.0);
+        bSoloPaused = False;
+    }
+    bSafeRoomMode = True; // Prevents walk-away auto-close during end-of-match vote!
+    bChurchHubFixed = False;
+    if (EndType == 2) MatchEndType = 2;
+    else MatchEndType = 1;
+    ActiveScreen = SCR_MATCH_END;
+    LobbyReturnScreen = SCR_MATCH_END;
+    OptionsReturnScreen = SCR_MATCH_END;
+    bLobbyReady = False;
+    LobbyCountdown = 0.0;
+    bLaserHoverBoard = False;
+    HoverRow = -1; LastHoverRow = -1; HoverGalleryTile = -1; HoverGalleryNav = -1;
+    LoadMapList();
+    MapScrollRow = 0;
+    RecenterToHead();
+    bOpen = True; bHidden = False; bNeedsRecenterOnWake = False;
+    bPokeLatchedMenu = False; bSelectArmed = False; bSelectPrevious = False; bCloseArmed = False; bClosePrevious = False;
+    bStickUpPrev = False; bStickDownPrev = False;
+    LastUpdateRealTime = Level.TimeSeconds;
+    PreviousText = "";
+    RefreshMapPreview();
+    PulseDominant(0.28, 22);
+}
+
+function CastMapVote(string MapName)
+{
+    local string Clean;
+    Clean = StripMapExtension(MapName);
+    if (Clean == "" || IsExcludedSystemMap(Clean)) return;
+    LocalVotedMap = Clean;
+    if (!bLocalVoteStarted)
+    {
+        bLocalVoteStarted = True;
+        LocalVoteCountdown = 30.0;
+    }
+    if (Rig != None && Rig.BodyReplica != None)
+        Rig.BodyReplica.ServerCastMapVote(Clean);
+    PulseDominant(0.32, 24);
+    Snapshot();
+}
+
+function ReturnToLobbyFromMatch()
+{
+    local string Url;
+    if (Rig == None || Rig.PC == None) return;
+    Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+    Rig.PrepareForLevelTravel();
+    Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
 }
 
 function StepPerk(int Delta)
@@ -1363,10 +1529,7 @@ function LaunchLobbyMatch()
     SelectPerk(MenuPerkIndex);
     Rig.PC.SaveConfig();
     Url = BuildDeployUrlForMap(CurrentMapName(), DiffIndex, LaunchMode, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex, MenuPerkIndex + 1);
-    CloseMenu();
-    // Collect unreferenced Church Hub / Map Gallery / Character Gallery packages cleanly (WITHOUT FLUSH,
-    // which would tear down D3D9Drv vertex buffers mid-Tick!) before LoadMap allocates Wave 1 assets!
-    Rig.PC.ConsoleCommand("OBJ GARBAGE");
+    Rig.PrepareForLevelTravel();
     Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
 }
 
@@ -1579,7 +1742,7 @@ function ExecuteSimpleRow(int Row)
             else if (Row == 2)
             {
                 Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
-                CloseMenu();
+                Rig.PrepareForLevelTravel();
                 Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
                 return;
             }
@@ -1593,7 +1756,7 @@ function ExecuteSimpleRow(int Row)
             {
                 // Return to solo Church Hub before solo lobby
                 Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
-                CloseMenu();
+                Rig.PrepareForLevelTravel();
                 Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
                 return;
             }
@@ -1666,7 +1829,7 @@ function ExecuteSimpleRow(int Row)
         else if (Row == 4)
         {
             Url = BuildChurchHubUrl(False, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
-            CloseMenu();
+            Rig.PrepareForLevelTravel();
             Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
             return;
         }
@@ -1852,8 +2015,7 @@ function ExecuteJoinKey(int Key)
         }
         Rig.CfgJoinAddress = JoinAddressEdit;
         Rig.SaveConfig();
-        CloseMenu();
-        Rig.PC.ConsoleCommand("OBJ GARBAGE");
+        Rig.PrepareForLevelTravel();
         Rig.PC.ClientTravel(JoinAddressEdit, TRAVEL_Absolute, False);
         return;
     }
@@ -1927,7 +2089,7 @@ function Snapshot()
     local int NetCd;
     if (Surface == None) return;
     SanitizeScreenState();
-    if (ActiveScreen == SCR_MAP_GALLERY) EnsureGalleryThumbsForScroll(MapScrollRow);
+    if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE) EnsureGalleryThumbsForScroll(MapScrollRow);
     else if (ActiveScreen == SCR_LOBBY) EnsureSingleMapThumb(MapIndex);
 
     NetCd = 0;
@@ -1942,6 +2104,8 @@ function Snapshot()
         $ "|" $ OptionsCategory $ "|" $ OptionsScroll $ "|" $ MapScrollRow $ "|" $ CharScrollRow
         $ "|" $ HoverGalleryTile $ "|" $ HoverGalleryNav
         $ "|" $ HoverRow $ "|" $ bHoverRightHalf $ "|" $ JoinAddressEdit $ "|" $ JoinStatusNote;
+    if (ActiveScreen == SCR_MATCH_END || ActiveScreen == SCR_MAP_VOTE)
+        Combined = Combined $ "|V:" $ VoteSignature();
     if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "")
         Combined = Combined $ "|WS:" $ Rig.PC.SubscribedFileDownloadTitle $ ":" $ Rig.PC.SubscribedFileDownloadIndex $ ":" $ int(Rig.PC.DownloadFileProgress * 20.0);
     if (Rig != None)
@@ -2040,6 +2204,18 @@ simulated function UpdateDisplay()
     if (bSoloPaused && Level.NetMode == NM_Standalone && !bSafeRoomMode)
         Level.TimeDilation = 0.001;
 
+    // Standalone fallback countdown when BodyReplica is unavailable during Map Vote
+    if ((ActiveScreen == SCR_MATCH_END || ActiveScreen == SCR_MAP_VOTE) && bLocalVoteStarted && (Rig.BodyReplica == None || !Rig.BodyReplica.bNetMapVoteStarted))
+    {
+        LocalVoteCountdown = FMax(0.0, LocalVoteCountdown - RealDelta);
+        if (LocalVoteCountdown <= 0.0 && LocalVotedMap != "")
+        {
+            Rig.PrepareForLevelTravel();
+            Rig.PC.ClientTravel(BuildDeployUrlForMap(LocalVotedMap, DiffIndex, 0, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault, GameLengthIndex, MenuPerkIndex + 1), TRAVEL_Absolute, False);
+            return;
+        }
+    }
+
     // Advance Solo Match Lobby Ready-Up countdown smoothly!
     // (In Co-op Listen Server, KFVRDevMutator advances the authoritative all-ready countdown & ServerTravels everyone!)
     if (Level.NetMode == NM_Standalone && ActiveScreen == SCR_LOBBY && bLobbyReady)
@@ -2078,8 +2254,8 @@ simulated function UpdateDisplay()
         return;
     }
 
-    // 1. Direct tactile finger poke for simple screens (Main, Pause, Options Hub, Cheats)
-    if (ActiveScreen == SCR_MAIN || ActiveScreen == SCR_PAUSE || ActiveScreen == SCR_OPTIONS_HUB || ActiveScreen == SCR_CHEATS)
+    // 1. Direct tactile finger poke for simple screens (Main, Pause, Options Hub, Cheats, Match End Popup)
+    if (ActiveScreen == SCR_MAIN || ActiveScreen == SCR_PAUSE || ActiveScreen == SCR_OPTIONS_HUB || ActiveScreen == SCR_CHEATS || ActiveScreen == SCR_MATCH_END)
     {
         if ((Rig.Tracking.Flags & 2) != 0)
         {
@@ -2089,7 +2265,8 @@ simulated function UpdateDisplay()
             {
                 U = 0.5 - ((FingerPos - Location) dot Right) / PanelW;
                 V = 0.5 - ((FingerPos - Location) dot Up) / PanelH;
-                CandHit = HitTestSimpleRow(U, V);
+                if (ActiveScreen == SCR_MATCH_END) CandHit = HitTestMatchEndRow(U, V);
+                else CandHit = HitTestSimpleRow(U, V);
                 if (CandHit >= 0) { BestD = D; PokeHit = CandHit; }
             }
         }
@@ -2101,7 +2278,8 @@ simulated function UpdateDisplay()
             {
                 U = 0.5 - ((FingerPos - Location) dot Right) / PanelW;
                 V = 0.5 - ((FingerPos - Location) dot Up) / PanelH;
-                CandHit = HitTestSimpleRow(U, V);
+                if (ActiveScreen == SCR_MATCH_END) CandHit = HitTestMatchEndRow(U, V);
+                else CandHit = HitTestSimpleRow(U, V);
                 if (CandHit >= 0) { BestD = D; PokeHit = CandHit; }
             }
         }
@@ -2136,14 +2314,18 @@ simulated function UpdateDisplay()
                 {
                     CursorU = U; CursorV = V;
                     bLaserHoverBoard = True;
-                    if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_CHAR_GALLERY)
+                    if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE || ActiveScreen == SCR_CHAR_GALLERY)
                     {
                         HoverGalleryTile = GalleryTileAtUV(U, V);
                         HoverGalleryNav = GalleryNavAtUV(U, V);
-                        if (ActiveScreen == SCR_MAP_GALLERY && HoverGalleryNav < 0)
+                        if ((ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE) && HoverGalleryNav < 0)
                             HoverGalleryNav = MapGalleryHeaderHitAtUV(U, V);
                         if (HoverGalleryTile >= 0) HoverRow = 100 + HoverGalleryTile;
                         else if (HoverGalleryNav >= 0) HoverRow = 200 + HoverGalleryNav;
+                    }
+                    else if (ActiveScreen == SCR_MATCH_END)
+                    {
+                        HoverRow = HitTestMatchEndRow(U, V);
                     }
                     else if (ActiveScreen == SCR_CLASS_SELECT)
                     {
@@ -2213,7 +2395,7 @@ simulated function UpdateDisplay()
                 PulseDominant(0.14, 10);
             }
         }
-        else if (ActiveScreen == SCR_MAP_GALLERY)
+        else if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE)
         {
             MaxScr = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
             if (bStickUp && !bStickUpPrev && MapScrollRow > 0)
@@ -2258,7 +2440,21 @@ simulated function UpdateDisplay()
     if (Poked && !bPokeLatchedMenu)
     {
         bPokeLatchedMenu = True;
-        ExecuteSimpleRow(PokeHit);
+        if (ActiveScreen == SCR_MATCH_END)
+        {
+            if (PokeHit == 0)
+            {
+                LoadMapList();
+                RebuildFilteredMapList();
+                MapScrollRow = 0; HoverGalleryTile = -1; HoverGalleryNav = -1;
+                ActiveScreen = SCR_MAP_VOTE;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                PulseDominant(0.28, 20);
+                Snapshot();
+            }
+            else if (PokeHit == 1) ReturnToLobbyFromMatch();
+        }
+        else ExecuteSimpleRow(PokeHit);
         return;
     }
 
@@ -2269,7 +2465,9 @@ simulated function UpdateDisplay()
     if ((!bChurchHubFixed || bLaserHoverBoard) && bCloseArmed && CloseDown && !bClosePrevious)
     {
         bCloseArmed = False;
-        if (ActiveScreen == SCR_MAP_GALLERY) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
+        if (ActiveScreen == SCR_MAP_VOTE) { ActiveScreen = SCR_MATCH_END; PulseDominant(0.20, 14); Snapshot(); }
+        else if (ActiveScreen == SCR_MATCH_END) { RecenterToHead(); PulseDominant(0.16, 12); Snapshot(); }
+        else if (ActiveScreen == SCR_MAP_GALLERY) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CHAR_GALLERY) { ActiveScreen = CharReturnScreen; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_CLASS_SELECT) { ActiveScreen = SCR_LOBBY; PulseDominant(0.20, 14); Snapshot(); }
         else if (ActiveScreen == SCR_OPTIONS_LIST) { ActiveScreen = SCR_OPTIONS_HUB; PulseDominant(0.20, 14); Snapshot(); }
@@ -2287,20 +2485,49 @@ simulated function UpdateDisplay()
     }
     else if (bLaserHoverBoard && bSelectArmed && Down && !bSelectPrevious)
     {
-        if (ActiveScreen == SCR_MAP_GALLERY)
+        if (ActiveScreen == SCR_MATCH_END && HoverRow >= 0)
+        {
+            if (HoverRow == 0)
+            {
+                LoadMapList();
+                RebuildFilteredMapList();
+                MapScrollRow = 0; HoverGalleryTile = -1; HoverGalleryNav = -1;
+                ActiveScreen = SCR_MAP_VOTE;
+                EnsureGalleryThumbsForScroll(MapScrollRow);
+                PulseDominant(0.28, 20);
+                Snapshot();
+            }
+            else if (HoverRow == 1)
+            {
+                ReturnToLobbyFromMatch();
+                return;
+            }
+            bSelectArmed = False;
+        }
+        else if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE)
         {
             MaxScr = Max(0, TotalGridRows(FilteredMapIndices.Length) - GALLERY_VISIBLE_ROWS);
             PickIdx = MapScrollRow * GALLERY_COLS + HoverGalleryTile;
             if (HoverGalleryTile >= 0 && PickIdx >= 0 && PickIdx < FilteredMapIndices.Length)
             {
-                MapIndex = FilteredMapIndices[PickIdx];
-                SelectedMapName = InstalledMaps[MapIndex];
-                PublishHostLobbySettings();
-                ActiveScreen = SCR_LOBBY;
-                bSelectArmed = False;
-                PulseDominant(0.28, 22);
-                RefreshMapPreview();
-                Snapshot();
+                if (ActiveScreen == SCR_MAP_VOTE)
+                {
+                    MapIndex = FilteredMapIndices[PickIdx];
+                    CastMapVote(InstalledMaps[MapIndex]);
+                    bSelectArmed = False;
+                    RefreshMapPreview();
+                }
+                else
+                {
+                    MapIndex = FilteredMapIndices[PickIdx];
+                    SelectedMapName = InstalledMaps[MapIndex];
+                    PublishHostLobbySettings();
+                    ActiveScreen = SCR_LOBBY;
+                    bSelectArmed = False;
+                    PulseDominant(0.28, 22);
+                    RefreshMapPreview();
+                    Snapshot();
+                }
             }
             else if (HoverGalleryNav == 0)
             {
@@ -2349,7 +2576,8 @@ simulated function UpdateDisplay()
             }
             else if (HoverGalleryNav == 2)
             {
-                ActiveScreen = SCR_LOBBY;
+                if (ActiveScreen == SCR_MAP_VOTE) ActiveScreen = SCR_MATCH_END;
+                else ActiveScreen = SCR_LOBBY;
                 bSelectArmed = False; PulseDominant(0.20, 14); Snapshot();
             }
         }
@@ -3210,38 +3438,135 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
     DrawCrosshair(Tex, GoldCol);
 }
 
+simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
+{
+    local color BorderRed, BrightRed, GreenEdge, GreenFill, Fill, Edge, Accent, Ink, SubInk;
+    local KFGameReplicationInfo KFGRI;
+    local KFPlayerReplicationInfo KFPRI;
+    local string MapDisp, StatLine, LeadMap, VoteBanner;
+    local int LeadVotes, TotalPlayers, CdSec, CurWave, FinalWave, Kills;
+
+    BorderRed = MakeColor(162, 32, 36);
+    BrightRed = MakeColor(248, 58, 58);
+    GreenEdge = MakeColor(66, 224, 138);
+    GreenFill = MakeColor(22, 68, 42);
+
+    DrawClassicKFPanel(Tex, 1024, 1024, 210);
+    if (MatchEndType == 2)
+    {
+        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR 1 VR  //  MISSION ACCOMPLISHED", SmallFont, GreenEdge, True);
+        DrawFittedText(Tex, 48, 58, 928, 76, "VICTORY  —  PATRIARCH DEFEATED!", TitleFont, GoldCol, True);
+    }
+    else
+    {
+        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR 1 VR  //  END OF MATCH", SmallFont, MakeColor(220, 168, 168), True);
+        DrawFittedText(Tex, 48, 58, 928, 76, "SQUAD WIPED  —  GAME OVER", TitleFont, BrightRed, True);
+    }
+
+    MapDisp = StripMapExtension(string(Level.Outer.Name));
+    CurWave = 1; FinalWave = 4; Kills = 0;
+    KFGRI = KFGameReplicationInfo(Level.GRI);
+    if (KFGRI != None) { CurWave = KFGRI.WaveNumber + 1; FinalWave = Max(1, KFGRI.FinalWave); }
+    if (Rig != None && Rig.PC != None)
+    {
+        KFPRI = KFPlayerReplicationInfo(Rig.PC.PlayerReplicationInfo);
+        if (KFPRI != None) Kills = KFPRI.Kills;
+    }
+    StatLine = "MAP: " $ MapDisp $ "   |   WAVE " $ CurWave $ "/" $ FinalWave $ "   |   KILLS: " $ Kills;
+    DrawFittedText(Tex, 48, 150, 928, 42, StatLine, KFBodyFont, MakeColor(236, 236, 240), True);
+
+    // Live Map Vote status banner box (Y=252..424)
+    LeadMap = LeadingVotedMap(LeadVotes, TotalPlayers);
+    CdSec = ActiveVoteCountdownSec();
+    Tex.DrawTile(64, 252, 896, 172, 0, 0, 1, 1, White, BorderRed);
+    Tex.DrawTile(68, 256, 888, 164, 0, 0, 1, 1, White, MakeColor(24, 16, 18));
+    if (CdSec >= 0 && LeadMap != "")
+    {
+        VoteBanner = "NEXT MAP VOTE ACTIVE:  " $ LeadMap $ "  (" $ FormatVoteBadge(LeadVotes, TotalPlayers) $ ")";
+        DrawFittedText(Tex, 88, 276, 848, 54, VoteBanner, KFBodyFont, GoldCol, True);
+        DrawFittedText(Tex, 88, 342, 848, 56, "TRAVELING IN " $ CdSec $ " SECONDS  —  OPEN MAP VOTE TO VOTE!", TitleFont, GreenEdge, True);
+    }
+    else
+    {
+        DrawFittedText(Tex, 88, 276, 848, 52, "CHOOSE YOUR NEXT ACTION", KFBodyFont, GoldCol, True);
+        DrawFittedText(Tex, 88, 338, 848, 56, "VOTE FOR THE NEXT MAP (30s TIMER ON 1ST VOTE) OR RETURN TO LOBBY", SmallFont, MakeColor(218, 222, 230), True);
+    }
+
+    // Button 0: NEXT MAP VOTE > (X=64..960, Y=476..656)
+    Fill = GreenFill; Edge = GreenEdge; Accent = GreenEdge; Ink = MakeColor(244, 255, 248); SubInk = MakeColor(186, 244, 208);
+    if (HoverRow == 0) { Fill = MakeColor(34, 148, 88); Edge = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 244, 206); }
+    Tex.DrawTile(64, 476, 896, 180, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(68, 480, 888, 172, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(68, 480, 18, 172, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 108, 496, 824, 80, "NEXT MAP VOTE  >", TitleFont, Ink, True);
+    DrawFittedText(Tex, 108, 584, 824, 48, "OPEN MAP SELECTION  |  30s COUNTDOWN STARTS ON FIRST VOTE", TextFont, SubInk, True);
+
+    // Button 1: RETURN TO LOBBY (X=64..960, Y=690..870)
+    Fill = MakeColor(48, 20, 22); Edge = BorderRed; Accent = BrightRed; Ink = MakeColor(250, 236, 236); SubInk = MakeColor(218, 198, 198);
+    if (HoverRow == 1) { Fill = MakeColor(168, 28, 32); Edge = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 244, 206); }
+    Tex.DrawTile(64, 690, 896, 180, 0, 0, 1, 1, White, Edge);
+    Tex.DrawTile(68, 694, 888, 172, 0, 0, 1, 1, White, Fill);
+    Tex.DrawTile(68, 694, 18, 172, 0, 0, 1, 1, White, Accent);
+    DrawFittedText(Tex, 108, 710, 824, 80, "RETURN TO LOBBY", TitleFont, Ink, True);
+    DrawFittedText(Tex, 108, 798, 824, 48, "RETURN TO WEST LONDON CHURCH HUB (TRADER, RIG EDITOR & CLASS SELECT)", TextFont, SubInk, True);
+
+    DrawFittedText(Tex, 48, 922, 928, 42, "AIM WITH CONTROLLER LASER + PULL TRIGGER (OR POKE BUTTONS DIRECTLY)", SmallFont, MakeColor(186, 190, 198), True);
+    DrawCrosshair(Tex, GoldCol);
+}
+
 simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, MaxRow, Count, StartY, Pitch, Height, FirstShown, LastShown;
+    local int MapVotes, TotalPlayers, LeadVotes, CdSec;
     local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol, SubInk;
     local Material Thumb;
-    local string SimpleLabels[7], SimpleSubs[7];
-    local bool bDisabledRow;
+    local string SimpleLabels[7], SimpleSubs[7], LeadMap, VoteHeaderLine;
+    local bool bDisabledRow, bIsVoteScreen, bMyVoteTile;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
     GoldCol = MakeColor(255, 214, 110);
 
+    if (ActiveScreen == SCR_MATCH_END) { DrawMatchEndScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_CLASS_SELECT) { DrawClassSelectScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_OPTIONS_LIST) { DrawOptionsListScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_JOIN) { DrawJoinScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_CHAR_GALLERY) { DrawCharGalleryScreen(Tex, GoldCol); return; }
 
-    if (ActiveScreen == SCR_MAP_GALLERY)
+    if (ActiveScreen == SCR_MAP_GALLERY || ActiveScreen == SCR_MAP_VOTE)
     {
+        bIsVoteScreen = (ActiveScreen == SCR_MAP_VOTE);
         if (InstalledMaps.Length == 0) LoadMapList();
         Count = FilteredMapIndices.Length;
         MaxRow = Max(0, TotalGridRows(Count) - GALLERY_VISIBLE_ROWS);
         MapScrollRow = Clamp(MapScrollRow, 0, MaxRow);
         FirstShown = Min(Count, MapScrollRow * GALLERY_COLS + 1);
         LastShown = Min(Count, MapScrollRow * GALLERY_COLS + 9);
+        TotalPlayers = ConnectedPlayerCount();
+        LeadMap = LeadingVotedMap(LeadVotes, TotalPlayers);
+        CdSec = ActiveVoteCountdownSec();
 
         DrawClassicKFPanel(Tex, 1024, 1024, 146);
-        if (Count > 0)
-            DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ Count $ "  |  " $ CustomMapCount() $ " CUSTOM)", SmallFont, MakeColor(196, 152, 152));
+        if (bIsVoteScreen)
+        {
+            if (CdSec >= 0)
+                VoteHeaderLine = "NEXT MAP VOTE  //  COUNTDOWN: " $ CdSec $ "s REMAINING  (" $ TotalPlayers $ " CONNECTED)";
+            else
+                VoteHeaderLine = "NEXT MAP VOTE  //  30s COUNTDOWN STARTS ON FIRST VOTE  (" $ TotalPlayers $ " CONNECTED)";
+            DrawFittedText(Tex, 44, 18, 936, 26, VoteHeaderLine, SmallFont, GoldCol);
+            if (CdSec >= 0)
+                DrawFittedText(Tex, 44, 48, 396, 48, "VOTE (" $ CdSec $ "s)", TitleFont, MakeColor(74, 238, 146));
+            else
+                DrawFittedText(Tex, 44, 48, 396, 48, "MAP VOTE", TitleFont, MakeColor(244, 52, 54));
+        }
         else
-            DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  CUSTOM MAPS (0 INSTALLED)", SmallFont, MakeColor(196, 152, 152));
-        DrawFittedText(Tex, 44, 48, 396, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
+        {
+            if (Count > 0)
+                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ Count $ "  |  " $ CustomMapCount() $ " CUSTOM)", SmallFont, MakeColor(196, 152, 152));
+            else
+                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  CUSTOM MAPS (0 INSTALLED)", SmallFont, MakeColor(196, 152, 152));
+            DrawFittedText(Tex, 44, 48, 396, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
+        }
 
         // Header Filter & Workshop Refresh Pills (Y=48..94): ALL | CUSTOM | REFRESH
         Fill = MakeColor(24, 16, 18); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(220, 224, 232);
@@ -3264,7 +3589,16 @@ simulated event RenderTexture(ScriptedTexture Tex)
         Tex.DrawTile(817, 51, 168, 40, 0, 0, 1, 1, White, Fill);
         DrawFittedText(Tex, 820, 52, 162, 38, "REFRESH", SmallFont, Ink, True);
 
-        if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
+        if (bIsVoteScreen)
+        {
+            if (LeadMap != "")
+                DrawFittedText(Tex, 44, 102, 936, 34, "LEADING: " $ LeadMap $ " (" $ FormatVoteBadge(LeadVotes, TotalPlayers) $ ")  |  YOUR VOTE: " $ LocalVotedMap, TextFont, GoldCol);
+            else if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < Count)
+                DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO VOTE FOR:  " $ InstalledMaps[FilteredMapIndices[MapScrollRow * GALLERY_COLS + HoverGalleryTile]], TextFont, GoldCol);
+            else
+                DrawFittedText(Tex, 44, 102, 936, 34, "CLICK ANY MAP TO PLACE YOUR VOTE  |  FIRST VOTE STARTS 30s TIMER", TextFont, GoldCol);
+        }
+        else if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
             DrawFittedText(Tex, 44, 102, 936, 34, "WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)", TextFont, MakeColor(120, 232, 255));
         else if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < Count)
             DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ InstalledMaps[FilteredMapIndices[MapScrollRow * GALLERY_COLS + HoverGalleryTile]], TextFont, GoldCol);
@@ -3288,8 +3622,18 @@ simulated event RenderTexture(ScriptedTexture Tex)
             Idx = FilteredMapIndices[SplitPos];
             Col = I % GALLERY_COLS; Row = I / GALLERY_COLS;
             TileX = 36 + Col * 282; TileY = 162 + Row * 240;
+            MapVotes = 0;
+            bMyVoteTile = False;
+            if (bIsVoteScreen)
+            {
+                MapVotes = VoteCountForMap(InstalledMaps[Idx]);
+                bMyVoteTile = (LocalVotedMap != "" && InstalledMaps[Idx] ~= LocalVotedMap);
+            }
             RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
-            if (Idx == MapIndex) { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
+            if ((!bIsVoteScreen && Idx == MapIndex) || bMyVoteTile)
+            { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
+            else if (bIsVoteScreen && MapVotes > 0)
+            { RowBorder = GoldCol; Fill = MakeColor(48, 36, 16); Ink = MakeColor(255, 246, 216); }
             if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
             Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
             Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
@@ -3302,7 +3646,16 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
                 DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, InstalledMaps[Idx], KFBodyFont, MakeColor(170, 130, 130), True);
             }
-            if (Idx == MapIndex)
+            if (bIsVoteScreen)
+            {
+                if (MapVotes > 0)
+                {
+                    if (bMyVoteTile) Tex.DrawTile(TileX + 6, TileY + 6, 136, 30, 0, 0, 1, 1, White, MakeColor(20, 128, 66));
+                    else Tex.DrawTile(TileX + 6, TileY + 6, 136, 30, 0, 0, 1, 1, White, MakeColor(168, 108, 16));
+                    DrawFittedText(Tex, TileX + 10, TileY + 6, 128, 30, FormatVoteBadge(MapVotes, TotalPlayers), TinyFont, MakeColor(255, 255, 255), True);
+                }
+            }
+            else if (Idx == MapIndex)
             {
                 Tex.DrawTile(TileX + 6, TileY + 6, 114, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
                 DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
@@ -3343,7 +3696,8 @@ simulated event RenderTexture(ScriptedTexture Tex)
         if (HoverGalleryNav == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
         Tex.DrawTile(688, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
         Tex.DrawTile(691, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 700, 897, 276, 82, "< LOBBY", KFBodyFont, Ink, True);
+        if (bIsVoteScreen) DrawFittedText(Tex, 700, 897, 276, 82, "< MATCH END", KFBodyFont, Ink, True);
+        else DrawFittedText(Tex, 700, 897, 276, 82, "< LOBBY", KFBodyFont, Ink, True);
         DrawCrosshair(Tex, GoldCol);
         return;
     }

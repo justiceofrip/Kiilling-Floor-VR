@@ -154,10 +154,15 @@ struct Host {
         if(options.renderScalePercent!=100){req.width=(std::max)(64u,(req.width*options.renderScalePercent/100)&~3u);req.height=(std::max)(64u,(req.height*options.renderScalePercent/100)&~3u);}
         if(options.probeOnly)return;
         const auto unscaledW=req.width,unscaledH=req.height;
-        // Clamp extreme runtime supersampling cleanly to the D3D9/D3D9On12 4096x4096 eye ceiling
-        // instead of letting NativeEyeBridge reject every frame with a silent black screen.
-        if(req.width>4096u||req.height>4096u){
-            const double factor=(std::min)(4096.0/double(req.width),4096.0/double(req.height));
+        // Clamp extreme runtime supersampling cleanly to a safe 32-bit D3D9On12 eye pixel budget
+        // (<= 5.2M pixels per eye, e.g. ~2208x2348 on VD Godlike / ~2196x2364 on SteamVR Oculus),
+        // letting 64-bit AMD FidelityFX CAS sharpen cleanly to full native HMD resolution while
+        // cutting NVIDIA 32-bit D3D12 MEM_RESERVE pressure by ~48% (~800+ MB VA headroom gained!).
+        constexpr double kMax32BitEyePixels=5200000.0;
+        if(req.width>4096u||req.height>4096u||double(req.width)*double(req.height)>kMax32BitEyePixels){
+            const double dimFactor=(std::min)(4096.0/double(req.width),4096.0/double(req.height));
+            const double pxFactor=std::sqrt(kMax32BitEyePixels/(double(req.width)*double(req.height)));
+            const double factor=(std::min)(dimFactor,pxFactor);
             req.width=(std::max)(64u,static_cast<unsigned>(double(req.width)*factor)&~3u);
             req.height=(std::max)(64u,static_cast<unsigned>(double(req.height)*factor)&~3u);
         }

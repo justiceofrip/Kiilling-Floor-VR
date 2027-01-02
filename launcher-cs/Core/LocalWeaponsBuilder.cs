@@ -576,7 +576,7 @@ namespace KfvrLauncher.Core
                 throw new InvalidOperationException("KFVRLocalWeapons.u compilation failed. Inspect build-weapons.log in logs.");
 
             string dst = Path.Combine(kfGame, @"System\KFVRLocalWeapons.u");
-            File.Copy(output, dst, true);
+            SessionRunner.AtomicCopyFile(output, dst);
             return dst;
         }
     }

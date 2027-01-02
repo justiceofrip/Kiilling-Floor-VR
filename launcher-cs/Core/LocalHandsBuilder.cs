@@ -486,7 +486,7 @@ namespace KfvrLauncher.Core
                 throw new InvalidOperationException("KFVRLocalHands.u compilation failed. Inspect build-hands.log in logs.");
 
             string dst = Path.Combine(kfGame, @"System\KFVRLocalHands.u");
-            File.Copy(output, dst, true);
+            SessionRunner.AtomicCopyFile(output, dst);
             return dst;
         }
 

@@ -144,12 +144,14 @@ namespace KfvrLauncher.Core
         public static (int Scale, int Width, int Height, bool Adjusted) ResolveEffectiveScale(int width, int height, int requestedScale = 100, bool cpuFallback = false)
         {
             if (width <= 0 || height <= 0) return (requestedScale, width, height, false);
-            long budget = cpuFallback ? 512L * 1024 * 1024 : 768L * 1024 * 1024;
+            // Keep 32-bit KillingFloor.exe + D3D9On12 well within 4 GB VA headroom (~5.2M px/eye max,
+            // e.g. ~2208x2348 on VD Godlike -> upscaled cleanly to full HMD res by 64-bit AMD CAS!).
+            long maxPixels = cpuFallback ? 4000000L : 5200000L;
             for (int cand = requestedScale; cand >= 25; cand--)
             {
                 int cw = cand == 100 ? width : Math.Max(64, ((int)Math.Floor(width * cand / 100.0)) & ~3);
                 int ch = cand == 100 ? height : Math.Max(64, ((int)Math.Floor(height * cand / 100.0)) & ~3);
-                if (cw <= 4096 && ch <= 4096 && (long)cw * ch * 40L <= budget)
+                if (cw <= 4096 && ch <= 4096 && (long)cw * ch <= maxPixels)
                     return (cand, cw, ch, cand != requestedScale);
             }
             int fw = Math.Max(64, ((int)Math.Floor(width * 25 / 100.0)) & ~3);

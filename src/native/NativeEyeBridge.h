@@ -13,6 +13,8 @@ using DeviceReleaseHook=void(*)() noexcept;
 bool StartEyeBridge(const wchar_t* token,bool suppressDesktop=true,bool blitDesktopMirror=false);
 void InstallVaReserveDiagHook() noexcept;
 void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept;
+bool ConsumePendingSafeD3D9Flush() noexcept;
+void RequestSafeD3D9Flush(const char* why) noexcept;
 bool EyeBridgeSkipDesktopRender() noexcept;
 bool EyeBridgeDesktopReady() noexcept;
 bool EyeBridgeStateUnsafe() noexcept;

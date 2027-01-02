@@ -47,7 +47,7 @@ using SimpleCallFn=void(__thiscall*)(void*);
 
 DrawFn gDrawOrig=nullptr;
 RenderFn gPlayerRenderOrig=nullptr,gLevelRenderOrig=nullptr;
-PresentFn gPresentOrig=nullptr;
+PresentFn gPresentOrig=nullptr,gD3D9Flush=nullptr;
 ReadInputFn gReadInputOrig=nullptr;
 ProcessEventFn gProcessEventOrig=nullptr;
 CallFunctionFn gCallFunctionOrig=nullptr;
@@ -539,6 +539,14 @@ void __fastcall PresentHook(void* self,void*,void* viewport){
 
     EyeBridgePresent(worldValid,false);
     if(EyeBridgeStateUnsafe())gRenderUnsafe=true;
+
+    // Safe post-Present UD3D9RenderDevice::Flush: runs strictly OUTSIDE BeginScene/EndScene and
+    // RenderLevel so cached old-level & Hub Trader D3D9 textures/VBs are freed cleanly without
+    // invalidating any in-flight vertex buffer lock, reclaiming hundreds of MB of 32-bit VA!
+    if(gD3D9Flush&&self&&viewport&&!gPrivateEye&&!gLevelDepth&&ConsumePendingSafeD3D9Flush()){
+        gAuxTargets.Reset();
+        gD3D9Flush(self,viewport);
+    }
 }
 
 void __fastcall ReadInputHook(void* self,void*,float dt){
@@ -895,6 +903,7 @@ bool InstallRuntimeHooks(HMODULE renderer) noexcept {
     void* tPlayer=reinterpret_cast<void*>(GetProcAddress(engine,"?Render@FPlayerSceneNode@@UAEXPAVFRenderInterface@@@Z"));
     void* tLevel=reinterpret_cast<void*>(GetProcAddress(engine,"?Render@FLevelSceneNode@@UAEXPAVFRenderInterface@@@Z"));
     void* tPresent=reinterpret_cast<void*>(GetProcAddress(renderer,"?Present@UD3D9RenderDevice@@UAEXPAVUViewport@@@Z"));
+    gD3D9Flush=reinterpret_cast<PresentFn>(GetProcAddress(renderer,"?Flush@UD3D9RenderDevice@@UAEXPAVUViewport@@@Z"));
     void* tReadInput=reinterpret_cast<void*>(GetProcAddress(engine,"?ReadInput@UViewport@@UAEXM@Z"));
     void* tProcessEvent=reinterpret_cast<void*>(GetProcAddress(core,"?ProcessEvent@UObject@@UAEXPAVUFunction@@PAX1@Z"));
     void* tCallFunction=reinterpret_cast<void*>(GetProcAddress(core,"?CallFunction@UObject@@UAEXAAUFFrame@@QAXPAVUFunction@@@Z"));

@@ -93,10 +93,12 @@ struct State {
     ComPtr<IDirect3DTexture9> mirrorTexture;
     unsigned mirrorStateFailures=0,unsafeRenderFailures=0;
     std::uint64_t frame=0,epoch=0,mirrorFrames=0;
-    ULONGLONG lastVaWatchTick=0,lastTrimTick=0;
+    ULONGLONG lastVaWatchTick=0,lastTrimTick=0,lastFlushTick=0;
     unsigned lastLoggedAvailVa=0;
     const char* lastMirrorPath="none";
     DeviceReleaseHook deviceReleaseHook=nullptr;
+    std::atomic<bool> pendingSafeFlush{false};
+    const char* pendingFlushReason="none";
 } s;
 
 long long Now(){LARGE_INTEGER q;QueryPerformanceCounter(&q);return q.QuadPart;}
@@ -306,7 +308,11 @@ void WatchdogCheckVA() noexcept {try{
     s.lastVaWatchTick=now;
     const unsigned avail=AvailableVirtualMB();
     // Periodically evict cold D3D9POOL_MANAGED textures (critical on NVIDIA 32-bit D3D9On12!)
-    // and trim DXGI deferred staging pools when 32-bit VA headroom tightens.
+    // and trigger a safe post-Present UD3D9RenderDevice::Flush when 32-bit VA headroom tightens.
+    if(avail<560u&&(now-s.lastFlushTick>=20000)){
+        s.lastFlushTick=now;
+        RequestSafeD3D9Flush("low_va_watchdog");
+    }
     if(avail<850u||(now-s.lastTrimTick>=30000)){
         if(s.device&&avail<850u)static_cast<void>(s.device->EvictManagedResources());
         TrimDxgiDevice(s.d11.Get());
@@ -749,6 +755,18 @@ void InstallVaReserveDiagHook() noexcept {try{
     }
 }catch(...){}}
 void SetEyeBridgeDeviceReleaseHook(DeviceReleaseHook fn) noexcept { s.deviceReleaseHook=fn; }
+void RequestSafeD3D9Flush(const char* why) noexcept {
+    s.pendingFlushReason=why?why:"requested";
+    s.pendingSafeFlush.store(true,std::memory_order_release);
+}
+bool ConsumePendingSafeD3D9Flush() noexcept {
+    if(!s.pendingSafeFlush.exchange(false,std::memory_order_acq_rel))return false;
+    char buf[192]{};
+    std::snprintf(buf,sizeof(buf),"Executing post-Present safe UD3D9RenderDevice::Flush (%s, availVA=%uMB).",
+        s.pendingFlushReason?s.pendingFlushReason:"?",AvailableVirtualMB());
+    WriteBridgeLog(buf);
+    return true;
+}
 void BridgeLogLine(const char* line) noexcept { WriteBridgeLog(line); }
 bool EyeBridgeStateUnsafe() noexcept {return s.unsafeRenderFailures!=0||s.mirrorStateFailures!=0;}
 bool EyeBridgeSkipDesktopRender() noexcept {
@@ -844,6 +862,7 @@ void EyeBridgeOnLevelTravel() noexcept {try{
     }
     if(s.device)static_cast<void>(s.device->EvictManagedResources());
     TrimDxgiDevice(s.d11.Get());
+    RequestSafeD3D9Flush("level_travel");
     const unsigned avail=AvailableVirtualMB();
     s.lastLoggedAvailVa=avail;
     char buf[224]{};

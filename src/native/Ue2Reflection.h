@@ -68,6 +68,7 @@ private:
     bool ReadName(std::uint32_t index,wchar_t* out,std::size_t capacity) const noexcept;
     bool NameEquals(std::uint32_t index,const wchar_t* expected) const noexcept;
     bool IsActorDeleting(std::uint32_t addr) const noexcept;
+    bool IsObjectA(std::uint32_t obj,std::uint32_t targetClassNameId) const noexcept;
     std::uint32_t ObjectNameId(std::uint32_t obj) const noexcept;
     std::uint32_t ObjectClassNameId(std::uint32_t obj) const noexcept;
     std::uint32_t ObjectOuterNameId(std::uint32_t obj) const noexcept;

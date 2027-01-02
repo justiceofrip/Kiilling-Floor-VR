@@ -145,8 +145,11 @@ function ResetTool()
 function EnsurePropFor(int ToolType)
 {
     local StaticMesh SM;
+    local Material SkinOv;
     local float Sc;
+    local int NadeKind;
 
+    SkinOv = None;
     if (ToolType == 1)
     {
         if (SyringeMesh == None)
@@ -160,14 +163,9 @@ function EnsurePropFor(int ToolType)
     }
     else if (ToolType == 2)
     {
-        if (FragMesh == None)
-            FragMesh = class'KFVRHolsterProps'.static.PickupMeshFor(HeldFrag, Sc);
-        if (FragMesh == None)
-            FragMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.explosive.Frag_pickup", class'StaticMesh', True));
-        if (FragMesh == None)
-            FragMesh = StaticMesh(DynamicLoadObject("KF_pickups_Trip.Frag_pickup", class'StaticMesh', True));
-        SM = FragMesh;
-        Sc = 0.58;
+        NadeKind = class'KFVRHolsterProps'.static.PerkGrenadeKindForRig(Rig);
+        SM = class'KFVRHolsterProps'.static.GrenadePickupMeshForKind(NadeKind, Sc, SkinOv);
+        FragMesh = SM;
     }
 
     if (SM == None) return;
@@ -175,6 +173,8 @@ function EnsurePropFor(int ToolType)
     if (ToolProp != None)
     {
         ToolProp.SetupMesh(SM, Sc, True);
+        if (SkinOv != None) { ToolProp.Skins.Length = 1; ToolProp.Skins[0] = SkinOv; }
+        else ToolProp.Skins.Length = 0;
         ToolProp.AmbientGlow = 42;
         ToolProp.bHidden = False;
     }

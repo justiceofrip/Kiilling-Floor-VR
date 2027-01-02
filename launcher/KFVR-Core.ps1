@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.46-preview'
+$script:KfvrVersion = 'v0.2.47-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -497,11 +497,14 @@ function Resolve-KfvrEffectiveScale {
     if ($Width -le 0 -or $Height -le 0) {
         return [pscustomobject]@{ Scale = $RequestedScale; Width = $Width; Height = $Height; Adjusted = $false }
     }
-    $budgetBytes = if ($CpuFallback) { [int64]512 * 1024 * 1024 } else { [int64]768 * 1024 * 1024 }
+    # Cap per-eye 32-bit render pixel budget (5.2M GPU / 4.0M CPU, ~2200x2350 max per eye)
+    # so NVIDIA D3D9/D3D12 32-bit virtual-address allocations stay safe on high-res HMDs
+    # (VD Godlike 3072x3264 -> ~2208x2348 in 32-bit KF1, upscaled crisply by 64-bit AMD CAS).
+    $maxPixels = if ($CpuFallback) { [int64]4000000 } else { [int64]5200000 }
     for ($cand = $RequestedScale; $cand -ge 25; $cand--) {
         $cw = if ($cand -eq 100) { $Width } else { [Math]::Max(64, (([int][Math]::Floor($Width * $cand / 100)) -band (-bnot 3))) }
         $ch = if ($cand -eq 100) { $Height } else { [Math]::Max(64, (([int][Math]::Floor($Height * $cand / 100)) -band (-bnot 3))) }
-        if ($cw -le 4096 -and $ch -le 4096 -and ([int64]$cw * $ch * 40) -le $budgetBytes) {
+        if ($cw -le 3072 -and $ch -le 3072 -and ([int64]$cw * $ch) -le $maxPixels) {
             return [pscustomobject]@{ Scale = $cand; Width = $cw; Height = $ch; Adjusted = ($cand -ne $RequestedScale) }
         }
     }
@@ -1089,7 +1092,10 @@ function Invoke-KfvrLaunch {
 
     Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRGameplay.u and syncing persistent VR INI profile...'
     if (!(Test-Path -LiteralPath $Layout.PackageSrc)) { throw "Missing required mod file: $($Layout.PackageSrc)" }
-    Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $kfGame 'System\KFVRGameplay.u') -Force
+    $pkgDst = Join-Path $kfGame 'System\KFVRGameplay.u'
+    $pkgTmp = "$pkgDst.tmp"
+    Copy-Item -LiteralPath $Layout.PackageSrc -Destination $pkgTmp -Force
+    Move-Item -LiteralPath $pkgTmp -Destination $pkgDst -Force
     # If user previously built KFVRLocalHands.u without the v0.2.35 real KF1 forearm meshes,
     # automatically rebuild it once in ~5 seconds so they get authentic KF1 sleeves seamlessly!
     $handsStat = Test-KfvrLocalHandsStatus -GameDir $kfGame
