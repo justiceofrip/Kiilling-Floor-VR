@@ -53,26 +53,16 @@ function UpdateBillboard(vector MannequinHead, vector ViewerHead, float Units)
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color BorderRed, GoldCol, FillBg;
+    local color Crimson, Parchment;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    BorderRed = MakeColor(224, 38, 42);
-    GoldCol = MakeColor(255, 218, 108);
-    FillBg = MakeColor(22, 14, 16);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
 
-    Tex.DrawTile(0, 0, 512, 128, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(5, 5, 502, 118, 0, 0, 1, 1, White, FillBg);
-    Tex.DrawTile(10, 10, 492, 3, 0, 0, 1, 1, White, GoldCol);
-    Tex.DrawTile(10, 115, 492, 3, 0, 0, 1, 1, White, GoldCol);
-    // Corner brackets
-    Tex.DrawTile(10, 10, 26, 4, 0, 0, 1, 1, White, GoldCol);
-    Tex.DrawTile(10, 10, 4, 24, 0, 0, 1, 1, White, GoldCol);
-    Tex.DrawTile(476, 10, 26, 4, 0, 0, 1, 1, White, GoldCol);
-    Tex.DrawTile(498, 10, 4, 24, 0, 0, 1, 1, White, GoldCol);
-
-    DrawFittedText(Tex, 18, 16, 476, 56, "3D RIG EDITOR", TitleFont, GoldCol, True);
-    DrawFittedText(Tex, 18, 72, 476, 38, "CUSTOMIZE BODY HOLSTERS  &  GRAB ZONES", SmallFont, MakeColor(246, 242, 244), True);
+    DrawClassicKFPanel(Tex, 512, 128, 0);
+    DrawFittedText(Tex, 18, 16, 476, 56, "3D RIG EDITOR", KFTitleFont, Crimson, True);
+    DrawFittedText(Tex, 18, 72, 476, 36, "CUSTOMIZE BODY HOLSTERS  &  GRAB ZONES", SmallFont, Parchment, True);
 }
 
 defaultproperties

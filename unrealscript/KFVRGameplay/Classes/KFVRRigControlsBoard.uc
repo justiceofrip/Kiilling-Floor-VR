@@ -69,57 +69,53 @@ function UpdateBoard(vector MannequinHead, rotator ViewRot, float Units)
     }
 }
 
-simulated function DrawControlRow(ScriptedTexture Tex, int Y, string KeyCol, string DescCol, color KeyInk, color DescInk, color RowBg)
+simulated function DrawControlRow(ScriptedTexture Tex, int Y, string KeyCol, string DescCol, color KeyInk, color DescInk, bool bAlt)
 {
-    Tex.DrawTile(32, Y, 960, 44, 0, 0, 1, 1, White, RowBg);
-    DrawFittedText(Tex, 46, Y + 4, 300, 36, KeyCol, TextFont, KeyInk);
-    DrawFittedText(Tex, 362, Y + 4, 616, 36, DescCol, TextFont, DescInk);
+    DrawKFItemBar(Tex, 32, Y, 960, 42, False, bAlt);
+    DrawFittedText(Tex, 46, Y + 3, 296, 36, KeyCol, SmallFont, KeyInk);
+    DrawFittedText(Tex, 354, Y + 3, 624, 36, DescCol, SmallFont, DescInk);
 }
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color GoldCol, BrightRed, CyanCol, Ink, RowA, RowB, SecBg;
+    local color GoldCol, Crimson, Parchment, MutedInk;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    GoldCol   = MakeColor(255, 220, 118);
-    BrightRed = MakeColor(248, 64, 64);
-    CyanCol   = MakeColor(96, 228, 255);
-    Ink       = MakeColor(242, 244, 248);
-    RowA      = MakeColor(24, 18, 20);
-    RowB      = MakeColor(34, 24, 26);
-    SecBg     = MakeColor(58, 18, 20);
+    GoldCol   = MakeColor(232, 208, 146);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 112);
-    DrawFittedText(Tex, 36, 18, 952, 32, "KILLING FLOOR 1 VR  //  QUICK REFERENCE", TextFont, MakeColor(216, 178, 178));
-    DrawFittedText(Tex, 36, 52, 952, 52, "VR CONTROLS & 3D RIG GUIDE", TitleFont, BrightRed);
+    DrawFittedText(Tex, 36, 16, 952, 28, "KILLING FLOOR VR  //  QUICK REFERENCE", SmallFont, MutedInk);
+    DrawFittedText(Tex, 36, 46, 952, 56, "VR CONTROLS & 3D RIG GUIDE", KFTitleFont, Crimson);
 
-    // Section 1: 3D Rig Editor Instructions (100% verified against KFVRHolsterProps + KFVRRigEditPanel)
-    Tex.DrawTile(32, 128, 960, 44, 0, 0, 1, 1, White, MakeColor(18, 52, 68));
-    DrawFittedText(Tex, 46, 132, 932, 36, "3D RIG EDITOR  (CUSTOMIZE YOUR HOLSTERS)", KFBodyFont, CyanCol);
+    DrawKFSectionBox(Tex, 32, 126, 960, 42, 36);
+    DrawFittedText(Tex, 46, 130, 932, 34, "3D RIG EDITOR  (CUSTOMIZE YOUR HOLSTERS)", KFSubFont, GoldCol);
 
-    DrawControlRow(Tex, 178, "MOVE HOLSTER", "Grab any glowing orb with Grip and drag it", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 226, "RESIZE ZONE", "While holding orb: Right Stick Up/Down (or Trigger)", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 274, "SPIN DUMMY", "Push Right Stick Left / Right to reach back slots", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 322, "RIGHT PANEL", "Switch Full / Radial rig, Opacity, Reset, Save", GoldCol, Ink, RowB);
+    DrawControlRow(Tex, 174, "MOVE HOLSTER", "Grab any glowing orb with Grip and drag it", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 220, "RESIZE ZONE", "While holding orb: Right Stick Up/Down (or Trigger)", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 266, "SPIN DUMMY", "Push Right Stick Left / Right to reach back slots", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 312, "RIGHT PANEL", "Switch Full / Radial rig, Opacity, Reset, Save", GoldCol, Parchment, True);
 
-    // Section 2: Full VR Controls (100% verified against Actions.h + KFVRWeaponRig)
-    Tex.DrawTile(32, 384, 960, 44, 0, 0, 1, 1, White, SecBg);
-    DrawFittedText(Tex, 46, 388, 932, 36, "FULL VR CONTROLS  (RIGHT-HANDED DEFAULT)", KFBodyFont, GoldCol);
+    DrawKFSectionBox(Tex, 32, 370, 960, 42, 36);
+    DrawFittedText(Tex, 46, 374, 932, 34, "FULL VR CONTROLS  (RIGHT-HANDED DEFAULT)", KFSubFont, GoldCol);
 
-    DrawControlRow(Tex, 434, "LEFT STICK", "Walk & Strafe", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 482, "RIGHT STICK", "L/R: Turn  |  Up: Jump  |  Down: Crouch", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 530, "RIGHT STICK CLICK", "Toggle Fire Mode / Shotgun Choke / Laser", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 578, "RIGHT TRIGGER", "Fire Weapon  |  Click Menu & Trader Buttons", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 626, "LEFT TRIGGER (2H)", "Alt-Fire (Medic Dart, M203, Both Barrels)", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 674, "LEFT / RIGHT GRIP", "Holsters, 2H Foregrip, Mags, Bolts & Doors", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 722, "RIGHT A BUTTON", "Tap: Use / Doors / Trader  |  Hold: Weapon Wheel", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 770, "RIGHT B BUTTON", "Eject Mag  |  Bolt Release  |  Open Breech", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 818, "LEFT X  /  LEFT Y", "X: Cycle Weapon  |  Y: Reload Mode  |  Menu: Pause", GoldCol, Ink, RowA);
-    DrawControlRow(Tex, 866, "FLASHLIGHT & PDA", "Left Grip at Temple: Light  |  Look at Wrist: PDA", GoldCol, Ink, RowB);
-    DrawControlRow(Tex, 914, "CHEST RIG POUCHES", "Grab Chest: Spare Mags, Frag Grenade, Med Syringe", GoldCol, Ink, RowA);
+    DrawControlRow(Tex, 418, "LEFT STICK", "Walk & Strafe", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 464, "RIGHT STICK", "L/R: Turn  |  Up: Jump  |  Down: Crouch", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 510, "RIGHT STICK CLICK", "Toggle Fire Mode / Shotgun Choke / Laser", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 556, "RIGHT TRIGGER", "Fire Weapon  |  Click Menu & Trader Buttons", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 602, "LEFT TRIGGER (2H)", "Alt-Fire (Medic Dart, M203, Both Barrels)", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 648, "MELEE SLIDE / DUAL", "Trig+Grip: Slide Shaft  |  Off Grip: 2H / Dual Draw", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 694, "LEFT / RIGHT GRIP", "Holsters, 2H Foregrip, Mags, Bolts & Doors", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 740, "RIGHT A BUTTON", "Tap: Use / Doors / Trader  |  Hold: Weapon Wheel", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 786, "RIGHT B BUTTON", "Eject Mag  |  Bolt Release  |  Open Breech", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 832, "LEFT X  /  MENU", "X: Cycle Weapon  |  Left Menu: Pause Menu", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 878, "FLASHLIGHT & PDA", "Left Grip at Temple: Light  |  Look at Wrist: PDA", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 924, "CHEST RIG POUCHES", "Grab Chest: Spare Mags, Class Grenade, Med Syringe", GoldCol, Parchment, True);
 
-    DrawFittedText(Tex, 36, 968, 952, 32, "LEFT-HANDED & SWAP-STICKS OPTIONS AVAILABLE IN VR SETTINGS", SmallFont, MakeColor(196, 176, 152), True);
+    DrawFittedText(Tex, 36, 972, 952, 28, "LEFT-HANDED & SWAP-STICKS OPTIONS AVAILABLE IN VR SETTINGS", SmallFont, MutedInk, True);
 }
 
 defaultproperties

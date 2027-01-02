@@ -66,13 +66,18 @@ thread_local bool gTickReady=false,gTickOwned=false,gMoveApplied=false,gTurning=
 thread_local float gSavedAxes[2]{};
 thread_local float gTickDelta=0,gQueuedTurn=0;
 thread_local int gGenericFireDepth=0;
-thread_local std::uint32_t gDepartingLevel=0,gDepartingLevelIdx=0;
+thread_local std::uint32_t gDepartingLevel=0,gDepartingLevelIdx=0,gDepartingPc=0,gDepartingRig=0;
 thread_local ULONGLONG gDepartingUntilTick=0;
 
-bool IsDepartingLevel(std::uint32_t lvl,std::uint32_t lvlIdx) noexcept {
+bool IsDepartingWorld(std::uint32_t lvl,std::uint32_t lvlIdx,std::uint32_t pc,std::uint32_t rig) noexcept {
     if(!gDepartingLevel)return false;
-    if(GetTickCount64()>=gDepartingUntilTick){gDepartingLevel=0;gDepartingLevelIdx=0;return false;}
-    return lvl==gDepartingLevel&&lvlIdx==gDepartingLevelIdx;
+    if(GetTickCount64()>=gDepartingUntilTick){gDepartingLevel=0;gDepartingLevelIdx=0;gDepartingPc=0;gDepartingRig=0;return false;}
+    if(lvl!=gDepartingLevel||lvlIdx!=gDepartingLevelIdx)return false;
+    // Allow immediate binding if UE2 recycled the same ULevel address on a same-map reload
+    // (e.g. KF-Offices -> KF-Offices) with a brand-new PlayerController / KFVRWeaponRig!
+    if(gDepartingPc&&pc&&pc!=gDepartingPc)return false;
+    if(gDepartingRig&&rig&&rig!=gDepartingRig)return false;
+    return true;
 }
 
 void BeginLevelTravelCleanup(const char* why) noexcept {
@@ -83,6 +88,8 @@ void BeginLevelTravelCleanup(const char* why) noexcept {
     if(gWorld.valid&&gWorld.level){
         gDepartingLevel=gWorld.level;
         gDepartingLevelIdx=gWorld.levelIndex;
+        gDepartingPc=gWorld.controller;
+        gDepartingRig=gWorld.rig;
         gDepartingUntilTick=GetTickCount64()+250;
     }
     gWorld={};
@@ -469,12 +476,12 @@ void __fastcall DrawHook(void* self,void*,void* viewport,int blit,unsigned char*
     const std::uint32_t prevPcIdx=gWorld.valid?gWorld.controllerIndex:0;
     gNativeDrawValid=false;
     if(gRefl.RefreshWorld(gWorld,true)&&gWorld.valid){
-        if(IsDepartingLevel(gWorld.level,gWorld.levelIndex)){
+        if(IsDepartingWorld(gWorld.level,gWorld.levelIndex,gWorld.controller,gWorld.rig)){
             gWorld={};
             ResetWeaponRigState();
         }else{
-            if(gDepartingLevel&&(gWorld.level!=gDepartingLevel||gWorld.levelIndex!=gDepartingLevelIdx)){
-                gDepartingLevel=0;gDepartingLevelIdx=0;
+            if(gDepartingLevel){
+                gDepartingLevel=0;gDepartingLevelIdx=0;gDepartingPc=0;gDepartingRig=0;
             }
             if((prevLvl&&(gWorld.level!=prevLvl||gWorld.levelIndex!=prevLvlIdx))||
                (prevPc&&(gWorld.controller!=prevPc||gWorld.controllerIndex!=prevPcIdx))){
@@ -595,9 +602,9 @@ void __fastcall ProcessEventHook(void* self,void*,void* function,void* params,vo
             const std::uint32_t prevLvlIdx=gWorld.valid?gWorld.levelIndex:0;
             ActiveWorld nextWorld{};
             const bool bound=gRefl.TryBindRig(nextWorld,selfAddr,needBind);
-            if(bound&&!IsDepartingLevel(nextWorld.level,nextWorld.levelIndex)){
-                if(gDepartingLevel&&(nextWorld.level!=gDepartingLevel||nextWorld.levelIndex!=gDepartingLevelIdx)){
-                    gDepartingLevel=0;gDepartingLevelIdx=0;
+            if(bound&&!IsDepartingWorld(nextWorld.level,nextWorld.levelIndex,nextWorld.controller,nextWorld.rig)){
+                if(gDepartingLevel){
+                    gDepartingLevel=0;gDepartingLevelIdx=0;gDepartingPc=0;gDepartingRig=0;
                 }
                 if(prevLvl&&(nextWorld.level!=prevLvl||nextWorld.levelIndex!=prevLvlIdx)){
                     EyeBridgeOnLevelTravel();

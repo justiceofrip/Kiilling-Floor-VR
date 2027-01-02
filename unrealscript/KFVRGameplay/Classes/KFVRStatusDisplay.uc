@@ -16,12 +16,17 @@ var KFVRWeaponRig Rig;
 var ScriptedTexture Surface;
 var ConstantColor White;
 var FinalBlend PanelMaterial;
-var Font TextFont, TitleFont, KFBodyFont, SmallFont, TinyFont;
+var Font KFTitleFont, KFSubFont, TextFont, TitleFont, KFBodyFont, SmallFont, TinyFont;
 var KFWeapon DisplayedGun;
 var int DisplayedHealth, DisplayedArmor, DisplayedLoaded, DisplayedSpare, DisplayedLeft, DisplayedRight, DisplayedCashAmount;
 var int DisplayedWeight, DisplayedMaxWeight;
 var int TextureUpdates, RenderCalls;
-var Texture KFBorderTex, KFThinBorderTex;
+var Texture KFBorderTex, KFMedBorderTex, KFThinBorderTex, KFInnerBorderTex, KFGrimeTex;
+var Texture KFButtonTex, KFButtonHoverTex, KFButtonPressTex, KFButtonDisabledTex;
+var Texture KFItemBarTex, KFItemBarHoverTex, KFItemBarDisabledTex;
+var Texture KFItemBoxTex, KFItemBoxHoverTex, KFPerkBoxTex, KFPerkBoxUnselTex;
+var Texture KFTabTex, KFTabBotTex, KFLogoTex;
+var Material KFLogoMat;
 var bool bDual, bMelee, bBossActive, bTraderOpenNow, bHasTraderTarget;
 var float HealthFraction, ArmorFraction, BossFraction, AttachmentError;
 var vector ExpectedPosition;
@@ -61,19 +66,27 @@ var string PreviousCompassKey;
 simulated function bool Initialize(KFVRWeaponRig R)
 {
     Rig = R;
-    TitleFont = Font(DynamicLoadObject("ROFontsTwo.ROArial24DS", class'Font', True));
-    KFBodyFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr18", class'Font', True));
-    TextFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr14", class'Font', True));
-    SmallFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr12", class'Font', True));
-    TinyFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr9", class'Font', True));
-    if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(1);
+    // Authentic 1:1 Killing Floor 1 typography (straight from stock KFMod.int & HUDKillingFloor):
+    //   - KFFonts.KFBase02DS36 / KFBase02DS24: official KF1 distressed horror header font
+    //   - ROFontsTwo.ROArial*DS: crisp drop-shadowed menu/body font (zero low-res 9px pixel font!)
+    KFTitleFont = Font(DynamicLoadObject("KFFonts.KFBase02DS36", class'Font', True));
+    KFSubFont   = Font(DynamicLoadObject("KFFonts.KFBase02DS24", class'Font', True));
+    TitleFont   = Font(DynamicLoadObject("ROFontsTwo.ROArial24DS", class'Font', True));
+    KFBodyFont  = Font(DynamicLoadObject("ROFontsTwo.ROArial22DS", class'Font', True));
+    TextFont    = Font(DynamicLoadObject("ROFontsTwo.ROArial18DS", class'Font', True));
+    SmallFont   = Font(DynamicLoadObject("ROFontsTwo.ROArial14DS", class'Font', True));
+    TinyFont    = Font(DynamicLoadObject("ROFontsTwo.ROArial12DS", class'Font', True));
+    if (TextFont == None) TextFont = Font(DynamicLoadObject("ROFonts.ROBtsrmVr18", class'Font', True));
     if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadMenuFontStatic(0);
     if (TextFont == None) TextFont = class'HUDKillingFloor'.static.LoadSmallFontStatic(0);
     if (TextFont == None) return False;
     if (TitleFont == None) TitleFont = TextFont;
-    if (KFBodyFont == None) KFBodyFont = TextFont;
+    if (KFBodyFont == None) KFBodyFont = TitleFont;
     if (SmallFont == None) SmallFont = TextFont;
     if (TinyFont == None) TinyFont = SmallFont;
+    if (KFSubFont == None) KFSubFont = TitleFont;
+    if (KFTitleFont == None) KFTitleFont = KFSubFont;
+
     Surface = ScriptedTexture(Level.ObjectPool.AllocateObject(class'ScriptedTexture'));
     if (Surface == None) return False;
     White = new(None) class'ConstantColor'; White.Color = MakeColor(255, 255, 255);
@@ -81,8 +94,28 @@ simulated function bool Initialize(KFVRWeaponRig R)
     PanelMaterial = new(None) class'FinalBlend'; PanelMaterial.Material = Surface;
     PanelMaterial.FrameBufferBlending = FB_Overwrite; PanelMaterial.ZTest = True;
     PanelMaterial.ZWrite = True; PanelMaterial.TwoSided = True; Skins[0] = PanelMaterial;
-    KFBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thick_border", class'Texture', True));
-    KFThinBorderTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thin_border", class'Texture', True));
+
+    // Authentic 1:1 stock Killing Floor 1 textured menu chrome (KF_InterfaceArt_tex + InterfaceArt2_tex + KillingFloorHUD)
+    KFBorderTex         = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thick_border", class'Texture', True));
+    KFMedBorderTex      = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Med_border", class'Texture', True));
+    KFThinBorderTex     = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thin_border", class'Texture', True));
+    KFInnerBorderTex    = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Innerborder", class'Texture', True));
+    KFGrimeTex          = Texture(DynamicLoadObject("InterfaceArt2_tex.filmgrain.menu_grime", class'Texture', True));
+    KFButtonTex         = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Button", class'Texture', True));
+    KFButtonHoverTex    = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.button_Highlight", class'Texture', True));
+    KFButtonPressTex    = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.button_pressed", class'Texture', True));
+    KFButtonDisabledTex = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.button_Disabled", class'Texture', True));
+    KFItemBarTex        = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_bar", class'Texture', True));
+    KFItemBarHoverTex   = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_bar_Highlighted", class'Texture', True));
+    KFItemBarDisabledTex= Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_bar_Disabled", class'Texture', True));
+    KFItemBoxTex        = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_box", class'Texture', True));
+    KFItemBoxHoverTex   = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_box_Highlighted", class'Texture', True));
+    KFPerkBoxTex        = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Perk_box", class'Texture', True));
+    KFPerkBoxUnselTex   = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Perk_box_unselected", class'Texture', True));
+    KFTabTex            = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Tabdark", class'Texture', True));
+    KFTabBotTex         = Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Tabdark_Bottom", class'Texture', True));
+    KFLogoMat           = Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True));
+    KFLogoTex           = Texture(DynamicLoadObject("KillingFloorHUD.KFStart", class'Texture', True));
 
     // Rugged 3D Wrist PDA casing + 5 raised physical bezel buttons + wrist strap (wrist PDA only)
     if (Class == class'KFVRStatusDisplay')
@@ -125,40 +158,191 @@ simulated function bool Initialize(KFVRWeaponRig R)
     return True;
 }
 
+// Crisp 9-slice renderer matching stock UE2 GUIStyles: preserves sharp metal corners and
+// beveled edges of KF_InterfaceArt_tex.Menu.* textures at ANY button/box aspect ratio!
+simulated function Draw9Slice(ScriptedTexture Tex, Texture Src, int X, int Y, int W, int H, int SrcEdge, int DstEdge, color Tint)
+{
+    local int SU, SV, SE, DE, MidW, MidH, SMidU, SMidV;
+    if (Tex == None || Src == None || W <= 0 || H <= 0) return;
+    SU = Src.USize; SV = Src.VSize;
+    if (SU <= 0 || SV <= 0) return;
+    SE = Clamp(SrcEdge, 1, Min(SU / 3, SV / 3));
+    DE = Clamp(DstEdge, 1, Min(W / 3, H / 3));
+    MidW = W - DE * 2;
+    MidH = H - DE * 2;
+    SMidU = SU - SE * 2;
+    SMidV = SV - SE * 2;
+
+    // 4 sharp corners
+    Tex.DrawTile(X,          Y,          DE, DE, 0,       0,       SE, SE, Src, Tint);
+    Tex.DrawTile(X + W - DE, Y,          DE, DE, SU - SE, 0,       SE, SE, Src, Tint);
+    Tex.DrawTile(X,          Y + H - DE, DE, DE, 0,       SV - SE, SE, SE, Src, Tint);
+    Tex.DrawTile(X + W - DE, Y + H - DE, DE, DE, SU - SE, SV - SE, SE, SE, Src, Tint);
+    // Top / Bottom / Left / Right straight edges
+    if (MidW > 0)
+    {
+        Tex.DrawTile(X + DE, Y,          MidW, DE, SE, 0,       SMidU, SE, Src, Tint);
+        Tex.DrawTile(X + DE, Y + H - DE, MidW, DE, SE, SV - SE, SMidU, SE, Src, Tint);
+    }
+    if (MidH > 0)
+    {
+        Tex.DrawTile(X,          Y + DE, DE, MidH, 0,       SE, SE, SMidV, Src, Tint);
+        Tex.DrawTile(X + W - DE, Y + DE, DE, MidH, SU - SE, SE, SE, SMidV, Src, Tint);
+    }
+    // Center textured fill
+    if (MidW > 0 && MidH > 0)
+        Tex.DrawTile(X + DE, Y + DE, MidW, MidH, SE, SE, SMidU, SMidV, Src, Tint);
+}
+
+// 1:1 Stock Killing Floor 1 dark weathered-steel panel (Thick_border + subtle menu_grime + Thin_border divider)
 simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
 {
-    local color PanelBg, OuterRed, InnerRed, DarkSteel;
+    local color PanelBg, HeaderBg, FrameTint;
     if (Tex == None || White == None) return;
-    PanelBg   = MakeColor(12, 10, 11);
-    OuterRed  = MakeColor(178, 22, 26);
-    InnerRed  = MakeColor(118, 18, 22);
-    DarkSteel = MakeColor(26, 14, 15);
+    PanelBg   = MakeColor(18, 17, 17);
+    HeaderBg  = MakeColor(28, 22, 22);
+    FrameTint = MakeColor(218, 214, 206);
 
     Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
+    if (KFGrimeTex != None)
+        Tex.DrawTile(8, 8, W - 16, H - 16, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize, KFGrimeTex, MakeColor(44, 42, 40));
+    if (HeaderH > 20)
+    {
+        Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, 1, 1, White, HeaderBg);
+        if (KFGrimeTex != None)
+            Tex.DrawTile(14, 14, W - 28, HeaderH - 14, 0, 0, KFGrimeTex.USize, KFGrimeTex.VSize / 2, KFGrimeTex, MakeColor(54, 40, 38));
+    }
     if (KFBorderTex != None)
-        Tex.DrawTile(0, 0, W, H, 0, 0, KFBorderTex.USize, KFBorderTex.VSize, KFBorderTex, MakeColor(145, 72, 72));
-    Tex.DrawTile(16, 16, W - 32, H - 32, 0, 0, 1, 1, White, PanelBg);
-    Tex.DrawTile(16, 16, W - 32, HeaderH - 16, 0, 0, 1, 1, White, DarkSteel);
+        Draw9Slice(Tex, KFBorderTex, 0, 0, W, H, 28, 24, FrameTint);
+    else
+        Tex.DrawTile(0, 0, W, 6, 0, 0, 1, 1, White, MakeColor(148, 32, 30));
 
-    Tex.DrawTile(0, 0, W, 8, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(0, H - 8, W, 8, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(0, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 8, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
+    // Clean weathered divider line under header (1:1 KF1 crimson-steel trim, zero fake pixel brackets)
+    if (HeaderH > 20)
+    {
+        Tex.DrawTile(20, HeaderH - 1, W - 40, 2, 0, 0, 1, 1, White, MakeColor(156, 36, 32));
+        Tex.DrawTile(20, HeaderH + 1, W - 40, 1, 0, 0, 1, 1, White, MakeColor(62, 56, 52));
+    }
+}
 
-    Tex.DrawTile(14, 14, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(14, H - 17, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(14, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(W - 17, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
+// 1:1 Stock Killing Floor 1 textured steel button (Button / button_Highlight / button_pressed / button_Disabled)
+simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled, optional byte AccentKind)
+{
+    local Texture UseTex;
+    local color Tint;
+    if (Tex == None || White == None) return;
+    UseTex = KFButtonTex;
+    Tint = MakeColor(210, 206, 198);
+    if (bDisabled)
+    {
+        UseTex = KFButtonDisabledTex;
+        Tint = MakeColor(145, 142, 138);
+    }
+    else if (bHover)
+    {
+        UseTex = KFButtonHoverTex;
+        Tint = MakeColor(255, 242, 236);
+        if (AccentKind == 1) Tint = MakeColor(220, 255, 224); // subtle KF1 ready/go tint
+        else if (AccentKind == 2) Tint = MakeColor(255, 226, 184); // subtle amber tint
+    }
+    else if (bSelected)
+    {
+        UseTex = KFButtonPressTex;
+        Tint = MakeColor(235, 228, 212);
+        if (AccentKind == 1) Tint = MakeColor(186, 228, 192);
+    }
+    else
+    {
+        if (AccentKind == 1) Tint = MakeColor(176, 214, 182);
+        else if (AccentKind == 2) Tint = MakeColor(224, 200, 162);
+        else if (AccentKind == 3) Tint = MakeColor(224, 178, 174);
+    }
 
-    Tex.DrawTile(14, HeaderH, W - 28, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 70, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 22, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 70, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 22, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    if (UseTex != None)
+    {
+        Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
+    }
+    else
+    {
+        Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(74, 70, 66));
+        Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(32, 30, 30));
+    }
+    // Thin authentic KF1 blood-red left indicator bar on hover/active (never chunky 16px blocks)
+    if (bHover && !bDisabled)
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(206, 44, 38));
+    else if (bSelected && !bDisabled)
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(168, 188, 146));
+}
+
+// 1:1 Stock Killing Floor 1 list/trader item row (Item_box_bar / Highlighted / Disabled)
+simulated function DrawKFItemBar(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled)
+{
+    local Texture UseTex;
+    local color Tint;
+    if (Tex == None || White == None) return;
+    UseTex = KFItemBarTex;
+    Tint = MakeColor(210, 206, 198);
+    if (bDisabled)
+    {
+        UseTex = KFItemBarDisabledTex;
+        Tint = MakeColor(142, 138, 134);
+    }
+    else if (bHover)
+    {
+        UseTex = KFItemBarHoverTex;
+        Tint = MakeColor(255, 240, 234);
+    }
+    else if (bSelected)
+    {
+        UseTex = KFItemBarHoverTex;
+        Tint = MakeColor(208, 224, 196);
+    }
+    if (UseTex != None)
+        Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
+    else
+        DrawKFButton(Tex, X, Y, W, H, bHover, bSelected, bDisabled);
+    if (bHover && !bDisabled)
+        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(206, 44, 38));
+}
+
+// 1:1 Stock Killing Floor 1 framed section box (Innerborder / Thin_border / Item_box_box)
+simulated function DrawKFSectionBox(ScriptedTexture Tex, int X, int Y, int W, int H, optional int HeaderH, optional bool bHover, optional bool bSelected)
+{
+    local Texture UseTex;
+    local color Tint;
+    if (Tex == None || White == None) return;
+    Tex.DrawTile(X + 3, Y + 3, W - 6, H - 6, 0, 0, 1, 1, White, MakeColor(20, 19, 19));
+    if (HeaderH > 0)
+        Tex.DrawTile(X + 4, Y + 4, W - 8, HeaderH, 0, 0, 1, 1, White, MakeColor(36, 28, 26));
+    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(245, 230, 220); }
+    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(196, 222, 188); }
+    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(206, 202, 194); }
+    else { UseTex = KFInnerBorderTex; Tint = MakeColor(206, 202, 194); }
+    if (UseTex != None)
+    {
+        if (UseTex.USize >= 128) Draw9Slice(Tex, UseTex, X, Y, W, H, 16, 14, Tint);
+        else Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
+    }
+    if (HeaderH > 0)
+        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
+}
+
+simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bool bActive, bool bHover)
+{
+    local Texture UseTex;
+    local color Tint;
+    if (Tex == None) return;
+    if (bActive || bHover) UseTex = KFPerkBoxTex;
+    else UseTex = KFPerkBoxUnselTex;
+    Tint = MakeColor(196, 194, 186);
+    if (bActive) Tint = MakeColor(246, 236, 224);
+    if (bHover) Tint = MakeColor(255, 242, 234);
+    if (UseTex != None)
+        Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 8, Tint);
+    else
+        DrawKFButton(Tex, X, Y, W, H, bHover, bActive);
+    if (bActive)
+        Tex.DrawTile(X + 4, Y + H - 4, W - 8, 3, 0, 0, 1, 1, White, MakeColor(196, 40, 36));
 }
 
 simulated function color MakeColor(byte R, byte G, byte B)
@@ -169,26 +353,30 @@ simulated function color MakeColor(byte R, byte G, byte B)
 
 simulated function Font PickFittingFont(ScriptedTexture Tex, string Text, int MaxW, Font Preferred, out int OutW, out int OutH)
 {
-    local Font Candidates[5];
+    local Font Candidates[7];
     local int I, StartIdx;
-    Candidates[0] = TitleFont;
-    Candidates[1] = KFBodyFont;
-    Candidates[2] = TextFont;
-    Candidates[3] = SmallFont;
-    Candidates[4] = TinyFont;
-    StartIdx = 2;
-    if (Preferred == TitleFont) StartIdx = 0;
-    else if (Preferred == KFBodyFont) StartIdx = 1;
-    else if (Preferred == TextFont) StartIdx = 2;
-    else if (Preferred == SmallFont) StartIdx = 3;
-    else if (Preferred == TinyFont) StartIdx = 4;
-    for (I = StartIdx; I < 5; I++)
+    Candidates[0] = KFTitleFont;
+    Candidates[1] = KFSubFont;
+    Candidates[2] = TitleFont;
+    Candidates[3] = KFBodyFont;
+    Candidates[4] = TextFont;
+    Candidates[5] = SmallFont;
+    Candidates[6] = TinyFont;
+    StartIdx = 4;
+    if (Preferred == KFTitleFont) StartIdx = 0;
+    else if (Preferred == KFSubFont) StartIdx = 1;
+    else if (Preferred == TitleFont) StartIdx = 2;
+    else if (Preferred == KFBodyFont) StartIdx = 3;
+    else if (Preferred == TextFont) StartIdx = 4;
+    else if (Preferred == SmallFont) StartIdx = 5;
+    else if (Preferred == TinyFont) StartIdx = 6;
+    for (I = StartIdx; I < 7; I++)
     {
         if (Candidates[I] == None) continue;
         Tex.TextSize(Text, Candidates[I], OutW, OutH);
         if (OutW <= MaxW) return Candidates[I];
     }
-    for (I = 4; I >= 0; I--)
+    for (I = 6; I >= 0; I--)
     {
         if (Candidates[I] != None)
         {
@@ -1523,7 +1711,11 @@ simulated function Destroyed()
     if (WristBeamMat != None) { WristBeamMat.Material = None; WristBeamMat = None; }
     WristBeamColor = None;
     ChassisColor = None; StrapColor = None;
-    KFBorderTex = None; KFThinBorderTex = None;
+    KFBorderTex = None; KFMedBorderTex = None; KFThinBorderTex = None; KFInnerBorderTex = None; KFGrimeTex = None;
+    KFButtonTex = None; KFButtonHoverTex = None; KFButtonPressTex = None; KFButtonDisabledTex = None;
+    KFItemBarTex = None; KFItemBarHoverTex = None; KFItemBarDisabledTex = None;
+    KFItemBoxTex = None; KFItemBoxHoverTex = None; KFPerkBoxTex = None; KFPerkBoxUnselTex = None;
+    KFTabTex = None; KFTabBotTex = None; KFLogoTex = None; KFLogoMat = None;
     LastTraderShop = None;
     CachedBoss = None;
     if (TraderArrow != None) { TraderArrow.Destroy(); TraderArrow = None; }

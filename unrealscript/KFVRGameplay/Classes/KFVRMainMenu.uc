@@ -2687,41 +2687,10 @@ simulated function UpdateDisplay()
     bSelectPrevious = Down; bClosePrevious = CloseDown;
 }
 
-// Brighter Horzine crimson/slate panel chrome so the fixed Altar Main Menu stands out cleanly in the dark church!
+// Inherit 1:1 stock Killing Floor 1 textured weathered-steel panel (Thick_border + menu_grime + Thin_border)!
 simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int HeaderH)
 {
-    local color PanelBg, OuterRed, InnerRed, DarkSteel;
-    if (Tex == None || White == None) return;
-    PanelBg   = MakeColor(24, 20, 22);
-    OuterRed  = MakeColor(218, 36, 40);
-    InnerRed  = MakeColor(156, 30, 34);
-    DarkSteel = MakeColor(44, 22, 24);
-
-    Tex.DrawTile(0, 0, W, H, 0, 0, 1, 1, White, PanelBg);
-    if (KFBorderTex != None)
-        Tex.DrawTile(0, 0, W, H, 0, 0, KFBorderTex.USize, KFBorderTex.VSize, KFBorderTex, MakeColor(186, 98, 98));
-    Tex.DrawTile(16, 16, W - 32, H - 32, 0, 0, 1, 1, White, PanelBg);
-    Tex.DrawTile(16, 16, W - 32, HeaderH - 16, 0, 0, 1, 1, White, DarkSteel);
-
-    Tex.DrawTile(0, 0, W, 8, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(0, H - 8, W, 8, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(0, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 8, 0, 8, H, 0, 0, 1, 1, White, OuterRed);
-
-    Tex.DrawTile(14, 14, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(14, H - 17, W - 28, 3, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(14, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
-    Tex.DrawTile(W - 17, 14, 3, H - 28, 0, 0, 1, 1, White, InnerRed);
-
-    Tex.DrawTile(14, HeaderH, W - 28, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 70, 18, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 22, 18, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(18, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 70, H - 22, 52, 4, 0, 0, 1, 1, White, OuterRed);
-    Tex.DrawTile(W - 22, H - 58, 4, 40, 0, 0, 1, 1, White, OuterRed);
+    Super.DrawClassicKFPanel(Tex, W, H, HeaderH);
 }
 
 simulated function DrawCrosshair(ScriptedTexture Tex, color GoldCol)
@@ -2732,7 +2701,7 @@ simulated function DrawCrosshair(ScriptedTexture Tex, color GoldCol)
 simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
 {
     local int I, YPos, SecsLeft, RosterCount, PerkLv, LineH, MaxLines;
-    local color BorderRed, BrightRed, GreenEdge, GreenFill, AmberEdge, AmberFill, Fill, Edge, Accent, Ink, ValInk;
+    local color Crimson, Parchment, MutedInk, ReadyInk, AmberInk, Ink, ValInk;
     local string Labels[4], Vals[4], PlayerName, ReadyLabel, ModeTag, EffectsRaw, OtherPerk;
     local array<string> EffectLines;
     local Material Thumb, PIcon, Portrait;
@@ -2742,51 +2711,45 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     local class<KFVeterancyTypes> SelVet;
     local bool bCanHostEdit, bHasForceStart, bOtherReady;
 
-    BorderRed = MakeColor(148, 24, 28);
-    BrightRed = MakeColor(244, 54, 54);
-    GreenEdge = MakeColor(62, 218, 132);
-    GreenFill = MakeColor(18, 62, 36);
-    AmberEdge = MakeColor(246, 178, 56);
-    AmberFill = MakeColor(86, 44, 14);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
+    ReadyInk  = MakeColor(168, 218, 154);
+    AmberInk  = MakeColor(232, 198, 128);
     bCanHostEdit = CanEditHostMatchSettings(Level.NetMode);
     bHasForceStart = CanForceStartMatch(Level.NetMode);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 112);
-    DrawFittedText(Tex, 38, 12, 600, 26, "KILLING FLOOR 1  //  WEST LONDON CHURCH HUB", SmallFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 38, 14, 600, 24, "KILLING FLOOR  //  WEST LONDON CHURCH HUB", SmallFont, MutedInk);
     if (Level.NetMode == NM_ListenServer)
-        DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP HOST LOBBY", TitleFont, BrightRed);
+        DrawFittedText(Tex, 38, 40, 620, 60, "CO-OP HOST LOBBY", KFTitleFont, Crimson);
     else if (Level.NetMode == NM_Client)
-        DrawFittedText(Tex, 38, 42, 620, 56, "CO-OP MATCH LOBBY", TitleFont, BrightRed);
+        DrawFittedText(Tex, 38, 40, 620, 60, "CO-OP MATCH LOBBY", KFTitleFont, Crimson);
     else if (bLobbySandboxMode)
-        DrawFittedText(Tex, 38, 42, 620, 56, "SANDBOX / FIRING RANGE", TitleFont, GoldCol);
+        DrawFittedText(Tex, 38, 40, 620, 60, "SANDBOX / FIRING RANGE", KFTitleFont, AmberInk);
     else
-        DrawFittedText(Tex, 38, 42, 620, 56, "SOLO MATCH LOBBY", TitleFont, BrightRed);
+        DrawFittedText(Tex, 38, 40, 620, 60, "SOLO MATCH LOBBY", KFTitleFont, Crimson);
 
-    // Top-right Ready / Countdown Status Badge
+    // Top-right Ready / Countdown Status Badge (1:1 KF1 steel box)
     if (LobbyCountdown > 0.05)
     {
         SecsLeft = Max(1, int(LobbyCountdown + 0.99));
-        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, GreenEdge);
-        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, GreenFill);
-        DrawFittedText(Tex, 692, 30, 284, 52, "DEPLOYING (" $ SecsLeft $ "s)", KFBodyFont, MakeColor(235, 255, 240), True);
+        DrawKFButton(Tex, 680, 24, 308, 64, False, True, False, 1);
+        DrawFittedText(Tex, 692, 30, 284, 52, "DEPLOYING (" $ SecsLeft $ "s)", KFSubFont, MakeColor(240, 255, 236), True);
     }
     else if (bLobbyReady)
     {
-        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, GreenEdge);
-        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, GreenFill);
-        DrawFittedText(Tex, 692, 30, 284, 52, "READY  (WAITING)", KFBodyFont, MakeColor(235, 255, 240), True);
+        DrawKFButton(Tex, 680, 24, 308, 64, False, True, False, 1);
+        DrawFittedText(Tex, 692, 30, 284, 52, "READY  (WAITING)", KFSubFont, MakeColor(240, 255, 236), True);
     }
     else
     {
-        Tex.DrawTile(680, 24, 308, 64, 0, 0, 1, 1, White, BorderRed);
-        Tex.DrawTile(684, 28, 300, 56, 0, 0, 1, 1, White, MakeColor(34, 14, 16));
-        DrawFittedText(Tex, 692, 30, 284, 52, "WAITING TO READY", KFBodyFont, GoldCol, True);
+        DrawKFSectionBox(Tex, 680, 24, 308, 64);
+        DrawFittedText(Tex, 692, 30, 284, 52, "WAITING TO READY", KFSubFont, AmberInk, True);
     }
 
     // LEFT TOP: Squad Roster Box (X=36..492, Y=124..340)
-    Tex.DrawTile(36, 124, 456, 216, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(39, 127, 450, 210, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
-    Tex.DrawTile(39, 127, 450, 34, 0, 0, 1, 1, White, MakeColor(48, 16, 18));
+    DrawKFSectionBox(Tex, 36, 124, 456, 216, 36);
 
     RosterCount = 1;
     PlayerName = "SURVIVOR";
@@ -2795,15 +2758,15 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     if (Level.NetMode == NM_ListenServer) ModeTag = "SQUAD ROSTER  (HOSTING CO-OP)";
     else if (Level.NetMode == NM_Client) ModeTag = "SQUAD ROSTER  (CO-OP CLIENT)";
     else ModeTag = "SQUAD ROSTER  (SOLO 1/1)";
-    DrawFittedText(Tex, 50, 128, 430, 32, ModeTag, SmallFont, GoldCol);
+    DrawFittedText(Tex, 50, 130, 430, 32, ModeTag, SmallFont, AmberInk);
 
     // Row 0: Local VR Player
-    Tex.DrawTile(46, 168, 436, 38, 0, 0, 1, 1, White, MakeColor(28, 20, 22));
-    DrawFittedText(Tex, 54, 170, 192, 34, PlayerName, SmallFont, MakeColor(246, 246, 250));
-    DrawFittedText(Tex, 248, 170, 124, 34, ShortPerkNameAt(MenuPerkIndex), TinyFont, GoldCol, True);
-    if (bLobbyReady) { ReadyLabel = "READY"; Ink = GreenEdge; }
-    else { ReadyLabel = "NOT READY"; Ink = MakeColor(225, 92, 86); }
-    DrawFittedText(Tex, 374, 170, 102, 34, ReadyLabel, TinyFont, Ink, False, True);
+    DrawKFItemBar(Tex, 46, 168, 436, 38, False, bLobbyReady);
+    DrawFittedText(Tex, 56, 170, 190, 34, PlayerName, SmallFont, MakeColor(242, 242, 234));
+    DrawFittedText(Tex, 248, 170, 124, 34, ShortPerkNameAt(MenuPerkIndex), SmallFont, AmberInk, True);
+    if (bLobbyReady) { ReadyLabel = "READY"; Ink = ReadyInk; }
+    else { ReadyLabel = "NOT READY"; Ink = MakeColor(208, 92, 86); }
+    DrawFittedText(Tex, 374, 170, 100, 34, ReadyLabel, SmallFont, Ink, False, True);
 
     // Connected Co-op Teammates (live Ready status from replicated KFVRBodyReplica / PRI!)
     if (Level.GRI != None)
@@ -2826,27 +2789,24 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
             if (OtherKFPRI != None && OtherKFPRI.ClientVeteranSkill != None)
                 OtherPerk = ShortPerkNameAt(PerkIndexOf(OtherKFPRI.ClientVeteranSkill));
             YPos = 168 + RosterCount * 40;
-            Tex.DrawTile(46, YPos, 436, 36, 0, 0, 1, 1, White, MakeColor(22, 18, 20));
-            DrawFittedText(Tex, 54, YPos + 2, 192, 32, Caps(PRI.PlayerName), SmallFont, MakeColor(218, 222, 230));
-            if (OtherPerk != "") DrawFittedText(Tex, 248, YPos + 2, 124, 32, OtherPerk, TinyFont, MakeColor(200, 186, 140), True);
-            if (bOtherReady) DrawFittedText(Tex, 374, YPos + 2, 102, 32, "READY", TinyFont, GreenEdge, False, True);
-            else DrawFittedText(Tex, 374, YPos + 2, 102, 32, "NOT READY", TinyFont, MakeColor(210, 118, 112), False, True);
+            DrawKFItemBar(Tex, 46, YPos, 436, 36, False, bOtherReady);
+            DrawFittedText(Tex, 56, YPos + 2, 190, 32, Caps(PRI.PlayerName), SmallFont, Parchment);
+            if (OtherPerk != "") DrawFittedText(Tex, 248, YPos + 2, 124, 32, OtherPerk, SmallFont, AmberInk, True);
+            if (bOtherReady) DrawFittedText(Tex, 374, YPos + 2, 100, 32, "READY", SmallFont, ReadyInk, False, True);
+            else DrawFittedText(Tex, 374, YPos + 2, 100, 32, "NOT READY", SmallFont, MakeColor(196, 114, 108), False, True);
             RosterCount++;
         }
     }
     if (RosterCount == 1)
     {
         if (Level.NetMode == NM_ListenServer)
-            DrawFittedText(Tex, 54, 232, 420, 88, "CO-OP LOBBY LIVE! FRIENDS CAN JOIN THIS CHURCH HUB NOW VIA IP OR LAUNCHER", TinyFont, MakeColor(148, 226, 182), True);
+            DrawFittedText(Tex, 54, 232, 420, 88, "CO-OP LOBBY LIVE! FRIENDS CAN JOIN THIS CHURCH HUB VIA IP OR LAUNCHER", SmallFont, ReadyInk, True);
         else
-            DrawFittedText(Tex, 54, 232, 420, 88, "FREE TRADER BEHIND YOU  |  3D RIG ALCOVE LEFT  |  FIRING RANGE RIGHT", TinyFont, MakeColor(178, 184, 196), True);
+            DrawFittedText(Tex, 54, 232, 420, 88, "FREE TRADER BEHIND YOU  |  3D RIG ALCOVE LEFT  |  FIRING RANGE RIGHT", SmallFont, MutedInk, True);
     }
 
     // LEFT MIDDLE: Compact Clickable Map Select Card (X=36..492, Y=354..538)
-    Edge = BorderRed; Fill = MakeColor(20, 14, 16);
-    if (HoverRow == 5 && bCanHostEdit) { Edge = GoldCol; Fill = MakeColor(116, 20, 24); }
-    Tex.DrawTile(36, 354, 456, 184, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(39, 357, 450, 178, 0, 0, 1, 1, White, Fill);
+    DrawKFSectionBox(Tex, 36, 354, 456, 184, 0, HoverRow == 5 && bCanHostEdit);
     if (InstalledMaps.Length == 0) LoadMapList();
     Thumb = None;
     if (MapIndex >= 0 && MapIndex < DynMapThumbnails.Length && InstalledMaps[MapIndex] ~= CurrentMapName())
@@ -2863,20 +2823,20 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     }
     else
     {
-        Tex.DrawTile(46, 366, 248, 160, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
-        DrawFittedText(Tex, 54, 420, 232, 48, CurrentMapName(), SmallFont, MakeColor(180, 128, 128), True);
+        Tex.DrawTile(46, 366, 248, 160, 0, 0, 1, 1, White, MakeColor(16, 15, 15));
+        DrawFittedText(Tex, 54, 420, 232, 48, CurrentMapName(), SmallFont, MutedInk, True);
     }
     if (CurrentMapKind() == 2)
-        DrawFittedText(Tex, 304, 372, 176, 26, "CUSTOM MAP", TinyFont, AmberEdge);
+        DrawFittedText(Tex, 304, 372, 176, 26, "CUSTOM MAP", SmallFont, AmberInk);
     else if (CurrentMapKind() == 1 || IsObjectiveMapName(CurrentMapName()))
-        DrawFittedText(Tex, 304, 372, 176, 26, "OBJECTIVE MAP", TinyFont, MakeColor(88, 212, 248));
+        DrawFittedText(Tex, 304, 372, 176, 26, "OBJECTIVE MAP", SmallFont, MakeColor(164, 198, 214));
     else
-        DrawFittedText(Tex, 304, 372, 176, 26, "SELECTED MAP", TinyFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 304, 404, 176, 56, CurrentMapName(), KFBodyFont, MakeColor(255, 255, 255));
+        DrawFittedText(Tex, 304, 372, 176, 26, "SELECTED MAP", SmallFont, MutedInk);
+    DrawFittedText(Tex, 304, 404, 176, 56, CurrentMapName(), KFSubFont, MakeColor(246, 246, 238));
     if (bCanHostEdit)
-        DrawFittedText(Tex, 304, 482, 176, 38, "CHANGE MAP >", SmallFont, GoldCol);
+        DrawFittedText(Tex, 304, 482, 176, 38, "CHANGE MAP >", TextFont, AmberInk);
     else
-        DrawFittedText(Tex, 304, 482, 176, 38, "[HOST SELECTS]", TinyFont, MakeColor(148, 142, 146));
+        DrawFittedText(Tex, 304, 482, 176, 38, "[HOST SELECTS]", SmallFont, MutedInk);
 
     // LEFT BOTTOM: 4 Crisp Setup Rows (X=36..492, Y=552..846, pitch 74, height 64)
     Labels[0] = "DIFFICULTY";
@@ -2899,66 +2859,54 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     for (I = 0; I < 4; I++)
     {
         YPos = 552 + I * 74;
-        Fill = MakeColor(22, 16, 18); Edge = MakeColor(118, 22, 26); Accent = MakeColor(176, 28, 32);
-        Ink = MakeColor(216, 214, 218); ValInk = MakeColor(255, 242, 224);
+        Ink = Parchment; ValInk = MakeColor(242, 238, 224);
         if (!bCanHostEdit && I < 2)
         {
-            Fill = MakeColor(16, 14, 16); Edge = MakeColor(66, 28, 30); Accent = MakeColor(74, 34, 36);
-            Ink = MakeColor(146, 142, 148); ValInk = MakeColor(168, 164, 170);
+            DrawKFItemBar(Tex, 36, YPos, 456, 64, False, False, True);
+            Ink = MutedInk; ValInk = MutedInk;
         }
-        else if (HoverRow == I)
+        else
         {
-            Fill = MakeColor(148, 24, 28); Edge = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
+            DrawKFItemBar(Tex, 36, YPos, 456, 64, HoverRow == I);
+            if (HoverRow == I) { Ink = MakeColor(255, 255, 255); ValInk = AmberInk; }
         }
-        Tex.DrawTile(36, YPos, 456, 64, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(39, YPos + 3, 450, 58, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(39, YPos + 3, 10, 58, 0, 0, 1, 1, White, Accent);
-        DrawFittedText(Tex, 56, YPos + 4, 142, 56, Labels[I], SmallFont, Ink);
-        DrawFittedText(Tex, 200, YPos + 4, 278, 56, Vals[I], SmallFont, ValInk, False, True);
+        DrawFittedText(Tex, 54, YPos + 4, 154, 56, Labels[I], TextFont, Ink);
+        DrawFittedText(Tex, 210, YPos + 4, 268, 56, Vals[I], TextFont, ValInk, False, True);
     }
 
     // RIGHT TOP + MIDDLE: EXPANDED SURVIVOR PORTRAIT + BASE-GAME CLASS STAT BOOSTS PANEL (X=508..988, Y=124..686)
-    Edge = BorderRed; Fill = MakeColor(18, 14, 16);
-    if (HoverRow == 10) { Edge = GoldCol; }
-    Tex.DrawTile(508, 124, 480, 562, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(511, 127, 474, 556, 0, 0, 1, 1, White, Fill);
+    DrawKFSectionBox(Tex, 508, 124, 480, 562, 38, HoverRow == 10);
+    DrawFittedText(Tex, 524, 130, 286, 32, "SURVIVOR & PERK BONUSES", SmallFont, AmberInk);
+    DrawFittedText(Tex, 814, 130, 160, 32, "GALLERY >", SmallFont, AmberInk, False, True);
 
-    // Portrait & Survivor Header Bar (clickable -> Character Gallery)
-    if (HoverRow == 10) Tex.DrawTile(511, 127, 474, 36, 0, 0, 1, 1, White, MakeColor(136, 22, 26));
-    else Tex.DrawTile(511, 127, 474, 36, 0, 0, 1, 1, White, MakeColor(48, 16, 18));
-    DrawFittedText(Tex, 524, 129, 286, 32, "SURVIVOR & PERK BONUSES", SmallFont, GoldCol);
-    DrawFittedText(Tex, 814, 129, 160, 32, "GALLERY >", TinyFont, GoldCol, False, True);
-
-    // Framed Official KF1 Character Portrait (native 256x512 aspect -> 126x162)
-    Tex.DrawTile(522, 172, 132, 166, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(525, 175, 126, 160, 0, 0, 1, 1, White, MakeColor(14, 12, 14));
+    // Framed Official KF1 Character Portrait (native 256x512 aspect -> 126x160)
+    DrawKFSectionBox(Tex, 522, 172, 132, 166, 0, HoverRow == 10);
     Portrait = CurrentCharacterPortrait();
     if (Portrait != None && Portrait.MaterialUSize() > 0 && Portrait.MaterialVSize() > 0)
-        Tex.DrawTile(525, 175, 126, 160, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
+        Tex.DrawTile(526, 176, 124, 158, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
     else
-        DrawFittedText(Tex, 529, 228, 118, 52, CurrentCharacterLabel(), TinyFont, MakeColor(180, 140, 140), True);
+        DrawFittedText(Tex, 529, 228, 118, 52, CurrentCharacterLabel(), SmallFont, MutedInk, True);
 
     // Survivor Name + Perk Icon + Class Name + Level Badge
     PerkLv = CurrentPerkLevelFor(MenuPerkIndex);
     SelVet = PerkClassAt(MenuPerkIndex);
-    DrawFittedText(Tex, 666, 172, 306, 38, CurrentCharacterLabel(), KFBodyFont, GoldCol);
+    DrawFittedText(Tex, 666, 172, 306, 38, CurrentCharacterLabel(), KFSubFont, AmberInk);
 
     PIcon = PerkIcons[Clamp(MenuPerkIndex, 0, 6)];
     if (PerkLv >= 6 && PerkGoldIcons[Clamp(MenuPerkIndex, 0, 6)] != None)
         PIcon = PerkGoldIcons[Clamp(MenuPerkIndex, 0, 6)];
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
-        Tex.DrawTile(666, 218, 56, 56, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 242, 242));
-    DrawFittedText(Tex, 730, 216, 242, 34, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(255, 255, 255));
-    DrawFittedText(Tex, 730, 252, 242, 26, "PERK LEVEL " $ PerkLv, SmallFont, GoldCol);
+        Tex.DrawTile(666, 218, 56, 56, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 248, 244));
+    DrawFittedText(Tex, 730, 216, 242, 34, PerkNameAt(MenuPerkIndex), KFBodyFont, MakeColor(246, 246, 238));
+    DrawFittedText(Tex, 730, 252, 242, 26, "PERK LEVEL " $ PerkLv, SmallFont, AmberInk);
 
-    Tex.DrawTile(666, 286, 306, 46, 0, 0, 1, 1, White, MakeColor(32, 16, 18));
-    DrawFittedText(Tex, 676, 290, 286, 38, "CLICK PORTRAIT TO CHANGE SKIN", TinyFont, MakeColor(208, 198, 200), True);
+    DrawKFItemBar(Tex, 666, 288, 306, 44, HoverRow == 10);
+    DrawFittedText(Tex, 676, 290, 286, 40, "CLICK PORTRAIT TO CHANGE SKIN", SmallFont, Parchment, True);
 
     // Base-Game Class Stat Boosts Box (X=520..976, Y=348..674)
-    Tex.DrawTile(520, 346, 456, 2, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(520, 354, 456, 30, 0, 0, 1, 1, White, MakeColor(36, 14, 16));
-    DrawFittedText(Tex, 530, 355, 436, 28, "CLASS STAT BOOSTS  (LV " $ PerkLv $ ")", TinyFont, GoldCol);
+    Tex.DrawTile(520, 346, 456, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
+    Tex.DrawTile(520, 352, 456, 30, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
+    DrawFittedText(Tex, 530, 353, 436, 28, "CLASS STAT BOOSTS  (LV " $ PerkLv $ ")", SmallFont, AmberInk);
 
     EffectsRaw = "";
     if (SelVet != None) EffectsRaw = SelVet.default.LevelEffects[Clamp(PerkLv, 0, 6)];
@@ -2970,99 +2918,73 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
         for (I = 0; I < MaxLines; I++)
         {
             YPos = 390 + I * LineH;
-            Tex.DrawTile(526, YPos + (LineH / 2) - 4, 8, 8, 0, 0, 1, 1, White, BrightRed);
-            if (MaxLines <= 7) DrawFittedText(Tex, 542, YPos, 430, LineH - 2, EffectLines[I], SmallFont, MakeColor(242, 244, 248));
-            else DrawFittedText(Tex, 542, YPos, 430, LineH - 2, EffectLines[I], TinyFont, MakeColor(242, 244, 248));
+            Tex.DrawTile(526, YPos + (LineH / 2) - 3, 6, 6, 0, 0, 1, 1, White, Crimson);
+            if (MaxLines <= 7) DrawFittedText(Tex, 540, YPos, 432, LineH - 2, EffectLines[I], SmallFont, Parchment);
+            else DrawFittedText(Tex, 540, YPos, 432, LineH - 2, EffectLines[I], TinyFont, Parchment);
         }
     }
     else
     {
-        DrawFittedText(Tex, 532, 420, 432, 40, "SELECT A CLASS TO VIEW PERK BONUSES", SmallFont, MakeColor(178, 178, 184), True);
+        DrawFittedText(Tex, 532, 420, 432, 40, "SELECT A CLASS TO VIEW PERK BONUSES", SmallFont, MutedInk, True);
     }
 
     // RIGHT BOTTOM: READY UP (+ HOST FORCE START ON LISTEN SERVER!) (X=508..988, Y=700..842)
     if (bHasForceStart)
     {
-        // Left half: Host READY UP / UNREADY (X=508..740, width 232)
+        DrawKFButton(Tex, 508, 700, 232, 142, HoverRow == 6, bLobbyReady, False, 1);
         if (bLobbyReady)
         {
-            Fill = MakeColor(24, 112, 66); Edge = GoldCol; Ink = MakeColor(255, 255, 255);
-            if (HoverRow == 6) Fill = MakeColor(156, 36, 36);
-            Tex.DrawTile(508, 700, 232, 142, 0, 0, 1, 1, White, Edge);
-            Tex.DrawTile(512, 704, 224, 134, 0, 0, 1, 1, White, Fill);
             if (LobbyCountdown > 0.05)
-                DrawFittedText(Tex, 518, 718, 212, 54, "START IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "s", KFBodyFont, Ink, True);
+                DrawFittedText(Tex, 518, 718, 212, 54, "START IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "s", KFSubFont, MakeColor(255, 255, 255), True);
             else
-                DrawFittedText(Tex, 518, 718, 212, 54, "READY!", TitleFont, Ink, True);
-            DrawFittedText(Tex, 518, 780, 212, 40, "CLICK TO UNREADY", TinyFont, GoldCol, True);
+                DrawFittedText(Tex, 518, 718, 212, 54, "READY!", KFTitleFont, MakeColor(255, 255, 255), True);
+            DrawFittedText(Tex, 518, 780, 212, 40, "CLICK TO UNREADY", SmallFont, AmberInk, True);
         }
         else
         {
-            Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(240, 255, 244);
-            if (HoverRow == 6) { Fill = MakeColor(32, 142, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-            Tex.DrawTile(508, 700, 232, 142, 0, 0, 1, 1, White, Edge);
-            Tex.DrawTile(512, 704, 224, 134, 0, 0, 1, 1, White, Fill);
-            DrawFittedText(Tex, 518, 718, 212, 56, "READY UP", TitleFont, Ink, True);
-            DrawFittedText(Tex, 518, 780, 212, 40, "WAIT FOR SQUAD", TinyFont, MakeColor(192, 245, 212), True);
+            DrawFittedText(Tex, 518, 718, 212, 56, "READY UP", KFTitleFont, ReadyInk, True);
+            DrawFittedText(Tex, 518, 780, 212, 40, "WAIT FOR SQUAD", SmallFont, Parchment, True);
         }
 
-        // Right half: Host FORCE START (X=752..988, width 236)
-        Fill = AmberFill; Edge = AmberEdge; Ink = MakeColor(255, 244, 216);
-        if (HoverRow == 11) { Fill = MakeColor(178, 34, 34); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(752, 700, 236, 142, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(756, 704, 228, 134, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 762, 718, 216, 56, "FORCE START", KFBodyFont, Ink, True);
-        DrawFittedText(Tex, 762, 780, 216, 40, "START IMMEDIATELY", TinyFont, GoldCol, True);
+        DrawKFButton(Tex, 752, 700, 236, 142, HoverRow == 11, False, False, 2);
+        DrawFittedText(Tex, 762, 718, 216, 56, "FORCE START", KFSubFont, AmberInk, True);
+        DrawFittedText(Tex, 762, 780, 216, 40, "START IMMEDIATELY", SmallFont, Parchment, True);
     }
     else
     {
-        // Full-width READY UP / UNREADY (Solo or Co-op Client)
+        DrawKFButton(Tex, 508, 700, 480, 142, HoverRow == 6, bLobbyReady, False, 1);
         if (bLobbyReady)
         {
-            Fill = MakeColor(24, 112, 66); Edge = GoldCol; Ink = MakeColor(255, 255, 255);
-            if (HoverRow == 6) Fill = MakeColor(156, 36, 36);
-            Tex.DrawTile(508, 700, 480, 142, 0, 0, 1, 1, White, Edge);
-            Tex.DrawTile(512, 704, 472, 134, 0, 0, 1, 1, White, Fill);
             if (LobbyCountdown > 0.05)
-                DrawFittedText(Tex, 522, 716, 452, 62, "STARTING IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "...", TitleFont, Ink, True);
+                DrawFittedText(Tex, 522, 716, 452, 62, "STARTING IN " $ Max(1, int(LobbyCountdown + 0.99)) $ "...", KFTitleFont, MakeColor(255, 255, 255), True);
             else
-                DrawFittedText(Tex, 522, 716, 452, 62, "READY  (WAITING)", TitleFont, Ink, True);
-            DrawFittedText(Tex, 522, 784, 452, 38, "CLICK AGAIN TO UNREADY", SmallFont, GoldCol, True);
+                DrawFittedText(Tex, 522, 716, 452, 62, "READY  (WAITING)", KFTitleFont, MakeColor(255, 255, 255), True);
+            DrawFittedText(Tex, 522, 784, 452, 38, "CLICK AGAIN TO UNREADY", SmallFont, AmberInk, True);
         }
         else
         {
-            Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(240, 255, 244);
-            if (HoverRow == 6) { Fill = MakeColor(32, 142, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-            Tex.DrawTile(508, 700, 480, 142, 0, 0, 1, 1, White, Edge);
-            Tex.DrawTile(512, 704, 472, 134, 0, 0, 1, 1, White, Fill);
-            DrawFittedText(Tex, 522, 716, 452, 62, "READY UP", TitleFont, Ink, True);
+            DrawFittedText(Tex, 522, 716, 452, 62, "READY UP", KFTitleFont, ReadyInk, True);
             if (Level.NetMode == NM_Client)
-                DrawFittedText(Tex, 522, 784, 452, 38, "MARK READY FOR HOST TO LAUNCH", SmallFont, MakeColor(192, 245, 212), True);
+                DrawFittedText(Tex, 522, 784, 452, 38, "MARK READY FOR HOST TO LAUNCH", SmallFont, Parchment, True);
             else
-                DrawFittedText(Tex, 522, 784, 452, 38, "LOCK IN LOADOUT + DEPLOY", SmallFont, MakeColor(192, 245, 212), True);
+                DrawFittedText(Tex, 522, 784, 452, 38, "LOCK IN LOADOUT + DEPLOY", SmallFont, Parchment, True);
         }
     }
 
     // BOTTOM 3 NAVIGATION BUTTONS (Y=860..958)
-    Fill = MakeColor(38, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 224, 224);
-    if (HoverRow == 7) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(36, 860, 300, 98, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(39, 863, 294, 92, 0, 0, 1, 1, White, Fill);
-    if (LobbyReturnScreen == SCR_PAUSE) DrawFittedText(Tex, 48, 866, 276, 86, "< PAUSE MENU", KFBodyFont, Ink, True);
-    else DrawFittedText(Tex, 48, 866, 276, 86, "< MAIN MENU", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 36, 860, 300, 98, HoverRow == 7, False, False, 3);
+    Ink = Parchment; if (HoverRow == 7) Ink = MakeColor(255, 255, 255);
+    if (LobbyReturnScreen == SCR_PAUSE) DrawFittedText(Tex, 48, 866, 276, 86, "< PAUSE MENU", KFSubFont, Ink, True);
+    else DrawFittedText(Tex, 48, 866, 276, 86, "< MAIN MENU", KFSubFont, Ink, True);
 
-    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(232, 236, 242);
-    if (HoverRow == 8) { Fill = MakeColor(148, 24, 28); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(362, 860, 300, 98, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(365, 863, 294, 92, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 374, 866, 276, 86, "OPTIONS  >", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 362, 860, 300, 98, HoverRow == 8);
+    Ink = Parchment; if (HoverRow == 8) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 374, 866, 276, 86, "OPTIONS  >", KFSubFont, Ink, True);
 
-    Fill = MakeColor(14, 36, 48); Edge = MakeColor(48, 184, 232); Ink = MakeColor(222, 248, 255);
-    if (HoverRow == 9) { Fill = MakeColor(22, 78, 106); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(688, 860, 300, 98, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(691, 863, 294, 92, 0, 0, 1, 1, White, Fill);
-    if (bChurchHubFixed) DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG ALCOVE", KFBodyFont, Ink, True);
-    else DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG EDITOR", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 688, 860, 300, 98, HoverRow == 9);
+    Ink = Parchment; if (HoverRow == 9) Ink = MakeColor(255, 255, 255);
+    if (bChurchHubFixed) DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG ALCOVE", KFSubFont, Ink, True);
+    else DrawFittedText(Tex, 700, 866, 276, 86, "3D RIG EDITOR", KFSubFont, Ink, True);
 
     DrawCrosshair(Tex, GoldCol);
 }
@@ -3070,17 +2992,19 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
 simulated function DrawOptionsListScreen(ScriptedTexture Tex, color GoldCol)
 {
     local int I, ItemIdx, Total, MaxScr, YPos, ThumbY, ThumbH, TrackH;
-    local color BorderRed, Fill, Edge, Accent, Ink, ValInk;
+    local color Crimson, Parchment, MutedInk, Ink, ValInk;
     local float Frac;
 
-    BorderRed = MakeColor(138, 24, 28);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
     Total = CategoryItemCount(OptionsCategory);
     OptionsScroll = ClampScrollOffset(OptionsScroll, Total, OPTIONS_VISIBLE_ROWS);
     MaxScr = Max(0, Total - OPTIONS_VISIBLE_ROWS);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 178);
-    DrawFittedText(Tex, 44, 20, 936, 28, "OPTIONS  //  SHOWING " $ (OptionsScroll + 1) $ "-" $ Min(Total, OptionsScroll + OPTIONS_VISIBLE_ROWS) $ " OF " $ Total, SmallFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 44, 52, 936, 56, CategoryTitleAt(OptionsCategory), TitleFont, MakeColor(244, 52, 54));
+    DrawFittedText(Tex, 44, 20, 936, 28, "OPTIONS  //  SHOWING " $ (OptionsScroll + 1) $ "-" $ Min(Total, OptionsScroll + OPTIONS_VISIBLE_ROWS) $ " OF " $ Total, SmallFont, MutedInk);
+    DrawFittedText(Tex, 44, 52, 936, 58, CategoryTitleAt(OptionsCategory), KFTitleFont, Crimson);
     DrawFittedText(Tex, 44, 118, 936, 38, "USE ^ / v OR RIGHT THUMBSTICK TO SCROLL  |  CHANGES SAVE LIVE", TextFont, GoldCol);
 
     for (I = 0; I < OPTIONS_VISIBLE_ROWS; I++)
@@ -3089,63 +3013,44 @@ simulated function DrawOptionsListScreen(ScriptedTexture Tex, color GoldCol)
         YPos = 204 + I * 120;
         if (ItemIdx >= Total) continue;
 
-        Fill = MakeColor(22, 16, 18); Edge = MakeColor(118, 22, 26); Accent = MakeColor(172, 28, 32);
-        Ink = MakeColor(220, 218, 222); ValInk = MakeColor(255, 242, 222);
-        if (HoverRow == I)
-        {
-            Fill = MakeColor(148, 24, 28); Edge = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
-        }
-        Tex.DrawTile(38, YPos, 836, 104, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(41, YPos + 3, 830, 98, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(41, YPos + 3, 14, 98, 0, 0, 1, 1, White, Accent);
-        DrawFittedText(Tex, 70, YPos + 6, 386, 92, OptionItemLabel(OptionsCategory, ItemIdx), KFBodyFont, Ink);
-        DrawFittedText(Tex, 464, YPos + 6, 392, 92, OptionItemValue(OptionsCategory, ItemIdx), KFBodyFont, ValInk, False, True);
+        DrawKFItemBar(Tex, 38, YPos, 836, 104, HoverRow == I);
+        Ink = Parchment; ValInk = MakeColor(242, 236, 214);
+        if (HoverRow == I) { Ink = MakeColor(255, 255, 255); ValInk = GoldCol; }
+        DrawFittedText(Tex, 66, YPos + 6, 390, 92, OptionItemLabel(OptionsCategory, ItemIdx), KFBodyFont, Ink);
+        DrawFittedText(Tex, 462, YPos + 6, 394, 92, OptionItemValue(OptionsCategory, ItemIdx), KFBodyFont, ValInk, False, True);
     }
 
     // Right-edge Scroll Rail (X=892..986, Y=204..792)
-    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
-    if (OptionsScroll <= 0) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverRow == 10) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(892, 204, 94, 96, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(895, 207, 88, 90, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 898, 210, 82, 84, "^", TitleFont, Ink, True);
+    DrawKFButton(Tex, 892, 204, 94, 96, HoverRow == 10 && OptionsScroll > 0, False, OptionsScroll <= 0);
+    Ink = Parchment; if (OptionsScroll <= 0) Ink = MutedInk; else if (HoverRow == 10) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 898, 210, 82, 84, "^", KFTitleFont, Ink, True);
 
-    // Track & proportional scroll thumb (Y=314..682)
     TrackH = 368;
-    Tex.DrawTile(922, 314, 34, TrackH, 0, 0, 1, 1, White, MakeColor(28, 16, 18));
+    DrawKFSectionBox(Tex, 922, 314, 34, TrackH);
     if (MaxScr > 0)
     {
         ThumbH = Max(76, int(float(TrackH) * (float(OPTIONS_VISIBLE_ROWS) / float(Total))));
         Frac = float(OptionsScroll) / float(MaxScr);
         ThumbY = 314 + int(Frac * float(TrackH - ThumbH));
-        Tex.DrawTile(924, ThumbY, 30, ThumbH, 0, 0, 1, 1, White, MakeColor(204, 38, 42));
-        Tex.DrawTile(928, ThumbY + 4, 22, ThumbH - 8, 0, 0, 1, 1, White, GoldCol);
+        DrawKFButton(Tex, 924, ThumbY, 30, ThumbH, False, True, False, 3);
     }
     else
     {
-        Tex.DrawTile(924, 318, 30, TrackH - 8, 0, 0, 1, 1, White, MakeColor(78, 26, 30));
+        Tex.DrawTile(926, 320, 26, TrackH - 12, 0, 0, 1, 1, White, MakeColor(66, 52, 50));
     }
 
-    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
-    if (OptionsScroll >= MaxScr) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverRow == 11) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(892, 696, 94, 96, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(895, 699, 88, 90, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 898, 702, 82, 84, "v", TitleFont, Ink, True);
+    DrawKFButton(Tex, 892, 696, 94, 96, HoverRow == 11 && OptionsScroll < MaxScr, False, OptionsScroll >= MaxScr);
+    Ink = Parchment; if (OptionsScroll >= MaxScr) Ink = MutedInk; else if (HoverRow == 11) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 898, 702, 82, 84, "v", KFTitleFont, Ink, True);
 
     // Bottom Navigation Bar (Y=846..952)
-    Fill = MakeColor(28, 16, 18); Edge = BorderRed; Ink = MakeColor(236, 232, 236);
-    if (HoverRow == 20) { Fill = MakeColor(148, 24, 28); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(38, 846, 458, 106, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(41, 849, 452, 100, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 56, 854, 422, 90, "< OPTIONS CATEGORIES", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 38, 846, 458, 106, HoverRow == 20);
+    Ink = Parchment; if (HoverRow == 20) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 56, 854, 422, 90, "< OPTIONS CATEGORIES", KFSubFont, Ink, True);
 
-    Fill = MakeColor(44, 16, 18); Edge = BorderRed; Ink = MakeColor(246, 224, 224);
-    if (HoverRow == 21) { Fill = MakeColor(172, 28, 32); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(528, 846, 458, 106, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(531, 849, 452, 100, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 546, 854, 422, 90, "< BACK TO MENU", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 528, 846, 458, 106, HoverRow == 21, False, False, 3);
+    Ink = Parchment; if (HoverRow == 21) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 546, 854, 422, 90, "< BACK TO MENU", KFSubFont, Ink, True);
 
     DrawCrosshair(Tex, GoldCol);
 }
@@ -3153,53 +3058,45 @@ simulated function DrawOptionsListScreen(ScriptedTexture Tex, color GoldCol)
 simulated function DrawJoinScreen(ScriptedTexture Tex, color GoldCol)
 {
     local int I, Col, Row, KX, KY;
-    local color BorderRed, Fill, Edge, Ink;
+    local color Crimson, Parchment, Ink;
     local string DispAddr;
 
-    BorderRed = MakeColor(138, 24, 28);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
     DrawClassicKFPanel(Tex, 1024, 1024, 162);
-    DrawFittedText(Tex, 44, 18, 936, 28, "KILLING FLOOR 1  //  CO-OP MULTIPLAYER", SmallFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 44, 48, 936, 56, "JOIN MULTIPLAYER", TitleFont, MakeColor(244, 52, 54));
+    DrawFittedText(Tex, 44, 18, 936, 28, "KILLING FLOOR  //  CO-OP MULTIPLAYER", SmallFont, MakeColor(156, 152, 144));
+    DrawFittedText(Tex, 44, 48, 936, 56, "JOIN MULTIPLAYER", KFTitleFont, Crimson);
     if (JoinStatusNote != "")
-        DrawFittedText(Tex, 44, 110, 936, 36, JoinStatusNote, TextFont, MakeColor(255, 112, 96));
+        DrawFittedText(Tex, 44, 110, 936, 36, JoinStatusNote, TextFont, MakeColor(232, 98, 88));
     else
         DrawFittedText(Tex, 44, 110, 936, 36, "ENTER HOST IP:PORT BELOW  |  OR USE LAUNCHER JOIN CODE", TextFont, GoldCol);
 
-    // Address display bar (Y=182..282)
-    Tex.DrawTile(44, 182, 936, 100, 0, 0, 1, 1, White, GoldCol);
-    Tex.DrawTile(48, 186, 928, 92, 0, 0, 1, 1, White, MakeColor(14, 12, 15));
+    DrawKFSectionBox(Tex, 44, 182, 936, 100, 0, True);
     DispAddr = JoinAddressEdit;
     if (DispAddr == "") DispAddr = "(ENTER IP:PORT)";
-    DrawFittedText(Tex, 68, 194, 888, 76, DispAddr, TitleFont, MakeColor(255, 250, 232), True);
+    DrawFittedText(Tex, 68, 194, 888, 76, DispAddr, KFSubFont, MakeColor(248, 246, 232), True);
 
-    // 4x4 VR Numeric/IP Keypad (Y=306..746)
     for (I = 0; I < 16; I++)
     {
         Col = I % 4; Row = I / 4;
         KX = 44 + Col * 238;
         KY = 306 + Row * 114;
-        Fill = MakeColor(24, 18, 20); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
-        if (Col == 3 || I == 14 || I == 15) { Fill = MakeColor(36, 22, 24); Ink = GoldCol; }
-        if (HoverRow == I) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(KX, KY, 220, 98, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(KX + 3, KY + 3, 214, 92, 0, 0, 1, 1, White, Fill);
+        DrawKFButton(Tex, KX, KY, 220, 98, HoverRow == I);
+        Ink = Parchment;
+        if (Col == 3 || I == 14 || I == 15) Ink = GoldCol;
+        if (HoverRow == I) Ink = MakeColor(255, 255, 255);
         DrawFittedText(Tex, KX + 8, KY + 8, 204, 82, JoinKeyLabel(I), KFBodyFont, Ink, True);
     }
 
-    // Bottom Connect & Back buttons (Y=780..882)
-    Fill = MakeColor(18, 62, 36); Edge = MakeColor(62, 218, 132); Ink = MakeColor(240, 255, 244);
-    if (HoverRow == 20) { Fill = MakeColor(32, 144, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(44, 780, 542, 102, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(48, 784, 534, 94, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 62, 790, 506, 82, "CONNECT TO SERVER", TitleFont, Ink, True);
+    DrawKFButton(Tex, 44, 780, 542, 102, HoverRow == 20, False, False, 1);
+    Ink = MakeColor(186, 228, 174); if (HoverRow == 20) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 62, 790, 506, 82, "CONNECT TO SERVER", KFTitleFont, Ink, True);
 
-    Fill = MakeColor(44, 16, 18); Edge = BorderRed; Ink = MakeColor(246, 224, 224);
-    if (HoverRow == 21) { Fill = MakeColor(172, 28, 32); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(614, 780, 366, 102, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(618, 784, 358, 94, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 628, 790, 338, 82, "< MAIN MENU", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 614, 780, 366, 102, HoverRow == 21, False, False, 3);
+    Ink = Parchment; if (HoverRow == 21) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 628, 790, 338, 82, "< MAIN MENU", KFSubFont, Ink, True);
 
-    DrawFittedText(Tex, 44, 904, 936, 48, "TIP: FRIEND INVITE CODES (KFVR1:...) ALSO WORK DIRECTLY IN THE LAUNCHER JOIN TAB", SmallFont, MakeColor(176, 182, 192), True);
+    DrawFittedText(Tex, 44, 904, 936, 48, "TIP: FRIEND INVITE CODES (KFVR1:...) ALSO WORK DIRECTLY IN THE LAUNCHER JOIN TAB", SmallFont, MakeColor(156, 156, 148), True);
     DrawCrosshair(Tex, GoldCol);
 }
 
@@ -3207,53 +3104,45 @@ simulated function DrawGalleryScrollRail(ScriptedTexture Tex, int CurRow, int To
 {
     local int MaxRow, TrackH, ThumbH, ThumbY;
     local float Frac;
-    local color BorderRed, Fill, Edge, Ink;
+    local color Parchment, MutedInk, Ink;
 
-    BorderRed = MakeColor(138, 24, 28);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(124, 122, 118);
     MaxRow = Max(0, TotalGridRows(TotalItems) - GALLERY_VISIBLE_ROWS);
 
-    // Scroll UP button (X=892..986, Y=162..258)
-    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
-    if (CurRow <= 0) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverGalleryNav == 0) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(892, 162, 94, 96, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(895, 165, 88, 90, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 898, 168, 82, 84, "^", TitleFont, Ink, True);
+    DrawKFButton(Tex, 892, 162, 94, 96, HoverGalleryNav == 0 && CurRow > 0, False, CurRow <= 0);
+    Ink = Parchment; if (CurRow <= 0) Ink = MutedInk; else if (HoverGalleryNav == 0) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 898, 168, 82, 84, "^", KFTitleFont, Ink, True);
 
-    // Scroll Track & Proportional Thumb (X=922..956, Y=272..758, height 486)
     TrackH = 486;
-    Tex.DrawTile(922, 272, 34, TrackH, 0, 0, 1, 1, White, MakeColor(28, 16, 18));
+    DrawKFSectionBox(Tex, 922, 272, 34, TrackH);
     if (MaxRow > 0)
     {
         ThumbH = Max(72, int(float(TrackH) * (float(GALLERY_VISIBLE_ROWS) / float(TotalGridRows(TotalItems)))));
         Frac = float(CurRow) / float(MaxRow);
         ThumbY = 272 + int(Frac * float(TrackH - ThumbH));
-        Edge = MakeColor(204, 38, 42);
-        if (HoverGalleryNav == 3) Edge = GoldCol;
-        Tex.DrawTile(924, ThumbY, 30, ThumbH, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(928, ThumbY + 4, 22, ThumbH - 8, 0, 0, 1, 1, White, GoldCol);
+        DrawKFButton(Tex, 924, ThumbY, 30, ThumbH, HoverGalleryNav == 3, True, False, 3);
     }
     else
     {
-        Tex.DrawTile(924, 276, 30, TrackH - 8, 0, 0, 1, 1, White, MakeColor(78, 26, 30));
+        Tex.DrawTile(926, 278, 26, TrackH - 12, 0, 0, 1, 1, White, MakeColor(66, 52, 50));
     }
 
-    // Scroll DOWN button (X=892..986, Y=772..868)
-    Fill = MakeColor(22, 16, 18); Edge = BorderRed; Ink = MakeColor(238, 240, 244);
-    if (CurRow >= MaxRow) { Fill = MakeColor(16, 14, 16); Edge = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverGalleryNav == 1) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(892, 772, 94, 96, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(895, 775, 88, 90, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 898, 778, 82, 84, "v", TitleFont, Ink, True);
+    DrawKFButton(Tex, 892, 772, 94, 96, HoverGalleryNav == 1 && CurRow < MaxRow, False, CurRow >= MaxRow);
+    Ink = Parchment; if (CurRow >= MaxRow) Ink = MutedInk; else if (HoverGalleryNav == 1) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 898, 778, 82, 84, "v", KFTitleFont, Ink, True);
 }
 
 simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
 {
     local int I, Col, Row, TileX, TileY, Idx, MaxRow, TotalChars, FirstShown, LastShown;
-    local color Ink, Fill, RowBorder;
+    local color Crimson, Parchment, MutedInk, Ink;
     local Material Portrait;
     local string HoverName, BackLabel;
 
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
     TotalChars = CharRecords.Length;
     MaxRow = Max(0, TotalGridRows(TotalChars) - GALLERY_VISIBLE_ROWS);
     CharScrollRow = Clamp(CharScrollRow, 0, MaxRow);
@@ -3261,8 +3150,8 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
     LastShown = Min(TotalChars, CharScrollRow * GALLERY_COLS + 9);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 146);
-    DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR 1  //  SURVIVOR GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ TotalChars $ ")", SmallFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 44, 50, 936, 48, "CHARACTER SELECT", TitleFont, MakeColor(244, 52, 54));
+    DrawFittedText(Tex, 44, 20, 936, 26, "KILLING FLOOR  //  SURVIVOR GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ TotalChars $ ")", SmallFont, MutedInk);
+    DrawFittedText(Tex, 44, 48, 936, 52, "CHARACTER SELECT", KFTitleFont, Crimson);
     if (HoverGalleryTile >= 0 && (CharScrollRow * GALLERY_COLS + HoverGalleryTile) < TotalChars)
     {
         HoverName = FormatCharacterName(CharRecords[CharScrollRow * GALLERY_COLS + HoverGalleryTile].DefaultName);
@@ -3279,67 +3168,57 @@ simulated function DrawCharGalleryScreen(ScriptedTexture Tex, color GoldCol)
         if (Idx >= TotalChars) continue;
         Col = I % GALLERY_COLS; Row = I / GALLERY_COLS;
         TileX = 36 + Col * 282; TileY = 162 + Row * 240;
-        RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
-        if (Idx == CharIndex) { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
-        if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
-        // Dark matte behind portrait so native 256x512 portraits frame cleanly with zero stretching!
-        Tex.DrawTile(TileX + 8, TileY + 8, 250, 168, 0, 0, 1, 1, White, MakeColor(14, 11, 13));
+        DrawKFSectionBox(Tex, TileX, TileY, 266, 226, 0, HoverGalleryTile == I, Idx == CharIndex);
+        Ink = Parchment;
+        if (Idx == CharIndex) Ink = MakeColor(188, 228, 174);
+        if (HoverGalleryTile == I) Ink = MakeColor(255, 255, 255);
+        Tex.DrawTile(TileX + 8, TileY + 8, 250, 168, 0, 0, 1, 1, White, MakeColor(14, 13, 13));
         Portrait = CharacterPortraitAt(Idx);
         if (Portrait != None && Portrait.MaterialUSize() > 0 && Portrait.MaterialVSize() > 0)
             Tex.DrawTile(TileX + 70, TileY + 10, 126, 164, 0, 0, Portrait.MaterialUSize(), Portrait.MaterialVSize(), Portrait, MakeColor(255, 255, 255));
         else
-            DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, MakeColor(170, 130, 130), True);
+            DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, MutedInk, True);
 
         if (Idx == CharIndex)
         {
-            Tex.DrawTile(TileX + 8, TileY + 8, 118, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
-            DrawFittedText(Tex, TileX + 12, TileY + 8, 110, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+            DrawKFButton(Tex, TileX + 8, TileY + 8, 118, 28, False, True, False, 1);
+            DrawFittedText(Tex, TileX + 12, TileY + 9, 110, 26, "SELECTED", TinyFont, MakeColor(240, 255, 236), True);
         }
         DrawFittedText(Tex, TileX + 10, TileY + 180, 246, 40, FormatCharacterName(CharRecords[Idx].DefaultName), SmallFont, Ink, True);
     }
 
     DrawGalleryScrollRail(Tex, CharScrollRow, TotalChars, GoldCol);
 
-    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-    if (CharScrollRow <= 0) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 36, 894, 300, 88, HoverGalleryNav == 0 && CharScrollRow > 0, False, CharScrollRow <= 0);
+    Ink = Parchment; if (CharScrollRow <= 0) Ink = MutedInk; else if (HoverGalleryNav == 0) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFSubFont, Ink, True);
 
-    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-    if (CharScrollRow >= MaxRow) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-    else if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(362, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(365, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 362, 894, 300, 88, HoverGalleryNav == 1 && CharScrollRow < MaxRow, False, CharScrollRow >= MaxRow);
+    Ink = Parchment; if (CharScrollRow >= MaxRow) Ink = MutedInk; else if (HoverGalleryNav == 1) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFSubFont, Ink, True);
 
     if (CharReturnScreen == SCR_OPTIONS_LIST) BackLabel = "< OPTIONS";
     else BackLabel = "< DONE / LOBBY";
-    Fill = MakeColor(20, 68, 40); RowBorder = MakeColor(62, 218, 132); Ink = MakeColor(240, 255, 244);
-    if (HoverGalleryNav == 2) { Fill = MakeColor(32, 142, 84); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(688, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(691, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 700, 897, 276, 82, BackLabel, KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 688, 894, 300, 88, HoverGalleryNav == 2, False, False, 1);
+    Ink = MakeColor(186, 228, 174); if (HoverGalleryNav == 2) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 700, 897, 276, 82, BackLabel, KFSubFont, Ink, True);
     DrawCrosshair(Tex, GoldCol);
 }
 
 simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
 {
     local int I, YPos, PreviewIdx, Lv, PreviewLv, LineH, MaxLines;
-    local color BorderRed, BrightRed, GreenEdge, GreenFill, Fill, Edge, Accent, Ink, SubInk;
+    local color Crimson, Parchment, MutedInk, ReadyInk, Ink, SubInk;
     local Material PIcon;
     local class<KFVeterancyTypes> PreviewVet;
     local string EffectsRaw;
     local array<string> EffectLines;
 
     EnsurePerkIcons();
-    BorderRed = MakeColor(162, 32, 36);
-    BrightRed = MakeColor(248, 58, 58);
-    GreenEdge = MakeColor(66, 224, 138);
-    GreenFill = MakeColor(22, 68, 42);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
+    ReadyInk  = MakeColor(168, 218, 154);
 
     PreviewIdx = MenuPerkIndex;
     if (HoverRow >= 0 && HoverRow < 7) PreviewIdx = HoverRow;
@@ -3348,72 +3227,54 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
     PreviewVet = PerkClassAt(PreviewIdx);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 118);
-    DrawFittedText(Tex, 38, 14, 948, 24, "KILLING FLOOR 1  //  PERK & CLASS LOADOUT", SmallFont, MakeColor(214, 174, 174));
-    DrawFittedText(Tex, 38, 40, 620, 48, "CHANGE CLASS", TitleFont, BrightRed);
-    DrawFittedText(Tex, 38, 88, 948, 24, "CLICK ANY CLASS ON LEFT TO EQUIP  |  PERK STATS DISPLAYED ON RIGHT", TinyFont, GoldCol);
+    DrawFittedText(Tex, 38, 14, 948, 24, "KILLING FLOOR  //  PERK & CLASS LOADOUT", SmallFont, MutedInk);
+    DrawFittedText(Tex, 38, 40, 620, 50, "CHANGE CLASS", KFTitleFont, Crimson);
+    DrawFittedText(Tex, 38, 90, 948, 24, "CLICK ANY CLASS ON LEFT TO EQUIP  |  PERK STATS DISPLAYED ON RIGHT", SmallFont, GoldCol);
 
-    // LEFT COLUMN: All 7 classes listed with their KF1 Perk Logos inside each box (X=36..492, Y=132..844)
     for (I = 0; I < 7; I++)
     {
         YPos = 132 + I * 102;
         Lv = CurrentPerkLevelFor(I);
-        Fill = MakeColor(32, 24, 26); Edge = BorderRed; Accent = MakeColor(196, 36, 40);
-        Ink = MakeColor(242, 242, 246); SubInk = MakeColor(196, 188, 172);
-        if (I == MenuPerkIndex)
-        {
-            Fill = GreenFill; Edge = GreenEdge; Accent = GreenEdge;
-            Ink = MakeColor(246, 255, 248); SubInk = MakeColor(178, 246, 204);
-        }
-        if (HoverRow == I)
-        {
-            Fill = MakeColor(156, 28, 32); Edge = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 240, 168);
-        }
+        DrawKFItemBar(Tex, 36, YPos, 456, 90, HoverRow == I, I == MenuPerkIndex);
+        Ink = Parchment; SubInk = MutedInk;
+        if (I == MenuPerkIndex) { Ink = ReadyInk; SubInk = MakeColor(190, 216, 180); }
+        if (HoverRow == I) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
 
-        Tex.DrawTile(36, YPos, 456, 90, 0, 0, 1, 1, White, Edge);
-        Tex.DrawTile(39, YPos + 3, 450, 84, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(39, YPos + 3, 12, 84, 0, 0, 1, 1, White, Accent);
-
-        // Class Logo next to class name inside the same box
         PIcon = PerkIcons[I];
         if (Lv >= 6 && PerkGoldIcons[I] != None) PIcon = PerkGoldIcons[I];
-        Tex.DrawTile(58, YPos + 11, 68, 68, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
+        DrawKFTab(Tex, 54, YPos + 11, 68, 68, I == MenuPerkIndex, HoverRow == I);
         if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
-            Tex.DrawTile(60, YPos + 13, 64, 64, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 246, 246));
+            Tex.DrawTile(58, YPos + 15, 60, 60, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 248, 244));
 
-        DrawFittedText(Tex, 138, YPos + 10, 238, 42, PerkNameAt(I), KFBodyFont, Ink);
-        DrawFittedText(Tex, 138, YPos + 52, 238, 28, "PERK LEVEL " $ Lv, SmallFont, SubInk);
+        DrawFittedText(Tex, 134, YPos + 10, 242, 42, PerkNameAt(I), KFSubFont, Ink);
+        DrawFittedText(Tex, 134, YPos + 52, 242, 28, "PERK LEVEL " $ Lv, SmallFont, SubInk);
 
         if (I == MenuPerkIndex)
         {
-            Tex.DrawTile(382, YPos + 27, 96, 36, 0, 0, 1, 1, White, MakeColor(26, 138, 76));
-            DrawFittedText(Tex, 384, YPos + 28, 92, 34, "ACTIVE", SmallFont, MakeColor(255, 255, 255), True);
+            DrawKFButton(Tex, 382, YPos + 27, 96, 36, False, True, False, 1);
+            DrawFittedText(Tex, 384, YPos + 28, 92, 34, "ACTIVE", SmallFont, MakeColor(240, 255, 236), True);
         }
     }
 
-    // RIGHT COLUMN: Dedicated PERK STATS box (X=508..988, Y=132..844)
-    Tex.DrawTile(508, 132, 480, 712, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(511, 135, 474, 706, 0, 0, 1, 1, White, MakeColor(28, 20, 22));
-    Tex.DrawTile(511, 135, 474, 42, 0, 0, 1, 1, White, MakeColor(58, 20, 22));
-    DrawFittedText(Tex, 524, 138, 448, 36, "PERK STATS", KFBodyFont, GoldCol);
+    DrawKFSectionBox(Tex, 508, 132, 480, 712, 44);
+    DrawFittedText(Tex, 524, 140, 448, 36, "PERK STATS", KFSubFont, GoldCol);
 
     PIcon = PerkIcons[PreviewIdx];
     if (PreviewLv >= 6 && PerkGoldIcons[PreviewIdx] != None) PIcon = PerkGoldIcons[PreviewIdx];
-    Tex.DrawTile(526, 190, 92, 92, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(529, 193, 86, 86, 0, 0, 1, 1, White, MakeColor(16, 12, 14));
+    DrawKFTab(Tex, 526, 190, 92, 92, PreviewIdx == MenuPerkIndex, True);
     if (PIcon != None && PIcon.MaterialUSize() > 0 && PIcon.MaterialVSize() > 0)
-        Tex.DrawTile(533, 197, 78, 78, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 246, 246));
+        Tex.DrawTile(533, 197, 78, 78, 0, 0, PIcon.MaterialUSize(), PIcon.MaterialVSize(), PIcon, MakeColor(255, 248, 244));
 
-    DrawFittedText(Tex, 632, 190, 340, 44, PerkNameAt(PreviewIdx), TitleFont, MakeColor(255, 255, 255));
+    DrawFittedText(Tex, 632, 190, 340, 44, PerkNameAt(PreviewIdx), KFTitleFont, MakeColor(246, 246, 238));
     DrawFittedText(Tex, 632, 236, 340, 28, "PERK LEVEL " $ PreviewLv, SmallFont, GoldCol);
     if (PreviewIdx == MenuPerkIndex)
-        DrawFittedText(Tex, 632, 266, 340, 24, "CURRENTLY EQUIPPED", TinyFont, GreenEdge);
+        DrawFittedText(Tex, 632, 266, 340, 24, "CURRENTLY EQUIPPED", SmallFont, ReadyInk);
     else
-        DrawFittedText(Tex, 632, 266, 340, 24, "CLICK LEFT ROW TO EQUIP", TinyFont, MakeColor(214, 204, 196));
+        DrawFittedText(Tex, 632, 266, 340, 24, "CLICK LEFT ROW TO EQUIP", SmallFont, MutedInk);
 
-    Tex.DrawTile(522, 298, 452, 3, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(522, 308, 452, 34, 0, 0, 1, 1, White, MakeColor(46, 18, 20));
-    DrawFittedText(Tex, 532, 310, 432, 30, "STAT BONUSES  (LEVEL " $ PreviewLv $ ")", SmallFont, GoldCol);
+    Tex.DrawTile(522, 298, 452, 1, 0, 0, 1, 1, White, MakeColor(124, 42, 38));
+    Tex.DrawTile(522, 306, 452, 34, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
+    DrawFittedText(Tex, 532, 308, 432, 30, "STAT BONUSES  (LEVEL " $ PreviewLv $ ")", SmallFont, GoldCol);
 
     EffectsRaw = "";
     if (PreviewVet != None) EffectsRaw = PreviewVet.default.LevelEffects[Clamp(PreviewLv, 0, 6)];
@@ -3425,49 +3286,46 @@ simulated function DrawClassSelectScreen(ScriptedTexture Tex, color GoldCol)
         for (I = 0; I < MaxLines; I++)
         {
             YPos = 354 + I * LineH;
-            Tex.DrawTile(528, YPos + (LineH / 2) - 5, 10, 10, 0, 0, 1, 1, White, BrightRed);
-            if (MaxLines <= 8) DrawFittedText(Tex, 548, YPos, 424, LineH - 2, EffectLines[I], TextFont, MakeColor(246, 248, 252));
-            else DrawFittedText(Tex, 548, YPos, 424, LineH - 2, EffectLines[I], SmallFont, MakeColor(246, 248, 252));
+            Tex.DrawTile(528, YPos + (LineH / 2) - 3, 6, 6, 0, 0, 1, 1, White, Crimson);
+            if (MaxLines <= 8) DrawFittedText(Tex, 544, YPos, 428, LineH - 2, EffectLines[I], TextFont, Parchment);
+            else DrawFittedText(Tex, 544, YPos, 428, LineH - 2, EffectLines[I], SmallFont, Parchment);
         }
     }
     else
     {
-        DrawFittedText(Tex, 532, 420, 432, 44, "NO PERK BONUSES REPORTED", SmallFont, MakeColor(190, 190, 196), True);
+        DrawFittedText(Tex, 532, 420, 432, 44, "NO PERK BONUSES REPORTED", SmallFont, MutedInk, True);
     }
 
-    // BOTTOM BUTTON: < DONE / BACK TO LOBBY (X=36..988, Y=860..958)
-    Fill = GreenFill; Edge = GreenEdge; Ink = MakeColor(244, 255, 246);
-    if (HoverRow == 20) { Fill = MakeColor(34, 148, 88); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(36, 860, 952, 98, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(40, 864, 944, 90, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 56, 868, 912, 82, "< DONE  /  BACK TO LOBBY", TitleFont, Ink, True);
+    DrawKFButton(Tex, 36, 860, 952, 98, HoverRow == 20, False, False, 1);
+    Ink = ReadyInk; if (HoverRow == 20) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 56, 868, 912, 82, "< DONE  /  BACK TO LOBBY", KFTitleFont, Ink, True);
 
     DrawCrosshair(Tex, GoldCol);
 }
 
 simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
 {
-    local color BorderRed, BrightRed, GreenEdge, GreenFill, Fill, Edge, Accent, Ink, SubInk;
+    local color Crimson, Parchment, MutedInk, ReadyInk, Ink, SubInk;
     local KFGameReplicationInfo KFGRI;
     local KFPlayerReplicationInfo KFPRI;
     local string MapDisp, StatLine, LeadMap, VoteBanner;
     local int LeadVotes, TotalPlayers, CdSec, CurWave, FinalWave, Kills;
 
-    BorderRed = MakeColor(162, 32, 36);
-    BrightRed = MakeColor(248, 58, 58);
-    GreenEdge = MakeColor(66, 224, 138);
-    GreenFill = MakeColor(22, 68, 42);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
+    ReadyInk  = MakeColor(168, 218, 154);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 210);
     if (MatchEndType == 2)
     {
-        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR 1 VR  //  MISSION ACCOMPLISHED", SmallFont, GreenEdge, True);
-        DrawFittedText(Tex, 48, 58, 928, 76, "VICTORY  —  PATRIARCH DEFEATED!", TitleFont, GoldCol, True);
+        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR VR  //  MISSION ACCOMPLISHED", SmallFont, ReadyInk, True);
+        DrawFittedText(Tex, 48, 58, 928, 76, "VICTORY  -  PATRIARCH DEFEATED!", KFTitleFont, GoldCol, True);
     }
     else
     {
-        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR 1 VR  //  END OF MATCH", SmallFont, MakeColor(220, 168, 168), True);
-        DrawFittedText(Tex, 48, 58, 928, 76, "SQUAD WIPED  —  GAME OVER", TitleFont, BrightRed, True);
+        DrawFittedText(Tex, 48, 22, 928, 30, "KILLING FLOOR VR  //  END OF MATCH", SmallFont, MutedInk, True);
+        DrawFittedText(Tex, 48, 58, 928, 76, "SQUAD WIPED  -  GAME OVER", KFTitleFont, Crimson, True);
     }
 
     MapDisp = StripMapExtension(string(Level.Outer.Name));
@@ -3480,44 +3338,36 @@ simulated function DrawMatchEndScreen(ScriptedTexture Tex, color GoldCol)
         if (KFPRI != None) Kills = KFPRI.Kills;
     }
     StatLine = "MAP: " $ MapDisp $ "   |   WAVE " $ CurWave $ "/" $ FinalWave $ "   |   KILLS: " $ Kills;
-    DrawFittedText(Tex, 48, 150, 928, 42, StatLine, KFBodyFont, MakeColor(236, 236, 240), True);
+    DrawFittedText(Tex, 48, 150, 928, 42, StatLine, KFBodyFont, Parchment, True);
 
-    // Live Map Vote status banner box (Y=252..424)
     LeadMap = LeadingVotedMap(LeadVotes, TotalPlayers);
     CdSec = ActiveVoteCountdownSec();
-    Tex.DrawTile(64, 252, 896, 172, 0, 0, 1, 1, White, BorderRed);
-    Tex.DrawTile(68, 256, 888, 164, 0, 0, 1, 1, White, MakeColor(24, 16, 18));
+    DrawKFSectionBox(Tex, 64, 252, 896, 172);
     if (CdSec >= 0 && LeadMap != "")
     {
         VoteBanner = "NEXT MAP VOTE ACTIVE:  " $ LeadMap $ "  (" $ FormatVoteBadge(LeadVotes, TotalPlayers) $ ")";
         DrawFittedText(Tex, 88, 276, 848, 54, VoteBanner, KFBodyFont, GoldCol, True);
-        DrawFittedText(Tex, 88, 342, 848, 56, "TRAVELING IN " $ CdSec $ " SECONDS  —  OPEN MAP VOTE TO VOTE!", TitleFont, GreenEdge, True);
+        DrawFittedText(Tex, 88, 342, 848, 56, "TRAVELING IN " $ CdSec $ " SECONDS  -  OPEN MAP VOTE TO VOTE!", KFSubFont, ReadyInk, True);
     }
     else
     {
-        DrawFittedText(Tex, 88, 276, 848, 52, "CHOOSE YOUR NEXT ACTION", KFBodyFont, GoldCol, True);
-        DrawFittedText(Tex, 88, 338, 848, 56, "VOTE FOR THE NEXT MAP (30s TIMER ON 1ST VOTE) OR RETURN TO LOBBY", SmallFont, MakeColor(218, 222, 230), True);
+        DrawFittedText(Tex, 88, 276, 848, 52, "CHOOSE YOUR NEXT ACTION", KFSubFont, GoldCol, True);
+        DrawFittedText(Tex, 88, 338, 848, 56, "VOTE FOR THE NEXT MAP (30s TIMER ON 1ST VOTE) OR RETURN TO LOBBY", SmallFont, Parchment, True);
     }
 
-    // Button 0: NEXT MAP VOTE > (X=64..960, Y=476..656)
-    Fill = GreenFill; Edge = GreenEdge; Accent = GreenEdge; Ink = MakeColor(244, 255, 248); SubInk = MakeColor(186, 244, 208);
-    if (HoverRow == 0) { Fill = MakeColor(34, 148, 88); Edge = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 244, 206); }
-    Tex.DrawTile(64, 476, 896, 180, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(68, 480, 888, 172, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(68, 480, 18, 172, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 108, 496, 824, 80, "NEXT MAP VOTE  >", TitleFont, Ink, True);
+    DrawKFButton(Tex, 64, 476, 896, 180, HoverRow == 0, False, False, 1);
+    Ink = ReadyInk; SubInk = Parchment;
+    if (HoverRow == 0) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
+    DrawFittedText(Tex, 108, 496, 824, 80, "NEXT MAP VOTE  >", KFTitleFont, Ink, True);
     DrawFittedText(Tex, 108, 584, 824, 48, "OPEN MAP SELECTION  |  30s COUNTDOWN STARTS ON FIRST VOTE", TextFont, SubInk, True);
 
-    // Button 1: RETURN TO LOBBY (X=64..960, Y=690..870)
-    Fill = MakeColor(48, 20, 22); Edge = BorderRed; Accent = BrightRed; Ink = MakeColor(250, 236, 236); SubInk = MakeColor(218, 198, 198);
-    if (HoverRow == 1) { Fill = MakeColor(168, 28, 32); Edge = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 244, 206); }
-    Tex.DrawTile(64, 690, 896, 180, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(68, 694, 888, 172, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(68, 694, 18, 172, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 108, 710, 824, 80, "RETURN TO LOBBY", TitleFont, Ink, True);
+    DrawKFButton(Tex, 64, 690, 896, 180, HoverRow == 1, False, False, 3);
+    Ink = Parchment; SubInk = MutedInk;
+    if (HoverRow == 1) { Ink = MakeColor(255, 255, 255); SubInk = GoldCol; }
+    DrawFittedText(Tex, 108, 710, 824, 80, "RETURN TO LOBBY", KFTitleFont, Ink, True);
     DrawFittedText(Tex, 108, 798, 824, 48, "RETURN TO WEST LONDON CHURCH HUB (TRADER, RIG EDITOR & CLASS SELECT)", TextFont, SubInk, True);
 
-    DrawFittedText(Tex, 48, 922, 928, 42, "AIM WITH CONTROLLER LASER + PULL TRIGGER (OR POKE BUTTONS DIRECTLY)", SmallFont, MakeColor(186, 190, 198), True);
+    DrawFittedText(Tex, 48, 922, 928, 42, "AIM WITH CONTROLLER LASER + PULL TRIGGER (OR POKE BUTTONS DIRECTLY)", SmallFont, MutedInk, True);
     DrawCrosshair(Tex, GoldCol);
 }
 
@@ -3525,13 +3375,18 @@ simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, SplitPos, Col, Row, TileX, TileY, Idx, MaxRow, Count, StartY, Pitch, Height, FirstShown, LastShown;
     local int MapVotes, TotalPlayers, LeadVotes, CdSec;
-    local color Ink, ValInk, Fill, Accent, RowBorder, GoldCol, SubInk;
+    local color Crimson, Parchment, MutedInk, ReadyInk, Ink, ValInk, GoldCol, SubInk;
     local Material Thumb;
     local string SimpleLabels[7], SimpleSubs[7], LeadMap, VoteHeaderLine;
     local bool bDisabledRow, bIsVoteScreen, bMyVoteTile;
+    local byte BtnAccent;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    GoldCol = MakeColor(255, 214, 110);
+    GoldCol   = MakeColor(232, 208, 146);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
+    ReadyInk  = MakeColor(168, 218, 154);
 
     if (ActiveScreen == SCR_MATCH_END) { DrawMatchEndScreen(Tex, GoldCol); return; }
     if (ActiveScreen == SCR_LOBBY) { DrawLobbyScreen(Tex, GoldCol); return; }
@@ -3562,38 +3417,30 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 VoteHeaderLine = "NEXT MAP VOTE  //  30s COUNTDOWN STARTS ON FIRST VOTE  (" $ TotalPlayers $ " CONNECTED)";
             DrawFittedText(Tex, 44, 18, 936, 26, VoteHeaderLine, SmallFont, GoldCol);
             if (CdSec >= 0)
-                DrawFittedText(Tex, 44, 48, 396, 48, "VOTE (" $ CdSec $ "s)", TitleFont, MakeColor(74, 238, 146));
+                DrawFittedText(Tex, 44, 46, 396, 52, "VOTE (" $ CdSec $ "s)", KFTitleFont, ReadyInk);
             else
-                DrawFittedText(Tex, 44, 48, 396, 48, "MAP VOTE", TitleFont, MakeColor(244, 52, 54));
+                DrawFittedText(Tex, 44, 46, 396, 52, "MAP VOTE", KFTitleFont, Crimson);
         }
         else
         {
             if (Count > 0)
-                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ Count $ "  |  " $ CustomMapCount() $ " CUSTOM)", SmallFont, MakeColor(196, 152, 152));
+                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR  //  MAP GALLERY (" $ FirstShown $ "-" $ LastShown $ " OF " $ Count $ "  |  " $ CustomMapCount() $ " CUSTOM)", SmallFont, MutedInk);
             else
-                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR 1  //  CUSTOM MAPS (0 INSTALLED)", SmallFont, MakeColor(196, 152, 152));
-            DrawFittedText(Tex, 44, 48, 396, 48, "MAP SELECT", TitleFont, MakeColor(244, 52, 54));
+                DrawFittedText(Tex, 44, 18, 936, 26, "KILLING FLOOR  //  CUSTOM MAPS (0 INSTALLED)", SmallFont, MutedInk);
+            DrawFittedText(Tex, 44, 46, 396, 52, "MAP SELECT", KFTitleFont, Crimson);
         }
 
         // Header Filter & Workshop Refresh Pills (Y=48..94): ALL | CUSTOM | REFRESH
-        Fill = MakeColor(24, 16, 18); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(220, 224, 232);
-        if (MapFilterMode == 0) { Fill = MakeColor(22, 68, 42); RowBorder = MakeColor(66, 224, 138); Ink = MakeColor(244, 255, 248); }
-        if (HoverGalleryNav == 4) { Fill = MakeColor(156, 26, 30); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(452, 48, 164, 46, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(455, 51, 158, 40, 0, 0, 1, 1, White, Fill);
+        DrawKFButton(Tex, 452, 48, 164, 46, HoverGalleryNav == 4, MapFilterMode == 0, False, 1);
+        Ink = Parchment; if (MapFilterMode == 0) Ink = ReadyInk; if (HoverGalleryNav == 4) Ink = MakeColor(255, 255, 255);
         DrawFittedText(Tex, 458, 52, 152, 38, "ALL (" $ InstalledMaps.Length $ ")", SmallFont, Ink, True);
 
-        Fill = MakeColor(24, 16, 18); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 212, 166);
-        if (MapFilterMode == 1) { Fill = MakeColor(96, 54, 14); RowBorder = GoldCol; Ink = MakeColor(255, 248, 220); }
-        if (HoverGalleryNav == 5) { Fill = MakeColor(156, 26, 30); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(626, 48, 178, 46, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(629, 51, 172, 40, 0, 0, 1, 1, White, Fill);
+        DrawKFButton(Tex, 626, 48, 178, 46, HoverGalleryNav == 5, MapFilterMode == 1, False, 2);
+        Ink = Parchment; if (MapFilterMode == 1) Ink = GoldCol; if (HoverGalleryNav == 5) Ink = MakeColor(255, 255, 255);
         DrawFittedText(Tex, 632, 52, 166, 38, "CUSTOM (" $ CustomMapCount() $ ")", SmallFont, Ink, True);
 
-        Fill = MakeColor(16, 36, 48); RowBorder = MakeColor(52, 178, 224); Ink = MakeColor(218, 246, 255);
-        if (HoverGalleryNav == 6) { Fill = MakeColor(24, 84, 114); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(814, 48, 174, 46, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(817, 51, 168, 40, 0, 0, 1, 1, White, Fill);
+        DrawKFButton(Tex, 814, 48, 174, 46, HoverGalleryNav == 6);
+        Ink = Parchment; if (HoverGalleryNav == 6) Ink = MakeColor(255, 255, 255);
         DrawFittedText(Tex, 820, 52, 162, 38, "REFRESH", SmallFont, Ink, True);
 
         if (bIsVoteScreen)
@@ -3606,7 +3453,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 DrawFittedText(Tex, 44, 102, 936, 34, "CLICK ANY MAP TO PLACE YOUR VOTE  |  FIRST VOTE STARTS 30s TIMER", TextFont, GoldCol);
         }
         else if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
-            DrawFittedText(Tex, 44, 102, 936, 34, "WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)", TextFont, MakeColor(120, 232, 255));
+            DrawFittedText(Tex, 44, 102, 936, 34, "WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)", TextFont, GoldCol);
         else if (HoverGalleryTile >= 0 && (MapScrollRow * GALLERY_COLS + HoverGalleryTile) < Count)
             DrawFittedText(Tex, 44, 102, 936, 34, "CLICK TO SELECT:  " $ InstalledMaps[FilteredMapIndices[MapScrollRow * GALLERY_COLS + HoverGalleryTile]], TextFont, GoldCol);
         else
@@ -3614,12 +3461,11 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
         if (Count == 0)
         {
-            Tex.DrawTile(72, 310, 768, 340, 0, 0, 1, 1, White, MakeColor(138, 24, 28));
-            Tex.DrawTile(76, 314, 760, 332, 0, 0, 1, 1, White, MakeColor(20, 14, 16));
-            DrawFittedText(Tex, 100, 356, 712, 56, "NO CUSTOM MAPS FOUND YET", TitleFont, GoldCol, True);
-            DrawFittedText(Tex, 100, 434, 712, 46, "DROP .ROM FILES INTO KILLINGFLOOR\\MAPS", KFBodyFont, MakeColor(238, 238, 242), True);
-            DrawFittedText(Tex, 100, 492, 712, 44, "OR SUBSCRIBE ON STEAM WORKSHOP + CLICK REFRESH ABOVE", SmallFont, MakeColor(186, 198, 210), True);
-            DrawFittedText(Tex, 100, 562, 712, 44, "CLICK 'ALL' ABOVE TO VIEW ALL INSTALLED STOCK & KFO MAPS", SmallFont, MakeColor(148, 224, 182), True);
+            DrawKFSectionBox(Tex, 72, 310, 768, 340);
+            DrawFittedText(Tex, 100, 356, 712, 56, "NO CUSTOM MAPS FOUND YET", KFTitleFont, GoldCol, True);
+            DrawFittedText(Tex, 100, 434, 712, 46, "DROP .ROM FILES INTO KILLINGFLOOR\\MAPS", KFBodyFont, Parchment, True);
+            DrawFittedText(Tex, 100, 492, 712, 44, "OR SUBSCRIBE ON STEAM WORKSHOP + CLICK REFRESH ABOVE", SmallFont, MutedInk, True);
+            DrawFittedText(Tex, 100, 562, 712, 44, "CLICK 'ALL' ABOVE TO VIEW ALL INSTALLED STOCK & KFO MAPS", SmallFont, ReadyInk, True);
         }
 
         for (I = 0; I < 9; I++)
@@ -3636,80 +3482,70 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 MapVotes = VoteCountForMap(InstalledMaps[Idx]);
                 bMyVoteTile = (LocalVotedMap != "" && InstalledMaps[Idx] ~= LocalVotedMap);
             }
-            RowBorder = MakeColor(118, 22, 26); Fill = MakeColor(24, 16, 18); Ink = MakeColor(232, 232, 236);
-            if ((!bIsVoteScreen && Idx == MapIndex) || bMyVoteTile)
-            { RowBorder = MakeColor(62, 218, 132); Fill = MakeColor(18, 56, 34); Ink = MakeColor(242, 255, 246); }
-            else if (bIsVoteScreen && MapVotes > 0)
-            { RowBorder = GoldCol; Fill = MakeColor(48, 36, 16); Ink = MakeColor(255, 246, 216); }
-            if (HoverGalleryTile == I) { RowBorder = GoldCol; Fill = MakeColor(148, 24, 28); Ink = MakeColor(255, 255, 255); }
-            Tex.DrawTile(TileX, TileY, 266, 226, 0, 0, 1, 1, White, RowBorder);
-            Tex.DrawTile(TileX + 4, TileY + 4, 258, 218, 0, 0, 1, 1, White, Fill);
+            DrawKFSectionBox(Tex, TileX, TileY, 266, 226, 0, HoverGalleryTile == I, (!bIsVoteScreen && Idx == MapIndex) || bMyVoteTile);
+            Ink = Parchment;
+            if ((!bIsVoteScreen && Idx == MapIndex) || bMyVoteTile) Ink = ReadyInk;
+            else if (bIsVoteScreen && MapVotes > 0) Ink = GoldCol;
+            if (HoverGalleryTile == I) Ink = MakeColor(255, 255, 255);
+
             Thumb = None;
             if (Idx >= 0 && Idx < DynMapThumbnails.Length) Thumb = DynMapThumbnails[Idx];
             if (Thumb != None && Thumb.MaterialUSize() > 0 && Thumb.MaterialVSize() > 0)
                 Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, Thumb.MaterialUSize(), Thumb.MaterialVSize(), Thumb, MakeColor(255, 255, 255));
             else
             {
-                Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, 1, 1, White, MakeColor(18, 14, 16));
-                DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, InstalledMaps[Idx], KFBodyFont, MakeColor(170, 130, 130), True);
+                Tex.DrawTile(TileX + 6, TileY + 6, 254, 168, 0, 0, 1, 1, White, MakeColor(16, 15, 15));
+                DrawFittedText(Tex, TileX + 16, TileY + 62, 234, 56, InstalledMaps[Idx], KFBodyFont, MutedInk, True);
             }
             if (bIsVoteScreen)
             {
                 if (MapVotes > 0)
                 {
-                    if (bMyVoteTile) Tex.DrawTile(TileX + 6, TileY + 6, 136, 30, 0, 0, 1, 1, White, MakeColor(20, 128, 66));
-                    else Tex.DrawTile(TileX + 6, TileY + 6, 136, 30, 0, 0, 1, 1, White, MakeColor(168, 108, 16));
+                    if (bMyVoteTile) DrawKFButton(Tex, TileX + 6, TileY + 6, 136, 30, False, True, False, 1);
+                    else DrawKFButton(Tex, TileX + 6, TileY + 6, 136, 30, False, True, False, 2);
                     DrawFittedText(Tex, TileX + 10, TileY + 6, 128, 30, FormatVoteBadge(MapVotes, TotalPlayers), TinyFont, MakeColor(255, 255, 255), True);
                 }
             }
             else if (Idx == MapIndex)
             {
-                Tex.DrawTile(TileX + 6, TileY + 6, 114, 26, 0, 0, 1, 1, White, MakeColor(20, 108, 58));
-                DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, MakeColor(255, 255, 255), True);
+                DrawKFButton(Tex, TileX + 6, TileY + 6, 114, 26, False, True, False, 1);
+                DrawFittedText(Tex, TileX + 10, TileY + 6, 106, 26, "SELECTED", TinyFont, MakeColor(240, 255, 236), True);
             }
             if (InstalledMapKinds[Idx] == 2)
             {
-                Tex.DrawTile(TileX + 150, TileY + 6, 110, 26, 0, 0, 1, 1, White, MakeColor(138, 76, 14));
+                DrawKFButton(Tex, TileX + 150, TileY + 6, 110, 26, False, True, False, 2);
                 if (IsObjectiveMapName(InstalledMaps[Idx]))
-                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM OBJ", TinyFont, MakeColor(255, 246, 212), True);
+                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM OBJ", TinyFont, GoldCol, True);
                 else
-                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM", TinyFont, MakeColor(255, 246, 212), True);
+                    DrawFittedText(Tex, TileX + 152, TileY + 6, 106, 26, "CUSTOM", TinyFont, GoldCol, True);
             }
             else if (InstalledMapKinds[Idx] == 1)
             {
-                Tex.DrawTile(TileX + 146, TileY + 6, 114, 26, 0, 0, 1, 1, White, MakeColor(18, 86, 118));
-                DrawFittedText(Tex, TileX + 148, TileY + 6, 110, 26, "OBJECTIVE", TinyFont, MakeColor(224, 250, 255), True);
+                DrawKFButton(Tex, TileX + 146, TileY + 6, 114, 26, False, True);
+                DrawFittedText(Tex, TileX + 148, TileY + 6, 110, 26, "OBJECTIVE", TinyFont, Parchment, True);
             }
             DrawFittedText(Tex, TileX + 10, TileY + 178, 246, 42, InstalledMaps[Idx], SmallFont, Ink, True);
         }
 
         DrawGalleryScrollRail(Tex, MapScrollRow, Count, GoldCol);
 
-        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-        if (MapScrollRow <= 0) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-        else if (HoverGalleryNav == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(36, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(39, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFBodyFont, Ink, True);
+        DrawKFButton(Tex, 36, 894, 300, 88, HoverGalleryNav == 0 && MapScrollRow > 0, False, MapScrollRow <= 0);
+        Ink = Parchment; if (MapScrollRow <= 0) Ink = MutedInk; else if (HoverGalleryNav == 0) Ink = MakeColor(255, 255, 255);
+        DrawFittedText(Tex, 48, 897, 276, 82, "^ SCROLL UP", KFSubFont, Ink, True);
 
-        Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Ink = MakeColor(232, 236, 240);
-        if (MapScrollRow >= MaxRow) { Fill = MakeColor(16, 14, 16); RowBorder = MakeColor(62, 24, 26); Ink = MakeColor(96, 98, 106); }
-        else if (HoverGalleryNav == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(362, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(365, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFBodyFont, Ink, True);
+        DrawKFButton(Tex, 362, 894, 300, 88, HoverGalleryNav == 1 && MapScrollRow < MaxRow, False, MapScrollRow >= MaxRow);
+        Ink = Parchment; if (MapScrollRow >= MaxRow) Ink = MutedInk; else if (HoverGalleryNav == 1) Ink = MakeColor(255, 255, 255);
+        DrawFittedText(Tex, 374, 897, 276, 82, "v SCROLL DOWN", KFSubFont, Ink, True);
 
-        Fill = MakeColor(52, 18, 20); RowBorder = MakeColor(178, 36, 40); Ink = MakeColor(255, 228, 228);
-        if (HoverGalleryNav == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Ink = MakeColor(255, 255, 255); }
-        Tex.DrawTile(688, 894, 300, 88, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(691, 897, 294, 82, 0, 0, 1, 1, White, Fill);
-        if (bIsVoteScreen) DrawFittedText(Tex, 700, 897, 276, 82, "< MATCH END", KFBodyFont, Ink, True);
-        else DrawFittedText(Tex, 700, 897, 276, 82, "< LOBBY", KFBodyFont, Ink, True);
+        DrawKFButton(Tex, 688, 894, 300, 88, HoverGalleryNav == 2, False, False, 3);
+        Ink = Parchment; if (HoverGalleryNav == 2) Ink = MakeColor(255, 255, 255);
+        if (bIsVoteScreen) DrawFittedText(Tex, 700, 897, 276, 82, "< MATCH END", KFSubFont, Ink, True);
+        else DrawFittedText(Tex, 700, 897, 276, 82, "< LOBBY", KFSubFont, Ink, True);
         DrawCrosshair(Tex, GoldCol);
         return;
     }
 
-    // Simple 3/4/5-row (Main / Pause / Options Hub) or 7-row (Cheats) classic KF1 panel
+    // Simple 3/4/5-row (Main / Pause / Options Hub) or 7-row (Cheats) authentic 1:1 KF1 panel
     Count = SimpleRowCount();
     if (Count == 7) { StartY = 210; Pitch = 108; Height = 88; }
     else if (Count == 4) { StartY = 224; Pitch = 180; Height = 152; }
@@ -3718,7 +3554,7 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
     if (ActiveScreen == SCR_MAIN)
     {
-        TitleLine = "MAIN MENU";
+        TitleLine = "KILLING FLOOR";
         if (Level.NetMode == NM_Client)
         {
             HintLine = "CO-OP CHURCH HUB  |  READY UP IN MATCH LOBBY  |  FREE TRADER + RANGE ACTIVE";
@@ -3790,57 +3626,58 @@ simulated event RenderTexture(ScriptedTexture Tex)
     }
 
     DrawClassicKFPanel(Tex, 1024, 1024, 178);
-    DrawFittedText(Tex, 48, 22, 928, 28, "KILLING FLOOR 1  //  NATIVE VR", SmallFont, MakeColor(196, 152, 152));
-    DrawFittedText(Tex, 48, 54, 928, 60, TitleLine, TitleFont, MakeColor(244, 52, 54));
-    DrawFittedText(Tex, 48, 122, 928, 38, HintLine, TextFont, MakeColor(208, 198, 198));
+    if (ActiveScreen == SCR_MAIN && KFLogoMat != None && KFLogoMat.MaterialUSize() > 0 && KFLogoMat.MaterialVSize() > 0)
+    {
+        // Official Killing Floor 1 distressed blood-red logo right on the Main Menu header!
+        Tex.DrawTile(312, 10, 400, 124, 0, 0, KFLogoMat.MaterialUSize(), KFLogoMat.MaterialVSize(), KFLogoMat, MakeColor(255, 255, 255));
+        DrawFittedText(Tex, 48, 134, 928, 34, HintLine, SmallFont, Parchment, True);
+    }
+    else
+    {
+        DrawFittedText(Tex, 48, 22, 928, 28, "KILLING FLOOR  //  NATIVE VR", SmallFont, MutedInk);
+        DrawFittedText(Tex, 48, 52, 928, 64, TitleLine, KFTitleFont, Crimson);
+        DrawFittedText(Tex, 48, 124, 928, 38, HintLine, TextFont, Parchment);
+    }
 
     for (I = 0; I < Count; I++)
     {
         YPos = StartY + I * Pitch;
         bDisabledRow = (ActiveScreen == SCR_MAIN && IsMainMenuRowDisabled(I, Level.NetMode));
-        Fill = MakeColor(34, 24, 26);
-        RowBorder = MakeColor(148, 30, 34);
-        Accent = MakeColor(196, 36, 40);
-        Ink = MakeColor(244, 242, 246);
-        ValInk = MakeColor(255, 246, 234);
-        SubInk = MakeColor(216, 220, 228);
+        BtnAccent = 0;
+        Ink = Parchment;
+        ValInk = MakeColor(242, 236, 214);
+        SubInk = MutedInk;
 
         if (bDisabledRow)
         {
-            Fill = MakeColor(24, 22, 24); RowBorder = MakeColor(74, 62, 66);
-            Accent = MakeColor(86, 78, 82); Ink = MakeColor(138, 136, 144);
-            SubInk = MakeColor(118, 114, 120);
+            Ink = MakeColor(118, 116, 112);
+            SubInk = MakeColor(96, 94, 92);
         }
         else if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
         {
-            Fill = MakeColor(24, 72, 46); RowBorder = MakeColor(72, 210, 132);
-            Accent = MakeColor(74, 234, 148); Ink = MakeColor(246, 255, 248);
+            BtnAccent = 1;
+            Ink = ReadyInk;
+            SubInk = Parchment;
         }
         else if (ActiveScreen == SCR_MAIN && I == 1)
         {
-            Fill = MakeColor(66, 44, 18); RowBorder = MakeColor(224, 168, 56);
-            Accent = MakeColor(255, 204, 72); Ink = MakeColor(255, 248, 222);
-            SubInk = MakeColor(238, 216, 164);
+            BtnAccent = 2;
+            Ink = GoldCol;
+            SubInk = Parchment;
         }
         if (!bDisabledRow && HoverRow == I)
         {
-            Fill = MakeColor(162, 28, 32); RowBorder = GoldCol; Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255); ValInk = MakeColor(255, 240, 168);
-            SubInk = MakeColor(255, 244, 206);
-            if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
-                Fill = MakeColor(36, 152, 92);
-            else if (ActiveScreen == SCR_MAIN && I == 1)
-                Fill = MakeColor(148, 92, 22);
+            Ink = MakeColor(255, 255, 255);
+            ValInk = GoldCol;
+            SubInk = GoldCol;
         }
 
-        Tex.DrawTile(38, YPos - 2, 948, Height + 4, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(41, YPos + 1, 942, Height - 2, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(41, YPos + 1, 14, Height - 2, 0, 0, 1, 1, White, Accent);
+        DrawKFButton(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, False, bDisabledRow, BtnAccent);
 
         if (Count <= 5 && SimpleSubs[I] != "")
         {
-            DrawFittedText(Tex, 76, YPos + 14, 884, 62, SimpleLabels[I], TitleFont, Ink, True);
-            DrawFittedText(Tex, 76, YPos + 82, 884, 40, SimpleSubs[I], TextFont, SubInk, True);
+            DrawFittedText(Tex, 76, YPos + 14, 884, 62, SimpleLabels[I], KFTitleFont, Ink, True);
+            DrawFittedText(Tex, 76, YPos + 80, 884, 36, SimpleSubs[I], SmallFont, SubInk, True);
         }
         else
         {
@@ -3852,13 +3689,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
             }
             else
             {
-                DrawFittedText(Tex, 76, YPos, 884, Height, SimpleLabels[I], TitleFont, Ink, True);
+                DrawFittedText(Tex, 76, YPos, 884, Height, SimpleLabels[I], KFSubFont, Ink, True);
             }
         }
     }
 
     if (ActiveScreen == SCR_MAIN)
-        DrawFittedText(Tex, 48, 944, 928, 36, "SPECIAL THANKS & VR PLAYTESTING / DESIGN FEEDBACK:  EUPHORIA", SmallFont, MakeColor(186, 168, 168), True);
+        DrawFittedText(Tex, 48, 946, 928, 34, "SPECIAL THANKS & VR PLAYTESTING / DESIGN FEEDBACK:  EUPHORIA", SmallFont, MutedInk, True);
 
     DrawCrosshair(Tex, GoldCol);
 }

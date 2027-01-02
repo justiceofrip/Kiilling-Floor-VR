@@ -1507,19 +1507,23 @@ simulated function DrawStarIcon(ScriptedTexture Tex, int CX, int CY, int Rad, co
 simulated event RenderTexture(ScriptedTexture Tex)
 {
     local int I, YPos, TabX, SplitPos, TitleX;
-    local color Ink, PriceInk, Fill, Accent, RowBorder, GoldCol, IconTint, StarFill, StarEdge, StarCol;
+    local color Crimson, Parchment, MutedInk, ReadyInk, Ink, PriceInk, GoldCol, IconTint, StarCol;
     local Texture TabIcon;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
-    GoldCol = MakeColor(255, 214, 110);
+    Crimson   = MakeColor(208, 46, 40);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(136, 134, 128);
+    ReadyInk  = MakeColor(168, 218, 154);
+    GoldCol   = MakeColor(232, 208, 146);
 
-    // Classic Killing Floor 1 red-bordered armory console styling
+    // 1:1 Stock Killing Floor 1 textured steel Trader console (Thick_border + menu_grime + KFFonts!)
     DrawClassicKFPanel(Tex, 1024, 1024, 144);
 
     TitleX = 44;
     if (ActiveTab >= 0 && ActiveTab < 7 && PerkIcons[ActiveTab] != None)
     {
-        Tex.DrawTile(42, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], MakeColor(255, 224, 224));
+        Tex.DrawTile(42, 18, 42, 42, 0, 0, PerkIcons[ActiveTab].USize, PerkIcons[ActiveTab].VSize, PerkIcons[ActiveTab], MakeColor(246, 240, 232));
         TitleX = 94;
     }
     else if (ActiveTab == 8)
@@ -1527,52 +1531,24 @@ simulated event RenderTexture(ScriptedTexture Tex)
         DrawStarIcon(Tex, 62, 38, 17, GoldCol);
         TitleX = 94;
     }
-    DrawFittedText(Tex, TitleX, 16, 980 - TitleX, 44, "TRADER ARMORY  [" $ TabTitleAt(ActiveTab) $ "]", TitleFont, MakeColor(244, 54, 56));
-    DrawFittedText(Tex, 44, 64, 936, 36, HeaderLine, KFBodyFont, MakeColor(236, 232, 232));
-    DrawFittedText(Tex, 44, 104, 936, 32, HighlightLine, TextFont, MakeColor(255, 224, 118));
+    DrawFittedText(Tex, TitleX, 14, 980 - TitleX, 48, "TRADER  [" $ TabTitleAt(ActiveTab) $ "]", KFTitleFont, Crimson);
+    DrawFittedText(Tex, 44, 64, 936, 36, HeaderLine, KFBodyFont, Parchment);
+    DrawFittedText(Tex, 44, 104, 936, 32, HighlightLine, SmallFont, GoldCol);
 
-    // 10 Clickable Tabs (SHARP, COMM, SUPP, MEDIC, ZERK, FIRE, DEMO, OFF, FAVS ★, EQUIP)
+    // 10 Clickable Stock KF1 Perk Tabs (Perk_box / Perk_box_unselected)
     for (I = 0; I < 10; I++)
     {
         TabX = 34 + I * 95;
-        Fill = MakeColor(24, 16, 18);
-        RowBorder = MakeColor(108, 24, 28);
-        Accent = MakeColor(96, 26, 30);
-        Ink = MakeColor(208, 206, 210);
-        IconTint = MakeColor(218, 204, 204);
-        if (I == 8)
+        DrawKFTab(Tex, TabX, 150, 92, 58, ActiveTab == I, HoverTab == I);
+        Ink = Parchment;
+        IconTint = MakeColor(216, 212, 204);
+        if (I == 8) Ink = GoldCol;
+        else if (I == 9) Ink = ReadyInk;
+        if (ActiveTab == I || HoverTab == I)
         {
-            Fill = MakeColor(46, 36, 14);
-            RowBorder = MakeColor(218, 174, 58);
-            Accent = GoldCol;
-            Ink = MakeColor(255, 238, 168);
-        }
-        else if (I == 9)
-        {
-            Fill = MakeColor(18, 42, 34);
-            RowBorder = MakeColor(58, 174, 114);
-            Accent = MakeColor(68, 210, 140);
-            Ink = MakeColor(210, 248, 226);
-        }
-        if (ActiveTab == I)
-        {
-            Fill = MakeColor(132, 22, 26);
-            RowBorder = GoldCol;
-            Accent = GoldCol;
             Ink = MakeColor(255, 255, 255);
             IconTint = MakeColor(255, 255, 255);
         }
-        if (HoverTab == I)
-        {
-            Fill = MakeColor(178, 32, 36);
-            RowBorder = MakeColor(255, 236, 140);
-            Accent = MakeColor(255, 236, 140);
-            Ink = MakeColor(255, 255, 255);
-            IconTint = MakeColor(255, 255, 255);
-        }
-        Tex.DrawTile(TabX, 150, 92, 58, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(TabX + 2, 152, 88, 54, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(TabX + 2, 201, 88, 5, 0, 0, 1, 1, White, Accent);
         TabIcon = None;
         if (I < 7) TabIcon = PerkIcons[I];
         if (TabIcon != None)
@@ -1594,204 +1570,120 @@ simulated event RenderTexture(ScriptedTexture Tex)
     for (I = 0; I < 8; I++)
     {
         YPos = 222 + I * 86;
-        Fill = MakeColor(22, 16, 17);
-        RowBorder = MakeColor(108, 22, 26);
-        Accent = MakeColor(158, 26, 30);
-        Ink = MakeColor(232, 236, 240);
+        Ink = Parchment;
         PriceInk = GoldCol;
         if (!StateRows[I].Enabled)
         {
-            Ink = MakeColor(116, 110, 114);
-            PriceInk = MakeColor(116, 110, 114);
-            RowBorder = MakeColor(62, 34, 38);
-            Accent = MakeColor(66, 40, 44);
+            Ink = MutedInk;
+            PriceInk = MutedInk;
         }
         if (I < 5 && RowHasWeapon[I] != 0)
         {
             if (RowHasSellBoth[I] != 0 || RowDualMeleeSub[I] != 0)
             {
                 // Split row: [SELL 1] | [SELL BOTH / + BUY 2ND / SELL 2ND] | [STAR]
-                if (HoverRow == I && HoverSubAction == 0)
-                {
-                    Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
-                    Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
-                }
-                Tex.DrawTile(38, YPos - 2, 588, 78, 0, 0, 1, 1, White, RowBorder);
-                Tex.DrawTile(40, YPos, 584, 74, 0, 0, 1, 1, White, Fill);
-                Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                DrawKFItemBar(Tex, 38, YPos - 2, 588, 78, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
+                if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
                 SplitPos = InStr(Rows[I], "   ");
                 if (SplitPos > 0)
                 {
-                    DrawFittedText(Tex, 64, YPos, 404, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
-                    DrawFittedText(Tex, 474, YPos, 138, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
+                    DrawFittedText(Tex, 58, YPos, 410, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                    DrawFittedText(Tex, 472, YPos, 140, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
                 }
-                else DrawFittedText(Tex, 64, YPos, 548, 74, Rows[I], KFBodyFont, Ink);
+                else DrawFittedText(Tex, 58, YPos, 554, 74, Rows[I], KFBodyFont, Ink);
 
                 if (RowHasSellBoth[I] != 0)
                 {
-                    Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
-                    if (HoverRow == I && HoverSubAction == 1)
-                    {
-                        Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
-                    }
-                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE BOTH", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 3);
+                    Ink = Parchment; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "REMOVE BOTH", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 646, YPos, 252, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
                 }
                 else if (RowDualMeleeSub[I] == 1)
                 {
-                    Fill = MakeColor(20, 56, 38); RowBorder = MakeColor(66, 186, 118); Accent = MakeColor(86, 232, 146); Ink = MakeColor(224, 255, 236);
-                    if (HoverRow == I && HoverSubAction == 1)
-                    {
-                        Fill = MakeColor(34, 118, 68); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
-                    }
-                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "+ DUAL FREE", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 650, YPos, 248, 74, "+ BUY 2ND " $ RowDualMeleePrice[I], TextFont, Ink, True);
+                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 1);
+                    Ink = ReadyInk; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "+ DUAL FREE", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 646, YPos, 252, 74, "+ BUY 2ND " $ RowDualMeleePrice[I], TextFont, Ink, True);
                 }
                 else if (RowDualMeleeSub[I] == 2)
                 {
-                    Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
-                    if (HoverRow == I && HoverSubAction == 1)
-                    {
-                        Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
-                    }
-                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE 2ND", TextFont, Ink, True);
-                    else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL 2ND +" $ RowDualMeleePrice[I], TextFont, Ink, True);
+                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, HoverRow == I && HoverSubAction == 1, False, False, 3);
+                    Ink = Parchment; if (HoverRow == I && HoverSubAction == 1) Ink = MakeColor(255, 255, 255);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 646, YPos, 252, 74, "REMOVE 2ND", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 646, YPos, 252, 74, "SELL 2ND +" $ RowDualMeleePrice[I], TextFont, Ink, True);
                 }
                 else
                 {
-                    Fill = MakeColor(24, 20, 22); RowBorder = MakeColor(74, 46, 48); Accent = MakeColor(86, 54, 56); Ink = MakeColor(126, 120, 124);
-                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                    DrawFittedText(Tex, 650, YPos, 248, 74, "+2ND (" $ RowDualMeleePrice[I] $ ")", SmallFont, Ink, True);
+                    DrawKFButton(Tex, 634, YPos - 2, 274, 78, False, False, True);
+                    DrawFittedText(Tex, 646, YPos, 252, 74, "+2ND (" $ RowDualMeleePrice[I] $ ")", SmallFont, MutedInk, True);
                 }
             }
             else
             {
-                // Standard weapon row: [BUY/SELL WEAPON ... PRICE or NO-DLC BADGE] | [STAR]
                 if (RowLocked[I] != 0)
                 {
-                    Fill = MakeColor(18, 15, 16);
-                    RowBorder = MakeColor(74, 34, 38);
-                    Accent = MakeColor(86, 30, 34);
-                    Ink = MakeColor(108, 104, 108);
-                    if (HoverRow == I && HoverSubAction == 0)
-                    {
-                        Fill = MakeColor(36, 20, 22);
-                        RowBorder = MakeColor(156, 46, 48);
-                        Accent = MakeColor(168, 42, 46);
-                        Ink = MakeColor(166, 152, 154);
-                    }
-                    Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
-                    DrawFittedText(Tex, 68, YPos, 672, 74, Rows[I], KFBodyFont, Ink);
+                    DrawKFItemBar(Tex, 38, YPos - 2, 870, 78, False, False, True);
+                    DrawFittedText(Tex, 60, YPos, 680, 74, Rows[I], KFBodyFont, MutedInk);
                     if (RowLocked[I] == 1 && NoDlcBadgeTex != None)
                     {
                         Tex.DrawTile(754, YPos + 7, 132, 60, 0, 0, NoDlcBadgeTex.USize, NoDlcBadgeTex.VSize, NoDlcBadgeTex, MakeColor(255, 255, 255));
                     }
                     else
                     {
-                        Tex.DrawTile(754, YPos + 12, 132, 50, 0, 0, 1, 1, White, MakeColor(124, 32, 36));
-                        Tex.DrawTile(757, YPos + 15, 126, 44, 0, 0, 1, 1, White, MakeColor(28, 18, 20));
-                        DrawFittedText(Tex, 760, YPos + 15, 120, 44, "LOCKED", SmallFont, MakeColor(218, 92, 92), True);
+                        DrawKFButton(Tex, 754, YPos + 12, 132, 50, False, False, True);
+                        DrawFittedText(Tex, 760, YPos + 15, 120, 44, "LOCKED", SmallFont, MakeColor(196, 86, 82), True);
                     }
                 }
                 else
                 {
-                    if (HoverRow == I && HoverSubAction == 0)
-                    {
-                        Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
-                        Ink = MakeColor(255, 255, 255); PriceInk = MakeColor(255, 242, 168);
-                    }
-                    Tex.DrawTile(38, YPos - 2, 870, 78, 0, 0, 1, 1, White, RowBorder);
-                    Tex.DrawTile(40, YPos, 866, 74, 0, 0, 1, 1, White, Fill);
-                    Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+                    DrawKFItemBar(Tex, 38, YPos - 2, 870, 78, HoverRow == I && HoverSubAction == 0, False, !StateRows[I].Enabled);
+                    if (HoverRow == I && HoverSubAction == 0) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
                     SplitPos = InStr(Rows[I], "   ");
                     if (SplitPos > 0)
                     {
-                        DrawFittedText(Tex, 68, YPos, 632, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+                        DrawFittedText(Tex, 60, YPos, 640, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
                         DrawFittedText(Tex, 706, YPos, 184, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
                     }
-                    else DrawFittedText(Tex, 68, YPos, 822, 74, Rows[I], KFBodyFont, Ink);
+                    else DrawFittedText(Tex, 60, YPos, 830, 74, Rows[I], KFBodyFont, Ink);
                 }
             }
 
-            // Dedicated clickable Favourite Star tile on the right edge of every weapon row!
-            StarFill = MakeColor(24, 20, 22);
-            StarEdge = MakeColor(92, 42, 44);
-            StarCol  = MakeColor(152, 148, 154);
-            if (RowIsFav[I] != 0)
-            {
-                StarFill = MakeColor(62, 46, 14);
-                StarEdge = GoldCol;
-                StarCol  = MakeColor(255, 224, 74);
-            }
-            if (HoverRow == I && HoverSubAction == 2)
-            {
-                StarFill = MakeColor(168, 118, 24);
-                StarEdge = MakeColor(255, 248, 190);
-                StarCol  = MakeColor(255, 255, 255);
-            }
-            Tex.DrawTile(916, YPos - 2, 70, 78, 0, 0, 1, 1, White, StarEdge);
-            Tex.DrawTile(918, YPos, 66, 74, 0, 0, 1, 1, White, StarFill);
+            // Clickable Favourite Star tile
+            DrawKFTab(Tex, 916, YPos - 2, 70, 78, RowIsFav[I] != 0, HoverRow == I && HoverSubAction == 2);
+            StarCol = MutedInk;
+            if (RowIsFav[I] != 0) StarCol = GoldCol;
+            if (HoverRow == I && HoverSubAction == 2) StarCol = MakeColor(255, 255, 255);
             DrawStarIcon(Tex, 951, YPos + 37, 22, StarCol, RowIsFav[I] == 0);
             continue;
         }
-        if (HoverRow == I)
-        {
-            Fill = MakeColor(148, 24, 28);
-            RowBorder = GoldCol;
-            Accent = GoldCol;
-            Ink = MakeColor(255, 255, 255);
-            PriceInk = MakeColor(255, 242, 168);
-        }
-        Tex.DrawTile(38, YPos - 2, 948, 78, 0, 0, 1, 1, White, RowBorder);
-        Tex.DrawTile(40, YPos, 944, 74, 0, 0, 1, 1, White, Fill);
-        Tex.DrawTile(40, YPos, 12, 74, 0, 0, 1, 1, White, Accent);
+        DrawKFItemBar(Tex, 38, YPos - 2, 948, 78, HoverRow == I, False, !StateRows[I].Enabled);
+        if (HoverRow == I) { Ink = MakeColor(255, 255, 255); PriceInk = GoldCol; }
         SplitPos = InStr(Rows[I], "   ");
         if (SplitPos > 0)
         {
-            DrawFittedText(Tex, 68, YPos, 692, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
+            DrawFittedText(Tex, 60, YPos, 700, 74, Left(Rows[I], SplitPos), KFBodyFont, Ink);
             DrawFittedText(Tex, 768, YPos, 194, 74, Mid(Rows[I], SplitPos + 3), KFBodyFont, PriceInk, False, True);
         }
         else
         {
-            DrawFittedText(Tex, 68, YPos, 894, 74, Rows[I], KFBodyFont, Ink);
+            DrawFittedText(Tex, 60, YPos, 902, 74, Rows[I], KFBodyFont, Ink);
         }
     }
 
-    // Bottom navigation bar: 3 clear clickable buttons (< PREV PAGE | NEXT PAGE > | CLOSE)
+    // Bottom navigation bar: 3 textured stock KF1 buttons (< PREV PAGE | PAGE X/Y > | CLOSE)
     YPos = 222 + 8 * 86;
-    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Accent = MakeColor(158, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 0) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(38, YPos - 2, 304, 78, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(40, YPos, 300, 74, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(40, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 56, YPos, 276, 74, "< PREV PAGE", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 38, YPos - 2, 304, 78, HoverRow == 8 && BottomSubButton == 0);
+    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 0) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 52, YPos, 280, 74, "< PREV PAGE", KFSubFont, Ink, True);
 
-    Fill = MakeColor(22, 16, 17); RowBorder = MakeColor(118, 22, 26); Accent = MakeColor(158, 26, 30); Ink = MakeColor(232, 236, 240);
-    if (HoverRow == 8 && BottomSubButton == 1) { Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(354, YPos - 2, 326, 78, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(356, YPos, 322, 74, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(356, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 372, YPos, 298, 74, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 354, YPos - 2, 326, 78, HoverRow == 8 && BottomSubButton == 1);
+    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 1) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 368, YPos, 302, 74, "PAGE " $ (PageIndex + 1) $ "/" $ TotalPages() $ " >", KFSubFont, Ink, True);
 
-    Fill = MakeColor(52, 18, 20); RowBorder = MakeColor(178, 36, 40); Accent = MakeColor(210, 48, 52); Ink = MakeColor(255, 225, 225);
-    if (HoverRow == 8 && BottomSubButton == 2) { Fill = MakeColor(178, 32, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(692, YPos - 2, 294, 78, 0, 0, 1, 1, White, RowBorder);
-    Tex.DrawTile(694, YPos, 290, 74, 0, 0, 1, 1, White, Fill);
-    Tex.DrawTile(694, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-    DrawFittedText(Tex, 710, YPos, 266, 74, "CLOSE", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 692, YPos - 2, 294, 78, HoverRow == 8 && BottomSubButton == 2, False, False, 3);
+    Ink = Parchment; if (HoverRow == 8 && BottomSubButton == 2) Ink = MakeColor(255, 255, 255);
+    DrawFittedText(Tex, 706, YPos, 270, 74, "CLOSE", KFSubFont, Ink, True);
 }
 
 simulated function Destroyed()

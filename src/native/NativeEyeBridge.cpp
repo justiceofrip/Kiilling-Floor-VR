@@ -85,7 +85,7 @@ struct State {
     Reset resetOriginal=nullptr;
     bool resetEnabled=false,resetAttempted=false,loggedFirstPublish=false,loggedFirstMirror=false;
     bool loggedFirstPresent=false,loggedFrame60Diag=false,loggedBaselineVa=false;
-    bool suppressDesktop=false,blitDesktopMirror=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false;
+    bool suppressDesktop=false,blitDesktopMirror=false,mirrorReady=false,desktopReplacedPending=false,mirrorCanStretchTex=false,ticketOrphaned=false;
     D3DSURFACE_DESC mirrorDescription{},mirrorTextureDescription{};
     D3DTEXTUREFILTERTYPE mirrorFilter=D3DTEXF_NONE;
     DWORD mirrorTextureFilterCaps=0;
@@ -114,14 +114,24 @@ void ReleaseDeviceResources() noexcept {
     s.allocated={};
     s.mirrorReady=false;
     s.desktopReplacedPending=false;
-    if(s.stage==Stage::Rendered||s.stage==Stage::Publish||s.stage==Stage::Feedback)s.stage=Stage::Skip;
-    else s.stage=Stage::Idle;
+    if(s.stage==Stage::Feedback){
+        // Never overwrite Stage::Feedback -> Stage::Skip! FrameSlot::completedId must be reaped
+        // via PollOutcome() once KFVRXrHost acknowledges the delivered pair, otherwise Take()
+        // blocks permanently on s.completedId != 0 across the next mission load!
+        s.ticketOrphaned=true;
+        if(s.channel.PollOutcome()!=ipc::Outcome::Pending){s.ticketOrphaned=false;s.stage=Stage::Idle;}
+    }else if(s.stage!=Stage::Idle){
+        // Any non-Idle pre-publish stage (Prepare/Rendered/Publish/Skip) still owns FrameChannel::active,
+        // so it must transition to Stage::Skip to release the active request cleanly.
+        s.stage=Stage::Skip;
+    }
 }
 
 void Close() noexcept {
     if(s.closed.load(std::memory_order_relaxed))return;
     WriteBridgeLog("EyeBridge closing.");
     s.stop=true;
+    s.ticketOrphaned=false;
     ReleaseDeviceResources();
     s.d11.Reset();
     s.device.Reset();
@@ -718,8 +728,10 @@ void Reap(){
     const auto outcome=s.channel.PollOutcome();
     if(outcome==ipc::Outcome::Pending)return;
     const bool consumed=outcome==ipc::Outcome::Consumed;
-    if(!s.transfer.PairConsumed(s.ticket,consumed)){ReleaseDeviceResources();return;}
+    const bool orphaned=s.ticketOrphaned;
+    s.ticketOrphaned=false;
     s.stage=Stage::Idle;
+    if(!orphaned&&!s.transfer.PairConsumed(s.ticket,consumed)){ReleaseDeviceResources();return;}
 }
 
 void Skip(){
@@ -854,8 +866,12 @@ void EyeBridgeOnLevelTravel() noexcept {try{
             if(s.deviceReleaseHook)s.deviceReleaseHook();
             s.mirrorReady=false;
             s.desktopReplacedPending=false;
-            if(s.stage==Stage::Rendered||s.stage==Stage::Publish||s.stage==Stage::Feedback)s.stage=Stage::Skip;
-            else s.stage=Stage::Idle;
+            if(s.stage==Stage::Feedback){
+                s.ticketOrphaned=true;
+                if(s.channel.PollOutcome()!=ipc::Outcome::Pending){s.ticketOrphaned=false;s.stage=Stage::Idle;}
+            }else if(s.stage!=Stage::Idle){
+                s.stage=Stage::Skip;
+            }
         }
     }else{
         ReleaseDeviceResources();
@@ -954,8 +970,12 @@ void EyeBridgePresent(bool worldValid,bool beforePresent) noexcept {try{
         for(auto& eye:s.eyes)eye.Reset();
         s.desktopReplacedPending=false;
         Reap();
-        if(s.stage==Stage::Rendered||s.stage==Stage::Skip)Skip();
-        else if(s.stage==Stage::Idle){
+        if(s.stage==Stage::Publish){
+            s.transfer.PairConsumed(s.ticket,false);
+            Skip();
+        }else if(s.stage==Stage::Prepare||s.stage==Stage::Rendered||s.stage==Stage::Skip){
+            Skip();
+        }else if(s.stage==Stage::Idle){
             ipc::FrameRequest req{};
             if(s.channel.TryTake(req)==ipc::ChannelResult::Ok)Skip();
         }

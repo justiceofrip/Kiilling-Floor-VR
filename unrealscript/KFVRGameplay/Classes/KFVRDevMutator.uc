@@ -9,6 +9,8 @@ var ShopVolume ChurchShop;
 var KFVRRangeTarget ChurchTarget;
 var KFVRHubGameRules HubRules;
 var array<Pawn> HubPositionedPawns;
+var array<PlayerController> HubMusicPlayers;
+var bool bHubAmbientSilenced;
 var int HubMapIndex, HubDiffIndex, HubLengthIndex, RequestedPerkIndex;
 var string HubMapName;
 var bool bRequestedPerkApplied, bSteamPerkSynced;
@@ -283,9 +285,10 @@ function PostBeginPlay()
     if (bChurchHub)
     {
         // Neutralize West London's exterior helicopter intro (ChopperProp1, ScriptedTriggers,
-        // Movers, street PlayerStart events) BEFORE any map actor initializes or player logs in,
-        // and route Login()/RestartPlayer() directly to Church nave spawn points on frame 0!
+        // Movers, street PlayerStart events) AND silence annoying fly/insect/engine ambient
+        // sound loops BEFORE any map actor initializes or player logs in!
         SilenceChurchHubChopper();
+        SilenceChurchHubAmbientNoise();
         if (Level.Game != None)
         {
             HubRules = Spawn(class'KFVRHubGameRules', self);
@@ -340,6 +343,85 @@ function ModifyPlayer(Pawn Other)
     PC.ClientSetRotation(FaceAltar);
     if (!HasPositionedHubPawn(Other))
         HubPositionedPawns[HubPositionedPawns.Length] = Other;
+}
+
+static function bool ShouldMuteChurchAmbientSound(string SoundName)
+{
+    local string U;
+    U = Caps(SoundName);
+    if (U == "") return False;
+    return InStr(U, "BEE") >= 0
+        || InStr(U, "INSECT") >= 0
+        || InStr(U, "BUZZ") >= 0
+        || InStr(U, "FLY") >= 0
+        || InStr(U, "FLIES") >= 0
+        || InStr(U, "ZOMBIEHOARD") >= 0
+        || InStr(U, "SQUEAK") >= 0
+        || InStr(U, "FLICKER") >= 0
+        || InStr(U, "ENGINE") >= 0
+        || InStr(U, "CHOPPER") >= 0
+        || InStr(U, "MERLIN") >= 0
+        || InStr(U, "FIRE") >= 0
+        || InStr(U, "RATTLE") >= 0;
+}
+
+static function string ChurchHubMusicTrack()
+{
+    return "KFMenu";
+}
+
+function SilenceChurchHubAmbientNoise()
+{
+    local Actor A;
+    local KFMusicTrigger MT;
+    if (!bChurchHub) return;
+    foreach AllActors(class'Actor', A)
+    {
+        if (A.AmbientSound == None) continue;
+        if (ShouldMuteChurchAmbientSound(string(A.AmbientSound)) || AmbientSound(A) != None)
+        {
+            if (InStr(Caps(string(A.AmbientSound)), "STORM") >= 0)
+            {
+                // Keep soft distant rain/wind barely audible for mood, never overpowering
+                A.SoundVolume = Min(A.SoundVolume, 22);
+            }
+            else
+            {
+                A.AmbientSound = None;
+                A.SoundVolume = 0;
+                A.SoundRadius = 0.0;
+            }
+        }
+    }
+    foreach AllActors(class'KFMusicTrigger', MT)
+    {
+        MT.Song = ChurchHubMusicTrack();
+        MT.CombatSong = ChurchHubMusicTrack();
+        MT.WaveBasedSongs.Length = 0;
+        MT.FadeInTime = 1.5;
+        MT.FadeOutTime = 1.0;
+    }
+    bHubAmbientSilenced = True;
+}
+
+function bool HasStartedHubMusic(PlayerController PC)
+{
+    local int I;
+    for (I = 0; I < HubMusicPlayers.Length; I++)
+        if (HubMusicPlayers[I] == PC) return True;
+    return False;
+}
+
+function EnsureChurchHubMusicFor(PlayerController PC)
+{
+    local KFPlayerController KFPC;
+    if (!bChurchHub || PC == None || HasStartedHubMusic(PC)) return;
+    HubMusicPlayers[HubMusicPlayers.Length] = PC;
+    KFPC = KFPlayerController(PC);
+    if (KFPC != None)
+        KFPC.NetPlayMusic(ChurchHubMusicTrack(), 1.5, 1.0);
+    else
+        PC.ClientSetInitialMusic(ChurchHubMusicTrack(), MTRAN_Segue);
 }
 
 function SilenceChurchHubChopper()
@@ -462,6 +544,7 @@ function EnforceChurchHubDoorsAndTrader()
     if (!bChurchHub) return;
 
     SilenceChurchHubChopper();
+    if (!bHubAmbientSilenced) SilenceChurchHubAmbientNoise();
 
     // 1. Permanently lock & seal Church exit doors (DOOR 1 = ChurchFrontDoors, DOOR 2 = ChurchSideDoors)
     foreach AllActors(class'KFDoorMover', DM)
@@ -537,6 +620,9 @@ function EnforceChurchHubDoorsAndTrader()
         KFG.bTradingDoorsOpen = True;
         KFG.WaveCountDown = 60;
         KFG.NextMonsterTime = Level.TimeSeconds + 3600.0;
+        // Prevent KFGameType from swapping or re-triggering short trader loops while KFMenu plays!
+        KFG.CalmMusicPlaying = True;
+        KFG.MusicPlaying = False;
         KFGRI = KFGameReplicationInfo(KFG.GameReplicationInfo);
         if (KFGRI != None)
         {
@@ -845,6 +931,7 @@ function Timer()
         {
             HumanCount++;
             if (Rep != None && Rep.bNetLobbyReady) ReadyCount++;
+            EnsureChurchHubMusicFor(PC);
             // Suppress automatic KF1 Trader path wisp timer on EVERY player in Church Hub!
             if (KFPlayerController(PC) != None && KFPlayerController(PC).bShowTraderPath)
                 KFPlayerController(PC).SetShowPathToTrader(False);

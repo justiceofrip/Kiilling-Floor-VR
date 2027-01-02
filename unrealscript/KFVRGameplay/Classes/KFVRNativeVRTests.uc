@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.49-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.49-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.50-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.50-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -923,6 +923,29 @@ function int Main(string Parms)
         && class'KFVRTraderPanel'.static.DualMeleeSecondCopyPrice(500.0) == 350
         && class'KFVRTraderPanel'.static.DualMeleeSecondCopyPrice(1000.0) == 700,
         "Anti-flail fatigue, Heavy Chop commitment gate, and 30% dual melee Trader discount all resolve accurately");
+
+    // 39. v0.2.50: Church Hub fly/ambient mute + KFMenu.ogg full track + 1:1 stock KF1 fonts, 9-slice UI art & logo
+    Check(class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Insects.Bee")
+        && class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Rural.Bondarevo_Insect_Buzz01")
+        && class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Urban.zombiehoard2")
+        && class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Metal.Kessel_Metal_Squeak_Lamp01")
+        && class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Elec.Light_Flicker")
+        && !class'KFVRDevMutator'.static.ShouldMuteChurchAmbientSound("Amb_Weather.Storm_Distant01")
+        && class'KFVRDevMutator'.static.ChurchHubMusicTrack() == "KFMenu",
+        "Church Hub ambient audio filter mutes fly/insect/buzz/horde/squeak loops while preserving distant storm & KFMenu music");
+    Check(Font(DynamicLoadObject("KFFonts.KFBase02DS36", class'Font', True)) != None
+        && Font(DynamicLoadObject("KFFonts.KFBase02DS24", class'Font', True)) != None
+        && Font(DynamicLoadObject("ROFontsTwo.ROArial24DS", class'Font', True)) != None
+        && Font(DynamicLoadObject("ROFontsTwo.ROArial18DS", class'Font', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Thick_border", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Button", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.button_Highlight", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Item_box_bar", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("KF_InterfaceArt_tex.Menu.Perk_box", class'Texture', True)) != None
+        && Texture(DynamicLoadObject("InterfaceArt2_tex.filmgrain.menu_grime", class'Texture', True)) != None
+        && Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True)) != None
+        && Material(DynamicLoadObject("KillingFloorHUD.KFLogoFB", class'Material', True)).MaterialUSize() > 0,
+        "1:1 stock KF1 typography (KFFonts + ROFontsTwo), 9-slice KF_InterfaceArt_tex chrome, menu_grime, and KFLogoFB all resolve");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

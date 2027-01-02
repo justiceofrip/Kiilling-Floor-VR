@@ -290,14 +290,17 @@ function UpdateControlPanel(vector MannequinHead, rotator ViewRot, float Units, 
 
 simulated event RenderTexture(ScriptedTexture Tex)
 {
-    local color BorderRed, GoldCol, Fill, Edge, Ink, SubInk, BarFill;
+    local color Crimson, AmberInk, Parchment, MutedInk, ReadyInk, Ink, SubInk, BarFill;
     local int Prof, OpPct, TrackX, TrackW, FillW, ThumbX;
     local string ProfName, ProfDesc, SlotLine, OpLabel;
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    BorderRed = MakeColor(148, 24, 28);
-    GoldCol = MakeColor(255, 214, 110);
+    Crimson   = MakeColor(208, 46, 40);
+    AmberInk  = MakeColor(232, 198, 128);
+    Parchment = MakeColor(208, 208, 190);
+    MutedInk  = MakeColor(148, 146, 138);
+    ReadyInk  = MakeColor(168, 218, 154);
     Prof = 0; OpPct = 0;
     if (Rig != None)
     {
@@ -306,87 +309,80 @@ simulated event RenderTexture(ScriptedTexture Tex)
     }
 
     DrawClassicKFPanel(Tex, 512, 512, 134);
-    DrawFittedText(Tex, 22, 10, 468, 22, "KILLING FLOOR 1  //  3D RIG EDITOR", TinyFont, MakeColor(196, 152, 152));
+    DrawFittedText(Tex, 22, 10, 468, 22, "KILLING FLOOR  //  3D RIG EDITOR", SmallFont, MutedInk);
     if (Prof == 1)
     {
         ProfName = "RADIAL PROFILE";
         ProfDesc = "WHEEL-ONLY MODE (FRAG + POUCH)";
-        DrawFittedText(Tex, 22, 34, 468, 42, "RADIAL RIG PROFILE", TitleFont, MakeColor(255, 192, 68));
+        DrawFittedText(Tex, 22, 34, 468, 44, "RADIAL RIG PROFILE", KFSubFont, AmberInk);
     }
     else
     {
         ProfName = "FULL RIG PROFILE";
         ProfDesc = "ALL 8 BODY HOLSTER SLOTS";
-        DrawFittedText(Tex, 22, 34, 468, 42, "FULL RIG PROFILE", TitleFont, MakeColor(82, 224, 255));
+        DrawFittedText(Tex, 22, 34, 468, 44, "FULL RIG PROFILE", KFSubFont, Crimson);
     }
 
     if (Rig != None && Rig.RigEditActiveSlot >= 0)
         SlotLine = "SLOT: " $ Rig.SlotDisplayName(Rig.RigEditActiveSlot) $ "  (" $ Rig.RigEditActiveRadiusCm $ " cm)";
     else
         SlotLine = "GRIP: MOVE  |  STICK L/R: SPIN  |  U/D: SIZE";
-    DrawFittedText(Tex, 22, 82, 468, 24, SlotLine, SmallFont, GoldCol);
+    DrawFittedText(Tex, 22, 82, 468, 24, SlotLine, SmallFont, AmberInk);
     if (Rig != None && ((Prof == 1) == Rig.bCfgRigDisabled))
-        DrawFittedText(Tex, 22, 108, 468, 22, "ACTIVE IN GAMEPLAY  (SEPARATELY SAVED)", TinyFont, MakeColor(112, 232, 156));
+        DrawFittedText(Tex, 22, 108, 468, 22, "ACTIVE IN GAMEPLAY  (SEPARATELY SAVED)", TinyFont, ReadyInk);
     else
-        DrawFittedText(Tex, 22, 108, 468, 22, "SEPARATELY SAVED  (SWAPS WITH RIG MODE)", TinyFont, MakeColor(186, 192, 204));
+        DrawFittedText(Tex, 22, 108, 468, 22, "SEPARATELY SAVED  (SWAPS WITH RIG MODE)", TinyFont, MutedInk);
 
     // Button 0: Swap Profile (Full Rig <-> Radial)
-    Fill = MakeColor(18, 42, 54); Edge = MakeColor(62, 198, 244); Ink = MakeColor(235, 250, 255); SubInk = GoldCol;
-    if (Prof == 1) { Fill = MakeColor(54, 34, 14); Edge = MakeColor(246, 174, 58); Ink = MakeColor(255, 244, 220); }
-    if (HoverBtn == 0) { Fill = MakeColor(148, 24, 28); Edge = GoldCol; Ink = MakeColor(255, 255, 255); SubInk = MakeColor(255, 242, 176); }
-    Tex.DrawTile(24, 146, 464, 76, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(27, 149, 458, 70, 0, 0, 1, 1, White, Fill);
-    DrawFittedText(Tex, 34, 153, 444, 36, "PROFILE: " $ ProfName $ "  <>", KFBodyFont, Ink, True);
-    DrawFittedText(Tex, 34, 191, 444, 24, ProfDesc $ "  (OR TAP A)", TinyFont, SubInk, True);
+    Ink = Parchment; SubInk = AmberInk;
+    if (HoverBtn == 0) { Ink = MakeColor(255, 255, 255); SubInk = AmberInk; }
+    DrawKFButton(Tex, 24, 146, 464, 76, HoverBtn == 0, False, False, byte(Prof == 1) * 2);
+    DrawFittedText(Tex, 34, 152, 444, 36, "PROFILE: " $ ProfName $ "  <>", KFBodyFont, Ink, True);
+    DrawFittedText(Tex, 34, 190, 444, 24, ProfDesc $ "  (OR TAP A)", SmallFont, SubInk, True);
 
     // Button 3: Interactive Live Holster Slot Opacity Slider (0%..100%)
-    Fill = MakeColor(22, 18, 24); Edge = MakeColor(86, 166, 212); Ink = MakeColor(226, 242, 255);
-    BarFill = MakeColor(64, 202, 248);
-    if (OpPct == 0) { Edge = MakeColor(98, 64, 68); BarFill = MakeColor(112, 92, 96); }
-    if (HoverBtn == 3) { Fill = MakeColor(64, 22, 28); Edge = GoldCol; Ink = MakeColor(255, 255, 255); BarFill = GoldCol; }
-    Tex.DrawTile(24, 232, 464, 84, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(27, 235, 458, 78, 0, 0, 1, 1, White, Fill);
+    Ink = Parchment;
+    BarFill = AmberInk;
+    if (OpPct == 0) BarFill = MutedInk;
+    if (HoverBtn == 3) { Ink = MakeColor(255, 255, 255); BarFill = Crimson; }
+    DrawKFSectionBox(Tex, 24, 232, 464, 84, 0, HoverBtn == 3);
     if (OpPct <= 0) OpLabel = "RIG SLOT OPACITY: OFF (0%)";
     else OpLabel = "RIG SLOT OPACITY: " $ OpPct $ "%";
     DrawFittedText(Tex, 34, 239, 444, 30, OpLabel, SmallFont, Ink, True);
 
     // [-] cap | horizontal progress slider bar | [+] cap
-    Tex.DrawTile(38, 274, 58, 30, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(40, 276, 54, 26, 0, 0, 1, 1, White, MakeColor(32, 24, 28));
-    DrawFittedText(Tex, 40, 275, 54, 28, "-", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 38, 274, 58, 30, HoverBtn == 3);
+    DrawFittedText(Tex, 40, 274, 54, 28, "-", KFBodyFont, Ink, True);
 
-    Tex.DrawTile(416, 274, 58, 30, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(418, 276, 54, 26, 0, 0, 1, 1, White, MakeColor(32, 24, 28));
-    DrawFittedText(Tex, 418, 275, 54, 28, "+", KFBodyFont, Ink, True);
+    DrawKFButton(Tex, 416, 274, 58, 30, HoverBtn == 3);
+    DrawFittedText(Tex, 418, 274, 54, 28, "+", KFBodyFont, Ink, True);
 
     TrackX = 112; TrackW = 288;
     FillW = (TrackW * OpPct) / 100;
     ThumbX = TrackX + FillW - 6;
-    Tex.DrawTile(TrackX, 282, TrackW, 14, 0, 0, 1, 1, White, MakeColor(44, 42, 48));
+    Tex.DrawTile(TrackX, 282, TrackW, 14, 0, 0, 1, 1, White, MakeColor(36, 34, 34));
     if (FillW > 0) Tex.DrawTile(TrackX, 282, FillW, 14, 0, 0, 1, 1, White, BarFill);
-    Tex.DrawTile(Clamp(ThumbX, TrackX, TrackX + TrackW - 12), 275, 12, 28, 0, 0, 1, 1, White, MakeColor(255, 255, 255));
+    Tex.DrawTile(Clamp(ThumbX, TrackX, TrackX + TrackW - 12), 275, 12, 28, 0, 0, 1, 1, White, Parchment);
 
     // Button 1: Reset Active Profile
-    Fill = MakeColor(24, 16, 18); Edge = BorderRed; Ink = MakeColor(236, 226, 226);
-    if (HoverBtn == 1) { Fill = MakeColor(156, 26, 30); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(24, 326, 464, 68, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(27, 329, 458, 62, 0, 0, 1, 1, White, Fill);
+    Ink = Parchment;
+    if (HoverBtn == 1) Ink = MakeColor(255, 255, 255);
+    DrawKFButton(Tex, 24, 326, 464, 68, HoverBtn == 1, False, False, 3);
     DrawFittedText(Tex, 36, 333, 440, 54, "RESET THIS PROFILE", KFBodyFont, Ink, True);
 
     // Button 2: Done (Save + Exit) or Save Local Profile (permanent Church Hub alcove)
-    Fill = MakeColor(18, 62, 36); Edge = MakeColor(62, 218, 132); Ink = MakeColor(240, 255, 244);
-    if (HoverBtn == 2) { Fill = MakeColor(32, 144, 84); Edge = GoldCol; Ink = MakeColor(255, 255, 255); }
-    Tex.DrawTile(24, 404, 464, 84, 0, 0, 1, 1, White, Edge);
-    Tex.DrawTile(27, 407, 458, 78, 0, 0, 1, 1, White, Fill);
+    Ink = ReadyInk;
+    if (HoverBtn == 2) Ink = MakeColor(255, 255, 255);
+    DrawKFButton(Tex, 24, 404, 464, 84, HoverBtn == 2, False, False, 1);
     if (bPermanentHubMode)
     {
-        DrawFittedText(Tex, 36, 412, 440, 42, "SAVE LOCAL PROFILE", TitleFont, Ink, True);
-        DrawFittedText(Tex, 36, 456, 440, 24, "SAVES ONLY YOUR OWN RIG FILE", TinyFont, MakeColor(192, 245, 212), True);
+        DrawFittedText(Tex, 36, 412, 440, 42, "SAVE LOCAL PROFILE", KFSubFont, Ink, True);
+        DrawFittedText(Tex, 36, 456, 440, 24, "SAVES ONLY YOUR OWN RIG FILE", SmallFont, Parchment, True);
     }
     else
     {
-        DrawFittedText(Tex, 36, 412, 440, 42, "DONE  (SAVE + EXIT)", TitleFont, Ink, True);
-        DrawFittedText(Tex, 36, 456, 440, 24, "OR PRESS B TO FINISH", TinyFont, MakeColor(192, 245, 212), True);
+        DrawFittedText(Tex, 36, 412, 440, 42, "DONE  (SAVE + EXIT)", KFSubFont, Ink, True);
+        DrawFittedText(Tex, 36, 456, 440, 24, "OR PRESS B TO FINISH", SmallFont, Parchment, True);
     }
 }
 
