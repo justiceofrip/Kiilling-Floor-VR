@@ -1,5 +1,6 @@
-// Pure analytical 2-bone arm IK, head clamping, pawn-local pose framing, and
-// mesh-agnostic bind-basis math for multiplayer VR character presentation.
+// Pure analytical 2-bone arm IK, head clamping, spine lean, 26-bit finger packing,
+// remote VR aim convergence, and crossplay URL/map/perk helpers.
+// Lives in KFVRNetCrossplay.u (zero dependency on KFVRGameplay.u).
 class KFVRBodyIKMath extends Object;
 
 static function int NormalizeAngle(int A)
@@ -132,27 +133,25 @@ static function vector ArmPoleHint(int BodyYaw, bool bLeft, vector Shoulder, vec
     GetAxes(YawRot, Fwd, Right, Up);
     Sign = 1.0; if (bLeft) Sign = -1.0;
     ReachDir = Normal(HandTarget - Shoulder);
-    // Keep elbows naturally tucked down & slightly behind the ribs (never flaring sideways);
-    // only ease outward modestly when raising a hand high overhead.
     Raise = FClamp(ReachDir.Z, 0.0, 1.0);
     return Normal(Right * (Sign * (0.30 + 0.22 * Raise)) - Up * (0.86 - 0.18 * Raise) - Fwd * (0.40 - 0.18 * Raise));
 }
 
+// Natural resting finger curl on open empty VR hands (shared by 1P hands and networked 3P IK).
+static function float RelaxedEmptyFingerCurl(int Finger, float RawCurl)
+{
+    local float Base;
+    RawCurl = FClamp(RawCurl, 0.0, 1.0);
+    if (Finger == 0) Base = 0.18;
+    else if (Finger == 1) Base = 0.13;
+    else if (Finger == 2) Base = 0.18;
+    else if (Finger == 3) Base = 0.23;
+    else Base = 0.28;
+    return Base + (1.0 - Base) * RawCurl;
+}
+
 // Bit-pack both hands' finger curls (3 bits each, 0..7) + grip roles (2 bits each) + action/cradle flags
 // into ONE 26-bit positive int for zero-bloat 20 Hz networked VR finger tracking (30 finger bones!).
-// Layout:
-//   bits  0..2  : LeftThumb   (0..7)
-//   bits  3..5  : LeftIndex   (0..7)
-//   bits  6..8  : LeftGrip    (0..7)
-//   bits  9..10 : LeftRole    (0..3)
-//   bit   11    : bLeftAction
-//   bit   12    : bLeftCradle
-//   bits 13..15 : RightThumb  (0..7)
-//   bits 16..18 : RightIndex  (0..7)
-//   bits 19..21 : RightGrip   (0..7)
-//   bits 22..23 : RightRole   (0..3)
-//   bit   24    : bRightAction
-//   bit   25    : bRightCradle
 static function int QuantizeCurl3(float V)
 {
     return Clamp(int(FClamp(V, 0.0, 1.0) * 7.0 + 0.5), 0, 7);
@@ -204,8 +203,6 @@ static function rotator ComputeSpineLeanRotation(int BodyYaw, vector HeadLocal)
     YawRot.Yaw = BodyYaw; YawRot.Pitch = 0; YawRot.Roll = 0;
     GetAxes(YawRot, BFwd, BRight, BUp);
 
-    // Subtle natural lean clamped to ~25 deg forward/back and ~21 deg left/right so corner peeks
-    // and crouching look alive without ever folding the soldier mesh in half.
     FwdLean  = FClamp((HeadLocal.X - 2.0) / 38.0, -0.34, 0.46);
     SideLean = FClamp(HeadLocal.Y / 38.0, -0.38, 0.38);
 
@@ -213,7 +210,6 @@ static function rotator ComputeSpineLeanRotation(int BodyYaw, vector HeadLocal)
     LeanRight = Normal(BRight - LeanUp * (BRight dot LeanUp));
     if (VSize(LeanRight) < 0.05) LeanRight = BRight;
     LeanFwd = Normal(LeanRight cross LeanUp);
-    // Match KF_Soldier_Trip upright spine bone convention: +X = Up, +Y = -Fwd, +Z = -Right
     return OrthoRotation(LeanUp, -LeanFwd, -LeanRight);
 }
 
@@ -228,4 +224,175 @@ static function rotator ComputeConvergedAim(vector PawnLoc, float ClampedEyeZ, v
     Delta = TargetWorld - ServerEye;
     if (VSize(Delta) < 24.0) return BarrelRot;
     return rotator(Normal(Delta));
+}
+
+// Shared pure crossplay helpers (keep KFVRNetCrossplay.u 100% self-contained with zero KFVRGameplay import!)
+static function int ComputeOffhandHealAmount(int BaseBoost, float PerkPotency)
+{
+    return Max(10, int(float(BaseBoost) * FMax(0.5, PerkPotency) + 0.5));
+}
+
+static function bool UrlFlagEnabled(string Url, string Key)
+{
+    local string Rest, Token, UpperKey, Val;
+    local int Q, Eq;
+    local bool Enabled;
+    UpperKey = Caps(Key);
+    Rest = Caps(Url);
+    Q = InStr(Rest, "?");
+    if (Q < 0) return False;
+    Rest = Mid(Rest, Q + 1);
+    while (Len(Rest) > 0)
+    {
+        Q = InStr(Rest, "?");
+        if (Q >= 0) { Token = Left(Rest, Q); Rest = Mid(Rest, Q + 1); }
+        else { Token = Rest; Rest = ""; }
+        Eq = InStr(Token, "=");
+        if (Eq > 0 && Left(Token, Eq) == UpperKey)
+        {
+            Val = Mid(Token, Eq + 1);
+            Enabled = (Val == "1" || Val == "TRUE");
+        }
+    }
+    return Enabled;
+}
+
+static function int UrlIntValue(string Url, string Key, int DefaultVal)
+{
+    local string Rest, Token, UpperKey, Val;
+    local int Q, Eq, OutVal;
+    OutVal = DefaultVal;
+    UpperKey = Caps(Key);
+    Rest = Caps(Url);
+    Q = InStr(Rest, "?");
+    if (Q < 0) return OutVal;
+    Rest = Mid(Rest, Q + 1);
+    while (Len(Rest) > 0)
+    {
+        Q = InStr(Rest, "?");
+        if (Q >= 0) { Token = Left(Rest, Q); Rest = Mid(Rest, Q + 1); }
+        else { Token = Rest; Rest = ""; }
+        Eq = InStr(Token, "=");
+        if (Eq > 0 && Left(Token, Eq) == UpperKey)
+        {
+            Val = Mid(Token, Eq + 1);
+            if (Val != "") OutVal = int(Val);
+        }
+    }
+    return OutVal;
+}
+
+static function string StripMapExtension(string RawName)
+{
+    local int DotPos;
+    if (Len(RawName) >= 4)
+    {
+        if (Right(Caps(RawName), 4) == ".ROM" || Right(Caps(RawName), 4) == ".UT2")
+            return Left(RawName, Len(RawName) - 4);
+    }
+    DotPos = InStr(Caps(RawName), ".ROM");
+    if (DotPos > 0) return Left(RawName, DotPos);
+    return RawName;
+}
+
+static function bool IsExcludedSystemMap(string MapName)
+{
+    local string U;
+    U = Caps(StripMapExtension(MapName));
+    if (U == "" || InStr(U, ".") >= 0) return True;
+    if (U == "ENTRY" || U == "KFINTRO" || U == "KF-INTRO" || U == "KF-MENU" || U == "AUTOPLAY" || U == "NOENTRY")
+        return True;
+    return False;
+}
+
+static function bool IsObjectiveMapName(string MapName)
+{
+    return Caps(Left(StripMapExtension(MapName), 4)) == "KFO-";
+}
+
+static function string GameTypeForMap(string MapName)
+{
+    if (IsObjectiveMapName(MapName))
+        return "KFStoryGame.KFStoryGameInfo";
+    return "KFMod.KFGameType";
+}
+
+static function string DefaultMapAt(int Idx)
+{
+    Idx = Idx % 27; if (Idx < 0) Idx += 27;
+    if (Idx == 0) return "KF-Offices";
+    if (Idx == 1) return "KF-BioticsLab";
+    if (Idx == 2) return "KF-WestLondon";
+    if (Idx == 3) return "KF-Farm";
+    if (Idx == 4) return "KF-Manor";
+    if (Idx == 5) return "KF-Foundry";
+    if (Idx == 6) return "KF-Bedlam";
+    if (Idx == 7) return "KF-Wyre";
+    if (Idx == 8) return "KF-Hospitalhorrors";
+    if (Idx == 9) return "KF-MountainPass";
+    if (Idx == 10) return "KF-Suburbia";
+    if (Idx == 11) return "KF-Waterworks";
+    if (Idx == 12) return "KF-Crash";
+    if (Idx == 13) return "KF-FilthsCross";
+    if (Idx == 14) return "KF-Departed";
+    if (Idx == 15) return "KF-Icebreaker";
+    if (Idx == 16) return "KF-Biohazard";
+    if (Idx == 17) return "KF-AbusementPark";
+    if (Idx == 18) return "KF-Aperture";
+    if (Idx == 19) return "KF-Hellride";
+    if (Idx == 20) return "KF-HillbillyHorror";
+    if (Idx == 21) return "KF-MoonBase";
+    if (Idx == 22) return "KF-Stronghold";
+    if (Idx == 23) return "KF-Transit";
+    if (Idx == 24) return "KF-FrightYard";
+    if (Idx == 25) return "KF-Steamland";
+    return "KF-ThrillsChills";
+}
+
+static function int DifficultyValueAt(int Idx)
+{
+    Idx = Idx % 5; if (Idx < 0) Idx += 5;
+    if (Idx == 0) return 1;
+    if (Idx == 1) return 2;
+    if (Idx == 2) return 4;
+    if (Idx == 3) return 5;
+    return 7;
+}
+
+static function class<KFVeterancyTypes> PerkClassAt(int Idx)
+{
+    Idx = Idx % 7;
+    if (Idx < 0) Idx += 7;
+    if (Idx == 0) return class'KFVetSharpshooter';
+    if (Idx == 1) return class'KFVetCommando';
+    if (Idx == 2) return class'KFVetSupportSpec';
+    if (Idx == 3) return class'KFVetBerserker';
+    if (Idx == 4) return class'KFVetFieldMedic';
+    if (Idx == 5) return class'KFVetFirebug';
+    return class'KFVetDemolitions';
+}
+
+static function int PerkIndexOf(class<KFVeterancyTypes> Vet)
+{
+    local int I;
+    for (I = 0; I < 7; I++)
+        if (PerkClassAt(I) == Vet) return I;
+    return 0;
+}
+
+static function string BuildCrossplayDeployUrl(string MapName, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
+{
+    local string Url, CleanMap;
+    ModeIdx = ModeIdx % 3; if (ModeIdx < 0) ModeIdx += 3;
+    CleanMap = StripMapExtension(MapName);
+    if (CleanMap == "") CleanMap = DefaultMapAt(0);
+    Url = CleanMap $ ".rom?Game=" $ GameTypeForMap(CleanMap) $ "?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator?Difficulty=" $ DifficultyValueAt(DiffIdx) $ "?KFVRMenu=0";
+    if (LengthIdx >= 0 && LengthIdx <= 2) Url = Url $ "?GameLength=" $ LengthIdx;
+    if (ModeIdx == 1) Url = Url $ "?Listen";
+    if (ModeIdx == 2) Url = Url $ "?KFVRSandbox=1";
+    else Url = Url $ "?KFVRSandbox=0";
+    if (PerkIdxPlusOne >= 1 && PerkIdxPlusOne <= 7) Url = Url $ "?KFVRPerk=" $ (PerkIdxPlusOne - 1);
+    if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
+    if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
+    return Url;
 }

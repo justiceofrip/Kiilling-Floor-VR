@@ -1,7 +1,7 @@
 // Explicit standalone development rig. Native input writes only Tracking on the
 // existing game-thread Tick boundary; actors and weapon effects remain script-owned.
 // Uses config(User) so UE2 natively reads/writes the isolated -userini=<profile>\KFVRUser.ini!
-class KFVRWeaponRig extends Info config(User);
+class KFVRWeaponRig extends KFVRNetRigBase config(User);
 struct TrackingPacket
 {
     var vector LeftPosition;
@@ -60,7 +60,6 @@ var config string CfgJoinAddress;
 var int LastTraderTab;
 var class<KFVeterancyTypes> LastTraderVet;
 var int RigEditProfile, RigEditActiveSlot, RigEditActiveRadiusCm;
-var PlayerController PC;
 var KFWeapon Gun, HandSource, LastDroppableWeapon;
 var Pawn BoundPawn;
 var KFWeapon InventoryWeapons[16];
@@ -83,7 +82,7 @@ var KFVRAmmoSupplyVisual AmmoSupply;
 var bool bAmmoSupplyFailed;
 var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
-var KFVRBodyReplica BodyReplica;
+var KFVRLocalFullBody LocalFullBody;
 var KFVRPhysicalMelee PhysicalMelee;
 var KFVRDualMeleeControl DualMelee;
 var KFVRChamberReload ChamberReload;
@@ -107,7 +106,7 @@ var float RecoilPitchDeg, RecoilKickM, RecoilYawDeg, NextFlameHapticTime;
 var float GenericReloadElapsed, GenericReloadDur;
 var bool bHoldingGenericMag, bGenericMagGripPrev;
 var Sound SndGenMagOut, SndGenMagIn, SndGenBolt, SndKsgOut, SndKsgIn, SndRevOpen, SndRevIn, SndRevClose, SndShellLoad;
-var bool bSafeRoomAutoMenu, bSafeRoomMenuShown, bChurchHubMode, bHostLobbyStart, bSandboxMode, bDualHipDipLatched;
+var bool bSafeRoomMenuShown, bDualHipDipLatched;
 var bool bMatchEndPopupShown;
 var float MatchEndDetectTime;
 var bool bFlashlightOn, bFlashlightArmed, bFlashlightPrevious;
@@ -130,7 +129,7 @@ var KFVRManualReload ManualReload;
 var KFVRManualReload InventoryManuals[16];
 var bool bManualArmed,bManualPrevious,bUseArmed,bUsePrevious;
 var int UseCount;
-var bool bMeleeTest,bArmTest,bNativeHandTest,bPhysicalReloadDefault;
+var bool bMeleeTest,bArmTest;
 var bool bGenericAimActive,bGenericWantsFire,bGenericWantsAltFire,bAltFiring,bAltTriggerArmed;
 var bool bFireModeArmed,bFireModePrevious;
 var KFVRMeleeTarget MeleeTarget;
@@ -2230,13 +2229,19 @@ function RestoreVrHandedness()
         PC.Handedness = SavedHandedness;
     bHandednessOverridden = False;
 }
+function bool IsVrTrackingLive()
+{
+    return Tracking.Serial > 0;
+}
 function ReleaseInput()
 {
     local int I;
     RestoreVrHandedness();
+    if (LocalFullBody!=None)
+        LocalFullBody.ApplyLocalFullBodyPose(False, 0, 0, vect(0,0,0), rot(0,0,0), vect(0,0,0), rot(0,0,0));
     if (BodyReplica!=None)
     {
-        BodyReplica.ApplyLocalFullBodyPose(False, 0, 0, vect(0,0,0), rot(0,0,0), vect(0,0,0), rot(0,0,0));
+        BodyReplica.bLocalFullBodyActive = False;
         BodyReplica.ClearLocalPose();
     }
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
@@ -2373,7 +2378,7 @@ function Tick(float Delta)
             //  1) Duplicate 1P hands + forearms are hidden cleanly on the very same frame!
             //  2) StatusDisplay locks the SINGLE Wrist PDA 0-frame 1:1 onto the 3P character's actual wrist!
             PublishMultiplayerBodyPose(Delta);
-            if (bCfgFullBodyIK && BodyReplica != None && BodyReplica.bLocalFullBodyActive)
+            if (bCfgFullBodyIK && LocalFullBody != None && LocalFullBody.bLocalFullBodyActive)
             {
                 if (LeftHand != None) { LeftHand.bHidden = True; LeftHand.HideForearm(); }
                 if (RightHand != None) { RightHand.bHidden = True; RightHand.HideForearm(); }
@@ -2441,7 +2446,17 @@ function PublishMultiplayerBodyPose(float Delta)
     }
     FingerPack = class'KFVRBodyIKMath'.static.PackHandFingers(LT, LI, LG, LRole, bLAct, bLCradle, RT, RI, RG, RRole, bRAct, bRCradle);
     HeadRot=Tracking.HeadRotation;
-    BodyReplica.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, GetTorsoRotation().Yaw, LeftPos, LeftRot, RightPos, RightRot, self);
+    if (LocalFullBody == None && bCfgFullBodyIK)
+        LocalFullBody = Spawn(class'KFVRLocalFullBody', self);
+    if (LocalFullBody != None)
+    {
+        LocalFullBody.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, GetTorsoRotation().Yaw, LeftPos, LeftRot, RightPos, RightRot, self);
+        BodyReplica.bLocalFullBodyActive = LocalFullBody.bLocalFullBodyActive;
+    }
+    else
+    {
+        BodyReplica.bLocalFullBodyActive = False;
+    }
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
         Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot, FingerPack);
 }
@@ -3841,6 +3856,7 @@ function Destroyed()
     if (HolsterProps!=None) HolsterProps.Destroy();
     if (WeaponEffects!=None) WeaponEffects.Destroy();
     if (OffhandTools!=None) OffhandTools.Destroy();
+    if (LocalFullBody!=None) LocalFullBody.Destroy();
     if (BashAndPunch!=None) BashAndPunch.Destroy();
     if (GenericDual!=None) GenericDual.Destroy();
     if (DamageIndicator!=None) DamageIndicator.Destroy();

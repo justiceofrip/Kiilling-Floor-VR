@@ -172,7 +172,7 @@ namespace KfvrLauncher.Core
                     payloadDir = subDirs[0];
             }
 
-            foreach (string rel in new[] { @"bin\x86\KFVRLaunch.exe", @"bin\x86\KFVRRuntime.dll", @"bin\x64\KFVRXrHost.exe", @"package\KFVRGameplay.u" })
+            foreach (string rel in new[] { @"bin\x86\KFVRLaunch.exe", @"bin\x86\KFVRRuntime.dll", @"bin\x64\KFVRXrHost.exe", @"package\KFVRNetCrossplay.u", @"package\KFVRGameplay.u" })
                 if (!File.Exists(Path.Combine(payloadDir, rel)))
                     throw new InvalidOperationException($"Update archive failed integrity check (missing {rel}).");
 
@@ -192,6 +192,7 @@ if %ERRORLEVEL%==0 (
     goto waitloop
 )
 xcopy /E /Y /I /Q ""{payloadDir}\*"" ""{layout.Root}\"" >NUL
+{(string.IsNullOrEmpty(gameSys) ? "" : $@"if exist ""{layout.Root}\package\KFVRNetCrossplay.u"" copy /Y ""{layout.Root}\package\KFVRNetCrossplay.u"" ""{gameSys}\KFVRNetCrossplay.u"" >NUL")}
 {(string.IsNullOrEmpty(gameSys) ? "" : $@"if exist ""{layout.Root}\package\KFVRGameplay.u"" copy /Y ""{layout.Root}\package\KFVRGameplay.u"" ""{gameSys}\KFVRGameplay.u"" >NUL")}
 del /F /Q ""{zipPath}"" 2>NUL
 rmdir /S /Q ""{extractDir}"" 2>NUL

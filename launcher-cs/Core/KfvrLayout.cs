@@ -6,7 +6,7 @@ namespace KfvrLauncher.Core
 {
     public sealed class KfvrLayout
     {
-        public const string CurrentVersion = "v0.2.55-preview";
+        public const string CurrentVersion = "v0.2.56-preview";
         public const string GithubRepo = "justiceofrip/Kiilling-Floor-VR";
 
         public string Root { get; }
@@ -17,6 +17,7 @@ namespace KfvrLauncher.Core
         public string RuntimeDll { get; }
         public string XrHostExe { get; }
         public string LoaderDll { get; }
+        public string NetPackageSrc { get; }
         public string PackageSrc { get; }
         public string DataDir { get; }
         public string LogDir { get; }
@@ -56,19 +57,21 @@ namespace KfvrLauncher.Core
             IsRelease = File.Exists(Path.Combine(Root, @"bin\x86\KFVRLaunch.exe"));
             if (IsRelease)
             {
-                LauncherExe = Path.Combine(Root, @"bin\x86\KFVRLaunch.exe");
-                RuntimeDll  = Path.Combine(Root, @"bin\x86\KFVRRuntime.dll");
-                XrHostExe   = Path.Combine(Root, @"bin\x64\KFVRXrHost.exe");
-                LoaderDll   = Path.Combine(Root, @"bin\x64\runtime\openxr\win64\openxr_loader.dll");
-                PackageSrc  = Path.Combine(Root, @"package\KFVRGameplay.u");
+                LauncherExe   = Path.Combine(Root, @"bin\x86\KFVRLaunch.exe");
+                RuntimeDll    = Path.Combine(Root, @"bin\x86\KFVRRuntime.dll");
+                XrHostExe     = Path.Combine(Root, @"bin\x64\KFVRXrHost.exe");
+                LoaderDll     = Path.Combine(Root, @"bin\x64\runtime\openxr\win64\openxr_loader.dll");
+                NetPackageSrc = Path.Combine(Root, @"package\KFVRNetCrossplay.u");
+                PackageSrc    = Path.Combine(Root, @"package\KFVRGameplay.u");
             }
             else
             {
-                LauncherExe = Path.Combine(Root, @"build\x86\KFVRLaunch.exe");
-                RuntimeDll  = Path.Combine(Root, @"build\x86\KFVRRuntime.dll");
-                XrHostExe   = Path.Combine(Root, @"build\x64\KFVRXrHost.exe");
-                LoaderDll   = Path.Combine(Root, @"build\x64\runtime\openxr\win64\openxr_loader.dll");
-                PackageSrc  = Path.Combine(Root, @"build\unrealscript\KFVRGameplay.u");
+                LauncherExe   = Path.Combine(Root, @"build\x86\KFVRLaunch.exe");
+                RuntimeDll    = Path.Combine(Root, @"build\x86\KFVRRuntime.dll");
+                XrHostExe     = Path.Combine(Root, @"build\x64\KFVRXrHost.exe");
+                LoaderDll     = Path.Combine(Root, @"build\x64\runtime\openxr\win64\openxr_loader.dll");
+                NetPackageSrc = Path.Combine(Root, @"build\unrealscript\KFVRNetCrossplay.u");
+                PackageSrc    = Path.Combine(Root, @"build\unrealscript\KFVRGameplay.u");
             }
 
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

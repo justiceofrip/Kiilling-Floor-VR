@@ -134,7 +134,7 @@ namespace KfvrLauncher.Core
             var lines = new List<string>();
             bool ok = true;
 
-            var reqs = new[] { layout.LauncherExe, layout.RuntimeDll, layout.XrHostExe, layout.LoaderDll, layout.PackageSrc };
+            var reqs = new[] { layout.LauncherExe, layout.RuntimeDll, layout.XrHostExe, layout.LoaderDll, layout.NetPackageSrc, layout.PackageSrc };
             var missing = reqs.Where(r => !File.Exists(r)).ToList();
             if (missing.Count > 0) { ok = false; lines.Add("[FAIL] Missing mod files: " + string.Join(", ", missing)); }
             else lines.Add($"[OK] Mod files verified ({layout.Version}).");
@@ -250,7 +250,7 @@ namespace KfvrLauncher.Core
                 if (SteamLocator.FindMapFile(kfGame, map) == null)
                     throw new InvalidOperationException($"Map not found: {map}.rom (checked Maps\\, TestMaps\\, and KillingFloor.ini Paths=)");
                 string gameType = SteamLocator.GameTypeForMap(map);
-                var sb = new StringBuilder($"{map}.rom?Game={gameType}?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty={diff}");
+                var sb = new StringBuilder($"{map}.rom?Game={gameType}?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator?Difficulty={diff}");
                 if (settings.desktop_mode)
                 {
                     sb.Append("?KFVRDesktop=1");
@@ -277,8 +277,10 @@ namespace KfvrLauncher.Core
                 summaryLabel = settings.desktop_mode ? $"{modeShort} (Desktop)" : modeShort;
             }
 
-            onStatus?.Invoke("Staging KFVRGameplay.u and syncing persistent VR INI profile...");
+            onStatus?.Invoke("Staging KFVRNetCrossplay.u + KFVRGameplay.u and syncing persistent VR INI profile...");
+            if (!File.Exists(layout.NetPackageSrc)) throw new InvalidOperationException($"Missing required mod file: {layout.NetPackageSrc}");
             if (!File.Exists(layout.PackageSrc)) throw new InvalidOperationException($"Missing required mod file: {layout.PackageSrc}");
+            AtomicCopyFile(layout.NetPackageSrc, Path.Combine(kfGame, @"System\KFVRNetCrossplay.u"));
             AtomicCopyFile(layout.PackageSrc, Path.Combine(kfGame, @"System\KFVRGameplay.u"));
 
             // Seamlessly upgrade any pre-v0.2.45 KFVRLocalHands.u (1.18x hands / 1.00x forearms) or pre-v0.2.38 KFVRLocalWeapons.u in pure C# (zero Python!)
@@ -438,10 +440,12 @@ namespace KfvrLauncher.Core
             if (chk.Ok)
             {
                 notes.Add("3. Verified stock Killing Floor 1 (build 1065) binaries are intact and unmodified.");
+                if (File.Exists(layout.NetPackageSrc))
+                    AtomicCopyFile(layout.NetPackageSrc, Path.Combine(settings.game_dir, @"System\KFVRNetCrossplay.u"));
                 if (File.Exists(layout.PackageSrc))
                 {
                     AtomicCopyFile(layout.PackageSrc, Path.Combine(settings.game_dir, @"System\KFVRGameplay.u"));
-                    notes.Add($"4. Re-staged fresh KFVRGameplay.u ({layout.Version}).");
+                    notes.Add($"4. Re-staged fresh KFVRNetCrossplay.u + KFVRGameplay.u ({layout.Version}).");
                 }
                 settings.PrepareProfile(layout, rebuildEngineIni: true);
                 notes.Add("5. Rebuilt clean KFVR.ini while preserving your VR settings & height calibration in KFVRUser.ini.");
@@ -464,7 +468,7 @@ namespace KfvrLauncher.Core
 
             foreach (string d in dirs)
             {
-                foreach (string pkg in new[] { "KFVRGameplay.u", "KFVRLocalHands.u", "KFVRLocalWeapons.u" })
+                foreach (string pkg in new[] { "KFVRNetCrossplay.u", "KFVRGameplay.u", "KFVRLocalHands.u", "KFVRLocalWeapons.u" })
                 {
                     string p = Path.Combine(d, "System", pkg);
                     if (File.Exists(p))

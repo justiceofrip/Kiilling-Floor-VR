@@ -403,6 +403,8 @@ namespace KfvrLauncher.Core
                     File.Copy(f, dst, true);
             }
             File.Copy(uccPath, Path.Combine(compSys, "ucc.exe"), true);
+            if (File.Exists(layout.NetPackageSrc))
+                File.Copy(layout.NetPackageSrc, Path.Combine(compSys, "KFVRNetCrossplay.u"), true);
             if (File.Exists(layout.PackageSrc))
                 File.Copy(layout.PackageSrc, Path.Combine(compSys, "KFVRGameplay.u"), true);
             File.Copy(Path.Combine(srcSys, "defuser.ini"), Path.Combine(compSys, "User.ini"), true);

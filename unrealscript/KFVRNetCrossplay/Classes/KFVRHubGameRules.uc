@@ -4,11 +4,11 @@
 // exterior street flash and zero helicopter intro trigger.
 class KFVRHubGameRules extends GameRules;
 
-var KFVRDevMutator Mut;
+var KFVRCrossplayMutator Mut;
 var NavigationPoint ChurchStarts[6];
 var int NextSlot;
 
-function InitChurchStarts(KFVRDevMutator InMut)
+function InitChurchStarts(KFVRCrossplayMutator InMut)
 {
     local int I;
     local vector Pos;
@@ -18,7 +18,7 @@ function InitChurchStarts(KFVRDevMutator InMut)
     Rot = rot(0, 0, 0);
     for (I = 0; I < 6; I++)
     {
-        Pos = class'KFVRDevMutator'.static.ChurchHubSpawnPosForSlot(I);
+        Pos = class'KFVRCrossplayMutator'.static.ChurchHubSpawnPosForSlot(I);
         ChurchStarts[I] = Spawn(class'KFVRChurchSpawnPoint', self, , Pos, Rot);
         if (ChurchStarts[I] != None)
         {

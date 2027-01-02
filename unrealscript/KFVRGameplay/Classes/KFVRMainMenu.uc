@@ -78,7 +78,7 @@ static function rotator ChurchAltarMenuRotation()
 static function string BuildChurchHubUrl(bool bListenHost, bool bNativeHands, bool bPhysReloads)
 {
     local string Url;
-    Url = "KF-WestLondon.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=2?KFVRMenu=1?KFVRSandbox=0";
+    Url = "KF-WestLondon.rom?Game=KFMod.KFGameType?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator?Difficulty=2?KFVRMenu=1?KFVRSandbox=0";
     if (bListenHost) Url = Url $ "?KFVRHostLobby=1?Listen";
     if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
     if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
@@ -280,19 +280,7 @@ static function bool IsMainMenuRowDisabled(int Row, LevelInfo.ENetMode NetMode)
 
 static function string BuildDeployUrlForMap(string MapName, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
 {
-    local string Url, CleanMap;
-    ModeIdx = ModeIdx % 3; if (ModeIdx < 0) ModeIdx += 3;
-    CleanMap = StripMapExtension(MapName);
-    if (CleanMap == "") CleanMap = MapAt(0);
-    Url = CleanMap $ ".rom?Game=" $ GameTypeForMap(CleanMap) $ "?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=" $ DifficultyValueAt(DiffIdx) $ "?KFVRMenu=0";
-    if (LengthIdx >= 0 && LengthIdx <= 2) Url = Url $ "?GameLength=" $ LengthIdx;
-    if (ModeIdx == 1) Url = Url $ "?Listen";
-    if (ModeIdx == 2) Url = Url $ "?KFVRSandbox=1";
-    else Url = Url $ "?KFVRSandbox=0";
-    if (PerkIdxPlusOne >= 1 && PerkIdxPlusOne <= 7) Url = Url $ "?KFVRPerk=" $ (PerkIdxPlusOne - 1);
-    if (bNativeHands) Url = Url $ "?KFVRNativeHands=1";
-    if (bPhysReloads) Url = Url $ "?KFVRPhysicalReloads=1";
-    return Url;
+    return class'KFVRBodyIKMath'.static.BuildCrossplayDeployUrl(MapName, DiffIdx, ModeIdx, bNativeHands, bPhysReloads, LengthIdx, PerkIdxPlusOne);
 }
 
 static function string BuildDeployUrl(int MapIdx, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)

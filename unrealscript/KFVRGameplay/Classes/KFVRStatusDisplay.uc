@@ -6,9 +6,9 @@
 // lighter touch haptic), and a dedicated Options sub-menu for Rig Edit, Perk, Wrist side,
 // Visor HUD, and Holographic Sights.
 class KFVRStatusDisplay extends Actor;
-#exec STATICMESH IMPORT NAME=KFVRStatusPanel FILE=Models\KFVRStatusPanel.lwo
+// KFVRStatusPanel StaticMesh is imported by KFVRNetCrossplay.KFVRHoloFrame (336 bytes) so flat clients don't need KFVRGameplay.u
 #exec STATICMESH IMPORT NAME=KFVRWristPDA FILE=Models\KFVRWristPDA.lwo
-#exec TEXTURE IMPORT NAME=KFVRWristPDATex FILE=Textures\KFVRWristPDATex.tga GROUP=Textures MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRWristPDATex FILE=Textures\KFVRWristPDATex.tga GROUP=Textures MIPS=OFF MASKED=0 DXT=1
 #exec AUDIO IMPORT FILE=Sounds\KFVRPdaClick.wav NAME=KFVRPdaClick
 #exec AUDIO IMPORT FILE=Sounds\KFVRPdaBeep.wav NAME=KFVRPdaBeep
 
@@ -1129,13 +1129,13 @@ simulated function UpdateDisplay()
     ArmUnits = Units;
     // When Full Body IK is active, wrap the SINGLE Wrist PDA concentrically around the
     // 3P character model's actual live forearm/wrist bone (zero floating, zero mesh clipping)!
-    if (Rig.bCfgFullBodyIK && Rig.BodyReplica != None && Rig.BodyReplica.bLocalFullBodyActive && Rig.BodyReplica.bLocalWristValid)
+    if (Rig.bCfgFullBodyIK && Rig.LocalFullBody != None && Rig.LocalFullBody.bLocalFullBodyActive && Rig.LocalFullBody.bLocalWristValid)
     {
-        ArmUnits = FClamp(Rig.BodyReplica.LocalWristUnits, Units * 0.80, Units * 1.25);
-        ComputeWristFrame(Rig.BodyReplica.LocalWristHandRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
+        ArmUnits = FClamp(Rig.LocalFullBody.LocalWristUnits, Units * 0.80, Units * 1.25);
+        ComputeWristFrame(Rig.LocalFullBody.LocalWristHandRot, Rig.bCfgLeftHanded, Rig.bCfgWristInside, Front, Right, Up);
         // Project PDA screen normal strictly orthogonal to the actual 3P forearm cylinder axis
         // so the curved watch strap ring is 100% concentric with every character's wrist!
-        PX = Rig.BodyReplica.LocalForeAxis;
+        PX = Rig.LocalFullBody.LocalForeAxis;
         Front = Front - PX * (Front dot PX);
         if (VSize(Front) < 0.05) Front = vect(0, 0, 1) - PX * PX.Z;
         Front = Normal(Front);
@@ -1143,7 +1143,7 @@ simulated function UpdateDisplay()
         else Right = -PX;
         Up = Normal(Front cross Right);
         PdaRot = OrthoRotation(Front, Right, Up);
-        WristCenter = Rig.BodyReplica.LocalWristCenter;
+        WristCenter = Rig.LocalFullBody.LocalWristCenter;
         WristOutM = 0.045;
         ExpectedPosition = WristCenter + Front * (WristOutM * ArmUnits);
     }

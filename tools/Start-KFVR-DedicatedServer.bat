@@ -5,8 +5,9 @@ title Killing Floor 1 VR + Flatscreen Crossplay Dedicated Server
 :: ============================================================================
 :: Killing Floor 1 VR + Flatscreen Crossplay Dedicated Server Launcher
 :: - Runs on ANY Windows PC with Killing Floor 1 installed (NO VR headset needed!)
-:: - Vanilla flatscreen Steam players join with ZERO mod install (UE2.5 auto-streams
-::   KFVRGameplay.u via ServerPackages so flat players see full VR IK automatically!)
+:: - Vanilla flatscreen Steam players join with ZERO mod install: UE2.5 auto-streams
+::   ONLY the tiny KFVRNetCrossplay.u (~201 KB, seconds over stock KF1!) so
+::   flatscreen players see full 3P VR IK, 30 finger bones & spine lean automatically!
 :: - VR players join from VR Main Menu -> Join Multiplayer OR KFVR-Launcher.exe!
 :: ============================================================================
 
@@ -38,24 +39,24 @@ if not exist "%KF_DIR%\System\ucc.exe" (
     exit /b 1
 )
 
-:: Locate KFVRGameplay.u relative to release folder or repo build folder
+:: Locate tiny KFVRNetCrossplay.u (~201 KB) relative to release folder or repo build folder
 set "PKG_SRC="
-if exist "%SCRIPT_DIR%package\KFVRGameplay.u" set "PKG_SRC=%SCRIPT_DIR%package\KFVRGameplay.u"
-if exist "%SCRIPT_DIR%..\build\unrealscript\KFVRGameplay.u" set "PKG_SRC=%SCRIPT_DIR%..\build\unrealscript\KFVRGameplay.u"
-if exist "%SCRIPT_DIR%..\package\KFVRGameplay.u" set "PKG_SRC=%SCRIPT_DIR%..\package\KFVRGameplay.u"
+if exist "%SCRIPT_DIR%package\KFVRNetCrossplay.u" set "PKG_SRC=%SCRIPT_DIR%package\KFVRNetCrossplay.u"
+if exist "%SCRIPT_DIR%..\build\unrealscript\KFVRNetCrossplay.u" set "PKG_SRC=%SCRIPT_DIR%..\build\unrealscript\KFVRNetCrossplay.u"
+if exist "%SCRIPT_DIR%..\package\KFVRNetCrossplay.u" set "PKG_SRC=%SCRIPT_DIR%..\package\KFVRNetCrossplay.u"
 
 if not "%PKG_SRC%"=="" (
-    echo [KFVR] Staging KFVRGameplay.u into "%KF_DIR%\System\"...
-    copy /Y "%PKG_SRC%" "%KF_DIR%\System\KFVRGameplay.u" >nul
+    echo [KFVR] Staging tiny KFVRNetCrossplay.u into "%KF_DIR%\System\"...
+    copy /Y "%PKG_SRC%" "%KF_DIR%\System\KFVRNetCrossplay.u" >nul
 )
 
-if not exist "%KF_DIR%\System\KFVRGameplay.u" (
-    echo [ERROR] KFVRGameplay.u not found in "%KF_DIR%\System\".
+if not exist "%KF_DIR%\System\KFVRNetCrossplay.u" (
+    echo [ERROR] KFVRNetCrossplay.u not found in "%KF_DIR%\System\".
     pause
     exit /b 1
 )
 
-:: Prepare isolated KFVR-Dedicated.ini (disables dead GameSpy PORTSWAP assert & registers ServerPackages=KFVRGameplay)
+:: Prepare isolated KFVR-Dedicated.ini (disables dead GameSpy PORTSWAP assert, raises download rate, registers ServerPackages=KFVRNetCrossplay ONLY!)
 set "DED_INI=%KF_DIR%\System\KFVR-Dedicated.ini"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$src = '%KF_DIR%\System\KillingFloor.ini'; if (!(Test-Path $src)) { $src = '%KF_DIR%\System\Default.ini' }; " ^
@@ -63,16 +64,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$txt = [regex]::Replace($txt, '(?mi)^UplinkToGamespy=.*$', 'UplinkToGamespy=False'); " ^
   "$txt = [regex]::Replace($txt, '(?mi)^bRestartServerOnPortSwap=.*$', 'bRestartServerOnPortSwap=False'); " ^
   "$txt = [regex]::Replace($txt, '(?mi)^OldQueryPortNumber=.*$', 'OldQueryPortNumber=0'); " ^
-  "if ($txt -notmatch '(?mi)^ServerPackages=KFVRGameplay\s*$') { $txt = [regex]::Replace($txt, '(?mi)(\[Engine\.GameEngine\]\r?\n)', \"`$1ServerPackages=KFVRGameplay`r`n\", 1) }; " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^AllowDownloads=.*$', 'AllowDownloads=True'); " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^MaxClientRate=.*$', 'MaxClientRate=100000'); " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^MaxInternetClientRate=.*$', 'MaxInternetClientRate=50000'); " ^
+  "$txt = [regex]::Replace($txt, '(?mi)^ServerPackages=KFVRGameplay\r?\n', ''); " ^
+  "if ($txt -notmatch '(?mi)^ServerPackages=KFVRNetCrossplay\s*$') { $txt = [regex]::Replace($txt, '(?mi)(\[Engine\.GameEngine\]\r?\n)', \"`$1ServerPackages=KFVRNetCrossplay`r`n\", 1) }; " ^
   "[IO.File]::WriteAllText('%DED_INI%', $txt, [Text.Encoding]::Default)"
 
-set "URL=%MAP%.rom?Game=KFMod.KFGameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=%DIFFICULTY%?GameLength=%GAMELENGTH%?KFVRMenu=%CHURCH_HUB%"
+set "URL=%MAP%.rom?Game=KFMod.KFGameType?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator?Difficulty=%DIFFICULTY%?GameLength=%GAMELENGTH%?KFVRMenu=%CHURCH_HUB%"
 echo ============================================================================
 echo  Killing Floor 1 VR + Flatscreen Crossplay Dedicated Server
 echo  Game Dir : %KF_DIR%
 echo  Map      : %MAP%  (Church Hub=%CHURCH_HUB%, Difficulty=%DIFFICULTY%)
 echo  UDP Port : %PORT%  (Forward UDP 7777, 7778, 7787, 20560 for internet play)
-echo  Flatscreen friends: ZERO mod install required - joins directly via IP/Steam!
+echo  Flatscreen friends: ZERO mod install - auto-downloads tiny KFVRNetCrossplay.u!
 echo ============================================================================
 
 pushd "%KF_DIR%\System"

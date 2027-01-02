@@ -6,7 +6,7 @@
 class KFVRHolsterProps extends Info;
 #exec STATICMESH IMPORT NAME=KFVRZoneSphere FILE=Models\KFVRZoneSphere.lwo
 #exec STATICMESH IMPORT NAME=KFVRMannequin FILE=Models\KFVRMannequin.lwo
-#exec TEXTURE IMPORT NAME=KFVRMannequinTex FILE=Textures\KFVRMannequinTex.tga GROUP=Textures MIPS=OFF MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRMannequinTex FILE=Textures\KFVRMannequinTex.tga GROUP=Textures MIPS=OFF MASKED=0 DXT=1
 
 var KFVRWeaponRig Rig;
 var KFVRTraderProp Props[16];

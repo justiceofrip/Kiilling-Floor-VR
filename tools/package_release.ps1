@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.55-preview',
+    [string]$Version = 'v0.2.56-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,7 @@ $files = @(
     @{ Src = (Join-Path $root 'build\x86\KFVRRuntime.dll'); Dst = 'bin\x86\KFVRRuntime.dll' },
     @{ Src = (Join-Path $root 'build\x64\KFVRXrHost.exe'); Dst = 'bin\x64\KFVRXrHost.exe' },
     @{ Src = (Join-Path $root 'build\x64\runtime\openxr\win64\openxr_loader.dll'); Dst = 'bin\x64\runtime\openxr\win64\openxr_loader.dll' },
+    @{ Src = (Join-Path $root 'build\unrealscript\KFVRNetCrossplay.u'); Dst = 'package\KFVRNetCrossplay.u' },
     @{ Src = (Join-Path $root 'build\unrealscript\KFVRGameplay.u'); Dst = 'package\KFVRGameplay.u' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Core.ps1'); Dst = 'launcher\KFVR-Core.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
@@ -148,7 +149,7 @@ HOW TO PLAY (NATIVE C# DESKTOP LAUNCHER - RECOMMENDED)
    - Built-in Auto-Updater: notifies you on launch whenever a new version drops and updates in place with 1 click (zero extra ZIPs in your Downloads folder!)
    - First launch runs a short Setup Wizard (hand, posture, turning, reloads, AMD CAS graphics)
    - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
-   - VR + FLATSCREEN CROSSPLAY: Vanilla flatscreen Steam friends need ZERO mod install! When they join your Host Co-op server or Dedicated Server (Start-KFVR-DedicatedServer.bat), UE2.5 auto-streams KFVRGameplay.u (~280 KB) so flat friends play 100% stock mouse/keyboard while seeing VR teammates' full-body IK, finger gestures, spine lean, and aiming live!
+   - VR + FLATSCREEN CROSSPLAY: Vanilla flatscreen Steam friends need ZERO mod install! When they join your Host Co-op server or Dedicated Server (Start-KFVR-DedicatedServer.bat), UE2.5 auto-streams ONLY the tiny KFVRNetCrossplay.u package (~201 KB, downloads in seconds!) so flat friends play 100% stock mouse/keyboard while seeing VR teammates' full-body IK, 30 finger bones, spine lean, and aiming live!
    - Click Repair after crash if KF1 ever closed unexpectedly
    - Click Bug report ZIP to drop an anonymized diagnostics archive onto your Desktop for Discord/GitHub
    - Optional: under Graphics & Tools, click Build KF1 hands & 360° guns... (requires ONLY Steam's free Killing Floor SDK — ZERO Python, ZERO umodel.exe!) to build native Killing Floor hands for all 56 playable character skins (KFVRLocalHands.u, 1.18x hands + 1.00x forearms) AND solid 360-degree repaired VR meshes for all 9 incomplete stock viewmodels (KFVRLocalWeapons.u) directly from your own Steam install!

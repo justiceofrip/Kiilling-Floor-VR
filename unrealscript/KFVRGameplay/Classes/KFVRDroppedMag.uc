@@ -5,16 +5,16 @@
 // floor rest (disables Tick once landed!), 15s auto-despawn, and hard cap of 12 active mags.
 class KFVRDroppedMag extends Actor;
 
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagTex   FILE=Textures\KFVRDroppedMagTex.tga   GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagFDE   FILE=Textures\KFVRDroppedMagFDE.tga   GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagGold  FILE=Textures\KFVRDroppedMagGold.tga  GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagCamo  FILE=Textures\KFVRDroppedMagCamo.tga  GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeon    FILE=Textures\KFVRDroppedMagNeon.tga    GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeonRed FILE=Textures\KFVRDroppedMagNeonRed.tga GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRFlameNadeTex      FILE=Textures\KFVRFlameNadeTex.tga      GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagBrass FILE=Textures\KFVRDroppedMagBrass.tga GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagMedic FILE=Textures\KFVRDroppedMagMedic.tga GROUP=MagProps MIPS=ON
-#exec TEXTURE IMPORT NAME=KFVRDroppedMagRed   FILE=Textures\KFVRDroppedMagRed.tga   GROUP=MagProps MIPS=ON
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagTex   FILE=Textures\KFVRDroppedMagTex.tga   GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagFDE   FILE=Textures\KFVRDroppedMagFDE.tga   GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagGold  FILE=Textures\KFVRDroppedMagGold.tga  GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagCamo  FILE=Textures\KFVRDroppedMagCamo.tga  GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeon    FILE=Textures\KFVRDroppedMagNeon.tga    GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagNeonRed FILE=Textures\KFVRDroppedMagNeonRed.tga GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRFlameNadeTex      FILE=Textures\KFVRFlameNadeTex.tga      GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagBrass FILE=Textures\KFVRDroppedMagBrass.tga GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagMedic FILE=Textures\KFVRDroppedMagMedic.tga GROUP=MagProps MIPS=ON DXT=1
+#exec TEXTURE IMPORT NAME=KFVRDroppedMagRed   FILE=Textures\KFVRDroppedMagRed.tga   GROUP=MagProps MIPS=ON DXT=1
 
 #exec STATICMESH IMPORT NAME=KFVRMagRifle         FILE=Models\KFVRMagRifle.lwo
 #exec STATICMESH IMPORT NAME=KFVRMagAK            FILE=Models\KFVRMagAK.lwo

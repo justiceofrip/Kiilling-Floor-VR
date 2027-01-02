@@ -1,7 +1,7 @@
 ﻿# Shared core helpers for Killing Floor 1 VR Launcher & CLI (Windows PowerShell 5.1+)
 Set-StrictMode -Version Latest
 
-$script:KfvrVersion = 'v0.2.55-preview'
+$script:KfvrVersion = 'v0.2.56-preview'
 $script:KfvrRepo = 'justiceofrip/Kiilling-Floor-VR'
 
 $script:AuditedHashes = @{
@@ -35,12 +35,14 @@ function Get-KfvrLayout {
         $runtimeDll  = Join-Path $root 'bin\x86\KFVRRuntime.dll'
         $xrHostExe   = Join-Path $root 'bin\x64\KFVRXrHost.exe'
         $loaderDll   = Join-Path $root 'bin\x64\runtime\openxr\win64\openxr_loader.dll'
+        $netPkgSrc   = Join-Path $root 'package\KFVRNetCrossplay.u'
         $pkgSrc      = Join-Path $root 'package\KFVRGameplay.u'
     } else {
         $launcherExe = Join-Path $root 'build\x86\KFVRLaunch.exe'
         $runtimeDll  = Join-Path $root 'build\x86\KFVRRuntime.dll'
         $xrHostExe   = Join-Path $root 'build\x64\KFVRXrHost.exe'
         $loaderDll   = Join-Path $root 'build\x64\runtime\openxr\win64\openxr_loader.dll'
+        $netPkgSrc   = Join-Path $root 'build\unrealscript\KFVRNetCrossplay.u'
         $pkgSrc      = Join-Path $root 'build\unrealscript\KFVRGameplay.u'
     }
 
@@ -66,6 +68,7 @@ function Get-KfvrLayout {
         RuntimeDll    = $runtimeDll
         XrHostExe     = $xrHostExe
         LoaderDll     = $loaderDll
+        NetPackageSrc = $netPkgSrc
         PackageSrc    = $pkgSrc
         DataDir       = $dataDir
         LogDir        = $logDir
@@ -844,6 +847,9 @@ function Build-KfvrLocalHands {
         }
     }
     Copy-Item -LiteralPath $ucc -Destination (Join-Path $compSys 'ucc.exe') -Force
+    if ($Layout.NetPackageSrc -and (Test-Path -LiteralPath $Layout.NetPackageSrc)) {
+        Copy-Item -LiteralPath $Layout.NetPackageSrc -Destination (Join-Path $compSys 'KFVRNetCrossplay.u') -Force
+    }
     Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $compSys 'KFVRGameplay.u') -Force
     $defIni = [IO.File]::ReadAllText((Join-Path $kfGame 'System\Default.ini'), [Text.Encoding]::Default)
     $iniLines = New-Object System.Collections.Generic.List[string]
@@ -861,7 +867,7 @@ function Build-KfvrLocalHands {
     }
     $lastEdit = -1
     for ($i = 0; $i -lt $iniLines.Count; $i++) { if ($iniLines[$i] -match '^(?i)EditPackages=') { $lastEdit = $i } }
-    if ($lastEdit -ge 0) { $iniLines.Insert($lastEdit + 1, 'EditPackages=KFVRGameplay') } else { $iniLines.Add('EditPackages=KFVRGameplay') }
+    if ($lastEdit -ge 0) { $iniLines.Insert($lastEdit + 1, 'EditPackages=KFVRNetCrossplay'); $iniLines.Insert($lastEdit + 2, 'EditPackages=KFVRGameplay') } else { $iniLines.Add('EditPackages=KFVRNetCrossplay'); $iniLines.Add('EditPackages=KFVRGameplay') }
     $cfgText = ($iniLines -join "`r`n") + "`r`n"
     foreach ($n in @('KFVRMake.ini','Default.ini','KillingFloor.ini')) {
         [IO.File]::WriteAllText((Join-Path $compSys $n), $cfgText, [Text.Encoding]::ASCII)
@@ -1069,7 +1075,7 @@ function Invoke-KfvrLaunch {
         $map = ($map.Trim()) -replace '(?i)\.(rom|ut2)$', ''
         if (!(Find-KfvrMapFile -GameDir $kfGame -MapName $map)) { throw "Map not found: $map.rom (checked Maps\, TestMaps\, and KillingFloor.ini Paths=)" }
         $gameType = if ($map -like 'KFO-*') { 'KFStoryGame.KFStoryGameInfo' } else { 'KFMod.KFGameType' }
-        $url = "$map.rom?Game=$gameType?Mutator=KFVRGameplay.KFVRDevMutator?Difficulty=$diff"
+        $url = "$map.rom?Game=$gameType?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator?Difficulty=$diff"
         if ($Settings.desktop_mode) {
             $url += '?KFVRDesktop=1'
             if ($mode -eq 'listen') {
@@ -1090,8 +1096,12 @@ function Invoke-KfvrLaunch {
         $summaryLabel = if ($Settings.desktop_mode) { "$modeShort (Desktop)" } else { $modeShort }
     }
 
-    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRGameplay.u and syncing persistent VR INI profile...'
+    Write-KfvrOperation -Layout $Layout -State 'running' -Message 'Staging KFVRNetCrossplay.u + KFVRGameplay.u and syncing persistent VR INI profile...'
+    if (!(Test-Path -LiteralPath $Layout.NetPackageSrc)) { throw "Missing required mod file: $($Layout.NetPackageSrc)" }
     if (!(Test-Path -LiteralPath $Layout.PackageSrc)) { throw "Missing required mod file: $($Layout.PackageSrc)" }
+    $netDst = Join-Path $kfGame 'System\KFVRNetCrossplay.u'
+    Copy-Item -LiteralPath $Layout.NetPackageSrc -Destination "$netDst.tmp" -Force
+    Move-Item -LiteralPath "$netDst.tmp" -Destination $netDst -Force
     $pkgDst = Join-Path $kfGame 'System\KFVRGameplay.u'
     $pkgTmp = "$pkgDst.tmp"
     Copy-Item -LiteralPath $Layout.PackageSrc -Destination $pkgTmp -Force
@@ -1243,9 +1253,12 @@ function Repair-KfvrAfterCrash {
     $gameCheck = Test-KfvrGameInstall -GameDir $Settings.game_dir
     if ($gameCheck.Ok) {
         $notes.Add('3. Verified stock Killing Floor 1 (build 1065) binaries are intact and unmodified.')
+        if ($Layout.NetPackageSrc -and (Test-Path -LiteralPath $Layout.NetPackageSrc)) {
+            Copy-Item -LiteralPath $Layout.NetPackageSrc -Destination (Join-Path $Settings.game_dir 'System\KFVRNetCrossplay.u') -Force
+        }
         if (Test-Path -LiteralPath $Layout.PackageSrc) {
             Copy-Item -LiteralPath $Layout.PackageSrc -Destination (Join-Path $Settings.game_dir 'System\KFVRGameplay.u') -Force
-            $notes.Add("4. Re-staged fresh KFVRGameplay.u ($($Layout.Version)).")
+            $notes.Add("4. Re-staged fresh KFVRNetCrossplay.u + KFVRGameplay.u ($($Layout.Version)).")
         }
         $prof = Prepare-KfvrProfile -Layout $Layout -GameDir $Settings.game_dir -MaxFps ([int]$Settings.max_fps) -Settings $Settings -RebuildEngineIni
         $notes.Add("5. Rebuilt clean KFVR.ini while preserving your VR settings & height calibration in KFVRUser.ini.")
@@ -1539,6 +1552,7 @@ function Stage-KfvrSelfUpdate {
         'bin\x86\KFVRLaunch.exe',
         'bin\x86\KFVRRuntime.dll',
         'bin\x64\KFVRXrHost.exe',
+        'package\KFVRNetCrossplay.u',
         'package\KFVRGameplay.u',
         'launcher\KFVR-Core.ps1',
         'launcher\KFVR-Worker.ps1',
@@ -1594,12 +1608,14 @@ foreach ($f in $files) {
     if (!$copied) { throw "Failed to update file: $dst" }
 }
 
-# Also stage freshly updated KFVRGameplay.u directly into Killing Floor System folder if configured
+# Also stage freshly updated KFVRNetCrossplay.u + KFVRGameplay.u directly into Killing Floor System folder if configured
 if ($GameDir -and (Test-Path -LiteralPath (Join-Path $GameDir 'System\KillingFloor.exe'))) {
-    $pkgSrc = Join-Path $TargetRoot 'package\KFVRGameplay.u'
-    $pkgDst = Join-Path $GameDir 'System\KFVRGameplay.u'
-    if (Test-Path -LiteralPath $pkgSrc) {
-        try { Copy-Item -LiteralPath $pkgSrc -Destination $pkgDst -Force } catch {}
+    foreach ($uName in @('KFVRNetCrossplay.u', 'KFVRGameplay.u')) {
+        $pkgSrc = Join-Path $TargetRoot "package\$uName"
+        $pkgDst = Join-Path $GameDir "System\$uName"
+        if (Test-Path -LiteralPath $pkgSrc) {
+            try { Copy-Item -LiteralPath $pkgSrc -Destination $pkgDst -Force } catch {}
+        }
     }
 }
 
@@ -1678,7 +1694,7 @@ function Uninstall-KfvrMod {
     if ($auto) { $dirs.Add($auto) }
     $removed = @()
     foreach ($d in ($dirs | Select-Object -Unique)) {
-        foreach ($pkg in @('KFVRGameplay.u', 'KFVRLocalHands.u', 'KFVRLocalWeapons.u')) {
+        foreach ($pkg in @('KFVRNetCrossplay.u', 'KFVRGameplay.u', 'KFVRLocalHands.u', 'KFVRLocalWeapons.u')) {
             $u = Join-Path $d "System\$pkg"
             if (Test-Path -LiteralPath $u) {
                 Remove-Item -LiteralPath $u -Force

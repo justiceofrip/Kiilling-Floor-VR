@@ -4,7 +4,7 @@ var bool bActionAttached, bBarrelCradlePose, bMKb42LowCradle;
 var vector ActionPalmTarget, PalmSlideOffset;
 var rotator ActionPalmRotation;
 #exec STATICMESH IMPORT NAME=KFVRForearmSleeve FILE=Models\KFVRForearmSleeve.lwo
-#exec TEXTURE IMPORT NAME=KFVRForearmTex FILE=Textures\KFVRForearmTex.tga GROUP=Textures MIPS=ON MASKED=0
+#exec TEXTURE IMPORT NAME=KFVRForearmTex FILE=Textures\KFVRForearmTex.tga GROUP=Textures MIPS=ON MASKED=0 DXT=1
 #exec MESH MODELIMPORT MESH=KFVRGloveRight MODELFILE=Models\KFVRGloveRight.psk
 #exec MESH ORIGIN MESH=KFVRGloveRight X=0 Y=0 Z=0 YAW=0 PITCH=0 ROLL=0
 #exec MESH SCALE MESH=KFVRGloveRight X=1 Y=1 Z=1

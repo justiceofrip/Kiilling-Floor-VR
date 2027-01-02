@@ -2,7 +2,7 @@
 // The rig owns availability/placement and produces the currently held weapon's authentic
 // magazine/drum/shell/round when gripped; this actor handles visual presentation only.
 class KFVRAmmoSupplyVisual extends Actor;
-#exec TEXTURE IMPORT NAME=KFVRAmmoPouchTex FILE=Textures\KFVRAmmoPouchTex.tga GROUP=Pouch MIPS=ON
+#exec TEXTURE IMPORT NAME=KFVRAmmoPouchTex FILE=Textures\KFVRAmmoPouchTex.tga GROUP=Pouch MIPS=ON DXT=1
 #exec STATICMESH IMPORT NAME=KFVRAmmoPouch FILE=Models\KFVRAmmoPouch.lwo
 var string NativeAssetPath;
 var Material OpaqueSkin;

@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.55-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.55-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.56-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.56-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -989,12 +989,15 @@ function int Main(string Parms)
         && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B", False) == "A + B",
         "Stock-FireRate anti-waggle caps rapid wrist-waggling to <=14%, wide sweep cleave scales 5 Zeds, and KF font sanitizer strips broken glyphs");
 
-    // 43. v0.2.55: VR + Flatscreen Crossplay Multiplayer & Full Networked 3P VR IK (30 fingers, spine lean, converged aim, ServerPackages)
-    Check(class'KFVRDevMutator'.default.bAddToServerPackages
+    // 43. v0.2.55 -> v0.2.56: Split tiny KFVRNetCrossplay.u (~80 KB auto-download for vanilla flat clients)
+    // + Full Networked 3P VR IK (30 fingers, spine lean, converged aim, ServerPackages)
+    Check(class'KFVRCrossplayMutator'.default.bAddToServerPackages
+        && !class'KFVRDevMutator'.default.bAddToServerPackages
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?Mutator=KFVRNetCrossplay.KFVRCrossplayMutator") > 0
         && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?Listen") > 0
         && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?KFVRHostLobby=1") > 0
         && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?KFVRPhysicalReloads=1") > 0,
-        "KFVRDevMutator auto-streams via bAddToServerPackages=True for zero-install flatscreen crossplay and Church Hub Listen URL encodes HostLobby + PhysicalReloads");
+        "KFVRCrossplayMutator auto-streams tiny KFVRNetCrossplay.u (never 14MB VR assets) and Church Hub Listen URL encodes Crossplay mutator + HostLobby");
     Check(Abs(class'KFVRBodyIKMath'.static.UnpackFingerCurl(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 0) - 1.0) < 0.01
         && Abs(class'KFVRBodyIKMath'.static.UnpackFingerCurl(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 3) - 0.57) < 0.15
         && class'KFVRBodyIKMath'.static.UnpackGripRole(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), True) == 2

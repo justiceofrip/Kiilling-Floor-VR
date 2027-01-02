@@ -1,5 +1,8 @@
-// Single structural wall of the 3D rail-mounted VR holographic optic hood.
+// Single structural quad used by 3D range targets, local full-body avatar, and VR holographic hoods.
+// Lives in KFVRNetCrossplay.u (336-byte LWO mesh) so vanilla flatscreen clients never need KFVRGameplay.u.
 class KFVRHoloFrame extends Actor;
+
+#exec STATICMESH IMPORT NAME=KFVRStatusPanel FILE=Models\KFVRStatusPanel.lwo
 
 defaultproperties
 {
