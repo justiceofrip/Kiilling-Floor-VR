@@ -337,19 +337,22 @@ function bool ExecuteOffhandHeal(bool bSelf, optional KFHumanPawn TeamTarget)
         return False;
     }
 
-    // Remote multiplayer client: trigger stock QuickHeal RPC for self-heal so server stays authoritative.
+    // Remote multiplayer client: send server-authoritative VR syringe heal RPC (supports BOTH
+    // self-heal AND physically jabbing any flatscreen or VR teammate!)
     if (Level.NetMode == NM_Client)
     {
-        if (bSelf)
-        {
+        if (Rig.BodyReplica != None)
+            Rig.BodyReplica.ServerVROffhandHeal(TargetPawn);
+        else if (bSelf)
             Rig.PC.ConsoleCommand("QuickHeal");
-            PlayHealAudio(True);
-            NextHealTime = Level.TimeSeconds + 1.0;
-            OffhandSelfHeals++;
-            PulseOffhand(0.55, 48);
-            return True;
-        }
-        return False;
+        else
+            return False;
+        PlayHealAudio(bSelf);
+        NextHealTime = Level.TimeSeconds + 0.9;
+        if (bSelf) OffhandSelfHeals++;
+        else OffhandTeamHeals++;
+        PulseOffhand(0.55, 48);
+        return True;
     }
 
     Potency = 1.0;
@@ -449,22 +452,25 @@ function bool ExecuteOffhandThrow()
             return False;
     }
 
-    // Remote client: use stock authoritative ThrowGrenade RPC
+    PeakVel = PeakThrowVelocity(Rig.Tracking.InputSeconds);
+    WantedVel = class'KFVRGrenadeControl'.static.BoostThrowVelocity(PeakVel, Rig.OffhandRotation(), Rig.GetTorsoRotation(), Units, 1150.0);
+    WantedVel = ApplyOffhandZedMagnetism(WantedVel, ReleaseOrigin) + Rig.PC.Pawn.Velocity;
+
+    // Remote multiplayer client: send server-authoritative physical VR grenade throw RPC!
     if (Level.NetMode == NM_Client)
     {
-        if (KFPawn(Rig.PC.Pawn) != None) KFPawn(Rig.PC.Pawn).ThrowGrenade();
-        NextThrowTime = Level.TimeSeconds + 0.7;
+        if (Rig.BodyReplica != None)
+            Rig.BodyReplica.ServerVROffhandThrowGrenade(ReleaseOrigin - Rig.PC.Pawn.Location, WantedVel);
+        else if (KFPawn(Rig.PC.Pawn) != None)
+            KFPawn(Rig.PC.Pawn).ThrowGrenade();
+        NextThrowTime = Level.TimeSeconds + 0.65;
         OffhandThrows++;
-        PulseOffhand(0.62, 36);
+        PulseOffhand(0.68, 40);
         return True;
     }
 
     FF = FragFire(HeldFrag.GetFireMode(0));
     if (FF == None || FF.GetDesiredProjectileClass() == None) return False;
-
-    PeakVel = PeakThrowVelocity(Rig.Tracking.InputSeconds);
-    WantedVel = class'KFVRGrenadeControl'.static.BoostThrowVelocity(PeakVel, Rig.OffhandRotation(), Rig.GetTorsoRotation(), Units, 1150.0);
-    WantedVel = ApplyOffhandZedMagnetism(WantedVel, ReleaseOrigin) + Rig.PC.Pawn.Velocity;
 
     if (!HeldFrag.ConsumeAmmo(0, 1)) return False;
     P = FF.SpawnProjectile(ReleaseOrigin, Rig.OffhandRotation());

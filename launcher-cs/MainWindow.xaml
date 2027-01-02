@@ -185,7 +185,7 @@
           </Grid>
 
           <WrapPanel Margin="0,2,0,0">
-            <CheckBox x:Name="DesktopModeChk" Content="Play on Desktop (No Headset — Co-op Companion)" Click="UiSettingChanged"/>
+            <CheckBox x:Name="DesktopModeChk" Content="Play on Desktop (No Headset — Optional Host/Companion; vanilla flat friends need ZERO install to join!)" Click="UiSettingChanged"/>
             <CheckBox x:Name="PhysReloads" Content="Physical VR reloads" Click="UiSettingChanged"/>
           </WrapPanel>
         </StackPanel>

@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Version = 'v0.2.54-preview',
+    [string]$Version = 'v0.2.55-preview',
     [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +21,7 @@ $files = @(
     @{ Src = (Join-Path $root 'launcher\KFVR-Worker.ps1'); Dst = 'launcher\KFVR-Worker.ps1' },
     @{ Src = (Join-Path $root 'launcher\KFVR-Launcher.ps1'); Dst = 'launcher\KFVR-Launcher.ps1' },
     @{ Src = (Join-Path $root 'KFVR-Launcher.bat'); Dst = 'KFVR-Launcher.bat' },
+    @{ Src = (Join-Path $root 'tools\Start-KFVR-DedicatedServer.bat'); Dst = 'Start-KFVR-DedicatedServer.bat' },
     @{ Src = (Join-Path $root 'LICENSE'); Dst = 'LICENSE.txt' },
     @{ Src = (Join-Path $root 'THIRD_PARTY_NOTICES.md'); Dst = 'THIRD_PARTY_NOTICES.txt' }
 )
@@ -147,6 +148,7 @@ HOW TO PLAY (NATIVE C# DESKTOP LAUNCHER - RECOMMENDED)
    - Built-in Auto-Updater: notifies you on launch whenever a new version drops and updates in place with 1 click (zero extra ZIPs in your Downloads folder!)
    - First launch runs a short Setup Wizard (hand, posture, turning, reloads, AMD CAS graphics)
    - Click LAUNCH KILLING FLOOR IN VR (or Host Co-op / Join Friend with copy-pasteable KFVR1: join codes)
+   - VR + FLATSCREEN CROSSPLAY: Vanilla flatscreen Steam friends need ZERO mod install! When they join your Host Co-op server or Dedicated Server (Start-KFVR-DedicatedServer.bat), UE2.5 auto-streams KFVRGameplay.u (~280 KB) so flat friends play 100% stock mouse/keyboard while seeing VR teammates' full-body IK, finger gestures, spine lean, and aiming live!
    - Click Repair after crash if KF1 ever closed unexpectedly
    - Click Bug report ZIP to drop an anonymized diagnostics archive onto your Desktop for Discord/GitHub
    - Optional: under Graphics & Tools, click Build KF1 hands & 360° guns... (requires ONLY Steam's free Killing Floor SDK — ZERO Python, ZERO umodel.exe!) to build native Killing Floor hands for all 56 playable character skins (KFVRLocalHands.u, 1.18x hands + 1.00x forearms) AND solid 360-degree repaired VR meshes for all 9 incomplete stock viewmodels (KFVRLocalWeapons.u) directly from your own Steam install!

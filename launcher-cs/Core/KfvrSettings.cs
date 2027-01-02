@@ -265,6 +265,10 @@ namespace KfvrLauncher.Core
                 int port = Math.Max(1024, Math.Min(65535, host_port));
                 engText = IniHelper.SetValue(engText, "URL", "Port", port.ToString());
             }
+            // Prevent legacy GameSpy UdpGamespyQuery PORTSWAP assertion crash when hosting on any UDP port!
+            engText = IniHelper.SetValue(engText, "IpDrv.MasterServerUplink", "UplinkToGamespy", "False");
+            engText = IniHelper.SetValue(engText, "IpDrv.UdpGamespyQuery", "bRestartServerOnPortSwap", "False");
+            engText = IniHelper.SetValue(engText, "IpDrv.UdpGamespyQuery", "OldQueryPortNumber", "0");
             if (Regex.IsMatch(engText, @"(?mi)^SoundVolume=0(\.0+)?\r?$"))
             {
                 engText = IniHelper.SetValue(engText, "ALAudio.ALAudioSubsystem", "SoundVolume", "0.800000");

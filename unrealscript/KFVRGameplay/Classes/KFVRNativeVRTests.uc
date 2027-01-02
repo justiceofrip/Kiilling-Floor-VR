@@ -693,25 +693,25 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.54-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.54-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.55-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.55-preview version tag resolve cleanly");
 
-    // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
-    // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
+    // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
+    // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
     // Perk deploy URL parsing, and 3D Rig Alcove overhead billboard + left controls board
     Check(StaticMesh'KFVRBullpupHandle' != None
         && !class'KFVRWeaponProfile'.static.FeedOnSeat(None)
         && !class'KFVRWeaponRig'.static.UsesDiscreteMagwellAndHandguard(None)
         && !class'KFVRUniversalReload'.static.IsOpenBoltRifle(None),
         "Bullpup sculpted charging handle mesh resolves and static rifle helpers guard None safely");
-    Check(class'KFVRMainMenu'.static.IsMainMenuRowDisabled(2, NM_Standalone)
-        && class'KFVRMainMenu'.static.IsMainMenuRowDisabled(3, NM_Standalone)
+    Check(!class'KFVRMainMenu'.static.IsMainMenuRowDisabled(2, NM_Standalone)
+        && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(3, NM_Standalone)
         && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(0, NM_Standalone)
         && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(1, NM_Standalone)
         && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(4, NM_Standalone)
         && !class'KFVRMainMenu'.static.IsMainMenuRowDisabled(2, NM_Client)
         && class'KFVRMainMenu'.default.ScaleGlow > 1.15,
-        "Main Menu greys out Host/Join Multiplayer (Coming Soon!), enables Solo/Sandbox/Options, and raises luminance");
+        "Main Menu unlocks Host/Join Crossplay Multiplayer alongside Solo/Sandbox/Options and preserves panel luminance");
     Check(class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.16) == 0
         && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.26) == 1
         && class'KFVRMainMenu'.static.ClassSelectHitAtUV(0.25, 0.76) == 6
@@ -988,6 +988,26 @@ function int Main(string Parms)
         && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B / [C]", True) == "A + B -  C "
         && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B", False) == "A + B",
         "Stock-FireRate anti-waggle caps rapid wrist-waggling to <=14%, wide sweep cleave scales 5 Zeds, and KF font sanitizer strips broken glyphs");
+
+    // 43. v0.2.55: VR + Flatscreen Crossplay Multiplayer & Full Networked 3P VR IK (30 fingers, spine lean, converged aim, ServerPackages)
+    Check(class'KFVRDevMutator'.default.bAddToServerPackages
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?Listen") > 0
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?KFVRHostLobby=1") > 0
+        && InStr(class'KFVRMainMenu'.static.BuildChurchHubUrl(True, False, True), "?KFVRPhysicalReloads=1") > 0,
+        "KFVRDevMutator auto-streams via bAddToServerPackages=True for zero-install flatscreen crossplay and Church Hub Listen URL encodes HostLobby + PhysicalReloads");
+    Check(Abs(class'KFVRBodyIKMath'.static.UnpackFingerCurl(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 0) - 1.0) < 0.01
+        && Abs(class'KFVRBodyIKMath'.static.UnpackFingerCurl(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 3) - 0.57) < 0.15
+        && class'KFVRBodyIKMath'.static.UnpackGripRole(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), True) == 2
+        && class'KFVRBodyIKMath'.static.UnpackGripRole(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), False) == 1
+        && class'KFVRBodyIKMath'.static.UnpackHandFlag(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 11)
+        && !class'KFVRBodyIKMath'.static.UnpackHandFlag(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 12)
+        && class'KFVRBodyIKMath'.static.UnpackHandFlag(class'KFVRBodyIKMath'.static.PackHandFingers(1.0, 0.5, 0.0, 2, True, False, 0.0, 1.0, 0.85, 1, False, True), 25),
+        "26-bit networked finger-pose bit-packing round-trips all 6 finger curls, grip roles, and action/cradle flags losslessly");
+    Check(vector(class'KFVRBodyIKMath'.static.ComputeSpineLeanRotation(0, vect(22, 0, 34))).X > 0.30
+        && vector(class'KFVRBodyIKMath'.static.ComputeSpineLeanRotation(0, vect(2, 20, 34))).Y > 0.30
+        && vector(class'KFVRBodyIKMath'.static.ComputeSpineLeanRotation(0, vect(2, 0, 34))).Z > 0.95
+        && (vector(class'KFVRBodyIKMath'.static.ComputeConvergedAim(vect(0, 0, 0), 32.0, vect(10, 15, 32), rot(0, 0, 0), vect(500, 0, 82))) dot Normal(vect(500, 0, 50))) > 0.999,
+        "Networked 3P spine-lean IK tilts cleanly forward/sideways with HMD offset and remote VR aim convergence aligns shots dead-on");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

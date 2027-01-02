@@ -115,6 +115,10 @@ function bool ApplyImpact(Actor Hit, vector Pos, vector Dir, int Damage, float P
         if (Zed != None && Zed.Health > 0 && Zed.Physics == PHYS_Walking)
             Zed.Velocity += Normal(Dir) * FClamp(PushForce * 0.011, 140.0, 320.0) + vect(0, 0, 95.0);
     }
+    else if (Rig != None && Rig.BodyReplica != None && Zed != None)
+    {
+        Rig.BodyReplica.ServerVRBashStrike(Zed, Pos, Normal(Dir), bIsBash);
+    }
 
     if (FleshHitSound != None)
         Inst.PlaySound(FleshHitSound, SLOT_Interact, 1.0, , 120.0);

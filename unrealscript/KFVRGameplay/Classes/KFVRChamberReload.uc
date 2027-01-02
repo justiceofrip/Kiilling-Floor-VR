@@ -298,6 +298,8 @@ function SyncToGun()
         BoomStick(Gun).bWaitingToLoadShotty = False;
         BoomStick(Gun).CurrentReloadCountDown = 0.0;
     }
+    if (Level.NetMode == NM_Client && Rig != None && Rig.BodyReplica != None)
+        Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Live, 1);
 }
 
 function bool InitializeFor(KFVRWeaponRig R, KFWeapon W)

@@ -137,3 +137,95 @@ static function vector ArmPoleHint(int BodyYaw, bool bLeft, vector Shoulder, vec
     Raise = FClamp(ReachDir.Z, 0.0, 1.0);
     return Normal(Right * (Sign * (0.30 + 0.22 * Raise)) - Up * (0.86 - 0.18 * Raise) - Fwd * (0.40 - 0.18 * Raise));
 }
+
+// Bit-pack both hands' finger curls (3 bits each, 0..7) + grip roles (2 bits each) + action/cradle flags
+// into ONE 26-bit positive int for zero-bloat 20 Hz networked VR finger tracking (30 finger bones!).
+// Layout:
+//   bits  0..2  : LeftThumb   (0..7)
+//   bits  3..5  : LeftIndex   (0..7)
+//   bits  6..8  : LeftGrip    (0..7)
+//   bits  9..10 : LeftRole    (0..3)
+//   bit   11    : bLeftAction
+//   bit   12    : bLeftCradle
+//   bits 13..15 : RightThumb  (0..7)
+//   bits 16..18 : RightIndex  (0..7)
+//   bits 19..21 : RightGrip   (0..7)
+//   bits 22..23 : RightRole   (0..3)
+//   bit   24    : bRightAction
+//   bit   25    : bRightCradle
+static function int QuantizeCurl3(float V)
+{
+    return Clamp(int(FClamp(V, 0.0, 1.0) * 7.0 + 0.5), 0, 7);
+}
+
+static function int PackHandFingers(float LT, float LI, float LG, int LRole, bool bLAct, bool bLCradle,
+    float RT, float RI, float RG, int RRole, bool bRAct, bool bRCradle)
+{
+    local int P;
+    P = QuantizeCurl3(LT)
+      | (QuantizeCurl3(LI) << 3)
+      | (QuantizeCurl3(LG) << 6)
+      | ((Clamp(LRole, 0, 3) & 3) << 9)
+      | (QuantizeCurl3(RT) << 13)
+      | (QuantizeCurl3(RI) << 16)
+      | (QuantizeCurl3(RG) << 19)
+      | ((Clamp(RRole, 0, 3) & 3) << 22);
+    if (bLAct)    P = P | (1 << 11);
+    if (bLCradle) P = P | (1 << 12);
+    if (bRAct)    P = P | (1 << 24);
+    if (bRCradle) P = P | (1 << 25);
+    return P;
+}
+
+static function float UnpackFingerCurl(int Pack, int Shift)
+{
+    return float((Pack >>> Shift) & 7) / 7.0;
+}
+
+static function int UnpackGripRole(int Pack, bool bLeft)
+{
+    if (bLeft) return (Pack >>> 9) & 3;
+    return (Pack >>> 22) & 3;
+}
+
+static function bool UnpackHandFlag(int Pack, int BitIndex)
+{
+    return ((Pack >>> BitIndex) & 1) != 0;
+}
+
+// Compute upright standing spine orientation with natural forward/side lean from VR HMD offset
+// (HeadLocal in pawn-local UU: +X forward, +Y right, +Z up) for 3rd-person networked VR IK.
+static function rotator ComputeSpineLeanRotation(int BodyYaw, vector HeadLocal)
+{
+    local rotator YawRot;
+    local vector BFwd, BRight, BUp, LeanUp, LeanFwd, LeanRight;
+    local float FwdLean, SideLean;
+
+    YawRot.Yaw = BodyYaw; YawRot.Pitch = 0; YawRot.Roll = 0;
+    GetAxes(YawRot, BFwd, BRight, BUp);
+
+    // Subtle natural lean clamped to ~25 deg forward/back and ~21 deg left/right so corner peeks
+    // and crouching look alive without ever folding the soldier mesh in half.
+    FwdLean  = FClamp((HeadLocal.X - 2.0) / 38.0, -0.34, 0.46);
+    SideLean = FClamp(HeadLocal.Y / 38.0, -0.38, 0.38);
+
+    LeanUp = Normal(BUp + BFwd * FwdLean + BRight * SideLean);
+    LeanRight = Normal(BRight - LeanUp * (BRight dot LeanUp));
+    if (VSize(LeanRight) < 0.05) LeanRight = BRight;
+    LeanFwd = Normal(LeanRight cross LeanUp);
+    // Match KF_Soldier_Trip upright spine bone convention: +X = Up, +Y = -Fwd, +Z = -Right
+    return OrthoRotation(LeanUp, -LeanFwd, -LeanRight);
+}
+
+// Converge a remote VR client's 6DoF barrel aim onto the exact 3D target point seen along the
+// barrel, originating from the server's authoritative Pawn eye height so stock KFFire/KFShotgunFire
+// traces & projectiles hit dead-center where VR iron sights aim (with zero C++ needed on server!).
+static function rotator ComputeConvergedAim(vector PawnLoc, float ClampedEyeZ, vector MuzzleWorld, rotator BarrelRot, vector TargetWorld)
+{
+    local vector ServerEye, Delta;
+    ServerEye = PawnLoc;
+    ServerEye.Z += ClampedEyeZ;
+    Delta = TargetWorld - ServerEye;
+    if (VSize(Delta) < 24.0) return BarrelRot;
+    return rotator(Normal(Delta));
+}

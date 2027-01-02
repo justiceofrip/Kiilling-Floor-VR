@@ -402,6 +402,8 @@ function CompleteManualRack(bool bRackR, bool bRackL)
     }
     Gun.MagAmmoRemaining = Feed.Total();
     Gun.bIsReloading = False;
+    if (Level.NetMode == NM_Client && Rig != None && Rig.BodyReplica != None)
+        Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Gun.MagAmmoRemaining, 2);
     ManualStepIdleSec = 0.0;
     PlayHandSound(SndPistolSlide, 0.90);
     Rig.ReloadCount++;
@@ -512,6 +514,8 @@ function UpdateHandReload(int Hand, float RealDelta)
         }
         Gun.MagAmmoRemaining = Feed.Total();
         Gun.bIsReloading = False;
+        if (Level.NetMode == NM_Client && Rig != None && Rig.BodyReplica != None)
+            Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Gun.MagAmmoRemaining, 2);
         if (Rig != None) Rig.ReloadCount++;
     }
 }
@@ -521,8 +525,8 @@ function bool FireSide(int Side)
     local WeaponFire FM;
     local KFPlayerReplicationInfo KFPRI;
     local vector SavedMuzzle, ShotMuzzle;
-    local rotator SavedAim, ShotAim;
-    local float Cooldown, FireSpd, Scale, HapticAmp;
+    local rotator SavedAim, ShotAim, RemoteAim;
+    local float Cooldown, FireSpd, Scale, HapticAmp, RemoteEyeZ;
     local int BeforeTotal, HapticMs;
 
     if (Rig == None || Gun == None || Feed == None || Rig.PC == None || Rig.PC.Pawn == None) return False;
@@ -584,8 +588,16 @@ function bool FireSide(int Side)
     BeforeTotal = Gun.AmmoAmount(0);
     if (Level.NetMode == NM_Client)
     {
-        Gun.StartFire(0);
-        Gun.StopFire(0);
+        if (Rig.BodyReplica != None)
+        {
+            Rig.ComputeRemoteServerAim(ShotMuzzle, ShotAim, RemoteAim, RemoteEyeZ);
+            Rig.BodyReplica.ServerVRDualFire(Gun, Side, RemoteAim, RemoteEyeZ);
+        }
+        else
+        {
+            Gun.StartFire(0);
+            Gun.StopFire(0);
+        }
     }
     else
     {

@@ -143,6 +143,7 @@ var vector MuzzleLocation, LastTraceStart, LastTraceDirection, HolsterLocation;
 var rotator AimRotation, TorsoRotation;
 var int LastBodyYaw;
 var bool bTorsoInit;
+var float LastRemoteAimSendTime;
 var int LastSerial, AppliedFrames, TraceCount, HolsterCount, DrawCount;
 var float LastInputTime, Recoil, SavedHandedness;
 var bool bTracking, bTriggerArmed, bFiring, bHolstered, bGripPrevious, bGripArmed, bHandednessOverridden;
@@ -2406,20 +2407,65 @@ function PublishMultiplayerBodyPose(float Delta)
     local byte PoseFlags;
     local vector LeftPos, RightPos;
     local rotator LeftRot, RightRot, HeadRot;
+    local float LT, LI, LG, RT, RI, RG;
+    local int LRole, RRole, FingerPack;
+    local bool bLAct, bLCradle, bRAct, bRCradle;
     if (BodyReplica==None || PC==None || PC.Pawn==None || PC.Pawn.Health<=0) return;
     if ((Tracking.Flags & 1)!=0) PoseFlags = PoseFlags | 1;
     if ((Tracking.Flags & 2)!=0) PoseFlags = PoseFlags | 2;
     if ((Tracking.Flags & 64)!=0) PoseFlags = PoseFlags | 4;
+    if (bCfgLeftHanded) PoseFlags = PoseFlags | 8;
+    if (bHolstered) PoseFlags = PoseFlags | 16;
+    if (bSupportHeld || bPistolSupportHeld || (DualMelee != None && DualMelee.bTwoHandedMelee))
+        PoseFlags = PoseFlags | 32;
+    if (PC.Pawn.bIsCrouched || bSeatedCrouch || (Tracking.Flags & 1024) != 0)
+        PoseFlags = PoseFlags | 64;
+
     LeftPos=Tracking.LeftPosition; LeftRot=Tracking.LeftRotation;
     RightPos=Tracking.RightPosition; RightRot=Tracking.RightRotation;
-    if (LeftHand!=None && !LeftHand.bHidden && VSize(LeftHand.PalmWorld)>1.0)
-    { LeftPos=LeftHand.PalmWorld; LeftRot=LeftHand.Rotation; }
-    if (RightHand!=None && !RightHand.bHidden && VSize(RightHand.PalmWorld)>1.0)
-    { RightPos=RightHand.PalmWorld; RightRot=RightHand.Rotation; }
+    LT=Tracking.LeftThumb; LI=Tracking.LeftIndex; LG=Tracking.LeftCurl;
+    RT=Tracking.RightThumb; RI=Tracking.RightIndex; RG=Tracking.RightCurl;
+    if (LeftHand!=None)
+    {
+        if (!LeftHand.bHidden && VSize(LeftHand.PalmWorld)>1.0)
+        { LeftPos=LeftHand.PalmWorld; LeftRot=LeftHand.Rotation; }
+        LT=LeftHand.ThumbCurl; LI=LeftHand.IndexCurl; LG=LeftHand.GripCurl;
+        LRole=LeftHand.GripRole; bLAct=LeftHand.bActionAttached; bLCradle=LeftHand.bBarrelCradlePose;
+    }
+    if (RightHand!=None)
+    {
+        if (!RightHand.bHidden && VSize(RightHand.PalmWorld)>1.0)
+        { RightPos=RightHand.PalmWorld; RightRot=RightHand.Rotation; }
+        RT=RightHand.ThumbCurl; RI=RightHand.IndexCurl; RG=RightHand.GripCurl;
+        RRole=RightHand.GripRole; bRAct=RightHand.bActionAttached; bRCradle=RightHand.bBarrelCradlePose;
+    }
+    FingerPack = class'KFVRBodyIKMath'.static.PackHandFingers(LT, LI, LG, LRole, bLAct, bLCradle, RT, RI, RG, RRole, bRAct, bRCradle);
     HeadRot=Tracking.HeadRotation;
     BodyReplica.ApplyLocalFullBodyPose(bCfgFullBodyIK, PoseFlags, GetTorsoRotation().Yaw, LeftPos, LeftRot, RightPos, RightRot, self);
     BodyReplica.SubmitLocalPose(Delta, PoseFlags, PC.Pawn.Location, GetTorsoRotation().Yaw,
-        Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot);
+        Tracking.HeadPosition, HeadRot, LeftPos, LeftRot, RightPos, RightRot, FingerPack);
+}
+
+// Compute converged server-side aim & eye height from a 6DoF VR barrel on remote NM_Client
+// so stock server traces/projectiles hit the exact point your VR iron sights aim at!
+function ComputeRemoteServerAim(vector ShotMuzzle, rotator ShotRot, out rotator OutAim, out float OutEyeZ)
+{
+    local vector TraceEnd, HitLoc, HitNorm, TargetPt;
+    local Actor HitAct;
+    if (PC == None || PC.Pawn == None)
+    {
+        OutAim = ShotRot;
+        OutEyeZ = 32.0;
+        return;
+    }
+    OutEyeZ = FClamp(ShotMuzzle.Z - PC.Pawn.Location.Z, -18.0, 56.0);
+    TraceEnd = ShotMuzzle + vector(ShotRot) * 4000.0;
+    HitAct = PC.Pawn.Trace(HitLoc, HitNorm, TraceEnd, ShotMuzzle, True);
+    if (HitAct != None && VSize(HitLoc - ShotMuzzle) > 28.0)
+        TargetPt = HitLoc;
+    else
+        TargetPt = TraceEnd;
+    OutAim = class'KFVRBodyIKMath'.static.ComputeConvergedAim(PC.Pawn.Location, OutEyeZ, ShotMuzzle, ShotRot, TargetPt);
 }
 static function int DefaultSlotFor(KFWeapon W)
 {
@@ -2960,11 +3006,11 @@ function PollFireModeToggle()
 function UpdateRig(float Delta)
 {
     local vector X,Y,Z,Position;
-    local rotator GunRotation;
+    local rotator GunRotation, RemoteAim;
     local bool GripDown,ReloadDown,CycleDown,ManualDown,UseDown,bHasAltMode,bTwoHandedNow;
     local int I, BestHolsterIdx;
     local byte MatchEndType;
-    local float RealDelta, RecoilDecay;
+    local float RealDelta, RecoilDecay, RemoteEyeZ;
     local coords Muzzle;
     local KFVRManualReload PendingEject;
     PC=PlayerController(Owner);
@@ -2987,6 +3033,15 @@ function UpdateRig(float Delta)
     }
     if (Level.NetMode==NM_DedicatedServer || PC==None || Level.Pauser!=None)
     { ReleaseInput(); return; }
+
+    // CRITICAL CROSSPLAY GUARD: On vanilla flatscreen clients (no OpenXR runtime writing
+    // Tracking.Serial), stay 100% inert before touching recoil, FOV zoom, blur, shadows,
+    // or spawning hidden VR hand/weapon actors!
+    if (Tracking.Serial <= 0)
+    {
+        if (bTracking || bHandednessOverridden) ReleaseInput();
+        return;
+    }
 
     // End-of-Match (Squad Wiped OR Patriarch Defeated): keep HMD + controller tracking live
     // even when Pawn is dead or camera switched to Boss death cam, and auto-open the 3D
@@ -3514,8 +3569,8 @@ function UpdateRig(float Delta)
     }
     if (PendingEject!=None && PendingEject==ManualReload && PendingEject.Gun==Gun && !bHolstered) PendingEject.EjectMagazine();
     if (ManualReload!=None) ManualReload.Update(RealDelta);
-    // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active.
-    if (bPhysicalReloadDefault && !bHolstered && Level.NetMode!=NM_Client && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
+    // Attach physical outlier reload (BoomStick / M79 / M32 / Revolvers / Tube Shotguns) when physical reloads are active (Solo, Listen & Remote VR Clients!).
+    if (bPhysicalReloadDefault && !bHolstered && class'KFVRChamberReload'.static.MechanismFor(Gun)!=0)
     {
         if (ChamberReload==None || ChamberReload.Gun!=Gun)
         {
@@ -3691,8 +3746,20 @@ function UpdateRig(float Delta)
         }
         else if (!bFiring)
         {
+            if (Level.NetMode == NM_Client && BodyReplica != None)
+            {
+                ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                BodyReplica.ServerVRAimedFire(Gun, 0, RemoteAim, RemoteEyeZ);
+                LastRemoteAimSendTime = Level.TimeSeconds;
+            }
             bFiring=Gun.StartFire(0);
             if (bFiring && bGenericAimActive) PulseRight(0.35,28);
+        }
+        else if (Level.NetMode == NM_Client && BodyReplica != None && (Level.TimeSeconds - LastRemoteAimSendTime) >= 0.045)
+        {
+            ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+            BodyReplica.ServerSetVRAim(RemoteAim, RemoteEyeZ);
+            LastRemoteAimSendTime = Level.TimeSeconds;
         }
         // HuskGun charges while holding trigger -> rumble increases with charge!
         if (bFiring && HuskGun(Gun)!=None && Gun.GetFireMode(0)!=None && Gun.GetFireMode(0).HoldTime>0.1)
@@ -3727,7 +3794,23 @@ function UpdateRig(float Delta)
             else
             {
                 bGenericWantsAltFire=True;
-                if (!bAltFiring) { bAltFiring=Gun.StartFire(1); if (bAltFiring) { PulseRight(0.4,30); PulseLeft(0.3,22); } }
+                if (!bAltFiring)
+                {
+                    if (Level.NetMode == NM_Client && BodyReplica != None)
+                    {
+                        ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                        BodyReplica.ServerVRAimedFire(Gun, 1, RemoteAim, RemoteEyeZ);
+                        LastRemoteAimSendTime = Level.TimeSeconds;
+                    }
+                    bAltFiring=Gun.StartFire(1);
+                    if (bAltFiring) { PulseRight(0.4,30); PulseLeft(0.3,22); }
+                }
+                else if (Level.NetMode == NM_Client && BodyReplica != None && (Level.TimeSeconds - LastRemoteAimSendTime) >= 0.045)
+                {
+                    ComputeRemoteServerAim(MuzzleLocation, AimRotation, RemoteAim, RemoteEyeZ);
+                    BodyReplica.ServerSetVRAim(RemoteAim, RemoteEyeZ);
+                    LastRemoteAimSendTime = Level.TimeSeconds;
+                }
             }
         }
         else if (bAltFiring)

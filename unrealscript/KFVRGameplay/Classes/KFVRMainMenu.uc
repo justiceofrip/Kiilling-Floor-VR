@@ -275,7 +275,7 @@ static function string ModeNameAt(int Idx)
 
 static function bool IsMainMenuRowDisabled(int Row, LevelInfo.ENetMode NetMode)
 {
-    return NetMode != NM_Client && (Row == 2 || Row == 3);
+    return False;
 }
 
 static function string BuildDeployUrlForMap(string MapName, int DiffIdx, int ModeIdx, bool bNativeHands, bool bPhysReloads, optional int LengthIdx, optional int PerkIdxPlusOne)
@@ -1790,15 +1790,31 @@ function ExecuteSimpleRow(int Row)
         }
         else if (Row == 2)
         {
-            Rig.ShowRigToast("HOST MULTIPLAYER", "Coming Soon!", "Temporarily disabled during solo VR testing", 2.4);
-            PulseDominant(0.10, 10);
-            return;
+            if (Level.NetMode == NM_ListenServer)
+            {
+                bLobbyHostMode = True;
+                bLobbySandboxMode = False;
+                bLobbyReady = False; LobbyCountdown = 0.0;
+                LobbyReturnScreen = SCR_MAIN;
+                ActiveScreen = SCR_LOBBY;
+                if (CharRecords.Length == 0) LoadCharacterList();
+                EnsurePerkIcons();
+                EnsureSingleMapThumb(MapIndex);
+            }
+            else
+            {
+                // Launch the West London Church Hub Listen Server so both VR & vanilla flatscreen friends can join!
+                Url = BuildChurchHubUrl(True, Rig.bNativeHandTest, Rig.bPhysicalReloadDefault);
+                Rig.PrepareForLevelTravel();
+                Rig.PC.ClientTravel(Url, TRAVEL_Absolute, False);
+                return;
+            }
         }
         else if (Row == 3)
         {
-            Rig.ShowRigToast("JOIN MULTIPLAYER", "Coming Soon!", "Temporarily disabled during solo VR testing", 2.4);
-            PulseDominant(0.10, 10);
-            return;
+            JoinStatusNote = "";
+            if (Rig.CfgJoinAddress != "") JoinAddressEdit = Rig.CfgJoinAddress;
+            ActiveScreen = SCR_JOIN;
         }
         else if (Row == 4)
         {
@@ -2709,7 +2725,8 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     local KFPlayerReplicationInfo OtherKFPRI;
     local KFVRBodyReplica Rep;
     local class<KFVeterancyTypes> SelVet;
-    local bool bCanHostEdit, bHasForceStart, bOtherReady;
+    local bool bCanHostEdit, bHasForceStart, bOtherReady, bOtherVR;
+    local string PlatformTag;
 
     Crimson   = MakeColor(196, 38, 34);
     Parchment = MakeColor(212, 210, 196);
@@ -2762,13 +2779,13 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
 
     // Row 0: Local VR Player
     DrawKFItemBar(Tex, 46, 168, 436, 38, False, bLobbyReady);
-    DrawFittedText(Tex, 56, 170, 190, 34, PlayerName, SmallFont, MakeColor(242, 242, 234));
+    DrawFittedText(Tex, 56, 170, 190, 34, "(VR) " $ PlayerName, SmallFont, MakeColor(242, 242, 234));
     DrawFittedText(Tex, 248, 170, 124, 34, ShortPerkNameAt(MenuPerkIndex), SmallFont, AmberInk, True);
     if (bLobbyReady) { ReadyLabel = "READY"; Ink = ReadyInk; }
     else { ReadyLabel = "NOT READY"; Ink = MakeColor(208, 92, 86); }
     DrawFittedText(Tex, 374, 170, 100, 34, ReadyLabel, SmallFont, Ink, False, True);
 
-    // Connected Co-op Teammates (live Ready status from replicated KFVRBodyReplica / PRI!)
+    // Connected Co-op Teammates (live Ready & VR/Flat status from replicated KFVRBodyReplica / PRI!)
     if (Level.GRI != None)
     {
         for (I = 0; I < Level.GRI.PRIArray.Length && RosterCount < 4; I++)
@@ -2776,21 +2793,25 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
             PRI = Level.GRI.PRIArray[I];
             if (PRI == None || (Rig != None && Rig.PC != None && PRI == Rig.PC.PlayerReplicationInfo)) continue;
             bOtherReady = PRI.bReadyToPlay;
+            bOtherVR = False;
             foreach DynamicActors(class'KFVRBodyReplica', Rep)
             {
                 if (Rep.BoundPawn != None && Rep.BoundPawn.PlayerReplicationInfo == PRI)
                 {
                     bOtherReady = Rep.bNetLobbyReady;
+                    bOtherVR = Rep.bNetIsVRPlayer || ((Rep.PoseFlags & 7) != 0);
                     break;
                 }
             }
+            if (bOtherVR) PlatformTag = "(VR) ";
+            else PlatformTag = "(FLAT) ";
             OtherPerk = "";
             OtherKFPRI = KFPlayerReplicationInfo(PRI);
             if (OtherKFPRI != None && OtherKFPRI.ClientVeteranSkill != None)
                 OtherPerk = ShortPerkNameAt(PerkIndexOf(OtherKFPRI.ClientVeteranSkill));
             YPos = 168 + RosterCount * 40;
             DrawKFItemBar(Tex, 46, YPos, 436, 36, False, bOtherReady);
-            DrawFittedText(Tex, 56, YPos + 2, 190, 32, Caps(PRI.PlayerName), SmallFont, Parchment);
+            DrawFittedText(Tex, 56, YPos + 2, 190, 32, PlatformTag $ Caps(PRI.PlayerName), SmallFont, Parchment);
             if (OtherPerk != "") DrawFittedText(Tex, 248, YPos + 2, 124, 32, OtherPerk, SmallFont, AmberInk, True);
             if (bOtherReady) DrawFittedText(Tex, 374, YPos + 2, 100, 32, "READY", SmallFont, ReadyInk, False, True);
             else DrawFittedText(Tex, 374, YPos + 2, 100, 32, "NOT READY", SmallFont, MakeColor(196, 114, 108), False, True);
@@ -2800,9 +2821,9 @@ simulated function DrawLobbyScreen(ScriptedTexture Tex, color GoldCol)
     if (RosterCount == 1)
     {
         if (Level.NetMode == NM_ListenServer)
-            DrawFittedText(Tex, 54, 232, 420, 88, "CO-OP LOBBY LIVE! FRIENDS CAN JOIN THIS CHURCH HUB VIA IP OR LAUNCHER", SmallFont, ReadyInk, True);
+            DrawFittedText(Tex, 54, 232, 420, 88, "CROSSPLAY LOBBY LIVE - VR + FLAT FRIENDS JOIN VIA IP OR STEAM (AUTO-DOWNLOADS)", SmallFont, ReadyInk, True);
         else
-            DrawFittedText(Tex, 54, 232, 420, 88, "FREE TRADER BEHIND YOU  |  3D RIG ALCOVE LEFT  |  FIRING RANGE RIGHT", SmallFont, MutedInk, True);
+            DrawFittedText(Tex, 54, 232, 420, 88, "FREE TRADER BEHIND YOU  -  3D RIG ALCOVE LEFT  -  FIRING RANGE RIGHT", SmallFont, MutedInk, True);
     }
 
     // LEFT MIDDLE: Compact Clickable Map Select Card (X=36..492, Y=354..538)
@@ -3570,8 +3591,15 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  -  WEST LONDON CHURCH HUB";
             SimpleLabels[0] = "SOLO";                SimpleSubs[0] = "CONFIGURE MAP, CHARACTER AND CLASS IN MATCH LOBBY";
             SimpleLabels[1] = "SANDBOX RANGE";       SimpleSubs[1] = "50K DOSH, FREE TRADER AND ALL DLC WEAPONS UNLOCKED";
-            SimpleLabels[2] = "HOST MULTIPLAYER";    SimpleSubs[2] = "CO-OP HOSTING TEMPORARILY DISABLED DURING SOLO TESTING";
-            SimpleLabels[3] = "JOIN MULTIPLAYER";    SimpleSubs[3] = "CO-OP SERVER JOIN TEMPORARILY DISABLED DURING SOLO TESTING";
+            if (Level.NetMode == NM_ListenServer)
+            {
+                SimpleLabels[2] = "CO-OP HOST LOBBY"; SimpleSubs[2] = "MANAGE ACTIVE CROSSPLAY SERVER - VR + FLAT FRIENDS CAN JOIN";
+            }
+            else
+            {
+                SimpleLabels[2] = "HOST MULTIPLAYER"; SimpleSubs[2] = "OPEN CHURCH HUB CO-OP SERVER FOR VR AND FLATSCREEN FRIENDS";
+            }
+            SimpleLabels[3] = "JOIN MULTIPLAYER";    SimpleSubs[3] = "CONNECT TO A CROSSPLAY SERVER BY IP AND PORT";
             SimpleLabels[4] = "OPTIONS";             SimpleSubs[4] = "CONTROLS, RELOADS, RIG, HUD, OPTICS AND COMFORT";
         }
     }

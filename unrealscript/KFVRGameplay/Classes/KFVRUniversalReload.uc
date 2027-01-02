@@ -785,14 +785,16 @@ function bool EjectSeatedMagazine(optional bool bFlicked, optional bool bPulledI
             bChambered = False;
             bNeedsRack = True;
             if (bEmptyBoltLocked) ActionTravel = 0.85;
-            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
+            Gun.MagAmmoRemaining = 0;
+            if (Level.NetMode == NM_Client && Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, 0, 0);
         }
         else
         {
             bChambered = True;
             bNeedsRack = False;
             bEmptyBoltLocked = False;
-            if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 1;
+            Gun.MagAmmoRemaining = 1;
+            if (Level.NetMode == NM_Client && Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, 1, 0);
         }
     }
     else
@@ -806,7 +808,8 @@ function bool EjectSeatedMagazine(optional bool bFlicked, optional bool bPulledI
             bPumpAnchorValid = False;
             ActionTravel = 0.85;
         }
-        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = 0;
+        Gun.MagAmmoRemaining = 0;
+        if (Level.NetMode == NM_Client && Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, 0, 0);
     }
     LastKnownMag = Gun.MagAmmoRemaining;
     // Sync rig's generic shot watcher immediately so dropping MagAmmoRemaining on eject NEVER fakes a gunshot!
@@ -986,8 +989,12 @@ function SeatMagazine(bool bFresh, int PartialRounds)
     Total = Gun.AmmoAmount(0);
     if (bBoltActionSingle)
     {
-        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = Min(1, Total);
-        else Gun.ReloadMeNow();
+        Gun.MagAmmoRemaining = Min(1, Total);
+        if (Level.NetMode == NM_Client)
+        {
+            if (Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Gun.MagAmmoRemaining, 2);
+            else Gun.ReloadMeNow();
+        }
         bChambered = False;
         bNeedsRack = True; // Reload is ONLY complete once bolt is pushed all the way forward & locked!
         LastKnownMag = Gun.MagAmmoRemaining;
@@ -999,8 +1006,12 @@ function SeatMagazine(bool bFresh, int PartialRounds)
     }
     if (bCrossbowDraw)
     {
-        if (Level.NetMode != NM_Client) Gun.MagAmmoRemaining = Min(1, Total);
-        else Gun.ReloadMeNow();
+        Gun.MagAmmoRemaining = Min(1, Total);
+        if (Level.NetMode == NM_Client)
+        {
+            if (Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Gun.MagAmmoRemaining, 2);
+            else Gun.ReloadMeNow();
+        }
         bChambered = bStringCocked;
         bNeedsRack = !bStringCocked;
         LastKnownMag = Gun.MagAmmoRemaining;
@@ -1017,22 +1028,21 @@ function SeatMagazine(bool bFresh, int PartialRounds)
         ChamberBonus = 0;
         if (bChambered) ChamberBonus = 0; // Keep within stock KF1 MagCapacity so ammo math never exceeds stock limits
         DesiredLoaded = Min(Gun.MagCapacity, Total + ChamberBonus);
-        if (Level.NetMode != NM_Client)
+        Gun.MagAmmoRemaining = DesiredLoaded;
+        Gun.bIsReloading = False;
+        Gun.ClientState = WS_ReadyToFire;
+        if (Level.NetMode == NM_Client)
         {
-            Gun.MagAmmoRemaining = DesiredLoaded;
-            Gun.bIsReloading = False;
-            Gun.ClientState = WS_ReadyToFire;
-        }
-        else
-        {
-            Gun.ReloadMeNow();
+            if (Rig.BodyReplica != None) Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, DesiredLoaded, 2);
+            else Gun.ReloadMeNow();
         }
         Rig.ReloadCount++;
     }
     else
     {
-        if (Level.NetMode != NM_Client)
-            Gun.MagAmmoRemaining = Clamp(PartialRounds, 0, Min(Gun.MagCapacity, Total));
+        Gun.MagAmmoRemaining = Clamp(PartialRounds, 0, Min(Gun.MagCapacity, Total));
+        if (Level.NetMode == NM_Client && Rig.BodyReplica != None)
+            Rig.BodyReplica.ServerVRSyncMagAmmo(Gun, Gun.MagAmmoRemaining, 2);
     }
 
     LastKnownMag = Gun.MagAmmoRemaining;

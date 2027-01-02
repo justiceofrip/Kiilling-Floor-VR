@@ -828,7 +828,7 @@ function KFVRBodyReplica EnsureReplica(PlayerController PC)
         Rep.BoundPawn=PC.Pawn;
         Rep.ServerMutator=self;
         Rep.bNetChurchHub=bChurchHub;
-        Rep.bNetLobbyHostActive=(bChurchHub && Level.NetMode==NM_ListenServer);
+        Rep.bNetLobbyHostActive=(bChurchHub && (Level.NetMode==NM_ListenServer || Level.NetMode==NM_DedicatedServer));
         Rep.NetLobbyMapIndex=HubMapIndex;
         Rep.NetLobbyMapName=HubMapName;
         Rep.NetLobbyDiffIndex=HubDiffIndex;
@@ -912,9 +912,9 @@ function Timer()
         {
             Rep.ServerMutator=self;
             if (Rep.bNetChurchHub != bChurchHub) { Rep.bNetChurchHub = bChurchHub; Rep.NetUpdateTime = Level.TimeSeconds - 1.0; }
-            if (Rep.bNetLobbyHostActive != (bChurchHub && Level.NetMode == NM_ListenServer))
+            if (Rep.bNetLobbyHostActive != (bChurchHub && (Level.NetMode == NM_ListenServer || Level.NetMode == NM_DedicatedServer)))
             {
-                Rep.bNetLobbyHostActive = (bChurchHub && Level.NetMode == NM_ListenServer);
+                Rep.bNetLobbyHostActive = (bChurchHub && (Level.NetMode == NM_ListenServer || Level.NetMode == NM_DedicatedServer));
                 Rep.NetUpdateTime = Level.TimeSeconds - 1.0;
             }
             if (Rep.NetLobbyMapIndex != HubMapIndex || Rep.NetLobbyMapName != HubMapName || Rep.NetLobbyDiffIndex != HubDiffIndex || Rep.NetLobbyLengthIndex != HubLengthIndex)
@@ -1002,7 +1002,7 @@ function Timer()
                 Rig.bHostLobbyStart=bHostLobbyStart;
                 Rig.bSandboxMode=bSandbox;
                 Rig.bNativeHandTest=UrlFlagEnabled(Url,"KFVRNativeHands");
-                Rig.bPhysicalReloadDefault=(Level.NetMode==NM_Standalone) && UrlFlagEnabled(Url,"KFVRPhysicalReloads");
+                Rig.bPhysicalReloadDefault=UrlFlagEnabled(Url,"KFVRPhysicalReloads");
             }
         }
         if (Rig==None) continue;
@@ -1197,8 +1197,8 @@ function Timer()
         }
     }
 
-    // Co-op Listen Server Church Hub: when ALL connected players are Ready, run a 3s countdown then ServerTravel!
-    if (bChurchHub && Level.NetMode == NM_ListenServer && !bHubLaunching)
+    // Co-op Listen / Dedicated Server Church Hub: when ALL connected players are Ready, run a 3s countdown then ServerTravel!
+    if (bChurchHub && (Level.NetMode == NM_ListenServer || Level.NetMode == NM_DedicatedServer) && !bHubLaunching)
     {
         if (HumanCount > 0 && ReadyCount == HumanCount)
         {
@@ -1226,8 +1226,33 @@ function Timer()
 
 function Mutate(string Text, PlayerController Sender)
 {
-    if (Level.NetMode==NM_Standalone && Caps(Text)=="KFVRTEST" && Sender!=None)
+    local string Cmd, Arg;
+    local KFVRBodyReplica Rep;
+    Cmd = Caps(Text);
+    if (Level.NetMode==NM_Standalone && Cmd=="KFVRTEST" && Sender!=None)
     { Sender.bGodMode=True; Sender.ClientMessage("KFVR sandbox: god mode on"); }
+    else if (Sender != None && (Cmd == "READY" || Cmd == "UNREADY" || Cmd == "KFVRREADY"))
+    {
+        Rep = EnsureReplica(Sender);
+        if (Rep != None && bChurchHub)
+        {
+            if (Cmd == "UNREADY") Rep.ServerSetLobbyReady(False);
+            else if (Cmd == "READY") Rep.ServerSetLobbyReady(!Rep.bNetLobbyReady);
+            else Rep.ServerSetLobbyReady(True);
+            if (Rep.bNetLobbyReady) Sender.ClientMessage("[KFVR Crossplay] You are READY! Waiting for squad / Host launch.");
+            else Sender.ClientMessage("[KFVR Crossplay] Marked NOT READY.");
+        }
+    }
+    else if (Sender != None && Left(Cmd, 5) == "VOTE ")
+    {
+        Arg = Mid(Text, 5);
+        Rep = EnsureReplica(Sender);
+        if (Rep != None && !bChurchHub && Arg != "")
+        {
+            Rep.ServerCastMapVote(Arg);
+            Sender.ClientMessage("[KFVR Crossplay] Voted for next map: " $ Arg);
+        }
+    }
     Super.Mutate(Text,Sender);
 }
 

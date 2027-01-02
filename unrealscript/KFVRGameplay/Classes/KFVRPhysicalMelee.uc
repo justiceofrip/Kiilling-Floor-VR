@@ -595,7 +595,7 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     local vector Pos, HitNorm, OccPos, OccNorm, TraceFrom, TraceTo, Extent, Dir, BoneWorldPos, ToTip, ToBase;
     local vector BestPawnPos, BestPawnNorm, BestPawnDir, BestWorldPos, BestWorldNorm, BestWorldDir;
     local name HitBone;
-    local byte HeadFlag;
+    local byte HeadFlag, StrikeFlags;
     local int Intervals, Idx, Dmg, CleaveOrder;
     local float Now, LenM, ContactR, MinPtSpeed, StanceMul, EdgeMul, CleaveMul, FatigueMul, TotalMul, HitStopDur;
     local bool Backstab, bHeadHit, bWasAlive, bDirectHeadCol, bBestPawnHeadCol, bCleanCut, bKilledZed, bIsOffhand;
@@ -785,7 +785,17 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     bKilledZed = False;
     if (Level.NetMode == NM_Client)
     {
-        if (bHeavySwing) M.ServerStartFire(1);
+        if (Rig.BodyReplica != None)
+        {
+            StrikeFlags = 0;
+            if (bHeavySwing) StrikeFlags = StrikeFlags | 1;
+            if (bHeadHit)    StrikeFlags = StrikeFlags | 2;
+            if (bCleanCut)   StrikeFlags = StrikeFlags | 4;
+            if (Backstab)    StrikeFlags = StrikeFlags | 8;
+            if (bIsOffhand)  StrikeFlags = StrikeFlags | 16;
+            Rig.BodyReplica.ServerVRMeleeStrike(M, HitPawn, BoneWorldPos, Dir, HitBone, TotalMul, StrikeFlags);
+        }
+        else if (bHeavySwing) M.ServerStartFire(1);
         else M.ServerStartFire(0);
     }
     else
