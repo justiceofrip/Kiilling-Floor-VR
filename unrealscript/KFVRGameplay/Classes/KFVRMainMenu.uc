@@ -3557,50 +3557,50 @@ simulated event RenderTexture(ScriptedTexture Tex)
         TitleLine = "KILLING FLOOR";
         if (Level.NetMode == NM_Client)
         {
-            HintLine = "CO-OP CHURCH HUB  |  READY UP IN MATCH LOBBY  |  FREE TRADER + RANGE ACTIVE";
-            SimpleLabels[0] = "CO-OP MATCH LOBBY  >";    SimpleSubs[0] = "CHOOSE CHARACTER, CLASS + READY UP FOR HOST";
-            SimpleLabels[1] = "OPTIONS  >";              SimpleSubs[1] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
-            SimpleLabels[2] = "DISCONNECT TO SOLO HUB";  SimpleSubs[2] = "LEAVE CO-OP SESSION + RETURN TO SOLO CHURCH HUB";
+            HintLine = "CO-OP CHURCH HUB  -  READY UP IN MATCH LOBBY";
+            SimpleLabels[0] = "CO-OP MATCH LOBBY";      SimpleSubs[0] = "CHOOSE CHARACTER, CLASS AND READY UP FOR HOST";
+            SimpleLabels[1] = "OPTIONS";                SimpleSubs[1] = "CONTROLS, RELOADS, RIG, HUD, OPTICS AND COMFORT";
+            SimpleLabels[2] = "DISCONNECT TO SOLO HUB"; SimpleSubs[2] = "LEAVE CO-OP SESSION AND RETURN TO SOLO CHURCH HUB";
         }
         else
         {
             if (Rig != None && Rig.PC != None && Rig.PC.SubscribedFileDownloadTitle != "" && Rig.PC.SubscribedFileDownloadIndex >= 0)
-                HintLine = "STEAM WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)";
+                HintLine = "WORKSHOP SYNC: " $ Rig.PC.SubscribedFileDownloadTitle $ " (" $ int(Rig.PC.DownloadFileProgress * 100.0) $ "%)";
             else
-                HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  |  CHURCH HUB: FREE TRADER, 3D RIG ALCOVE & FIRING RANGE";
-            SimpleLabels[0] = "SOLO";                             SimpleSubs[0] = "CONFIGURE MAP, CHARACTER + CLASS IN MATCH LOBBY";
-            SimpleLabels[1] = "SANDBOX / FIRING RANGE";           SimpleSubs[1] = "50K DOSH + FREE TRADER + ALL DLC WEAPONS UNLOCKED FOR VR TESTING";
-            SimpleLabels[2] = "HOST MULTIPLAYER  [COMING SOON!]"; SimpleSubs[2] = "CO-OP HOSTING TEMPORARILY DISABLED DURING SOLO TESTING";
-            SimpleLabels[3] = "JOIN MULTIPLAYER  [COMING SOON!]"; SimpleSubs[3] = "CO-OP SERVER JOIN TEMPORARILY DISABLED DURING SOLO TESTING";
-            SimpleLabels[4] = "OPTIONS  >";                       SimpleSubs[4] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
+                HintLine = "KFVR " $ class'KFVRBodyReplica'.static.GetModVersion() $ "  -  WEST LONDON CHURCH HUB";
+            SimpleLabels[0] = "SOLO";                SimpleSubs[0] = "CONFIGURE MAP, CHARACTER AND CLASS IN MATCH LOBBY";
+            SimpleLabels[1] = "SANDBOX RANGE";       SimpleSubs[1] = "50K DOSH, FREE TRADER AND ALL DLC WEAPONS UNLOCKED";
+            SimpleLabels[2] = "HOST MULTIPLAYER";    SimpleSubs[2] = "CO-OP HOSTING TEMPORARILY DISABLED DURING SOLO TESTING";
+            SimpleLabels[3] = "JOIN MULTIPLAYER";    SimpleSubs[3] = "CO-OP SERVER JOIN TEMPORARILY DISABLED DURING SOLO TESTING";
+            SimpleLabels[4] = "OPTIONS";             SimpleSubs[4] = "CONTROLS, RELOADS, RIG, HUD, OPTICS AND COMFORT";
         }
     }
     else if (ActiveScreen == SCR_PAUSE)
     {
-        if (bSoloPaused) TitleLine = "PAUSE MENU  [PAUSED]";
+        if (bSoloPaused) TitleLine = "PAUSE MENU  PAUSED";
         else TitleLine = "PAUSE MENU";
-        HintLine = "LEFT MENU / B TO RESUME  |  WALK AWAY TO AUTO-CLOSE";
-        SimpleLabels[0] = "RESUME MATCH";               SimpleSubs[0] = "RETURN TO COMBAT";
-        SimpleLabels[1] = "MATCH LOBBY / NEW MATCH  >"; SimpleSubs[1] = "CHANGE MAP, DIFFICULTY, CHARACTER OR CLASS";
-        SimpleLabels[2] = "OPTIONS  >";                 SimpleSubs[2] = "CONTROLS, RELOADS, RIG, HUD, OPTICS + BODY";
-        SimpleLabels[3] = "TESTING CHEATS / RANGE  >";  SimpleSubs[3] = "SOLO GOD MODE, INF AMMO, TRADER + TARGETS";
-        SimpleLabels[4] = "RETURN TO MAIN MENU";        SimpleSubs[4] = "LEAVE MATCH + RETURN TO WEST LONDON CHURCH HUB";
+        HintLine = "LEFT MENU OR B TO RESUME  -  WALK AWAY TO AUTO-CLOSE";
+        SimpleLabels[0] = "RESUME MATCH";          SimpleSubs[0] = "RETURN TO COMBAT";
+        SimpleLabels[1] = "MATCH LOBBY";           SimpleSubs[1] = "CHANGE MAP, DIFFICULTY, CHARACTER OR CLASS";
+        SimpleLabels[2] = "OPTIONS";               SimpleSubs[2] = "CONTROLS, RELOADS, RIG, HUD, OPTICS AND COMFORT";
+        SimpleLabels[3] = "TESTING CHEATS";        SimpleSubs[3] = "SOLO GOD MODE, INF AMMO, TRADER AND TARGETS";
+        SimpleLabels[4] = "RETURN TO MAIN MENU";   SimpleSubs[4] = "LEAVE MATCH AND RETURN TO WEST LONDON CHURCH HUB";
     }
     else if (ActiveScreen == SCR_OPTIONS_HUB)
     {
         TitleLine = "VR OPTIONS";
-        HintLine = "CHOOSE A CATEGORY  |  EVERY SUB-MENU IS A SCROLLABLE LIST";
+        HintLine = "CHOOSE A CATEGORY  -  SCROLLABLE LIST INSIDE EACH SUB-MENU";
         for (I = 0; I < 4; I++)
         {
-            SimpleLabels[I] = CategoryTitleAt(I) $ "  >";
+            SimpleLabels[I] = CategoryTitleAt(I);
             SimpleSubs[I] = CategorySubtitleAt(I);
         }
-        SimpleLabels[4] = "<  BACK";
+        SimpleLabels[4] = "BACK";
         SimpleSubs[4] = "RETURN TO PREVIOUS SCREEN";
     }
     else
     {
-        TitleLine = "TESTING CHEATS / RANGE";
+        TitleLine = "TESTING CHEATS";
         if (Level.NetMode != NM_Standalone)
         {
             HintLine = "CHEATS ARE AVAILABLE IN SOLO / STANDALONE ONLY";
@@ -3610,31 +3610,32 @@ simulated event RenderTexture(ScriptedTexture Tex)
             SimpleLabels[3] = "ENEMIES IGNORE YOU:  SOLO ONLY";
             SimpleLabels[4] = "OPEN TRADER HERE:  SOLO ONLY";
             SimpleLabels[5] = "SPAWN SHOOTING TARGETS:  SOLO ONLY";
-            SimpleLabels[6] = "<  BACK TO PAUSE MENU";
+            SimpleLabels[6] = "BACK TO PAUSE MENU";
         }
         else
         {
-            HintLine = "STANDALONE WEAPON TESTING & SANDBOX CHEATS";
+            HintLine = "STANDALONE WEAPON TESTING AND SANDBOX CHEATS";
             if (Rig != None && Rig.PC != None && Rig.PC.bGodMode) SimpleLabels[0] = "GOD MODE:  ON"; else SimpleLabels[0] = "GOD MODE:  OFF";
             if (Rig != None && Rig.bCheatInfAmmo) SimpleLabels[1] = "INFINITE AMMO:  ON"; else SimpleLabels[1] = "INFINITE AMMO:  OFF";
             if (Rig != None && Rig.bCheatInfDosh) SimpleLabels[2] = "INFINITE DOSH (50K):  ON"; else SimpleLabels[2] = "INFINITE DOSH (50K):  OFF";
             if (Rig != None && Rig.bCheatGhost) SimpleLabels[3] = "ENEMIES IGNORE YOU:  ON"; else SimpleLabels[3] = "ENEMIES IGNORE YOU:  OFF";
             SimpleLabels[4] = "OPEN TRADER HERE (ANYWHERE)";
             SimpleLabels[5] = "SPAWN SHOOTING RANGE TARGETS";
-            SimpleLabels[6] = "<  BACK TO PAUSE MENU";
+            SimpleLabels[6] = "BACK TO PAUSE MENU";
         }
     }
 
-    DrawClassicKFPanel(Tex, 1024, 1024, 178);
     if (ActiveScreen == SCR_MAIN && KFLogoMat != None && KFLogoMat.MaterialUSize() > 0 && KFLogoMat.MaterialVSize() > 0)
     {
-        // Official Killing Floor 1 distressed blood-red logo right on the Main Menu header!
-        Tex.DrawTile(312, 10, 400, 124, 0, 0, KFLogoMat.MaterialUSize(), KFLogoMat.MaterialVSize(), KFLogoMat, MakeColor(255, 255, 255));
-        DrawFittedText(Tex, 48, 134, 928, 34, HintLine, SmallFont, Parchment, True);
+        // Authentic 1:1 Killing Floor 1 full-banner logo header (spans ~90% of header width like KFMainMenu.uc!)
+        DrawClassicKFPanel(Tex, 1024, 1024, 204);
+        Tex.DrawTile(48, 0, 928, 198, 0, 0, KFLogoMat.MaterialUSize(), KFLogoMat.MaterialVSize(), KFLogoMat, MakeColor(255, 255, 255));
+        DrawFittedText(Tex, 48, 166, 928, 30, HintLine, SmallFont, MutedInk, True);
     }
     else
     {
-        DrawFittedText(Tex, 48, 22, 928, 28, "KILLING FLOOR  //  NATIVE VR", SmallFont, MutedInk);
+        DrawClassicKFPanel(Tex, 1024, 1024, 178);
+        DrawFittedText(Tex, 48, 22, 928, 28, "KILLING FLOOR  -  NATIVE VR", SmallFont, MutedInk);
         DrawFittedText(Tex, 48, 52, 928, 64, TitleLine, KFTitleFont, Crimson);
         DrawFittedText(Tex, 48, 124, 928, 38, HintLine, TextFont, Parchment);
     }
@@ -3650,13 +3651,13 @@ simulated event RenderTexture(ScriptedTexture Tex)
 
         if (bDisabledRow)
         {
-            Ink = MakeColor(118, 116, 112);
-            SubInk = MakeColor(94, 92, 90);
+            Ink = MakeColor(112, 110, 106);
+            SubInk = MakeColor(86, 84, 82);
         }
         else if ((ActiveScreen == SCR_MAIN && I == 0) || (ActiveScreen == SCR_PAUSE && I == 0))
         {
-            Ink = MakeColor(242, 238, 228);
-            SubInk = Parchment;
+            Ink = MakeColor(242, 238, 226);
+            SubInk = MakeColor(172, 168, 158);
         }
         else if (ActiveScreen == SCR_MAIN && I == 1)
         {
@@ -3667,33 +3668,44 @@ simulated event RenderTexture(ScriptedTexture Tex)
         {
             Ink = MakeColor(255, 255, 255);
             ValInk = MakeColor(255, 244, 238);
-            SubInk = MakeColor(214, 210, 198);
+            SubInk = MakeColor(232, 226, 216);
         }
 
         DrawKFButton(Tex, 38, YPos, 948, Height, !bDisabledRow && HoverRow == I, False, bDisabledRow, BtnAccent);
 
         if (Count <= 5 && SimpleSubs[I] != "")
         {
-            DrawFittedText(Tex, 76, YPos + 14, 884, 62, SimpleLabels[I], KFTitleFont, Ink, True);
-            DrawFittedText(Tex, 76, YPos + 80, 884, 36, SimpleSubs[I], SmallFont, SubInk, True);
+            // Native Killing Floor 1 left-aligned menu typography (clean, natural, zero clipped borders!)
+            if (bDisabledRow)
+            {
+                DrawFittedText(Tex, 68, YPos + 14, 640, 58, SimpleLabels[I], KFTitleFont, Ink);
+                DrawFittedText(Tex, 720, YPos + 24, 236, 38, "COMING SOON", SmallFont, MakeColor(126, 122, 116), False, True);
+            }
+            else
+            {
+                DrawFittedText(Tex, 68, YPos + 14, 820, 58, SimpleLabels[I], KFTitleFont, Ink);
+                if (HoverRow == I)
+                    DrawFittedText(Tex, 900, YPos + 20, 56, 48, ">", TitleFont, MakeColor(255, 255, 255), False, True);
+            }
+            DrawFittedText(Tex, 70, YPos + 78, 880, 32, SimpleSubs[I], SmallFont, SubInk);
         }
         else
         {
             SplitPos = InStr(SimpleLabels[I], ":  ");
             if (SplitPos > 0)
             {
-                DrawFittedText(Tex, 76, YPos, 430, Height, Left(SimpleLabels[I], SplitPos), KFBodyFont, Ink);
-                DrawFittedText(Tex, 514, YPos, 446, Height, Mid(SimpleLabels[I], SplitPos + 3), KFBodyFont, ValInk, False, True);
+                DrawFittedText(Tex, 68, YPos, 430, Height, Left(SimpleLabels[I], SplitPos), KFBodyFont, Ink);
+                DrawFittedText(Tex, 514, YPos, 442, Height, Mid(SimpleLabels[I], SplitPos + 3), KFBodyFont, ValInk, False, True);
             }
             else
             {
-                DrawFittedText(Tex, 76, YPos, 884, Height, SimpleLabels[I], KFSubFont, Ink, True);
+                DrawFittedText(Tex, 68, YPos, 884, Height, SimpleLabels[I], KFSubFont, Ink, True);
             }
         }
     }
 
     if (ActiveScreen == SCR_MAIN)
-        DrawFittedText(Tex, 48, 946, 928, 34, "SPECIAL THANKS & VR PLAYTESTING / DESIGN FEEDBACK:  EUPHORIA", SmallFont, MutedInk, True);
+        DrawFittedText(Tex, 48, 948, 928, 30, "SPECIAL THANKS - VR PLAYTESTING AND DESIGN FEEDBACK: EUPHORIA", SmallFont, MutedInk, True);
 
     DrawCrosshair(Tex, GoldCol);
 }

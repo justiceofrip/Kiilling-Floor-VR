@@ -225,34 +225,35 @@ simulated function DrawClassicKFPanel(ScriptedTexture Tex, int W, int H, int Hea
     }
 }
 
-// 1:1 Stock Killing Floor 1 weathered dark-steel button (Button / button_Highlight / button_pressed / button_Disabled)
-// Pure neutral gunmetal steel with zero cartoon green/yellow tints — matches stock KF1 GUIStyles 1:1!
+// 1:1 Stock Killing Floor 1 dark weathered charcoal-steel button (zero white-on-tan clashes!)
+// Stock KF_InterfaceArt_tex.Menu.Button is a light tan base intended for black text; darkening it
+// into moody weathered gunmetal charcoal (matching stock KFMainMenu dark rows) preserves all of
+// KF1's authentic steel bevels and texture grain while giving razor-sharp bone-white VR legibility!
 simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled, optional byte AccentKind)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFButtonTex;
-    Tint = MakeColor(218, 214, 208);
+    Tint = MakeColor(66, 63, 60);
     if (bDisabled)
     {
         UseTex = KFButtonDisabledTex;
-        Tint = MakeColor(128, 126, 122);
+        Tint = MakeColor(96, 94, 90);
     }
     else if (bHover)
     {
         UseTex = KFButtonHoverTex;
-        Tint = MakeColor(255, 250, 246);
+        Tint = MakeColor(168, 48, 42);
     }
     else if (bSelected)
     {
         UseTex = KFButtonPressTex;
-        Tint = MakeColor(238, 232, 224);
+        Tint = MakeColor(118, 46, 42);
     }
     else if (AccentKind == 3)
     {
-        // Subtle dried-blood dark tint only on destructive/exit actions
-        Tint = MakeColor(218, 198, 194);
+        Tint = MakeColor(86, 46, 44);
     }
 
     if (UseTex != None)
@@ -264,44 +265,44 @@ simulated function DrawKFButton(ScriptedTexture Tex, int X, int Y, int W, int H,
         Tex.DrawTile(X, Y, W, H, 0, 0, 1, 1, White, MakeColor(74, 70, 66));
         Tex.DrawTile(X + 2, Y + 2, W - 4, H - 4, 0, 0, 1, 1, White, MakeColor(32, 30, 30));
     }
-    // Authentic KF1 blood-red left highlight edge on hover/active (neutral dark steel at rest!)
+    // Authentic KF1 dried-crimson left indicator bar on hover/active
     if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(188, 34, 30));
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(220, 44, 38));
     else if (bSelected && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(168, 38, 34));
+        Tex.DrawTile(X + 4, Y + 6, 5, H - 12, 0, 0, 1, 1, White, MakeColor(178, 38, 34));
 }
 
-// 1:1 Stock Killing Floor 1 list/trader item row (Item_box_bar / Highlighted / Disabled)
+// 1:1 Stock Killing Floor 1 dark weathered steel list/trader row (razor-crisp contrast on dark iron)
 simulated function DrawKFItemBar(ScriptedTexture Tex, int X, int Y, int W, int H, bool bHover, optional bool bSelected, optional bool bDisabled)
 {
     local Texture UseTex;
     local color Tint;
     if (Tex == None || White == None) return;
     UseTex = KFItemBarTex;
-    Tint = MakeColor(214, 210, 204);
+    Tint = MakeColor(62, 59, 56);
     if (bDisabled)
     {
         UseTex = KFItemBarDisabledTex;
-        Tint = MakeColor(132, 128, 124);
+        Tint = MakeColor(52, 50, 48);
     }
     else if (bHover)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(255, 248, 244);
+        Tint = MakeColor(156, 46, 40);
     }
     else if (bSelected)
     {
         UseTex = KFItemBarHoverTex;
-        Tint = MakeColor(232, 224, 216);
+        Tint = MakeColor(102, 44, 40);
     }
     if (UseTex != None)
         Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
     else
         DrawKFButton(Tex, X, Y, W, H, bHover, bSelected, bDisabled);
     if (bHover && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(188, 34, 30));
+        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(220, 44, 38));
     else if (bSelected && !bDisabled)
-        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(162, 36, 32));
+        Tex.DrawTile(X + 4, Y + 6, 4, H - 12, 0, 0, 1, 1, White, MakeColor(172, 36, 32));
 }
 
 // 1:1 Stock Killing Floor 1 framed section box (Innerborder / Thin_border / Item_box_box)
@@ -313,17 +314,17 @@ simulated function DrawKFSectionBox(ScriptedTexture Tex, int X, int Y, int W, in
     Tex.DrawTile(X + 3, Y + 3, W - 6, H - 6, 0, 0, 1, 1, White, MakeColor(18, 17, 17));
     if (HeaderH > 0)
         Tex.DrawTile(X + 4, Y + 4, W - 8, HeaderH, 0, 0, 1, 1, White, MakeColor(32, 24, 24));
-    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(250, 242, 236); }
-    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(228, 220, 212); }
-    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(208, 204, 198); }
-    else { UseTex = KFInnerBorderTex; Tint = MakeColor(208, 204, 198); }
+    if (bHover && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(196, 76, 70); }
+    else if (bSelected && KFItemBoxHoverTex != None) { UseTex = KFItemBoxHoverTex; Tint = MakeColor(156, 72, 68); }
+    else if (KFThinBorderTex != None) { UseTex = KFThinBorderTex; Tint = MakeColor(188, 184, 178); }
+    else { UseTex = KFInnerBorderTex; Tint = MakeColor(188, 184, 178); }
     if (UseTex != None)
     {
         if (UseTex.USize >= 128) Draw9Slice(Tex, UseTex, X, Y, W, H, 16, 14, Tint);
         else Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 10, Tint);
     }
     if (HeaderH > 0)
-        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(136, 34, 30));
+        Tex.DrawTile(X + 6, Y + 4 + HeaderH, W - 12, 1, 0, 0, 1, 1, White, MakeColor(148, 34, 30));
 }
 
 simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bool bActive, bool bHover)
@@ -333,15 +334,15 @@ simulated function DrawKFTab(ScriptedTexture Tex, int X, int Y, int W, int H, bo
     if (Tex == None) return;
     if (bActive || bHover) UseTex = KFPerkBoxTex;
     else UseTex = KFPerkBoxUnselTex;
-    Tint = MakeColor(196, 194, 186);
-    if (bActive) Tint = MakeColor(246, 236, 224);
-    if (bHover) Tint = MakeColor(255, 242, 234);
+    Tint = MakeColor(74, 70, 66);
+    if (bActive) Tint = MakeColor(138, 46, 42);
+    if (bHover) Tint = MakeColor(172, 52, 46);
     if (UseTex != None)
         Draw9Slice(Tex, UseTex, X, Y, W, H, 6, 8, Tint);
     else
         DrawKFButton(Tex, X, Y, W, H, bHover, bActive);
     if (bActive)
-        Tex.DrawTile(X + 4, Y + H - 4, W - 8, 3, 0, 0, 1, 1, White, MakeColor(196, 40, 36));
+        Tex.DrawTile(X + 4, Y + H - 4, W - 8, 3, 0, 0, 1, 1, White, MakeColor(214, 42, 36));
 }
 
 simulated function color MakeColor(byte R, byte G, byte B)
@@ -350,10 +351,38 @@ simulated function color MakeColor(byte R, byte G, byte B)
     C.R = R; C.G = G; C.B = B; C.A = 255; return C;
 }
 
+// Clean up glyphs absent from stock KF1 KFFonts/ROFontsTwo bitmap fonts (e.g. '&' renders as '_'
+// and '/', '[', ']', '|' render as wide blank holes in KFFonts.KFBase02DS36/24!).
+static function string SanitizeKFText(string S, bool bDistressedFont)
+{
+    local string OutStr, Ch;
+    local int I, N;
+    OutStr = "";
+    N = Len(S);
+    for (I = 0; I < N; I++)
+    {
+        Ch = Mid(S, I, 1);
+        if (Ch == "&") OutStr $= "+";
+        else if (bDistressedFont && (Ch == "/" || Ch == "|")) OutStr $= "-";
+        else if (bDistressedFont && (Ch == "[" || Ch == "]" || Ch == "<" || Ch == ">")) OutStr $= " ";
+        else OutStr $= Ch;
+    }
+    return OutStr;
+}
+
+simulated function float FontWidthSafety(Font F)
+{
+    // UE2.5 ScriptedTexture.TextSize under-reports drop-shadow/kerning advance width on
+    // KFFonts.KFBase02DS* (~22%) and ROFontsTwo.ROArial*DS (~12%)!
+    if (F != None && (F == KFTitleFont || F == KFSubFont)) return 1.24;
+    return 1.14;
+}
+
 simulated function Font PickFittingFont(ScriptedTexture Tex, string Text, int MaxW, Font Preferred, out int OutW, out int OutH)
 {
     local Font Candidates[7];
-    local int I, StartIdx;
+    local int I, StartIdx, SafeW;
+    local string TestStr;
     Candidates[0] = KFTitleFont;
     Candidates[1] = KFSubFont;
     Candidates[2] = TitleFont;
@@ -372,14 +401,17 @@ simulated function Font PickFittingFont(ScriptedTexture Tex, string Text, int Ma
     for (I = StartIdx; I < 7; I++)
     {
         if (Candidates[I] == None) continue;
-        Tex.TextSize(Text, Candidates[I], OutW, OutH);
-        if (OutW <= MaxW) return Candidates[I];
+        TestStr = SanitizeKFText(Text, (Candidates[I] == KFTitleFont || Candidates[I] == KFSubFont));
+        Tex.TextSize(TestStr, Candidates[I], OutW, OutH);
+        SafeW = int(float(OutW) * FontWidthSafety(Candidates[I]) + 0.5);
+        if (SafeW <= MaxW) return Candidates[I];
     }
     for (I = 6; I >= 0; I--)
     {
         if (Candidates[I] != None)
         {
-            Tex.TextSize(Text, Candidates[I], OutW, OutH);
+            TestStr = SanitizeKFText(Text, (Candidates[I] == KFTitleFont || Candidates[I] == KFSubFont));
+            Tex.TextSize(TestStr, Candidates[I], OutW, OutH);
             return Candidates[I];
         }
     }
@@ -390,20 +422,25 @@ simulated function Font PickFittingFont(ScriptedTexture Tex, string Text, int Ma
 simulated function DrawFittedText(ScriptedTexture Tex, int X, int Y, int MaxW, int BoxH, string Text, Font Preferred, color Ink, optional bool bCenter, optional bool bRight)
 {
     local Font F;
-    local int W, H, DrawX, DrawY;
+    local int W, H, EffW, DrawX, DrawY;
+    local float Safety;
     local string OutText;
     if (Tex == None || Text == "") return;
-    OutText = Text;
-    F = PickFittingFont(Tex, OutText, MaxW, Preferred, W, H);
+    F = PickFittingFont(Tex, Text, MaxW, Preferred, W, H);
     if (F == None) return;
-    while (W > MaxW && Len(OutText) > 4)
+    OutText = SanitizeKFText(Text, (F == KFTitleFont || F == KFSubFont));
+    Safety = FontWidthSafety(F);
+    Tex.TextSize(OutText, F, W, H);
+    EffW = int(float(W) * Safety + 0.5);
+    while (EffW > MaxW && Len(OutText) > 4)
     {
         OutText = Left(OutText, Len(OutText) - 2);
         Tex.TextSize(OutText $ "...", F, W, H);
-        if (W <= MaxW) { OutText = OutText $ "..."; break; }
+        EffW = int(float(W) * Safety + 0.5);
+        if (EffW <= MaxW) { OutText = OutText $ "..."; break; }
     }
-    if (bCenter) DrawX = X + Max(0, (MaxW - W) / 2);
-    else if (bRight) DrawX = X + Max(0, MaxW - W);
+    if (bCenter) DrawX = X + Max(0, (MaxW - EffW) / 2);
+    else if (bRight) DrawX = X + Max(0, MaxW - EffW);
     else DrawX = X;
     DrawY = Y + Max(0, (BoxH - H) / 2);
     Tex.DrawText(DrawX, DrawY, OutText, F, Ink);

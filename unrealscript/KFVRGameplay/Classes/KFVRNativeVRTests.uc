@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.53-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.53-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.54-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.54-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -976,6 +976,18 @@ function int Main(string Parms)
     class'KFVROffhandTools'.static.PoseOffhandSyringe(vect(0, 0, 0), rot(0, 0, 0), 50.0, False, FragLoc, FragRot);
     Check(Abs(FragLoc.X - 4.4) < 0.1 && Abs(FragLoc.Y - 1.2) < 0.1 && Abs(FragLoc.Z - 0.9) < 0.1,
         "Offhand Syringe PoseOffhandSyringe seats handle cleanly inside curled left-hand palm pocket (+8.8cm X, +2.4cm Y)");
+
+    // 42. v0.2.54: Stock-FireRate anti-waggle curve, wide Scythe/Claymore sweeping cleave, and KF font sanitizer
+    Check(class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(1.10, 1.20, 0.22, 0.45) == 1.00
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.25, 1.20, 0.22, 0.45) <= 0.13
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(1.50, 1.20, 0.04, 0.10) <= 0.15
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.20, 0.67, 0.05, 0.12) <= 0.12
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.62, 0.67, 0.20, 0.36) == 1.00
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeWideCleaveFalloff(1, True) - 0.82) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeWideCleaveFalloff(4, True) - 0.45) < 0.01
+        && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B / [C]", True) == "A + B -  C "
+        && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B", False) == "A + B",
+        "Stock-FireRate anti-waggle caps rapid wrist-waggling to <=14%, wide sweep cleave scales 5 Zeds, and KF font sanitizer strips broken glyphs");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

@@ -82,14 +82,14 @@ simulated event RenderTexture(ScriptedTexture Tex)
     if (Tex != Surface || White == None || TextFont == None) return;
     RenderCalls++;
 
-    GoldCol   = MakeColor(232, 208, 146);
-    Crimson   = MakeColor(208, 46, 40);
-    Parchment = MakeColor(208, 208, 190);
-    MutedInk  = MakeColor(148, 146, 138);
+    GoldCol   = MakeColor(220, 214, 198);
+    Crimson   = MakeColor(196, 38, 34);
+    Parchment = MakeColor(212, 210, 196);
+    MutedInk  = MakeColor(148, 145, 138);
 
     DrawClassicKFPanel(Tex, 1024, 1024, 112);
-    DrawFittedText(Tex, 36, 16, 952, 28, "KILLING FLOOR VR  //  QUICK REFERENCE", SmallFont, MutedInk);
-    DrawFittedText(Tex, 36, 46, 952, 56, "VR CONTROLS & 3D RIG GUIDE", KFTitleFont, Crimson);
+    DrawFittedText(Tex, 36, 16, 952, 28, "KILLING FLOOR VR  -  QUICK REFERENCE", SmallFont, MutedInk);
+    DrawFittedText(Tex, 36, 46, 952, 56, "VR CONTROLS AND 3D RIG GUIDE", KFTitleFont, Crimson);
 
     DrawKFSectionBox(Tex, 32, 126, 960, 42, 36);
     DrawFittedText(Tex, 46, 130, 932, 34, "3D RIG EDITOR  (CUSTOMIZE YOUR HOLSTERS)", KFSubFont, GoldCol);
@@ -102,20 +102,20 @@ simulated event RenderTexture(ScriptedTexture Tex)
     DrawKFSectionBox(Tex, 32, 370, 960, 42, 36);
     DrawFittedText(Tex, 46, 374, 932, 34, "FULL VR CONTROLS  (RIGHT-HANDED DEFAULT)", KFSubFont, GoldCol);
 
-    DrawControlRow(Tex, 418, "LEFT STICK", "Walk & Strafe", GoldCol, Parchment, False);
-    DrawControlRow(Tex, 464, "RIGHT STICK", "L/R: Turn  |  Up: Jump  |  Down: Crouch", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 418, "LEFT STICK", "Walk and Strafe", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 464, "RIGHT STICK", "L/R: Turn  -  Up: Jump  -  Down: Crouch", GoldCol, Parchment, True);
     DrawControlRow(Tex, 510, "RIGHT STICK CLICK", "Toggle Fire Mode / Shotgun Choke / Laser", GoldCol, Parchment, False);
-    DrawControlRow(Tex, 556, "RIGHT TRIGGER", "Fire Weapon  |  Click Menu & Trader Buttons", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 556, "RIGHT TRIGGER", "Fire Weapon  -  Click Menu and Trader Buttons", GoldCol, Parchment, True);
     DrawControlRow(Tex, 602, "LEFT TRIGGER (2H)", "Alt-Fire (Medic Dart, M203, Both Barrels)", GoldCol, Parchment, False);
-    DrawControlRow(Tex, 648, "MELEE SLIDE / DUAL", "Trig+Grip: Slide Shaft  |  Off Grip: 2H / Dual Draw", GoldCol, Parchment, True);
-    DrawControlRow(Tex, 694, "LEFT / RIGHT GRIP", "Holsters, 2H Foregrip, Mags, Bolts & Doors", GoldCol, Parchment, False);
-    DrawControlRow(Tex, 740, "RIGHT A BUTTON", "Tap: Use / Doors / Trader  |  Hold: Weapon Wheel", GoldCol, Parchment, True);
-    DrawControlRow(Tex, 786, "RIGHT B BUTTON", "Eject Mag  |  Bolt Release  |  Open Breech", GoldCol, Parchment, False);
-    DrawControlRow(Tex, 832, "LEFT X  /  MENU", "X: Cycle Weapon  |  Left Menu: Pause Menu", GoldCol, Parchment, True);
-    DrawControlRow(Tex, 878, "FLASHLIGHT & PDA", "Left Grip at Temple: Light  |  Look at Wrist: PDA", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 648, "MELEE 2H / SLIDE", "Off Grip: 2H Hold  -  Grip+Trigger: Slide Shaft", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 694, "LEFT / RIGHT GRIP", "Holsters, 2H Foregrip, Mags, Bolts and Doors", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 740, "RIGHT A BUTTON", "Tap: Use / Doors / Trader  -  Hold: Weapon Wheel", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 786, "RIGHT B BUTTON", "Eject Mag  -  Bolt Release  -  Open Breech", GoldCol, Parchment, False);
+    DrawControlRow(Tex, 832, "LEFT X / MENU", "X: Cycle Weapon  -  Left Menu: Pause Menu", GoldCol, Parchment, True);
+    DrawControlRow(Tex, 878, "FLASHLIGHT + PDA", "Left Grip at Temple: Light  -  Look at Wrist: PDA", GoldCol, Parchment, False);
     DrawControlRow(Tex, 924, "CHEST RIG POUCHES", "Grab Chest: Spare Mags, Class Grenade, Med Syringe", GoldCol, Parchment, True);
 
-    DrawFittedText(Tex, 36, 972, 952, 28, "LEFT-HANDED & SWAP-STICKS OPTIONS AVAILABLE IN VR SETTINGS", SmallFont, MutedInk, True);
+    DrawFittedText(Tex, 36, 972, 952, 28, "LEFT-HANDED AND SWAP-STICKS OPTIONS AVAILABLE IN VR SETTINGS", SmallFont, MutedInk, True);
 }
 
 defaultproperties

@@ -13,6 +13,7 @@ var vector ArmPoint, BladeBase, BladeTip, GripOriginLocal, LiveSwingDir;
 var vector PrevLocalTip, PrevLocalBase, PrevLocalGrip, StrokeTipOrigin, StrokeGripOrigin;
 var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed, LastOriginTimeSynced, SlowHoldTime;
 var float PeakStrokeSpeed, StrokeTipTravelM, StrokeHandTravelM, NextWhooshTime, LastAnyHitTime, LastWorldHitTime;
+var float LastSwingCommitTime, ActiveStrokePower;
 var float SwingFatigue, LastFatigueUpdateTime, LastHandTravelM, LastTipTravelM, LastSwingQuality, LastCadenceScale;
 var int LastMotionSerial, SwingCount, HitCount, MaxCleaveTargets, StrokeCleaveCount;
 var Pawn HitPawns[8];
@@ -26,7 +27,7 @@ function ResetMotion()
     if (Motion != None) Motion.ResetTracking();
     WindowUntil = 0; SwingSpeed = 0; SlowHoldTime = 0; LiveSwingDir = vect(0, 0, 0);
     PeakStrokeSpeed = 0; StrokeTipTravelM = 0; StrokeHandTravelM = 0;
-    StrokeCleaveCount = 0; LastCadenceScale = 1.0;
+    StrokeCleaveCount = 0; LastCadenceScale = 1.0; ActiveStrokePower = 1.0;
     bMotionArmed = False; bArmSettling = False; bPrevSampleValid = False;
     bMotionSampled = False; bHeavySwing = False;
     LastMotionSerial = 0; LastMotionTime = 0; LastOriginTimeSynced = -1.0;
@@ -35,14 +36,74 @@ function ResetMotion()
     for (I = 0; I < 8; I++) { HitPawns[I] = None; HitPawnTimes[I] = -10.0; }
 }
 
-// Smooth cadence scaling for continuous-contact VR melee:
-//  - Full KF1 attack cadence (Elapsed >= NominalFireRate): 1.00x full damage + full Heavy Chop eligibility!
-//  - Rapid panic follow-ups still connect physically (blood, sound, haptics!) at 42%..99% scaled damage,
-//    eliminating ghost blade pass-throughs while keeping DPS strictly fair against spam!
+// Smooth cadence scaling (retained for compatibility + per-swing timer check).
 static function float ComputeCadenceDamageScale(float ElapsedSec, float NominalFireRate)
 {
     if (NominalFireRate <= 0.05) return 1.0;
     return FClamp(ElapsedSec / NominalFireRate, 0.42, 1.0);
+}
+
+// True stock-FireRate Anti-Waggle Power Curve (preserves 100% instant continuous contact feel while
+// killing Wiimote wrist-waggling dead!):
+//  - Committed swing at/past ~85% of the weapon's real KF1 FireRate (0.67s Katana, 1.10s Axe, 1.20s Scythe)
+//    with real arm travel (>=16 cm hand / >=30 cm tip): 1.00x full lethal KF1 power, gore, decap & stuns!
+//  - Rapid waggling before half the swing timer (<55%) OR tiny wrist twitches (<8 cm hand & <18 cm tip):
+//    still connects physically (zero ghost pass-throughs!) but drops to 10%-14% dull glancing chip damage,
+//    no headshot multiplier, no decap, no heavy stun!
+static function float ComputeAntiWaggleScale(float SwingElapsedSec, float NominalFireRate, float HandTravelM, float TipTravelM)
+{
+    local float TimeRatio, TimeMul, HandRatio, TipRatio, ArcMul;
+    if (NominalFireRate <= 0.05)
+        TimeMul = 1.0;
+    else
+    {
+        TimeRatio = SwingElapsedSec / NominalFireRate;
+        if (TimeRatio >= 0.85) TimeMul = 1.0;
+        else if (TimeRatio >= 0.55) TimeMul = 0.28 + 0.72 * ((TimeRatio - 0.55) / 0.30);
+        else TimeMul = 0.12;
+    }
+
+    if (HandTravelM >= 0.16 && TipTravelM >= 0.30)
+    {
+        ArcMul = 1.0;
+    }
+    else if (HandTravelM < 0.08 && TipTravelM < 0.18)
+    {
+        ArcMul = 0.14;
+    }
+    else
+    {
+        HandRatio = FClamp((HandTravelM - 0.08) / 0.08, 0.0, 1.0);
+        TipRatio  = FClamp((TipTravelM - 0.18) / 0.12, 0.0, 1.0);
+        ArcMul = 0.14 + 0.86 * FMax(HandRatio * 0.75 + TipRatio * 0.25, FMin(HandRatio, TipRatio));
+    }
+    return FClamp(TimeMul * ArcMul, 0.10, 1.0);
+}
+
+// Per-weapon max cleave targets per single committed sweeping arc (matches KF1 WideDamageMinHitAngle roles!):
+//  - Scythe: 5 Zeds (wide 105-range crowd reaper) | Claymore / 2H Axe / 2H DwarfAxe: 4 Zeds
+//  - 1H Axe / Katana / Machete / Bat: 3 Zeds (Katana shines via its fast 0.67s swing cadence!)
+static function int MaxCleaveForWeapon(KFMeleeGun M, bool bTwoHanded)
+{
+    if (M == None) return 3;
+    if (M.IsA('Scythe')) return 5;
+    if (M.IsA('ClaymoreSword')) return 4;
+    if (M.IsA('Axe') || M.IsA('DwarfAxe'))
+    {
+        if (bTwoHanded) return 4;
+        return 3;
+    }
+    return 3;
+}
+
+static function float ComputeWideCleaveFalloff(int HitOrderIndex, bool bWideSweeper)
+{
+    if (!bWideSweeper) return ComputeCleaveFalloff(HitOrderIndex);
+    if (HitOrderIndex <= 0) return 1.00;
+    if (HitOrderIndex == 1) return 0.82;
+    if (HitOrderIndex == 2) return 0.68;
+    if (HitOrderIndex == 3) return 0.55;
+    return 0.45;
 }
 
 // Continuous swing-speed + arm-arc quality multiplier (kills wrist-flick "Wiimote waggle"!):
@@ -412,7 +473,8 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
 
     // Compensate nominal KF1 fire-rate interval for Zed-Time so VR swings stay crisp in real time!
     FireRateInterval = FMax(0.22, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
-    PerZedCd = FClamp(FireRateInterval * 0.50, 0.24, 0.46);
+    PerZedCd = FClamp(FireRateInterval * 0.55, 0.26, 0.55);
+    MaxCleaveTargets = MaxCleaveForWeapon(M, bTwoHandedBonus);
 
     // Audible whoosh once per committed swing arc
     if (SwingSpeed >= 1.85 && StrokeTipTravelM >= 0.22 && Now >= NextWhooshTime)
@@ -426,17 +488,26 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     }
 
     // Continuous physical blade contact: ANY deliberate blade motion (>= 0.90 m/s) is 100% solid!
-    // No global silence lockout, no 20cm pre-gate — per-Zed cooldown & cadence scaling prevent spam!
-    if (SwingSpeed >= 0.90 && StrokeCleaveCount < 3)
+    // One wide sweep cleaves up to MaxCleaveTargets (Scythe=5, Claymore/2H Axe=4, Katana=3) at the
+    // SAME locked swing power, while waggling inside the stock FireRate drops to dull 10%-14% taps!
+    if (SwingSpeed >= 0.90 && StrokeCleaveCount < MaxCleaveTargets)
     {
-        ElapsedHit = Level.TimeSeconds - LastAnyHitTime;
-        if (LastAnyHitTime <= 0.0 || ElapsedHit < 0.0) ElapsedHit = FireRateInterval;
-        LastCadenceScale = ComputeCadenceDamageScale(ElapsedHit, FireRateInterval);
+        if (StrokeCleaveCount == 0)
+        {
+            ElapsedHit = Level.TimeSeconds - LastSwingCommitTime;
+            if (LastSwingCommitTime <= 0.0 || ElapsedHit < 0.0) ElapsedHit = FireRateInterval;
+            LastCadenceScale = ComputeAntiWaggleScale(ElapsedHit, FireRateInterval, StrokeHandTravelM, StrokeTipTravelM);
+        }
+        else
+        {
+            // Subsequent Zeds inside the SAME wide sweeping arc inherit the committed swing's power!
+            LastCadenceScale = ActiveStrokePower;
+        }
         LastHandTravelM = StrokeHandTravelM;
         LastTipTravelM = StrokeTipTravelM;
         LastSwingQuality = ComputeSwingSpeedDamageScale(FMax(SwingSpeed, PeakStrokeSpeed), StrokeHandTravelM, StrokeTipTravelM);
 
-        bHeavySwing = (HeavyMode != None) && (LastCadenceScale >= 0.82)
+        bHeavySwing = (HeavyMode != None) && (LastCadenceScale >= 0.85)
             && QualifiesForHeavyChop(WeaponWt, FMax(SwingSpeed, PeakStrokeSpeed), StrokeHandTravelM, StrokeTipTravelM, bTwoHandedBonus, bDualActiveNow, SwingFatigue);
         UseMode = LightMode;
         if (bHeavySwing && HeavyMode != None) UseMode = HeavyMode;
@@ -656,16 +727,31 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     CleaveOrder = StrokeCleaveCount;
     StrokeCleaveCount++;
     LastAnyHitTime = Level.TimeSeconds;
-    SwingFatigue = FMin(2.0, SwingFatigue + 0.20);
+    if (CleaveOrder == 0)
+    {
+        ActiveStrokePower = LastCadenceScale;
+        if (ActiveStrokePower >= 0.45)
+        {
+            LastSwingCommitTime = Level.TimeSeconds;
+            SwingFatigue = FMin(2.0, SwingFatigue + 0.22);
+        }
+        else
+        {
+            // Non-stop rapid waggling pushes the commit timer slightly so shaking never sneaks a free proc,
+            // while pausing/winding up a real arm swing immediately restores 100% power!
+            LastSwingCommitTime = FMax(LastSwingCommitTime, Level.TimeSeconds - PerZedCd * 0.85);
+            SwingFatigue = FMin(2.0, SwingFatigue + 0.14);
+        }
+    }
 
     // Cohesive physical melee balance:
-    //  Swing speed + arm arc * cadence * 1H/2H/Dual stance * UKX blade edge alignment * cleave falloff * fatigue!
+    //  Swing speed + arm arc * stock-FireRate anti-waggle * 1H/2H/Dual stance * UKX edge * wide cleave * fatigue!
     StanceMul  = ComputeStanceDamageScale(WeaponWt, bTwoHandedBonus, bDualActiveNow);
     EdgeMul    = ComputeEdgeAlignmentScale(Dir, Vis.GetMeleeFlatWorldNormal(), Vis.bMeleeBlunt);
-    CleaveMul  = ComputeCleaveFalloff(CleaveOrder);
+    CleaveMul  = ComputeWideCleaveFalloff(CleaveOrder, M.IsA('Scythe') || M.IsA('ClaymoreSword') || (bTwoHandedBonus && (M.IsA('Axe') || M.IsA('DwarfAxe'))));
     FatigueMul = ComputeSwingFatigueScale(SwingFatigue);
-    TotalMul   = FClamp(LastSwingQuality * LastCadenceScale * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.25, 1.25);
-    bCleanCut  = (EdgeMul >= 0.72 && LastSwingQuality >= 0.50);
+    TotalMul   = FClamp(LastSwingQuality * ActiveStrokePower * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.10, 1.25);
+    bCleanCut  = (ActiveStrokePower >= 0.45 && EdgeMul >= 0.72 && LastSwingQuality >= 0.50);
 
     Dmg = Max(5, int(float(Mode.MeleeDamage) * TotalMul + 0.5));
     Backstab = Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
@@ -727,13 +813,14 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         }
     }
 
-    // Immediate unmistakable visual blood burst right where the blade sliced the Zed!
-    SpawnMeleeBloodSpray(BoneWorldPos, Dir, (bHeavySwing || bHeadHit) && bCleanCut, bKilledZed);
+    // Immediate unmistakable visual blood burst on real cuts (weak waggle taps don't spray gore!)
+    if (bCleanCut)
+        SpawnMeleeBloodSpray(BoneWorldPos, Dir, (bHeavySwing || bHeadHit), bKilledZed);
 
     // Physical Hit-Stop ("Blade Bite") on Zed contact: brief visual freeze makes hits feel weighty & kills sawing!
     if (Rig.DualMelee != None)
     {
-        if (!bCleanCut) HitStopDur = 0.022;
+        if (!bCleanCut) HitStopDur = 0.016;
         else if (bHeadHit || bKilledZed) HitStopDur = FClamp(0.052 + WeaponWt * 0.003, 0.052, 0.070);
         else if (bHeavySwing) HitStopDur = FClamp(0.046 + WeaponWt * 0.003, 0.046, 0.064);
         else HitStopDur = FClamp(0.036 + WeaponWt * 0.0025, 0.036, 0.050);
@@ -745,7 +832,7 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     if (bCleanCut && M.BloodyMaterial != None && Vis != None && M.BloodSkinSwitchArray >= 0 && M.BloodSkinSwitchArray < Vis.Skins.Length)
         Vis.Skins[M.BloodSkinSwitchArray] = M.BloodyMaterial;
 
-    // Distinct multi-tier VR haptics so every real contact feels unmistakable!
+    // Distinct multi-tier VR haptics so real swings punch hard while rapid waggles feel like dull taps!
     if ((bHeadHit || bKilledZed) && bCleanCut)
     {
         if (bTwoHandedBonus) { Rig.PulseLeft(0.92, 64); Rig.PulseRight(0.96, 68); }
@@ -760,9 +847,9 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     }
     else if (!bCleanCut)
     {
-        // Distinct dull blunt thud so the player still feels contact immediately!
-        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.38, 26);
-        else Rig.PulseRight(0.38, 26);
+        // Dull light glancing tap so the player immediately feels it was a weak waggle / flat slap!
+        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 16);
+        else Rig.PulseRight(0.24, 16);
     }
     else
     {

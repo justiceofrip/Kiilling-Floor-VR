@@ -21,8 +21,8 @@ var float DomGripAlong, LastDomTickAlong;
 var bool bDomSliding, bDomSlidePrev;
 var vector PrevDomHandPos;
 
-// Two-handed melee shaft grip & dynamic offhand sliding
-var bool bTwoHandedMelee, bOffShaftGripArmed, bOffShaftGripPrev;
+// Two-handed melee shaft grip & dynamic offhand sliding (Offhand Grip locks firmly; Grip + Trigger slides!)
+var bool bTwoHandedMelee, bOffShaftGripArmed, bOffShaftGripPrev, bOff2HSliding;
 var float OffhandShaftAlong, LastOffShaftTickAlong, TwoHandSideSign, TwoHandGrabTime;
 var vector TwoHandOffhandWorldPos, TwoHandGrabOffsetLocal;
 var rotator TwoHandOffhandWorldRot;
@@ -215,6 +215,7 @@ function ResetAll()
 {
     bDomSliding = False;
     bTwoHandedMelee = False;
+    bOff2HSliding = False;
     DomHitStopUntil = 0.0;
     OffHitStopUntil = 0.0;
     StowOffhandMelee();
@@ -439,15 +440,22 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         if (OffGrip < 0.30) bOffShaftGripArmed = True;
         if (bTwoHandedMelee)
         {
-            // Release cleanly if player lets go of offhand grip or pulls offhand far away from handle (>32 cm)
+            // Release cleanly when player lets go of offhand grip
             if (OffGrip < 0.45)
             {
                 bTwoHandedMelee = False;
+                bOff2HSliding = False;
                 PulseOff(0.12, 10);
             }
-            else
+            else if (OffTrig > 0.65 && !R.IsUiPointerBlockingFire())
             {
-                // Dynamically slide offhand along the SAME physical side of the handle (NEVER flips sides!)
+                // Offhand Grip + Offhand Trigger held: reposition/slide freely along the handle!
+                // Grip alone stays 100% locked where you grabbed so Scythe/Axe swings never slip!
+                if (!bOff2HSliding)
+                {
+                    bOff2HSliding = True;
+                    PulseOff(0.12, 9);
+                }
                 CurShaft = R.Visual.GetMeleeShaftWorldAxis();
                 ProjAlong = DomGripAlong + ((OffPos - DomPos) dot CurShaft) * (R.Visual.ModelUnitsPerMetre / Units);
                 if (TwoHandSideSign >= 0.0)
@@ -460,6 +468,17 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
                     LastOffShaftTickAlong = OffhandShaftAlong;
                     PulseOff(0.09, 7);
                 }
+            }
+            else if (bOff2HSliding)
+            {
+                // Re-lock perpendicular offset cleanly at the newly repositioned spot (zero yank!)
+                bOff2HSliding = False;
+                CurShaft = R.Visual.GetMeleeShaftWorldAxis();
+                RawDiff = OffPos - DomPos;
+                PerpOff = RawDiff - CurShaft * (RawDiff dot CurShaft);
+                if (VSize(PerpOff) > 0.12 * Units) PerpOff = Normal(PerpOff) * (0.12 * Units);
+                TwoHandGrabOffsetLocal = PerpOff << DomRot;
+                PulseOff(0.10, 8);
             }
         }
         else if (bOffShaftGripArmed && OffGrip > 0.65 && !bOffShaftGripPrev)
