@@ -5,7 +5,10 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using KfvrLauncher.Core;
@@ -19,6 +22,7 @@ namespace KfvrLauncher
         private readonly bool _smokeTest;
         private readonly string _previewPath;
         private readonly string _justUpdated;
+        private readonly int _initialTab;
 
         private bool _suppressSync = true;
         private bool _busy;
@@ -26,6 +30,10 @@ namespace KfvrLauncher
         private string _updateUrl = "";
         private string _updateTag = "";
         private string _updateDownloadUrl = "";
+
+        private DispatcherTimer _backdropTimer;
+        private int _backdropIndex;
+        private bool _backdropUseB;
 
         private static readonly (string Id, string Label)[] Modes =
         {
@@ -70,24 +78,122 @@ namespace KfvrLauncher
             (100, "Max (100%)"),
         };
 
-        public MainWindow(KfvrLayout layout, bool smokeTest, string previewPath, string justUpdated)
+        public MainWindow(KfvrLayout layout, bool smokeTest, string previewPath, string justUpdated, int initialTab = 0)
         {
-            InitializeComponent();
             _layout = layout;
             _smokeTest = smokeTest;
             _previewPath = previewPath;
             _justUpdated = justUpdated;
+            _initialTab = initialTab;
             _settings = KfvrSettings.Load(layout);
+
+            // Load authentic stock Killing Floor 1 UI art (.utx) & menu SFX (.uax) from the user's install BEFORE building visual tree.
+            App.ReloadKf1Theme(_layout, _settings.game_dir, silent: smokeTest);
+
+            InitializeComponent();
 
             PopulateDropdowns();
             LoadSettingsToUi();
+            ApplyBackdropArtwork();
+            WireKf1MenuAudio();
+
+            if (_initialTab > 0 && _initialTab < MainTabs.Items.Count)
+                MainTabs.SelectedIndex = _initialTab;
 
             string modeLabel = _layout.IsRelease ? "Native C# Launcher" : "Dev Checkout";
             BuildLabel.Text = $"{modeLabel}  •  {_layout.Version}  •  OpenXR + AMD CAS  •  Zero Python  •  Special thanks: Euphoria";
             ProfileHint.Text = $"Profile: {_layout.ProfileDir}";
 
             Loaded += MainWindow_Loaded;
+            Closed += (_, __) => _backdropTimer?.Stop();
         }
+
+        private void ApplyBackdropArtwork()
+        {
+            var theme = App.ThemeAssets;
+            if (theme != null && theme.LoadedFromGame)
+            {
+                ThemeStatusText.Text = "STOCK KF1 ART ACTIVE";
+                if (theme.MenuBackdrops.Count > 0)
+                {
+                    _backdropIndex = 0;
+                    _backdropUseB = false;
+                    BackdropImgA.Source = theme.MenuBackdrops[0];
+                    BackdropImgA.Opacity = 0.56;
+                    BackdropImgB.Opacity = 0.0;
+
+                    if (!_smokeTest && theme.MenuBackdrops.Count > 1 && _backdropTimer == null)
+                    {
+                        _backdropTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(14) };
+                        _backdropTimer.Tick += (_, __) => AdvanceBackdropSlideshow();
+                        _backdropTimer.Start();
+                    }
+                }
+            }
+            else
+            {
+                ThemeStatusText.Text = "SELECT KF1 FOR ART";
+                BackdropImgA.Source = null;
+                BackdropImgB.Source = null;
+            }
+        }
+
+        private void AdvanceBackdropSlideshow()
+        {
+            var theme = App.ThemeAssets;
+            if (theme == null || theme.MenuBackdrops.Count < 2) return;
+            _backdropIndex = (_backdropIndex + 1) % theme.MenuBackdrops.Count;
+            var nextImg = theme.MenuBackdrops[_backdropIndex];
+
+            var fadeIn = new DoubleAnimation(0.0, 0.56, TimeSpan.FromSeconds(2.2));
+            var fadeOut = new DoubleAnimation(0.56, 0.0, TimeSpan.FromSeconds(2.2));
+            if (_backdropUseB)
+            {
+                BackdropImgA.Source = nextImg;
+                BackdropImgA.BeginAnimation(OpacityProperty, fadeIn);
+                BackdropImgB.BeginAnimation(OpacityProperty, fadeOut);
+            }
+            else
+            {
+                BackdropImgB.Source = nextImg;
+                BackdropImgB.BeginAnimation(OpacityProperty, fadeIn);
+                BackdropImgA.BeginAnimation(OpacityProperty, fadeOut);
+            }
+            _backdropUseB = !_backdropUseB;
+        }
+
+        private void WireKf1MenuAudio()
+        {
+            if (_smokeTest) return;
+            AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, ev) =>
+            {
+                if (ev.OriginalSource is Button || ev.OriginalSource is CheckBox)
+                    App.ThemeAssets?.PlayClick();
+            }));
+            AddHandler(UIElement.MouseEnterEvent, new MouseEventHandler((s, ev) =>
+            {
+                if (ev.OriginalSource is Button || ev.OriginalSource is TabItem)
+                    App.ThemeAssets?.PlayHover();
+            }), handledEventsToo: true);
+        }
+
+        private void SfxToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            var theme = App.ThemeAssets;
+            if (theme == null) return;
+            theme.SfxEnabled = !theme.SfxEnabled;
+            SfxToggleBtn.Content = theme.SfxEnabled ? "SFX: ON" : "SFX: OFF";
+            if (theme.SfxEnabled) theme.PlayClick();
+        }
+
+        private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_suppressSync && e.Source == MainTabs)
+                App.ThemeAssets?.PlayOpen();
+        }
+
+        private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
 
         private void PopulateDropdowns()
         {
@@ -128,8 +234,8 @@ namespace KfvrLauncher
             int idx = _installedMaps.FindIndex(m => m.Equals(_settings.map, StringComparison.OrdinalIgnoreCase));
             MapBox.SelectedIndex = idx >= 0 ? idx : 0;
             MapLabel.Text = customCount > 0
-                ? $"Map ({_installedMaps.Count} installed — {customCount} custom)"
-                : $"Map ({_installedMaps.Count} installed — drop custom .rom maps in Maps\\)";
+                ? $"MAP ({_installedMaps.Count} INSTALLED — {customCount} CUSTOM)"
+                : $"MAP ({_installedMaps.Count} INSTALLED — DROP CUSTOM .ROM IN MAPS\\)";
         }
 
         private void RefreshAssetsStatus()
@@ -150,14 +256,14 @@ namespace KfvrLauncher
 
             bool smooth = SmoothTurn.IsChecked == true;
             SnapBox.IsEnabled = !smooth;
-            SnapLabel.Text = smooth ? "Snap Turn Angle (overridden by Smooth Turn)" : "Snap Turn Angle";
+            SnapLabel.Text = smooth ? "SNAP TURN ANGLE (OVERRIDDEN BY SMOOTH TURN)" : "SNAP TURN ANGLE";
 
             if (DesktopModeChk.IsChecked == true)
-                LaunchBtn.Content = "LAUNCH KILLING FLOOR (DESKTOP COMPANION)";
+                LaunchBtnLabel.Text = "LAUNCH KILLING FLOOR (DESKTOP COMPANION)";
             else if (!string.IsNullOrWhiteSpace(_settings.last_played_summary))
-                LaunchBtn.Content = $"LAUNCH VR  —  {_settings.last_played_summary}";
+                LaunchBtnLabel.Text = $"LAUNCH VR  —  {_settings.last_played_summary.ToUpperInvariant()}";
             else
-                LaunchBtn.Content = "LAUNCH KILLING FLOOR IN VR";
+                LaunchBtnLabel.Text = "LAUNCH KILLING FLOOR IN VR";
         }
 
         private void LoadSettingsToUi()
@@ -165,7 +271,7 @@ namespace KfvrLauncher
             _suppressSync = true;
             try
             {
-                GameDirText.Text = !string.IsNullOrWhiteSpace(_settings.game_dir) ? _settings.game_dir : "(Not found — click Choose folder...)";
+                GameDirText.Text = !string.IsNullOrWhiteSpace(_settings.game_dir) ? _settings.game_dir : "(Not found — click CHOOSE FOLDER...)";
                 RefreshMapDropdown();
                 RefreshAssetsStatus();
 
@@ -228,34 +334,33 @@ namespace KfvrLauncher
                 _settings.host_port = Math.Max(1024, Math.Min(65535, port));
             _settings.join_target   = JoinTargetBox.Text.Trim();
 
-            _settings.desktop_mode        = DesktopModeChk.IsChecked == true;
-            _settings.physical_reloads    = PhysReloads.IsChecked == true;
-            _settings.left_handed         = HandBox.SelectedIndex == 1;
-            _settings.snap_degrees        = SnapAngles[Math.Max(0, SnapBox.SelectedIndex)];
-            _settings.vignette_level      = Math.Max(0, Math.Min(2, VignetteBox.SelectedIndex));
-            _settings.smooth_turn         = SmoothTurn.IsChecked == true;
-            _settings.seated_mode         = SeatedMode.IsChecked == true;
-            _settings.head_move           = HeadMove.IsChecked == true;
-            _settings.hide_bile_blood     = HideBileBlood.IsChecked == true;
-            _settings.full_body_ik        = FullBodyIk.IsChecked == true;
-            _settings.holo_sights         = HoloSights.IsChecked == true;
-            _settings.visor_hud           = VisorHud.IsChecked == true;
-            _settings.single_round_reload = SingleRoundReload.IsChecked == true;
-            _settings.dual_auto_reload    = DualAutoReload.IsChecked == true;
-            _settings.scope_smoothing     = ScopeSmoothing.IsChecked == true;
-            _settings.wheel_slow_mo       = WheelSlowMo.IsChecked == true;
-            _settings.runtime             = Runtimes[Math.Max(0, RuntimeBox.SelectedIndex)].Id;
-            _settings.scale               = Scales[Math.Max(0, ScaleBox.SelectedIndex)].Val;
-            _settings.cas_sharpness       = CasOpts[Math.Max(0, CasBox.SelectedIndex)].Val;
-            _settings.cpu_fallback        = CpuFallback.IsChecked == true;
-            _settings.no_mirror           = NoMirror.IsChecked == true;
+            _settings.desktop_mode         = DesktopModeChk.IsChecked == true;
+            _settings.physical_reloads     = PhysReloads.IsChecked == true;
+            _settings.left_handed          = HandBox.SelectedIndex == 1;
+            _settings.snap_degrees         = SnapAngles[Math.Max(0, SnapBox.SelectedIndex)];
+            _settings.vignette_level       = Math.Max(0, Math.Min(2, VignetteBox.SelectedIndex));
+            _settings.smooth_turn          = SmoothTurn.IsChecked == true;
+            _settings.seated_mode          = SeatedMode.IsChecked == true;
+            _settings.head_move            = HeadMove.IsChecked == true;
+            _settings.hide_bile_blood      = HideBileBlood.IsChecked == true;
+            _settings.full_body_ik         = FullBodyIk.IsChecked == true;
+            _settings.holo_sights          = HoloSights.IsChecked == true;
+            _settings.visor_hud            = VisorHud.IsChecked == true;
+            _settings.single_round_reload  = SingleRoundReload.IsChecked == true;
+            _settings.dual_auto_reload     = DualAutoReload.IsChecked == true;
+            _settings.scope_smoothing      = ScopeSmoothing.IsChecked == true;
+            _settings.wheel_slow_mo        = WheelSlowMo.IsChecked == true;
+            _settings.runtime              = Runtimes[Math.Max(0, RuntimeBox.SelectedIndex)].Id;
+            _settings.scale                = Scales[Math.Max(0, ScaleBox.SelectedIndex)].Val;
+            _settings.cas_sharpness        = CasOpts[Math.Max(0, CasBox.SelectedIndex)].Val;
+            _settings.cpu_fallback         = CpuFallback.IsChecked == true;
+            _settings.no_mirror            = NoMirror.IsChecked == true;
             _settings.auto_update_check    = AutoUpdateChk.IsChecked == true;
             _settings.auto_install_updates = AutoInstallChk.IsChecked == true;
             _settings.prerelease           = Prerelease.IsChecked == true;
 
             RefreshDynamicState();
             _settings.Save(_layout);
-            // Also immediately sync VR prefs into profile\KFVRUser.ini when game folder is valid so Smooth Turn etc. persist right away!
             if (!string.IsNullOrWhiteSpace(_settings.game_dir) && File.Exists(Path.Combine(_settings.game_dir, @"System\KillingFloor.ini")))
             {
                 try { _settings.PrepareProfile(_layout); } catch { }
@@ -354,6 +459,8 @@ namespace KfvrLauncher
                 {
                     _settings.game_dir = dlg.SelectedPath;
                     _settings.Save(_layout);
+                    App.ReloadKf1Theme(_layout, _settings.game_dir, silent: _smokeTest);
+                    ApplyBackdropArtwork();
                     LoadSettingsToUi();
                     StatusText.Text = $"Selected Killing Floor folder: {_settings.game_dir}";
                 }
@@ -535,7 +642,7 @@ namespace KfvrLauncher
         private async void UninstallBtn_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
-            if (MessageBox.Show("Remove staged KFVR packages (KFVRGameplay.u, KFVRLocalHands.u, KFVRLocalWeapons.u) from Killing Floor? Stock game files will remain untouched.",
+            if (MessageBox.Show("Remove staged KFVR packages (KFVRGameplay.u, KFVRNetCrossplay.u, KFVRLocalHands.u, KFVRLocalWeapons.u) from Killing Floor? Stock game files will remain untouched.",
                 "Uninstall Killing Floor VR Mod", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
             SetBusy(true, "Removing staged KFVR packages...");

@@ -9,6 +9,16 @@ namespace KfvrLauncher
     public partial class App : Application
     {
         private Mutex _instanceMutex;
+        public static Kf1ThemeAssets ThemeAssets { get; private set; }
+
+        public static void ReloadKf1Theme(KfvrLayout layout, string gameDir, bool silent = false)
+        {
+            var loaded = Kf1ThemeAssets.LoadForGame(layout, gameDir);
+            if (silent) loaded.SfxEnabled = false;
+            ThemeAssets = loaded;
+            if (Current != null)
+                loaded.ApplyToResources(Current.Resources);
+        }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -20,6 +30,7 @@ namespace KfvrLauncher
             string buildAssetsGame = null;
             bool smokeTest = false;
             bool buildAssets = false;
+            int initialTab = 0;
 
             for (int i = 0; i < e.Args.Length; i++)
             {
@@ -30,6 +41,8 @@ namespace KfvrLauncher
                     justUpdated = e.Args[++i];
                 else if (a.Equals("--preview", StringComparison.OrdinalIgnoreCase) && i + 1 < e.Args.Length)
                     previewPath = e.Args[++i];
+                else if (a.Equals("--tab", StringComparison.OrdinalIgnoreCase) && i + 1 < e.Args.Length && int.TryParse(e.Args[++i], out int parsedTab))
+                    initialTab = Math.Max(0, Math.Min(2, parsedTab));
                 else if (a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase))
                     smokeTest = true;
                 else if (a.Equals("--build-assets", StringComparison.OrdinalIgnoreCase))
@@ -74,7 +87,7 @@ namespace KfvrLauncher
                 }
             }
 
-            var main = new MainWindow(layout, smokeTest, previewPath, justUpdated);
+            var main = new MainWindow(layout, smokeTest, previewPath, justUpdated, initialTab);
             MainWindow = main;
             main.Show();
         }

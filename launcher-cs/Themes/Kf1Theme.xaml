@@ -1,0 +1,526 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- ===================================================================== -->
+  <!-- Killing Floor 1 Native Palette (grounded in KFGui / HUDKillingFloor)  -->
+  <!-- ===================================================================== -->
+  <Color x:Key="KfBgBlack">#080808</Color>
+  <Color x:Key="KfPanelDark">#111211</Color>
+  <Color x:Key="KfPanelSteel">#191B19</Color>
+  <Color x:Key="KfBorderSteel">#52554D</Color>
+  <Color x:Key="KfBorderDim">#32342F</Color>
+  <Color x:Key="KfOliveText">#AFB09E</Color>
+  <Color x:Key="KfBoneText">#ECEADC</Color>
+  <Color x:Key="KfCrimson">#B82420</Color>
+  <Color x:Key="KfCrimsonBright">#DC302B</Color>
+  <Color x:Key="KfCrimsonWash">#861A18</Color>
+  <Color x:Key="KfBrass">#D6B672</Color>
+
+  <SolidColorBrush x:Key="KfBgBlackBrush" Color="{StaticResource KfBgBlack}"/>
+  <SolidColorBrush x:Key="KfPanelDarkBrush" Color="{StaticResource KfPanelDark}"/>
+  <SolidColorBrush x:Key="KfPanelSteelBrush" Color="{StaticResource KfPanelSteel}"/>
+  <SolidColorBrush x:Key="KfBorderSteelBrush" Color="{StaticResource KfBorderSteel}"/>
+  <SolidColorBrush x:Key="KfBorderDimBrush" Color="{StaticResource KfBorderDim}"/>
+  <SolidColorBrush x:Key="KfOliveTextBrush" Color="{StaticResource KfOliveText}"/>
+  <SolidColorBrush x:Key="KfBoneTextBrush" Color="{StaticResource KfBoneText}"/>
+  <SolidColorBrush x:Key="KfCrimsonBrush" Color="{StaticResource KfCrimson}"/>
+  <SolidColorBrush x:Key="KfCrimsonBrightBrush" Color="{StaticResource KfCrimsonBright}"/>
+  <SolidColorBrush x:Key="KfCrimsonWashBrush" Color="{StaticResource KfCrimsonWash}"/>
+  <SolidColorBrush x:Key="KfBrassBrush" Color="{StaticResource KfBrass}"/>
+
+  <!-- Dynamic texture slots (replaced live at startup with real KF1 .utx textures from the user's install) -->
+  <LinearGradientBrush x:Key="KfThickBorderBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#2B2D2A" Offset="0"/>
+    <GradientStop Color="#121312" Offset="0.08"/>
+    <GradientStop Color="#0B0B0B" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="KfMedBorderBrush" Color="#151614"/>
+  <SolidColorBrush x:Key="KfThinBorderBrush" Color="#171917"/>
+  <SolidColorBrush x:Key="KfThinBorderSemiBrush" Color="#D6131513"/>
+  <SolidColorBrush x:Key="KfInnerBorderBrush" Color="#0C0D0C"/>
+  <LinearGradientBrush x:Key="KfHeaderBarBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#2C2E2A" Offset="0"/>
+    <GradientStop Color="#1B1D1A" Offset="0.48"/>
+    <GradientStop Color="#111210" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfTabDarkBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#353734" Offset="0"/>
+    <GradientStop Color="#1E201E" Offset="0.45"/>
+    <GradientStop Color="#131413" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfBtnNormalBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#D7D2BA" Offset="0"/>
+    <GradientStop Color="#C4BEA2" Offset="0.5"/>
+    <GradientStop Color="#9E9779" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfBtnHoverBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#887E4C" Offset="0"/>
+    <GradientStop Color="#6D6439" Offset="0.55"/>
+    <GradientStop Color="#524B2A" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfBtnPressedBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#D8C276" Offset="0"/>
+    <GradientStop Color="#A9924A" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="KfBtnDisabledBrush" Color="#45443C"/>
+  <LinearGradientBrush x:Key="KfProgressBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#97C968" Offset="0"/>
+    <GradientStop Color="#5F8D3C" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="KfHudBoxBrush" Color="#CC141614"/>
+  <SolidColorBrush x:Key="KfGrimeOverlayBrush" Color="Transparent"/>
+
+  <!-- Deterministic visibility flags toggled live once real KF1 .utx textures load -->
+  <Visibility x:Key="KfRealLogoVis">Collapsed</Visibility>
+  <Visibility x:Key="KfFallbackLogoVis">Visible</Visibility>
+  <Visibility x:Key="KfRealBioVis">Collapsed</Visibility>
+  <Visibility x:Key="KfFallbackBioVis">Visible</Visibility>
+  <Visibility x:Key="KfRealCheckVis">Collapsed</Visibility>
+  <Visibility x:Key="KfFallbackCheckVis">Visible</Visibility>
+  <Visibility x:Key="KfRealArrowVis">Collapsed</Visibility>
+  <Visibility x:Key="KfFallbackArrowVis">Visible</Visibility>
+
+  <!-- Primary Horzine Crimson CTA Brush -->
+  <LinearGradientBrush x:Key="KfPrimaryNormalBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#A81F1C" Offset="0"/>
+    <GradientStop Color="#7E1412" Offset="0.52"/>
+    <GradientStop Color="#5A0D0C" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfPrimaryHoverBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#CE2824" Offset="0"/>
+    <GradientStop Color="#9D1A17" Offset="0.52"/>
+    <GradientStop Color="#73110F" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="KfPrimaryPressedBrush" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#68100E" Offset="0"/>
+    <GradientStop Color="#8E1916" Offset="1"/>
+  </LinearGradientBrush>
+
+  <!-- Typography Helpers -->
+  <FontFamily x:Key="KfUiFont">Trebuchet MS, Bahnschrift, Segoe UI</FontFamily>
+  <FontFamily x:Key="KfHeaderFont">Bahnschrift SemiCondensed, Franklin Gothic Medium, Trebuchet MS</FontFamily>
+  <FontFamily x:Key="KfMonoFont">Consolas, Lucida Console</FontFamily>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF_SquareButton Style (Parchment idle / Olive-gold hover)         -->
+  <!-- ===================================================================== -->
+  <Style x:Key="KfSquareButtonStyle" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource KfHeaderFont}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="FontWeight" Value="Bold"/>
+    <Setter Property="Foreground" Value="#14130F"/>
+    <Setter Property="Padding" Value="13,6"/>
+    <Setter Property="Margin" Value="0,0,7,0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="outer" BorderBrush="#1A1A17" BorderThickness="1" SnapsToDevicePixels="True">
+            <Grid>
+              <Border x:Name="texBg" Background="{DynamicResource KfBtnNormalBrush}" BorderBrush="#66FFFFFF" BorderThickness="0,1,0,0"/>
+              <Border x:Name="innerRim" BorderBrush="#44000000" BorderThickness="1"/>
+              <ContentPresenter x:Name="cp" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="texBg" Property="Background" Value="{DynamicResource KfBtnHoverBrush}"/>
+              <Setter TargetName="outer" Property="BorderBrush" Value="#B09F63"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="texBg" Property="Background" Value="{DynamicResource KfBtnPressedBrush}"/>
+              <Setter TargetName="outer" Property="BorderBrush" Value="#E0CA7A"/>
+              <Setter Property="Foreground" Value="#14120C"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="texBg" Property="Background" Value="{DynamicResource KfBtnDisabledBrush}"/>
+              <Setter TargetName="texBg" Property="Opacity" Value="0.62"/>
+              <Setter Property="Foreground" Value="#7A7A70"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Make KF_SquareButton the default Button style across the launcher -->
+  <Style TargetType="Button" BasedOn="{StaticResource KfSquareButtonStyle}"/>
+
+  <!-- ===================================================================== -->
+  <!-- Hero Blood-Crimson Launch Button Style                                -->
+  <!-- ===================================================================== -->
+  <Style x:Key="KfPrimaryButtonStyle" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource KfHeaderFont}"/>
+    <Setter Property="FontSize" Value="17"/>
+    <Setter Property="FontWeight" Value="Bold"/>
+    <Setter Property="Foreground" Value="#F7F4EA"/>
+    <Setter Property="Padding" Value="18,12"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="outer" BorderBrush="#D64844" BorderThickness="1" Background="{StaticResource KfPrimaryNormalBrush}" SnapsToDevicePixels="True">
+            <Grid>
+              <!-- Subtle top metallic sheen + grime overlay -->
+              <Border Background="{DynamicResource KfGrimeOverlayBrush}" Opacity="0.35" IsHitTestVisible="False"/>
+              <Border BorderBrush="#33FFFFFF" BorderThickness="0,1,0,0" IsHitTestVisible="False"/>
+              <Border BorderBrush="#99000000" BorderThickness="1" Margin="1" IsHitTestVisible="False"/>
+              <!-- Left/Right industrial blood accent bars -->
+              <Border Width="5" HorizontalAlignment="Left" Background="#E43E38" Margin="2"/>
+              <Border Width="5" HorizontalAlignment="Right" Background="#E43E38" Margin="2"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ContentPresenter.Effect>
+                  <DropShadowEffect Color="#000000" Direction="315" ShadowDepth="2" BlurRadius="4" Opacity="0.85"/>
+                </ContentPresenter.Effect>
+              </ContentPresenter>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="outer" Property="Background" Value="{StaticResource KfPrimaryHoverBrush}"/>
+              <Setter TargetName="outer" Property="BorderBrush" Value="#FF6961"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="outer" Property="Background" Value="{StaticResource KfPrimaryPressedBrush}"/>
+              <Setter TargetName="outer" Property="BorderBrush" Value="#B02C28"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="outer" Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- Dark Gunmetal Utility / Titlebar Button (Blood-wash hover)            -->
+  <!-- ===================================================================== -->
+  <Style x:Key="KfDarkButtonStyle" TargetType="Button">
+    <Setter Property="FontFamily" Value="{StaticResource KfHeaderFont}"/>
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="FontWeight" Value="Bold"/>
+    <Setter Property="Foreground" Value="#D6D6C4"/>
+    <Setter Property="Padding" Value="10,5"/>
+    <Setter Property="Margin" Value="0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="bg" Background="{DynamicResource KfThinBorderBrush}" BorderBrush="#5A5D54" BorderThickness="1" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="bg" Property="Background" Value="#8A1C19"/>
+              <Setter TargetName="bg" Property="BorderBrush" Value="#D44842"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="bg" Property="Background" Value="#5C1210"/>
+              <Setter TargetName="bg" Property="BorderBrush" Value="#A8322E"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF_TabButton Style (Dark steel inactive / Parchment active)       -->
+  <!-- ===================================================================== -->
+  <Style TargetType="TabControl">
+    <Setter Property="Background" Value="{DynamicResource KfThinBorderSemiBrush}"/>
+    <Setter Property="BorderBrush" Value="#52554D"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="12,10"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TabControl">
+          <Grid KeyboardNavigation.TabNavigation="Local">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <TabPanel x:Name="HeaderPanel" Grid.Row="0" IsItemsHost="True" Margin="0,0,0,-1" Panel.ZIndex="2"/>
+            <Border Grid.Row="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" SnapsToDevicePixels="True">
+              <Grid>
+                <Border Background="#CC0E100E" IsHitTestVisible="False"/>
+                <Border BorderBrush="#44000000" BorderThickness="1" Margin="1" IsHitTestVisible="False"/>
+                <ContentPresenter x:Name="PART_SelectedContentHost" Margin="{TemplateBinding Padding}" ContentSource="SelectedContent"/>
+              </Grid>
+            </Border>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="TabItem">
+    <Setter Property="FontFamily" Value="{StaticResource KfHeaderFont}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="FontWeight" Value="Bold"/>
+    <Setter Property="Foreground" Value="#C4C5B3"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TabItem">
+          <Border x:Name="tabOuter" BorderBrush="#4B4E46" BorderThickness="1,1,1,0" Margin="0,0,3,0" SnapsToDevicePixels="True">
+            <Grid>
+              <Border x:Name="tabBg" Background="{DynamicResource KfTabDarkBrush}"/>
+              <Border x:Name="topStripe" Height="2" VerticalAlignment="Top" Background="Transparent"/>
+              <ContentPresenter ContentSource="Header" Margin="16,7,16,6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="tabBg" Property="Background" Value="{DynamicResource KfBtnHoverBrush}"/>
+              <Setter TargetName="tabOuter" Property="BorderBrush" Value="#B09F63"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="tabBg" Property="Background" Value="{DynamicResource KfBtnNormalBrush}"/>
+              <Setter TargetName="tabOuter" Property="BorderBrush" Value="#C8C2A8"/>
+              <Setter TargetName="topStripe" Property="Background" Value="#B82420"/>
+              <Setter Property="Foreground" Value="#14130E"/>
+              <Setter Property="Panel.ZIndex" Value="5"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF1 CheckBox (Recessed steel box + real KF1 chunky X texture)     -->
+  <!-- ===================================================================== -->
+  <Style TargetType="CheckBox">
+    <Setter Property="FontFamily" Value="{StaticResource KfUiFont}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Foreground" Value="#C4C5B4"/>
+    <Setter Property="Margin" Value="0,0,16,6"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="box" Width="17" Height="17" Background="#0A0B0A" BorderBrush="#66695F" BorderThickness="1" Margin="0,0,7,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
+              <Grid>
+                <Border Background="{DynamicResource KfInnerBorderBrush}" Opacity="0.85"/>
+                <!-- Check indicator container (shown only when checked) -->
+                <Grid x:Name="checkMark" Visibility="Collapsed">
+                  <Path Data="M 3,3 L 12,12 M 12,3 L 3,12" Stroke="#E6BE68" StrokeThickness="2.4"
+                        Visibility="{DynamicResource KfFallbackCheckVis}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  <Image x:Name="kfX" Source="{DynamicResource KfCheckboxMarkHoverImage}" Stretch="Uniform" Margin="1"
+                         Visibility="{DynamicResource KfRealCheckVis}" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Grid>
+              </Grid>
+            </Border>
+            <ContentPresenter VerticalAlignment="Center"/>
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="checkMark" Property="Visibility" Value="Visible"/>
+              <Setter TargetName="box" Property="Background" Value="#1D1910"/>
+              <Setter TargetName="box" Property="BorderBrush" Value="#C8B478"/>
+              <Setter Property="Foreground" Value="#F0EEDF"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="box" Property="BorderBrush" Value="#DE4842"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF1 Dark Recessed TextBox                                         -->
+  <!-- ===================================================================== -->
+  <Style TargetType="TextBox">
+    <Setter Property="FontFamily" Value="{StaticResource KfUiFont}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Background" Value="#0A0B0A"/>
+    <Setter Property="Foreground" Value="#ECEADC"/>
+    <Setter Property="CaretBrush" Value="#DC3430"/>
+    <Setter Property="SelectionBrush" Value="#8E1E1B"/>
+    <Setter Property="BorderBrush" Value="#555850"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="8,4"/>
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Style.Triggers>
+      <Trigger Property="IsFocused" Value="True">
+        <Setter Property="BorderBrush" Value="#C8322E"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF1 Dark Recessed ComboBox (Zero Generic Windows Dropdown!)       -->
+  <!-- ===================================================================== -->
+  <Style TargetType="ComboBoxItem">
+    <Setter Property="FontFamily" Value="{StaticResource KfUiFont}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Foreground" Value="#D6D6C4"/>
+    <Setter Property="Background" Value="#101110"/>
+    <Setter Property="Padding" Value="9,6"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBoxItem">
+          <Border x:Name="itemBg" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" BorderBrush="#1C1E1B" BorderThickness="0,0,0,1">
+            <ContentPresenter/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="itemBg" Property="Background" Value="#841A18"/>
+              <Setter Property="Foreground" Value="#FFFFFF"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="itemBg" Property="Background" Value="#4A1715"/>
+              <Setter Property="Foreground" Value="#FFF2D6"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="ComboBox">
+    <Setter Property="FontFamily" Value="{StaticResource KfUiFont}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Foreground" Value="#ECEADC"/>
+    <Setter Property="Background" Value="#0A0B0A"/>
+    <Setter Property="BorderBrush" Value="#5A5D54"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBox">
+          <Grid>
+            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="cbBorder" Background="#0A0B0A" BorderBrush="#5A5D54" BorderThickness="1">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="26"/>
+                      </Grid.ColumnDefinitions>
+                      <Border Grid.Column="0" Background="{DynamicResource KfInnerBorderBrush}" Opacity="0.85"/>
+                      <Border x:Name="arrowBox" Grid.Column="1" Background="{DynamicResource KfTabDarkBrush}" BorderBrush="#4A4D45" BorderThickness="1,0,0,0">
+                        <Grid>
+                          <Path x:Name="arrowPath" Data="M 0,0 L 8,0 L 4,5 Z" Fill="#C8C9B6"
+                                Visibility="{DynamicResource KfFallbackArrowVis}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          <Image x:Name="downImg" Source="{DynamicResource KfDownMarkImage}" Width="14" Height="14" Stretch="Uniform"
+                                 Visibility="{DynamicResource KfRealArrowVis}" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
+                      </Border>
+                    </Grid>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="cbBorder" Property="BorderBrush" Value="#B89F60"/>
+                      <Setter TargetName="arrowBox" Property="Background" Value="{DynamicResource KfBtnHoverBrush}"/>
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="cbBorder" Property="BorderBrush" Value="#D43A36"/>
+                      <Setter TargetName="arrowBox" Property="Background" Value="#841A18"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                              Content="{TemplateBinding SelectionBoxItem}"
+                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                              Margin="9,3,30,3" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+              <Grid x:Name="DropDown" SnapsToDevicePixels="True"
+                    MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                <Border Background="#0E0F0E" BorderBrush="#76786E" BorderThickness="1">
+                  <ScrollViewer Margin="1" SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Grid>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- 1:1 KF1 Progress Bar (Recessed steel + real KF1 Progress texture)     -->
+  <!-- ===================================================================== -->
+  <Style TargetType="ProgressBar">
+    <Setter Property="Height" Value="6"/>
+    <Setter Property="Background" Value="#0A0B0A"/>
+    <Setter Property="BorderBrush" Value="#484B44"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ProgressBar">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+            <Grid x:Name="PART_Track" ClipToBounds="True">
+              <Rectangle x:Name="PART_Indicator" HorizontalAlignment="Left" Fill="{DynamicResource KfProgressBrush}"/>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===================================================================== -->
+  <!-- Slim Dark Industrial ScrollBar                                        -->
+  <!-- ===================================================================== -->
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="9"/>
+    <Setter Property="MinWidth" Value="9"/>
+    <Setter Property="Background" Value="#0B0C0B"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Grid Background="{TemplateBinding Background}">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="#4E5148" BorderBrush="#262824" BorderThickness="1" Margin="1,0"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+</ResourceDictionary>
