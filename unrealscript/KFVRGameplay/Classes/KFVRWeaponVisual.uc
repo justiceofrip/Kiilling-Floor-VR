@@ -54,10 +54,10 @@ var KFVRTraderProp DualRevShells[6];
 var vector DualRevLocalRel[6], DualRevBarrelX, DualRevBarrelY, DualRevBarrelZ;
 var bool bDualRevCaptured, bDualRevPropsInit;
 var float DualRevChamberSep;
-// Measured B&S-style melee handle shaft, CoG balance point, and exact cutting blade geometry!
-var bool bMeleeCalibrated;
+// Measured B&S-style melee handle shaft, CoG balance point, blade flat normal, and cutting geometry!
+var bool bMeleeCalibrated, bMeleeBlunt;
 var name MeleeBoneName;
-var vector MeleeShaftOrigin, MeleeShaftAxis;
+var vector MeleeShaftOrigin, MeleeShaftAxis, MeleeFlatNormal;
 var float MeleeShaftMin, MeleeShaftMax, MeleeCoG, MeleeBladeStart, MeleeBladeEnd, MeleeDefaultGrip, MeleeWeight;
 
 // Measured directly from KF1 stock UKX meshes: rifles sit near real-world scale at 300 UU/m,
@@ -605,61 +605,64 @@ simulated function bool Initialize(Weapon Source)
 simulated function CalibrateMeleeShaft(Weapon Source)
 {
     local coords C;
-    local vector LocShaft;
+    local vector LocShaft, LocFlat;
     local KFWeapon KFW;
     if (Source == None) return;
     bMeleeCalibrated = False;
+    bMeleeBlunt = False;
     LocShaft = vect(0, 0, 1);
+    LocFlat = vect(0, 1, 0);
     MeleeBoneName = '';
     KFW = KFWeapon(Source);
     if (KFW != None) MeleeWeight = KFW.Weight;
     else MeleeWeight = 2.0;
 
+    // Blade flat-face normals measured directly from UKX min-thickness axis perpendicular to shaft:
     if (Source.IsA('Axe'))
     {
-        MeleeBoneName = 'AxeMesh'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'AxeMesh'; LocShaft = vect(0, 0, 1); LocFlat = vect(1, 0, 0);
         MeleeShaftMin = -100.0; MeleeShaftMax = 65.0; MeleeCoG = 30.0;
         MeleeBladeStart = 55.0; MeleeBladeEnd = 105.0; MeleeWeight = 5.0;
     }
     else if (Source.IsA('ClaymoreSword'))
     {
-        MeleeBoneName = 'Claymore'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'Claymore'; LocShaft = vect(0, 0, 1); LocFlat = vect(0, 1, 0);
         MeleeShaftMin = -42.0; MeleeShaftMax = 100.0; MeleeCoG = 50.0;
         MeleeBladeStart = 32.0; MeleeBladeEnd = 255.0; MeleeWeight = 6.0;
     }
     else if (Source.IsA('Katana'))
     {
-        MeleeBoneName = 'Katana'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'Katana'; LocShaft = vect(0, 0, 1); LocFlat = vect(0, 1, 0);
         MeleeShaftMin = -34.0; MeleeShaftMax = 34.0; MeleeCoG = 30.0;
         MeleeBladeStart = 40.0; MeleeBladeEnd = 197.0; MeleeWeight = 3.0;
     }
     else if (Source.IsA('Machete'))
     {
-        MeleeBoneName = 'Machete'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'Machete'; LocShaft = vect(0, 0, 1); LocFlat = vect(0, 1, 0);
         MeleeShaftMin = -20.0; MeleeShaftMax = 15.0; MeleeCoG = 15.0;
         MeleeBladeStart = 18.0; MeleeBladeEnd = 126.0; MeleeWeight = 1.0;
     }
     else if (Source.IsA('DwarfAxe'))
     {
-        MeleeBoneName = 'Dwarven_Axe'; LocShaft = vect(0.264, 0.181, 0.947);
+        MeleeBoneName = 'Dwarven_Axe'; LocShaft = vect(0.264, 0.181, 0.947); LocFlat = vect(-0.962, 0.118, 0.246);
         MeleeShaftMin = -36.0; MeleeShaftMax = 36.0; MeleeCoG = 38.0;
         MeleeBladeStart = 38.0; MeleeBladeEnd = 115.0; MeleeWeight = 6.0;
     }
     else if (Source.IsA('Scythe'))
     {
-        MeleeBoneName = 'Scythe'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'Scythe'; LocShaft = vect(0, 0, 1); LocFlat = vect(-0.951, 0.309, 0.0);
         MeleeShaftMin = -225.0; MeleeShaftMax = 100.0; MeleeCoG = 10.0;
         MeleeBladeStart = 95.0; MeleeBladeEnd = 173.0; MeleeWeight = 6.0;
     }
     else if (Source.IsA('Bat'))
     {
-        MeleeBoneName = 'Pipe'; LocShaft = vect(-0.288, 0.292, 0.912);
+        MeleeBoneName = 'Pipe'; LocShaft = vect(-0.288, 0.292, 0.912); bMeleeBlunt = True;
         MeleeShaftMin = -16.0; MeleeShaftMax = 32.0; MeleeCoG = 28.0;
         MeleeBladeStart = 30.0; MeleeBladeEnd = 83.0; MeleeWeight = 3.0;
     }
     else
     {
-        MeleeBoneName = 'knife'; LocShaft = vect(0, 0, 1);
+        MeleeBoneName = 'knife'; LocShaft = vect(0, 0, 1); LocFlat = vect(0, 1, 0);
         MeleeShaftMin = -22.0; MeleeShaftMax = 12.0; MeleeCoG = 6.0;
         MeleeBladeStart = 12.0; MeleeBladeEnd = 72.0; MeleeWeight = 0.0;
     }
@@ -669,6 +672,7 @@ simulated function CalibrateMeleeShaft(Weapon Source)
     {
         MeleeShaftOrigin = PalmLocal;
         MeleeShaftAxis = vect(1, 0, 0);
+        MeleeFlatNormal = vect(0, 1, 0);
         MeleeDefaultGrip = 0.0;
         bMeleeCalibrated = True;
         return;
@@ -676,6 +680,15 @@ simulated function CalibrateMeleeShaft(Weapon Source)
     MeleeShaftOrigin = C.Origin;
     MeleeShaftAxis = Normal(C.XAxis * LocShaft.X + C.YAxis * LocShaft.Y + C.ZAxis * LocShaft.Z);
     if (VSize(MeleeShaftAxis) < 0.5) MeleeShaftAxis = Normal(C.ZAxis);
+    if (!bMeleeBlunt)
+    {
+        MeleeFlatNormal = C.XAxis * LocFlat.X + C.YAxis * LocFlat.Y + C.ZAxis * LocFlat.Z;
+        MeleeFlatNormal = Normal(MeleeFlatNormal - MeleeShaftAxis * (MeleeFlatNormal dot MeleeShaftAxis));
+    }
+    else
+    {
+        MeleeFlatNormal = vect(0, 0, 0);
+    }
     MeleeDefaultGrip = FClamp((PalmLocal - MeleeShaftOrigin) dot MeleeShaftAxis, MeleeShaftMin, MeleeShaftMax);
     bMeleeCalibrated = True;
 }
@@ -751,6 +764,12 @@ simulated function vector GetMeleeShaftWorldAxis()
 {
     if (!bMeleeCalibrated) return vector(Rotation);
     return Normal(MeleeShaftAxis >> Rotation);
+}
+
+simulated function vector GetMeleeFlatWorldNormal()
+{
+    if (!bMeleeCalibrated || bMeleeBlunt || VSize(MeleeFlatNormal) < 0.1) return vect(0, 0, 0);
+    return Normal(MeleeFlatNormal >> Rotation);
 }
 
 simulated function GetMeleeBladeWorldSegment(out vector OutBase, out vector OutTip)

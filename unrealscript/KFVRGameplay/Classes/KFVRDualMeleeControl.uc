@@ -46,6 +46,12 @@ var rotator SmoothedDomRot, SmoothedOffRot, LastOffhandAimRot;
 var bool bSmoothedDomInit, bSmoothedOffInit;
 var float LastDomSpeedMul;
 
+// Physical Hit-Stop ("Blade Bite") visual freeze on Zed contact (makes impacts meaty & stops sawing!)
+var float DomHitStopUntil, OffHitStopUntil;
+var vector DomHitStopPos, OffHitStopPos, LastDomPosePos, LastOffPosePos;
+var rotator DomHitStopRot, OffHitStopRot, LastDomPoseRot, LastOffPoseRot;
+var float DomHitStopGrip, OffHitStopGrip;
+
 // Weapons eligible for buying a 2nd copy in Trader for true Dual Melee (Dual Fire Axes, Dual Katanas, etc.)
 static function bool CanDualWieldMeleeClass(class<KFWeapon> WClass)
 {
@@ -139,6 +145,26 @@ function ClearBoughtSecondCopy()
     BoughtSecondWeight = 0.0;
 }
 
+function TriggerHitStop(bool bIsOffhand, float DurationSec)
+{
+    local float RealDur;
+    RealDur = FClamp(DurationSec, 0.015, 0.085) * FClamp(Level.TimeDilation, 0.25, 1.0);
+    if (bIsOffhand)
+    {
+        OffHitStopUntil = Level.TimeSeconds + RealDur;
+        OffHitStopPos = LastOffPosePos;
+        OffHitStopRot = LastOffPoseRot;
+        OffHitStopGrip = OffhandGripAlong;
+    }
+    else
+    {
+        DomHitStopUntil = Level.TimeSeconds + RealDur;
+        DomHitStopPos = LastDomPosePos;
+        DomHitStopRot = LastDomPoseRot;
+        DomHitStopGrip = DomGripAlong;
+    }
+}
+
 function StowOffhandMelee()
 {
     bDualActive = False;
@@ -147,6 +173,7 @@ function StowOffhandMelee()
     bOffDualSliding = False;
     bSmoothedDomInit = False;
     bSmoothedOffInit = False;
+    OffHitStopUntil = 0.0;
     if (OffhandVisual != None) OffhandVisual.bHidden = True;
     if (OffhandSwinger != None) OffhandSwinger.ResetMotion();
 }
@@ -155,6 +182,8 @@ function ResetAll()
 {
     bDomSliding = False;
     bTwoHandedMelee = False;
+    DomHitStopUntil = 0.0;
+    OffHitStopUntil = 0.0;
     StowOffhandMelee();
 }
 
@@ -453,8 +482,19 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         SpeedMulDom = 1.0;
     }
 
-    R.Visual.PoseAtMelee(DomPos, DesiredDomRot, Units, DomGripAlong);
-    OutDomAimRot = DesiredDomRot;
+    if (Level.TimeSeconds < DomHitStopUntil && VSize(DomHitStopPos) > 1.0)
+    {
+        // Brief physical blade bite: hold blade in Zed flesh with subtle yield toward hand!
+        R.Visual.PoseAtMelee(DomHitStopPos + (DomPos - DomHitStopPos) * 0.22, DomHitStopRot, Units, DomHitStopGrip);
+        OutDomAimRot = DomHitStopRot;
+    }
+    else
+    {
+        R.Visual.PoseAtMelee(DomPos, DesiredDomRot, Units, DomGripAlong);
+        LastDomPosePos = DomPos;
+        LastDomPoseRot = DesiredDomRot;
+        OutDomAimRot = DesiredDomRot;
+    }
     LastDomSpeedMul = SpeedMulDom;
 
     // Cache exact 2H offhand palm target on the shaft for KFVRWeaponRig.UpdateHands()!
@@ -519,8 +559,18 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
             SpeedMulOff = 1.0;
         }
 
-        OffhandVisual.PoseAtMelee(OffPos, DesiredOffRot, Units, OffhandGripAlong);
-        LastOffhandAimRot = DesiredOffRot;
+        if (Level.TimeSeconds < OffHitStopUntil && VSize(OffHitStopPos) > 1.0)
+        {
+            OffhandVisual.PoseAtMelee(OffHitStopPos + (OffPos - OffHitStopPos) * 0.22, OffHitStopRot, Units, OffHitStopGrip);
+            LastOffhandAimRot = OffHitStopRot;
+        }
+        else
+        {
+            OffhandVisual.PoseAtMelee(OffPos, DesiredOffRot, Units, OffhandGripAlong);
+            LastOffPosePos = OffPos;
+            LastOffPoseRot = DesiredOffRot;
+            LastOffhandAimRot = DesiredOffRot;
+        }
 
         if (OffhandSwinger == None) OffhandSwinger = Spawn(class'KFVRPhysicalMelee', self);
         if (OffhandSwinger != None)

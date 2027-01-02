@@ -9,9 +9,10 @@ var KFVRWeaponRig Rig;
 var KFMeleeGun ActiveMelee;
 var KFVRMeleeState Motion;
 var bool bMotionArmed, bArmSettling, bMotionSampled, bHeavySwing, bOffhandInstance;
-var vector ArmPoint, BladeBase, BladeTip;
-var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed;
-var int LastMotionSerial, SwingCount, HitCount;
+var vector ArmPoint, BladeBase, BladeTip, GripOriginLocal;
+var float ArmTime, LastMotionTime, WindowUntil, SwingSpeed, LastOriginTimeSynced;
+var float SwingFatigue, LastFatigueUpdateTime, LastHandTravelM, LastTipTravelM, LastSwingQuality;
+var int LastMotionSerial, SwingCount, HitCount, MaxCleaveTargets;
 var Pawn HitPawns[4];
 var int HitPawnsCount;
 
@@ -20,8 +21,85 @@ function ResetMotion()
     if (Motion != None) Motion.ResetTracking();
     WindowUntil = 0; SwingSpeed = 0; bMotionArmed = False; bArmSettling = False;
     bMotionSampled = False; bHeavySwing = False;
-    LastMotionSerial = 0; LastMotionTime = 0;
+    LastMotionSerial = 0; LastMotionTime = 0; LastOriginTimeSynced = -1.0;
+    LastHandTravelM = 0; LastTipTravelM = 0; LastSwingQuality = 1.0; MaxCleaveTargets = 2;
     HitPawnsCount = 0;
+}
+
+// Continuous swing-speed + arm-arc quality multiplier (kills wrist-flick "Wiimote waggle"!):
+//  - Slow brush (1.2 m/s) -> 0.55x; solid slash (2.6 m/s) -> 1.00x; fierce chop (4.2+ m/s) -> 1.12x.
+//  - Pure wrist flick with <14 cm actual hand movement is capped as a weak glancing hit (0.38..0.58x)!
+static function float ComputeSwingSpeedDamageScale(float SwingSpeedMS, float HandTravelM, float TipTravelM)
+{
+    local float SpeedF, HandF, ArcF;
+    if (SwingSpeedMS <= 2.6)
+        SpeedF = 0.55 + 0.45 * FClamp((SwingSpeedMS - 1.2) / 1.4, 0.0, 1.0);
+    else
+        SpeedF = 1.00 + 0.12 * FClamp((SwingSpeedMS - 2.6) / 1.6, 0.0, 1.0);
+    HandF = FClamp(0.45 + 0.55 * (HandTravelM / 0.14), 0.45, 1.0);
+    ArcF  = FClamp(0.75 + 0.25 * (TipTravelM / 0.30), 0.75, 1.0);
+    return FClamp(SpeedF * HandF * ArcF, 0.32, 1.12);
+}
+
+// 1-Handed vs 2-Handed vs Dual-Wield stance scaling (rewards real 2H grips & balances dual melee!):
+//  - Heavy 2H weapons (Wt > 3.5: Fire Axe, Claymore, Dwarf Axe, Scythe):
+//      2-Handed = 1.08x | 1-Handed single = 0.82x | Dual-Wield = 0.70x per blade
+//  - Agile 1H weapons (Wt <= 3.5: Katana, Machete, Bat, Knife):
+//      2-Handed = 1.15x | 1-Handed single = 1.00x | Dual-Wield = 0.78x per blade
+static function float ComputeStanceDamageScale(float WeaponWeight, bool bTwoHanded, bool bDualWielding)
+{
+    if (WeaponWeight > 3.5)
+    {
+        if (bDualWielding) return 0.70;
+        if (bTwoHanded) return 1.08;
+        return 0.82;
+    }
+    if (bDualWielding) return 0.78;
+    if (bTwoHanded) return 1.15;
+    return 1.00;
+}
+
+// Blade edge-plane alignment against measured UKX blade flat-face normal:
+//  - Blunt weapons (Bat/Pipe): always 1.00x.
+//  - Clean cutting-plane slash (within ~29 deg of edge plane): 1.00x + full decap/sever!
+//  - Flat-of-blade slap: tapers down to 0.42x blunt damage (no decap/sever!).
+static function float ComputeEdgeAlignmentScale(vector SwingDir, vector BladeFlatNormal, bool bBluntWeapon)
+{
+    local float FlatDot, T;
+    if (bBluntWeapon || VSize(BladeFlatNormal) < 0.1 || VSize(SwingDir) < 0.1) return 1.0;
+    FlatDot = Abs(Normal(SwingDir) dot Normal(BladeFlatNormal));
+    if (FlatDot <= 0.48) return 1.0;
+    T = FClamp((FlatDot - 0.48) / 0.52, 0.0, 1.0);
+    return FClamp(1.0 - T * 0.58, 0.42, 1.0);
+}
+
+// Multi-Zed cleave falloff: primary target takes 100%, 2nd takes 58%, 3rd takes 32%.
+static function float ComputeCleaveFalloff(int HitOrderIndex)
+{
+    if (HitOrderIndex <= 0) return 1.00;
+    if (HitOrderIndex == 1) return 0.58;
+    return 0.32;
+}
+
+// Subtle anti-flail swing fatigue (NO UI bar, NEVER freezes your arms!):
+//  - Normal 1..3 swing combos (Fatigue <= 0.75): 1.00x full power.
+//  - Frantic nonstop 5+ swing flailing: smoothly eases down to 0.65x until a ~0.5s breather.
+static function float ComputeSwingFatigueScale(float Fatigue)
+{
+    if (Fatigue <= 0.75) return 1.00;
+    return FClamp(1.00 - ((Fatigue - 0.75) / 0.75) * 0.35, 0.65, 1.00);
+}
+
+// Heavy Alt-Fire (Scrake stun + high decap power) commitment gate:
+//  - Heavy dual-wielding cannot trigger Heavy Alt-Fire stuns (need 2 hands on 1 weapon!).
+//  - Wrist-flicks (<14 cm hand travel) and frantic flailing cannot trigger Heavy Alt-Fire!
+static function bool QualifiesForHeavyChop(float WeaponWeight, float SwingSpeedMS, float HandTravelM, float TipTravelM, bool bTwoHanded, bool bDualWielding, float Fatigue)
+{
+    if (bDualWielding && WeaponWeight > 3.5) return False;
+    if (Fatigue > 0.90 || HandTravelM < 0.14) return False;
+    if (bTwoHanded && SwingSpeedMS >= 2.2 && TipTravelM >= 0.34) return True;
+    if (!bDualWielding && SwingSpeedMS >= 3.5 && HandTravelM >= 0.24 && TipTravelM >= 0.50) return True;
+    return False;
 }
 
 static function float BladeLengthFor(KFMeleeGun M)
@@ -157,10 +235,10 @@ function Update(KFVRWeaponRig R, KFMeleeGun M)
 
 function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool bIsOffhand, bool bTwoHandedBonus, float SpeedMul)
 {
-    local vector GripPos, TipPos, BasePos, LocalTip, LocalBase, StartTip, StartBase;
+    local vector GripPos, TipPos, BasePos, LocalTip, LocalBase, LocalGrip, StartTip, StartBase;
     local KFMeleeFire LightMode, HeavyMode, UseMode;
-    local float Now, BladeLenM, FireRateInterval, SweepSeconds;
-    local bool Strike, bTracked;
+    local float Now, BladeLenM, FireRateInterval, HeavyFireInterval, SweepSeconds, RealDt, WeaponWt;
+    local bool Strike, bTracked, bDualActiveNow;
 
     Rig = R;
     bOffhandInstance = bIsOffhand;
@@ -197,6 +275,15 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     Now = R.Tracking.InputSeconds;
     if (R.Tracking.InputSerial <= 0 || !(Now >= 0 && Now <= 1000000000)) { ResetMotion(); return; }
     if (bMotionSampled && (R.Tracking.InputSerial <= LastMotionSerial || Now <= LastMotionTime)) return;
+
+    // Smooth real-time decay of subtle anti-flail fatigue (~0.5s pause resets combo cleanly!)
+    if (LastFatigueUpdateTime > 0.0 && Now > LastFatigueUpdateTime)
+        RealDt = FClamp(Now - LastFatigueUpdateTime, 0.0, 0.25);
+    else
+        RealDt = 0.016;
+    LastFatigueUpdateTime = Now;
+    SwingFatigue = FMax(0.0, SwingFatigue - RealDt * 0.38);
+
     bMotionSampled = True; LastMotionSerial = R.Tracking.InputSerial; LastMotionTime = Now;
 
     if (!bIsOffhand && VSize(GripPos - R.DockPosition(3)) < R.GetSlotRadius(3) * R.Tracking.UnitsPerMetre)
@@ -209,6 +296,7 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
 
     LocalTip = ((TipPos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
     LocalBase = ((BasePos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
+    LocalGrip = ((GripPos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
 
     if (!bMotionArmed)
     {
@@ -216,22 +304,60 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
         { bArmSettling = True; ArmPoint = LocalTip; ArmTime = Now; return; }
         if (Now - ArmTime < 0.12) return;
         bMotionArmed = True; Motion.ResetTracking();
+        GripOriginLocal = LocalGrip; LastOriginTimeSynced = -1.0;
+    }
+
+    // Track exact arm/hand origin synchronized to Motion.OriginTime so wrist flicks can't spoof arm swings!
+    if (!Motion.bValid || Abs(Motion.OriginTime - LastOriginTimeSynced) > 0.0001)
+    {
+        GripOriginLocal = LocalGrip;
+        LastOriginTimeSynced = Motion.OriginTime;
     }
 
     // Compensate for Zed-Time (Level.TimeDilation ~ 0.2) so VR swings stay responsive in real time!
     FireRateInterval = FMax(0.16, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
     Strike = Motion.Sample(LocalTip, Now, Level.TimeSeconds, FireRateInterval, LocalBase);
+    if (Abs(Motion.OriginTime - LastOriginTimeSynced) > 0.0001 && !Strike)
+    {
+        GripOriginLocal = LocalGrip;
+        LastOriginTimeSynced = Motion.OriginTime;
+    }
     SwingSpeed = Motion.Speed * FMax(0.4, SpeedMul);
+
+    bDualActiveNow = bIsOffhand || (R.DualMelee != None && R.DualMelee.bDualActive);
+    WeaponWt = Vis.MeleeWeight;
+    if (!Vis.bMeleeCalibrated) WeaponWt = M.Weight;
 
     if (Strike)
     {
         SwingCount++;
         HitPawnsCount = 0;
         WindowUntil = Now + 0.20;
-        // Two-handed grip OR high-speed chop triggers heavy alt-fire decapitation strike!
-        bHeavySwing = (HeavyMode != None) && (bTwoHandedBonus || SwingSpeed >= 3.4);
-        UseMode = LightMode;
-        if (bHeavySwing) UseMode = HeavyMode;
+        LastHandTravelM = VSize(LocalGrip - GripOriginLocal);
+        LastTipTravelM = Motion.LastStrikeTipDist;
+        LastSwingQuality = ComputeSwingSpeedDamageScale(SwingSpeed, LastHandTravelM, LastTipTravelM);
+
+        // True Heavy Chop requires real arm commitment (no wrist-flick or heavy dual-wield stun spam!)
+        bHeavySwing = (HeavyMode != None)
+            && QualifiesForHeavyChop(WeaponWt, SwingSpeed, LastHandTravelM, LastTipTravelM, bTwoHandedBonus, bDualActiveNow, SwingFatigue);
+
+        if (bHeavySwing)
+        {
+            // Enforce stock KF1 HeavyMode.FireRate cooldown on heavy decap/stun chops!
+            HeavyFireInterval = FMax(FireRateInterval, HeavyMode.default.FireRate / FMax(0.2, HeavyMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
+            Motion.ExtendCooldown(Level.TimeSeconds, HeavyFireInterval);
+            SwingFatigue = FMin(2.0, SwingFatigue + 0.30);
+            MaxCleaveTargets = 3;
+            UseMode = HeavyMode;
+        }
+        else
+        {
+            SwingFatigue = FMin(2.0, SwingFatigue + 0.24);
+            if (bTwoHandedBonus) MaxCleaveTargets = 3;
+            else MaxCleaveTargets = 2;
+            UseMode = LightMode;
+        }
+
         if (UseMode.FireSound != None)
             M.PlayOwnedSound(UseMode.FireSound, SLOT_Interact, FClamp(UseMode.TransientSoundVolume, 0.3, 1.2), , UseMode.TransientSoundRadius, , False);
         StartTip = Motion.SweepFrom; StartBase = Motion.SweepBase; SweepSeconds = Motion.SweepSeconds;
@@ -242,12 +368,12 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
         if (Now < WindowUntil && !Motion.ContactEligible()) WindowUntil = 0;
     }
 
-    // Multi-Zed cleave arc: allow up to 3 distinct Zeds to be struck cleanly across one swing window!
-    if ((Strike || Motion.ContactEligible()) && Now < WindowUntil && HitPawnsCount < 3)
+    // Multi-Zed cleave arc (2 Zeds 1H / 3 Zeds 2H or heavy, with progressive cleave damage falloff!)
+    if ((Strike || Motion.ContactEligible()) && Now < WindowUntil && HitPawnsCount < MaxCleaveTargets)
     {
         UseMode = LightMode;
         if (bHeavySwing && HeavyMode != None) UseMode = HeavyMode;
-        if (PerformSweep(M, Vis, UseMode, bIsOffhand, bTwoHandedBonus,
+        if (PerformSweep(M, Vis, UseMode, bIsOffhand, bTwoHandedBonus, bDualActiveNow, WeaponWt,
             R.PC.Pawn.Location + ((StartTip * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation), TipPos,
             R.PC.Pawn.Location + ((StartBase * R.Tracking.UnitsPerMetre) >> R.Tracking.BodyRotation), BasePos,
             GripPos, SweepSeconds))
@@ -257,7 +383,7 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     }
 }
 
-function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode, bool bIsOffhand, bool bTwoHandedBonus,
+function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode, bool bIsOffhand, bool bTwoHandedBonus, bool bDualActiveNow, float WeaponWt,
     vector FromTip, vector ToTip, vector FromBase, vector ToBase, vector Grip, float Seconds)
 {
     local Pawn Inst, HitPawn;
@@ -266,9 +392,9 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     local vector Pos, HitNorm, OccPos, OccNorm, TraceFrom, TraceTo, Extent, Dir, BoneWorldPos;
     local name HitBone;
     local byte HeadFlag;
-    local int Intervals, Idx, Dmg;
-    local float LenM, ContactR;
-    local bool Backstab, bHeadHit, bWasAlive, bDirectHeadCol;
+    local int Intervals, Idx, Dmg, CleaveOrder;
+    local float LenM, ContactR, StanceMul, EdgeMul, CleaveMul, FatigueMul, TotalMul, HitStopDur;
+    local bool Backstab, bHeadHit, bWasAlive, bDirectHeadCol, bCleanCut;
 
     Inst = Rig.PC.Pawn;
     if (Inst == None || Mode == None || !(Seconds > 0 && Seconds <= 1.0)) return False;
@@ -308,16 +434,26 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
 
     HitPawn = Pawn(Hit);
     if (HitPawn != None && AlreadyHitThisSwing(HitPawn)) return False;
+    CleaveOrder = HitPawnsCount;
     if (HitPawn != None) RecordHitPawn(HitPawn);
     else WindowUntil = 0; // Solid wall hit ends the swing arc
 
     Zed = KFMonster(Hit);
-    Dmg = Mode.MeleeDamage;
     if (VSize(Dir) < 0.1) Dir = Normal(ToTip - FromTip);
     if (VSize(Dir) < 0.1) Dir = vector(Rig.AimRotation);
 
+    // Cohesive physical melee balance:
+    //  Swing speed + arm arc * 1H/2H/Dual stance * UKX blade edge alignment * cleave falloff * anti-flail fatigue!
+    StanceMul  = ComputeStanceDamageScale(WeaponWt, bTwoHandedBonus, bDualActiveNow);
+    EdgeMul    = ComputeEdgeAlignmentScale(Dir, Vis.GetMeleeFlatWorldNormal(), Vis.bMeleeBlunt);
+    CleaveMul  = ComputeCleaveFalloff(CleaveOrder);
+    FatigueMul = ComputeSwingFatigueScale(SwingFatigue);
+    TotalMul   = FClamp(LastSwingQuality * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.22, 1.25);
+    bCleanCut  = (EdgeMul >= 0.72 && LastSwingQuality >= 0.58);
+
+    Dmg = Max(5, int(float(Mode.MeleeDamage) * TotalMul + 0.5));
     Backstab = HitPawn != None && Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
-    if (Backstab) Dmg *= 2;
+    if (Backstab) Dmg = int(float(Dmg) * 1.75);
 
     HitBone = '';
     BoneWorldPos = Pos;
@@ -339,9 +475,9 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
             HitBone = FindClosestMeleeHitBone(Zed, ToBase, ToTip, Pos, BoneWorldPos, HeadFlag);
             bHeadHit = (HeadFlag != 0);
         }
-        // Accurate physical VR head cleave receives authentic Berserker headshot impact!
-        if (bHeadHit && !Zed.bDecapitated)
-            Dmg = int(float(Dmg) * 1.45);
+        // Clean cutting-edge head strikes earn Berserker headshot impact; flat slaps/wrist flicks do not!
+        if (bHeadHit && bCleanCut && !Zed.bDecapitated)
+            Dmg = int(float(Dmg) * 1.35);
     }
 
     if (Level.NetMode == NM_Client)
@@ -352,13 +488,13 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     else
     {
         // Pass exact matched bone world position + strong directional swing momentum!
-        Hit.TakeDamage(Dmg, Inst, BoneWorldPos, Dir * 14000.0, Mode.hitDamageClass);
+        Hit.TakeDamage(Dmg, Inst, BoneWorldPos, Dir * (10000.0 + 4000.0 * TotalMul), Mode.hitDamageClass);
 
-        // Directional Killing-Blow Gibbing & Decapitation (head, arms, legs fly in YOUR swing direction!)
+        // Directional Killing-Blow Gibbing & Decapitation (only on real clean cuts, never flat slaps!)
         if (Zed != None && bWasAlive && Zed.Health <= 0 && !Zed.bDeleteMe)
         {
             Zed.TearOffMomentum = Dir * 420.0;
-            if (!class'GameInfo'.static.UseLowGore())
+            if (bCleanCut && !class'GameInfo'.static.UseLowGore())
             {
                 if (bHeadHit && !Zed.bDecapitated)
                     Zed.RemoveHead();
@@ -370,27 +506,42 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         }
     }
 
-    // Play fleshy hit sound & turn the VR blade bloody on Zed hit!
+    // Physical Hit-Stop ("Blade Bite") on Zed contact: brief visual freeze makes hits feel weighty & kills sawing!
+    if (HitPawn != None && Rig.DualMelee != None)
+    {
+        if (!bCleanCut) HitStopDur = 0.024;
+        else if (bHeavySwing) HitStopDur = FClamp(0.048 + WeaponWt * 0.0035, 0.048, 0.068);
+        else HitStopDur = FClamp(0.032 + WeaponWt * 0.0025, 0.032, 0.048);
+        Rig.DualMelee.TriggerHitStop(bIsOffhand, HitStopDur);
+    }
+
+    // Play fleshy hit sound & turn the VR blade bloody on clean Zed cuts!
     if (HitPawn != None)
     {
         if (Mode.MeleeHitSounds.Length > 0)
-            M.PlayOwnedSound(Mode.MeleeHitSounds[Rand(Mode.MeleeHitSounds.Length)], SLOT_None, Mode.MeleeHitVolume, , 120.0);
-        if (M.BloodyMaterial != None && Vis != None && M.BloodSkinSwitchArray >= 0 && M.BloodSkinSwitchArray < Vis.Skins.Length)
+            M.PlayOwnedSound(Mode.MeleeHitSounds[Rand(Mode.MeleeHitSounds.Length)], SLOT_None, Mode.MeleeHitVolume * FClamp(EdgeMul, 0.55, 1.0), , 120.0);
+        if (bCleanCut && M.BloodyMaterial != None && Vis != None && M.BloodSkinSwitchArray >= 0 && M.BloodSkinSwitchArray < Vis.Skins.Length)
             Vis.Skins[M.BloodSkinSwitchArray] = M.BloodyMaterial;
     }
 
-    // Directional per-hand haptics (offhand strike pulses offhand, dominant pulses dominant, 2H pulses both!)
-    if (bHeavySwing)
+    // Directional per-hand haptics scaled by swing quality & edge bite!
+    if (bHeavySwing && bCleanCut)
     {
-        if (bTwoHandedBonus) { Rig.PulseLeft(0.75, 52); Rig.PulseRight(0.78, 56); }
-        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.78, 55);
-        else Rig.PulseRight(0.78, 55);
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.78, 54); Rig.PulseRight(0.82, 58); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.80, 56);
+        else Rig.PulseRight(0.80, 56);
+    }
+    else if (!bCleanCut)
+    {
+        // Dull blunt slap feedback so the player immediately feels flat-of-blade contact!
+        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 18);
+        else Rig.PulseRight(0.24, 18);
     }
     else
     {
-        if (bTwoHandedBonus) { Rig.PulseLeft(0.45, 32); Rig.PulseRight(0.50, 36); }
-        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.50, 34);
-        else Rig.PulseRight(0.50, 34);
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.46, 32); Rig.PulseRight(0.52, 36); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.52, 34);
+        else Rig.PulseRight(0.52, 34);
     }
     return True;
 }

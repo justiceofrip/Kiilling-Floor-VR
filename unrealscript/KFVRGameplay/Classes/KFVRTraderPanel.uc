@@ -622,6 +622,13 @@ function class<KFVeterancyTypes> Veteran()
     return Vet;
 }
 
+static function int DualMeleeSecondCopyPrice(float BasePrice)
+{
+    if (BasePrice <= 0.0) return 0;
+    // 30% discount on buying a 2nd melee copy to match the incremental dual-wield damage tradeoff!
+    return Max(1, int(BasePrice * 0.70 + 0.5));
+}
+
 function float WeaponPrice(class<KFWeapon> Kind)
 {
     local class<KFWeaponPickup> P;
@@ -811,7 +818,7 @@ function Snapshot()
                     else
                     {
                         P = class<KFWeaponPickup>(Kind.default.PickupClass);
-                        Price = WeaponPrice(Kind);
+                        Price = float(DualMeleeSecondCopyPrice(WeaponPrice(Kind)));
                         RowDualMeleePrice[I] = int(Price);
                         if (P != None && (bFree || DisplayedCash >= Price) && Customer.CanCarry(P.default.Weight))
                             RowDualMeleeSub[I] = 1;
@@ -877,7 +884,7 @@ function Snapshot()
     else if (HoverRow >= 0 && HoverRow < 5 && RowDualMeleeSub[HoverRow] == 1 && HoverSubAction == 1)
     {
         if (bFree) HighlightLine = "TRIGGER: EQUIP 2ND COPY FOR DUAL WIELD MELEE (FREE)";
-        else HighlightLine = "TRIGGER: BUY 2ND COPY FOR DUAL WIELD MELEE (" $ RowDualMeleePrice[HoverRow] $ ")";
+        else HighlightLine = "TRIGGER: BUY 2ND COPY FOR DUAL WIELD (-30%: " $ RowDualMeleePrice[HoverRow] $ ")";
     }
     else if (HoverRow >= 0 && HoverRow < 5 && RowDualMeleeSub[HoverRow] == 2 && HoverSubAction == 1)
     {
@@ -1082,7 +1089,7 @@ function ExecuteRow(int Row)
             if (RowDualMeleeSub[Row] == 1 && HoverSubAction == 1 && Rig != None)
             {
                 P = class<KFWeaponPickup>(Kind.default.PickupClass);
-                LastPrice = WeaponPrice(Kind);
+                LastPrice = float(DualMeleeSecondCopyPrice(WeaponPrice(Kind)));
                 if (P == None || (!IsFreeHubMode() && Customer.PlayerReplicationInfo.Score < LastPrice) || !Customer.CanCarry(P.default.Weight))
                 {
                     RejectedCount++;

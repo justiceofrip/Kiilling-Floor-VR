@@ -3,10 +3,18 @@ class KFVRMeleeState extends Object;
 var vector Last,Origin,StrikeTip,Direction,Previous,SweepFrom;
 var vector LastBase,OriginBase,PreviousBase,SweepBase;
 // LastTime is controller time; NextStrike is game time and survives tracking resets.
-var float LastTime,NextStrike,Speed,OriginTime,StepSeconds,SweepSeconds;
+var float LastTime,NextStrike,Speed,OriginTime,StepSeconds,SweepSeconds,LastStrikeTipDist,LastStrikeBaseDist;
 var bool bValid,bLocked,bMoved;
 var int Strikes,RejectedJumps;
-function ResetTracking() { bValid=False; bLocked=False; bMoved=False; Speed=0; StepSeconds=0; SweepSeconds=0; }
+function ResetTracking() { bValid=False; bLocked=False; bMoved=False; Speed=0; StepSeconds=0; SweepSeconds=0; LastStrikeTipDist=0; LastStrikeBaseDist=0; }
+// Allow heavy chops to enforce HeavyMode.FireRate without altering light-swing Sample() gating.
+function ExtendCooldown(float GameNow, float Cooldown)
+{
+    local float Target;
+    if (!(Cooldown > 0 && Cooldown <= 60)) return;
+    Target = GameNow + FMax(0.2, Cooldown);
+    if (Target > NextStrike) NextStrike = Target;
+}
 // Retraction or a stopped hand cannot use an earlier miss window to damage.
 function bool ContactEligible()
 {
@@ -49,5 +57,6 @@ function bool Sample(vector Point,float SourceNow,float GameNow,float Cooldown,o
     if (!class'KFVRMeleeGeometry'.static.MovingContact(Origin,Point,SourceNow-OriginTime,1,1.2))
     { Origin=Point; OriginBase=Base; OriginTime=SourceNow; return False; }
     SweepFrom=Origin; SweepBase=OriginBase; SweepSeconds=SourceNow-OriginTime; StrikeTip=Point; Direction=Stroke/Distance;
+    LastStrikeTipDist=Distance; LastStrikeBaseDist=VSize(Base-OriginBase);
     bLocked=True; NextStrike=GameNow+FMax(0.2,Cooldown); Strikes++; return True;
 }

@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.48-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.48-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.49-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.49-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -893,6 +893,36 @@ function int Main(string Parms)
         && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, -100.0, 30.0, 300.0, True) > 4.0
         && class'KFVRDualMeleeControl'.static.ClampMeleeSlide(120.0, -100.0, 65.0) == 65.0,
         "Dual melee CoG inertia & tip-sag stay strictly 0 for normal 1H/2H, light blades, and choked-up CoG grip, engaging cleanly at pommel on heavy duals");
+
+    // 38. v0.2.49: Physical melee anti-spam balance (swing-speed + arm-travel scaling, 1H vs 2H vs Dual scaling,
+    // UKX blade edge alignment, cleave falloff, subtle anti-flail fatigue, Heavy Chop gate, 30% dual trader discount)
+    Check(class'KFVRPhysicalMelee'.static.ComputeSwingSpeedDamageScale(1.8, 0.03, 0.24) < 0.50
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeSwingSpeedDamageScale(2.6, 0.24, 0.50) - 1.00) < 0.02
+        && class'KFVRPhysicalMelee'.static.ComputeSwingSpeedDamageScale(4.4, 0.35, 0.75) > 1.10,
+        "Swing-speed + arm-travel scaling caps wrist-flick waggle (<0.50x) while rewarding fast committed swings up to 1.12x");
+    Check(Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(5.0, True, False) - 1.08) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(5.0, False, False) - 0.82) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(5.0, False, True) - 0.70) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(3.0, True, False) - 1.15) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(3.0, False, False) - 1.00) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeStanceDamageScale(3.0, False, True) - 0.78) < 0.01,
+        "1H vs 2H vs Dual stance scaling rewards 2H grips on heavy/agile weapons and balances dual-wield DPS cleanly");
+    Check(class'KFVRPhysicalMelee'.static.ComputeEdgeAlignmentScale(vect(1, 0, 0), vect(0, 1, 0), False) == 1.0
+        && class'KFVRPhysicalMelee'.static.ComputeEdgeAlignmentScale(vect(0, 1, 0), vect(0, 1, 0), False) <= 0.43
+        && class'KFVRPhysicalMelee'.static.ComputeEdgeAlignmentScale(vect(0, 1, 0), vect(0, 1, 0), True) == 1.0
+        && class'KFVRPhysicalMelee'.static.ComputeCleaveFalloff(0) == 1.0
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeCleaveFalloff(1) - 0.58) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.ComputeCleaveFalloff(2) - 0.32) < 0.01,
+        "Blade edge alignment gives 1.0x for edge cuts & blunt pipes, <=0.43x for flat slaps, and progressive cleave falloff");
+    Check(class'KFVRPhysicalMelee'.static.ComputeSwingFatigueScale(0.50) == 1.0
+        && class'KFVRPhysicalMelee'.static.ComputeSwingFatigueScale(1.60) <= 0.66
+        && class'KFVRPhysicalMelee'.static.QualifiesForHeavyChop(5.0, 2.5, 0.20, 0.45, True, False, 0.2)
+        && !class'KFVRPhysicalMelee'.static.QualifiesForHeavyChop(5.0, 3.8, 0.05, 0.45, True, False, 0.2)
+        && !class'KFVRPhysicalMelee'.static.QualifiesForHeavyChop(5.0, 4.0, 0.30, 0.60, False, True, 0.2)
+        && class'KFVRPhysicalMelee'.static.QualifiesForHeavyChop(5.0, 3.8, 0.28, 0.55, False, False, 0.2)
+        && class'KFVRTraderPanel'.static.DualMeleeSecondCopyPrice(500.0) == 350
+        && class'KFVRTraderPanel'.static.DualMeleeSecondCopyPrice(1000.0) == 700,
+        "Anti-flail fatigue, Heavy Chop commitment gate, and 30% dual melee Trader discount all resolve accurately");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;
