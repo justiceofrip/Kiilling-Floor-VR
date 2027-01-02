@@ -695,8 +695,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.60-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.60-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.61-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.61-preview version tag resolve cleanly");
 
     // 34. v0.2.44 -> v0.2.55: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Unlocked Crossplay Host/Join MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -876,15 +876,15 @@ function int Main(string Parms)
         && Abs(class'KFVRPhysicalMelee'.static.PointToSegmentDist(vect(5, 3, 0), vect(0, 0, 0), vect(10, 0, 0)) - 3.0) < 0.01
         && Abs(class'KFVRPhysicalMelee'.static.PointToSegmentDist(vect(-4, 3, 0), vect(0, 0, 0), vect(10, 0, 0)) - 5.0) < 0.01,
         "AlignAxisPreservingTwist maps local shaft Z cleanly onto target world vector and PointToSegmentDist matches exact geometry");
-    Check(class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Axe')
-        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Katana')
+    Check(!class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Axe')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Katana')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'ClaymoreSword')
-        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Machete')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Machete')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Knife')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Chainsaw')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Syringe')
         && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Single'),
-        "CanDualWieldMeleeClass enables buyable 2nd copies for melee weapons while excluding Claymore, Knife, Chainsaw, tools & guns");
+        "Dual-wielding melee is cleanly disabled across all weapon classes (zero phantom offhand knife grabs)");
     Check(class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, -100.0, 30.0, 300.0, False) == 0.0
         && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, -100.0, 30.0, 300.0, False) == 0.0
         && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(3.0, -34.0, 30.0, 300.0, True) == 0.0
@@ -979,17 +979,19 @@ function int Main(string Parms)
     Check(Abs(FragLoc.X - 4.4) < 0.1 && Abs(FragLoc.Y - 1.2) < 0.1 && Abs(FragLoc.Z - 0.9) < 0.1,
         "Offhand Syringe PoseOffhandSyringe seats handle cleanly inside curled left-hand palm pocket (+8.8cm X, +2.4cm Y)");
 
-    // 42. v0.2.54: Stock-FireRate anti-waggle curve, wide Scythe/Claymore sweeping cleave, and KF font sanitizer
-    Check(class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(1.10, 1.20, 0.22, 0.45) == 1.00
-        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.25, 1.20, 0.22, 0.45) <= 0.13
+    // 42. v0.2.54 -> v0.2.61: Stock-FireRate anti-waggle curve (zero ghosting on fast real follow-up swings!),
+    // wide Scythe/Claymore sweeping cleave, and KF font sanitizer
+    Check(class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.95, 1.20, 0.16, 0.35) == 1.00
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.65, 1.20, 0.18, 0.40) >= 0.70
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.25, 1.20, 0.22, 0.45) <= 0.16
         && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(1.50, 1.20, 0.04, 0.10) <= 0.15
-        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.20, 0.67, 0.05, 0.12) <= 0.12
-        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.62, 0.67, 0.20, 0.36) == 1.00
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.20, 0.67, 0.05, 0.12) <= 0.15
+        && class'KFVRPhysicalMelee'.static.ComputeAntiWaggleScale(0.55, 0.67, 0.16, 0.32) == 1.00
         && Abs(class'KFVRPhysicalMelee'.static.ComputeWideCleaveFalloff(1, True) - 0.82) < 0.01
         && Abs(class'KFVRPhysicalMelee'.static.ComputeWideCleaveFalloff(4, True) - 0.45) < 0.01
         && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B / [C]", True) == "A + B -  C "
         && class'KFVRStatusDisplay'.static.SanitizeKFText("A & B", False) == "A + B",
-        "Stock-FireRate anti-waggle caps rapid wrist-waggling to <=14%, wide sweep cleave scales 5 Zeds, and KF font sanitizer strips broken glyphs");
+        "Stock-FireRate anti-waggle rewards full/follow-up arm swings while capping wrist-waggle <=15%, and KF font sanitizer strips broken glyphs");
 
     // 43. v0.2.55 -> v0.2.56: Split tiny KFVRNetCrossplay.u (~80 KB auto-download for vanilla flat clients)
     // + Full Networked 3P VR IK (30 fingers, spine lean, converged aim, ServerPackages)

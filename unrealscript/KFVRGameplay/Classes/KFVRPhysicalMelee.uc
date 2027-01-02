@@ -43,13 +43,13 @@ static function float ComputeCadenceDamageScale(float ElapsedSec, float NominalF
     return FClamp(ElapsedSec / NominalFireRate, 0.42, 1.0);
 }
 
-// True stock-FireRate Anti-Waggle Power Curve (preserves 100% instant continuous contact feel while
-// killing Wiimote wrist-waggling dead!):
-//  - Committed swing at/past ~85% of the weapon's real KF1 FireRate (0.67s Katana, 1.10s Axe, 1.20s Scythe)
-//    with real arm travel (>=16 cm hand / >=30 cm tip): 1.00x full lethal KF1 power, gore, decap & stuns!
-//  - Rapid waggling before half the swing timer (<55%) OR tiny wrist twitches (<8 cm hand & <18 cm tip):
-//    still connects physically (zero ghost pass-throughs!) but drops to 10%-14% dull glancing chip damage,
-//    no headshot multiplier, no decap, no heavy stun!
+// Fair Stock-FireRate Anti-Waggle Power Curve (100% reliable real VR swings + kills Wiimote waggling!):
+//  - Committed arm swing (Hand >= 12 cm OR Tip >= 26 cm) at/past 75% of real KF1 FireRate:
+//      1.00x full lethal KF1 power, gore, decap & stuns!
+//  - Fast committed follow-up swing (40%-75% of FireRate) WITH real arm travel:
+//      smooth 0.55x..1.00x solid connecting slash (real damage, real blood, real haptics — NEVER ghosts!).
+//  - Rapid spam (<40% of FireRate) OR tiny wrist twitches (<7 cm hand AND <18 cm tip):
+//      drops cleanly to 12%-15% weak glancing chip taps (no decap, no heavy stun) so waggling can't cheese DPS!
 static function float ComputeAntiWaggleScale(float SwingElapsedSec, float NominalFireRate, float HandTravelM, float TipTravelM)
 {
     local float TimeRatio, TimeMul, HandRatio, TipRatio, ArcMul;
@@ -58,26 +58,26 @@ static function float ComputeAntiWaggleScale(float SwingElapsedSec, float Nomina
     else
     {
         TimeRatio = SwingElapsedSec / NominalFireRate;
-        if (TimeRatio >= 0.85) TimeMul = 1.0;
-        else if (TimeRatio >= 0.55) TimeMul = 0.28 + 0.72 * ((TimeRatio - 0.55) / 0.30);
-        else TimeMul = 0.12;
+        if (TimeRatio >= 0.75) TimeMul = 1.0;
+        else if (TimeRatio >= 0.40) TimeMul = 0.55 + 0.45 * ((TimeRatio - 0.40) / 0.35);
+        else TimeMul = 0.14;
     }
 
-    if (HandTravelM >= 0.16 && TipTravelM >= 0.30)
+    if (HandTravelM >= 0.12 || TipTravelM >= 0.26)
     {
         ArcMul = 1.0;
     }
-    else if (HandTravelM < 0.08 && TipTravelM < 0.18)
+    else if (HandTravelM < 0.07 && TipTravelM < 0.18)
     {
         ArcMul = 0.14;
     }
     else
     {
-        HandRatio = FClamp((HandTravelM - 0.08) / 0.08, 0.0, 1.0);
-        TipRatio  = FClamp((TipTravelM - 0.18) / 0.12, 0.0, 1.0);
-        ArcMul = 0.14 + 0.86 * FMax(HandRatio * 0.75 + TipRatio * 0.25, FMin(HandRatio, TipRatio));
+        HandRatio = FClamp((HandTravelM - 0.07) / 0.05, 0.0, 1.0);
+        TipRatio  = FClamp((TipTravelM - 0.18) / 0.08, 0.0, 1.0);
+        ArcMul = 0.14 + 0.86 * FMax(HandRatio, TipRatio);
     }
-    return FClamp(TimeMul * ArcMul, 0.10, 1.0);
+    return FClamp(TimeMul * ArcMul, 0.12, 1.0);
 }
 
 // Per-weapon max cleave targets per single committed sweeping arc (matches KF1 WideDamageMinHitAngle roles!):
@@ -365,8 +365,13 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     if (bIsOffhand) GripPos = R.OffhandPosition();
     else GripPos = R.DominantHandPosition();
 
-    // Use the EXACT calibrated UKX cutting blade segment (Base -> Tip)
-    if (Vis.bMeleeCalibrated)
+    // Use the EXACT calibrated UKX cutting blade segment from the UNFROZEN live physical hand pose
+    // so visual Hit-Stop ("Blade Bite") NEVER freezes swing velocity or drops follow-through cleaves!
+    if (!bIsOffhand && R.DualMelee != None && R.DualMelee.GetLiveBladeSegment(Vis, BasePos, TipPos))
+    {
+        // Live unfrozen physical blade segment populated directly from DualMelee
+    }
+    else if (Vis.bMeleeCalibrated)
     {
         Vis.GetMeleeBladeWorldSegment(BasePos, TipPos);
     }
@@ -390,9 +395,6 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
 
     bMotionSampled = True; LastMotionSerial = R.Tracking.InputSerial; LastMotionTime = Now;
 
-    if (!bIsOffhand && VSize(GripPos - R.DockPosition(3)) < R.GetSlotRadius(3) * R.Tracking.UnitsPerMetre)
-    { ResetMotion(); return; }
-
     LightMode = KFMeleeFire(M.GetFireMode(0));
     HeavyMode = KFMeleeFire(M.GetFireMode(1));
     if (LightMode == None) return;
@@ -401,14 +403,19 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
     LocalBase = ((BasePos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
     LocalGrip = ((GripPos - R.PC.Pawn.Location) << R.Tracking.BodyRotation) / R.Tracking.UnitsPerMetre;
 
-    // Brief 0.10s settling guard only on fresh equip/unholster so weapon spawn doesn't swing!
+    // Brief 0.12s flat equip guard ONLY on fresh weapon draw (NEVER requires freezing the tip still
+    // and NEVER disarms when winding up overhead near the back holster!).
     if (!bMotionArmed)
     {
-        if (!bArmSettling || VSize(LocalTip - ArmPoint) > 0.045)
-        { bArmSettling = True; ArmPoint = LocalTip; ArmTime = Now; return; }
-        if (Now - ArmTime < 0.09) return;
+        if (!bArmSettling) { bArmSettling = True; ArmTime = Now; }
+        PrevLocalTip = LocalTip; PrevLocalBase = LocalBase; PrevLocalGrip = LocalGrip;
+        if (Now - ArmTime < 0.12) return;
         bMotionArmed = True;
-        bPrevSampleValid = False;
+        bPrevSampleValid = True;
+        StrokeTipOrigin = LocalTip; StrokeGripOrigin = LocalGrip;
+        PeakStrokeSpeed = 0.0; StrokeTipTravelM = 0.0; StrokeHandTravelM = 0.0;
+        SlowHoldTime = 0.0; LiveSwingDir = vect(0, 0, 0); StrokeCleaveCount = 0;
+        return;
     }
 
     if (!bPrevSampleValid || StepDt > 0.15)
@@ -423,23 +430,27 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
 
     StepVec = LocalTip - PrevLocalTip;
     RawTipSpeed = VSize(StepVec) / FMax(0.002, StepDt);
-    // Reject OpenXR tracking teleports (>16 m/s)
-    if (RawTipSpeed > 16.0)
+    // Reject genuine OpenXR tracking teleports (>28 m/s; hard athletic Scythe/Claymore swings reach 16-22 m/s!)
+    if (RawTipSpeed > 28.0)
     {
         PrevLocalTip = LocalTip; PrevLocalBase = LocalBase; PrevLocalGrip = LocalGrip;
         StrokeTipOrigin = LocalTip; StrokeGripOrigin = LocalGrip;
         PeakStrokeSpeed = 0.0; StrokeTipTravelM = 0.0; StrokeHandTravelM = 0.0;
+        SlowHoldTime = 0.0;
         LiveSwingDir = vect(0, 0, 0); StrokeCleaveCount = 0;
         return;
     }
 
     SwingSpeed = RawTipSpeed * FMax(0.45, SpeedMul);
 
-    // Continuous B&S stroke tracker: resets smoothly on pause or swing-direction change,
-    // NEVER locks out valid follow-up swings or cuts off curved arcs!
-    bReversedOrStopped = (RawTipSpeed < 0.60);
-    if (!bReversedOrStopped && VSize(StepVec) > 0.003 && VSize(LiveSwingDir) > 0.1
-        && (Normal(StepVec) dot LiveSwingDir) < 0.25)
+    // Continuous B&S arc tracker: ONLY resets on a sustained pause (>=60ms <0.45 m/s) or TRUE
+    // back-and-forth reversal (>105 deg, dot < -0.25) — NEVER wipes curved 120-160 deg horizontal slashes!
+    if (RawTipSpeed < 0.45) SlowHoldTime += RealDt;
+    else SlowHoldTime = 0.0;
+
+    bReversedOrStopped = (SlowHoldTime >= 0.06);
+    if (!bReversedOrStopped && VSize(StepVec) > 0.005 && VSize(LiveSwingDir) > 0.1
+        && (Normal(StepVec) dot LiveSwingDir) < -0.25)
     {
         bReversedOrStopped = True;
     }
@@ -460,20 +471,21 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
         if (VSize(StepVec) > 0.002)
         {
             if (VSize(LiveSwingDir) < 0.1) LiveSwingDir = Normal(StepVec);
-            else LiveSwingDir = Normal(LiveSwingDir * 0.50 + Normal(StepVec) * 0.50);
+            else LiveSwingDir = Normal(LiveSwingDir * 0.45 + Normal(StepVec) * 0.55);
         }
         if (SwingSpeed > PeakStrokeSpeed) PeakStrokeSpeed = SwingSpeed;
-        StrokeTipTravelM = FMax(StrokeTipTravelM, VSize(LocalTip - StrokeTipOrigin));
-        StrokeHandTravelM = FMax(StrokeHandTravelM, VSize(LocalGrip - StrokeGripOrigin));
+        // Accumulate true curved arc length rather than chord distance so wide horizontal sweeps stay full power!
+        StrokeTipTravelM = FMin(2.0, StrokeTipTravelM + VSize(StepVec));
+        StrokeHandTravelM = FMin(1.2, StrokeHandTravelM + VSize(LocalGrip - PrevLocalGrip));
     }
 
-    bDualActiveNow = bIsOffhand || (R.DualMelee != None && R.DualMelee.bDualActive);
+    bDualActiveNow = False;
     WeaponWt = Vis.MeleeWeight;
     if (!Vis.bMeleeCalibrated) WeaponWt = M.Weight;
 
     // Compensate nominal KF1 fire-rate interval for Zed-Time so VR swings stay crisp in real time!
     FireRateInterval = FMax(0.22, LightMode.default.FireRate / FMax(0.2, LightMode.GetFireSpeed())) * FClamp(Level.TimeDilation, 0.2, 1.0);
-    PerZedCd = FClamp(FireRateInterval * 0.55, 0.26, 0.55);
+    PerZedCd = FClamp(FireRateInterval * 0.48, 0.22, 0.48);
     MaxCleaveTargets = MaxCleaveForWeapon(M, bTwoHandedBonus);
 
     // Audible whoosh once per committed swing arc
@@ -487,10 +499,10 @@ function UpdateMelee(KFVRWeaponRig R, KFMeleeGun M, KFVRWeaponVisual Vis, bool b
             M.PlayOwnedSound(LightMode.FireSound, SLOT_Interact, FClamp(LightMode.TransientSoundVolume, 0.45, 1.2), , LightMode.TransientSoundRadius, , False);
     }
 
-    // Continuous physical blade contact: ANY deliberate blade motion (>= 0.90 m/s) is 100% solid!
+    // Continuous physical blade contact: ANY deliberate blade motion (>= 0.75 m/s) registers reliably!
     // One wide sweep cleaves up to MaxCleaveTargets (Scythe=5, Claymore/2H Axe=4, Katana=3) at the
-    // SAME locked swing power, while waggling inside the stock FireRate drops to dull 10%-14% taps!
-    if (SwingSpeed >= 0.90 && StrokeCleaveCount < MaxCleaveTargets)
+    // SAME locked swing power, while rapid wrist-waggling drops cleanly to glancing chip taps!
+    if (SwingSpeed >= 0.75 && StrokeCleaveCount < MaxCleaveTargets)
     {
         if (StrokeCleaveCount == 0)
         {
@@ -608,19 +620,15 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     Inst = Rig.PC.Pawn;
     if (Inst == None || Mode == None || !(Seconds > 0 && Seconds <= 1.0)) return False;
 
-    // Prevent reaching through solid walls
-    Blocker = Inst.Trace(OccPos, OccNorm, Grip, Rig.Tracking.HeadPosition, False);
-    if (Blocker != None) return False;
-
     // Wide axe/scythe heads extend laterally off the handle shaft -> wider physical sweep radius!
     if (M.IsA('Axe') || M.IsA('DwarfAxe') || M.IsA('Scythe'))
-        ContactR = 0.085;
+        ContactR = 0.088;
     else
-        ContactR = 0.072;
+        ContactR = 0.076;
     LenM = FMax(VSize(FromTip - FromBase), VSize(ToTip - ToBase)) / Rig.Tracking.UnitsPerMetre;
     Intervals = Clamp(class'KFVRMeleeGeometry'.static.TraceIntervals(LenM, ContactR), 4, 18);
     Extent = vect(1, 1, 1) * (ContactR * Rig.Tracking.UnitsPerMetre);
-    MinPtSpeed = 0.35; // Any moving segment of a swinging blade registers reliably!
+    MinPtSpeed = 0.30; // Any moving segment of a swinging blade registers reliably!
 
     BestPawn = None; BestWorld = None; bBestPawnHeadCol = False;
 
@@ -641,7 +649,9 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         if (Pawn(Hit) != None)
         {
             if (AlreadyHitRecently(Pawn(Hit), Now, PerZedCd)) continue;
-            Blocker = Inst.Trace(OccPos, OccNorm, Pos, Grip, False);
+            // Verify clear world line-of-sight from eyes -> impact point (prevents slashing through closed
+            // doors/walls while NEVER cancelling wide corridor swings when your elbow brushes a pillar!).
+            Blocker = Inst.Trace(OccPos, OccNorm, Pos, Rig.Tracking.HeadPosition, False);
             if (Blocker != None && Blocker != Hit && !(Blocker.IsA('ExtendedZCollision') && Blocker.Base == Hit))
             {
                 if (BestWorld == None) { BestWorld = Blocker; BestWorldPos = OccPos; BestWorldNorm = OccNorm; BestWorldDir = Normal(TraceTo - TraceFrom); }
@@ -659,10 +669,12 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         }
     }
 
-    // Pass 2: Instantaneous blade-segment backup trace (catches Zeds lunging into your blade or close-range face hits!)
+    // Pass 2: Instantaneous blade-segment backup trace starting slightly behind Grip (catches point-blank
+    // Zeds hugging your torso or lunging directly into the blade!)
     if (BestPawn == None && VSize(ToTip - Grip) > 2.0)
     {
-        Hit = Inst.Trace(Pos, HitNorm, ToTip, Grip, True, Extent);
+        TraceFrom = Grip - Normal(ToTip - Grip) * 6.0;
+        Hit = Inst.Trace(Pos, HitNorm, ToTip, TraceFrom, True, Extent);
         if (Hit != None && Hit != Inst && Hit != M && !Hit.bDeleteMe)
         {
             bDirectHeadCol = False;
@@ -673,7 +685,7 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
             }
             if (Pawn(Hit) != None && Pawn(Hit).Health > 0 && !AlreadyHitRecently(Pawn(Hit), Now, PerZedCd))
             {
-                Blocker = Inst.Trace(OccPos, OccNorm, Pos, Grip, False);
+                Blocker = Inst.Trace(OccPos, OccNorm, Pos, Rig.Tracking.HeadPosition, False);
                 if (Blocker == None || Blocker == Hit || (Blocker.IsA('ExtendedZCollision') && Blocker.Base == Hit))
                 {
                     BestPawn = Hit; BestPawnPos = Pos; BestPawnNorm = HitNorm;
@@ -737,21 +749,20 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         }
         else
         {
-            // Non-stop rapid waggling pushes the commit timer slightly so shaking never sneaks a free proc,
-            // while pausing/winding up a real arm swing immediately restores 100% power!
-            LastSwingCommitTime = FMax(LastSwingCommitTime, Level.TimeSeconds - PerZedCd * 0.85);
-            SwingFatigue = FMin(2.0, SwingFatigue + 0.14);
+            // Never drag LastSwingCommitTime forward on a glancing tap (avoids anti-waggle death spirals
+            // where one slightly early swing penalized the next full committed slash!).
+            SwingFatigue = FMin(2.0, SwingFatigue + 0.12);
         }
     }
 
     // Cohesive physical melee balance:
-    //  Swing speed + arm arc * stock-FireRate anti-waggle * 1H/2H/Dual stance * UKX edge * wide cleave * fatigue!
+    //  Swing speed + arm arc * stock-FireRate anti-waggle * 1H/2H stance * UKX edge * wide cleave * fatigue!
     StanceMul  = ComputeStanceDamageScale(WeaponWt, bTwoHandedBonus, bDualActiveNow);
     EdgeMul    = ComputeEdgeAlignmentScale(Dir, Vis.GetMeleeFlatWorldNormal(), Vis.bMeleeBlunt);
     CleaveMul  = ComputeWideCleaveFalloff(CleaveOrder, M.IsA('Scythe') || M.IsA('ClaymoreSword') || (bTwoHandedBonus && (M.IsA('Axe') || M.IsA('DwarfAxe'))));
     FatigueMul = ComputeSwingFatigueScale(SwingFatigue);
-    TotalMul   = FClamp(LastSwingQuality * ActiveStrokePower * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.10, 1.25);
-    bCleanCut  = (ActiveStrokePower >= 0.45 && EdgeMul >= 0.72 && LastSwingQuality >= 0.50);
+    TotalMul   = FClamp(LastSwingQuality * ActiveStrokePower * StanceMul * EdgeMul * CleaveMul * FatigueMul, 0.12, 1.25);
+    bCleanCut  = (ActiveStrokePower >= 0.45 && EdgeMul >= 0.65 && LastSwingQuality >= 0.42);
 
     Dmg = Max(5, int(float(Mode.MeleeDamage) * TotalMul + 0.5));
     Backstab = Vehicle(Hit) == None && (Normal(Hit.Location - Inst.Location) dot vector(Hit.Rotation)) > 0;
@@ -823,9 +834,11 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
         }
     }
 
-    // Immediate unmistakable visual blood burst on real cuts (weak waggle taps don't spray gore!)
+    // Immediate unmistakable visual blood burst on real cuts (and subtle hit puff on glancing taps so contact is always visible!)
     if (bCleanCut)
         SpawnMeleeBloodSpray(BoneWorldPos, Dir, (bHeavySwing || bHeadHit), bKilledZed);
+    else if (Level.NetMode != NM_DedicatedServer && !class'GameInfo'.static.NoBlood() && !class'GameInfo'.static.UseLowGore())
+        Spawn(class'KFBloodPuff', , , BoneWorldPos, rotator(-Dir));
 
     // Physical Hit-Stop ("Blade Bite") on Zed contact: brief visual freeze makes hits feel weighty & kills sawing!
     if (Rig.DualMelee != None)
@@ -857,9 +870,10 @@ function bool PerformSweep(KFMeleeGun M, KFVRWeaponVisual Vis, KFMeleeFire Mode,
     }
     else if (!bCleanCut)
     {
-        // Dull light glancing tap so the player immediately feels it was a weak waggle / flat slap!
-        if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.24, 16);
-        else Rig.PulseRight(0.24, 16);
+        // Clear tactile glancing tap so the player immediately feels physical contact even on a weak waggle / flat slap!
+        if (bTwoHandedBonus) { Rig.PulseLeft(0.34, 22); Rig.PulseRight(0.38, 24); }
+        else if (bIsOffhand != Rig.bCfgLeftHanded) Rig.PulseLeft(0.38, 24);
+        else Rig.PulseRight(0.38, 24);
     }
     else
     {

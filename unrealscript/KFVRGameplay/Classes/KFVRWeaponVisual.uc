@@ -841,6 +841,34 @@ simulated function GetMeleeBladeWorldSegment(out vector OutBase, out vector OutT
     OutTip = Location + vector(Rotation) * 32.0;
 }
 
+// Compute the exact live physical blade segment directly from an unfrozen hand pose
+// so visual Hit-Stop ("Blade Bite") NEVER freezes swing velocity or causes post-freeze teleport spikes!
+simulated function GetMeleeBladeWorldSegmentAt(vector GripPosition, rotator GripRotation, float Units, float GripAlongModel, out vector OutBase, out vector OutTip)
+{
+    local vector SlideOffsetModel, X, Y, Z, SimLoc;
+    local rotator ModelRotation;
+    local float ScaleNow, StartAlong;
+    if (!bMeleeCalibrated || ModelUnitsPerMetre < 1.0)
+    {
+        GetMeleeBladeWorldSegment(OutBase, OutTip);
+        return;
+    }
+    ModelRotation = GripRotation;
+    if (bToolAligned)
+    {
+        GetAxes(GripRotation, X, Y, Z);
+        ModelRotation = OrthoRotation(X*ToolFrameX.X+Y*ToolFrameY.X+Z*ToolFrameZ.X,
+            X*ToolFrameX.Y+Y*ToolFrameY.Y+Z*ToolFrameZ.Y,
+            X*ToolFrameX.Z+Y*ToolFrameY.Z+Z*ToolFrameZ.Z);
+    }
+    ScaleNow = Units / ModelUnitsPerMetre;
+    SlideOffsetModel = MeleeShaftAxis * (FClamp(GripAlongModel, MeleeShaftMin, MeleeShaftMax) - MeleeDefaultGrip);
+    SimLoc = GripPosition - (((PalmLocal + SlideOffsetModel) * ScaleNow) >> ModelRotation);
+    StartAlong = FMax(MeleeShaftMax - 4.0, MeleeBladeStart - 16.0);
+    OutBase = SimLoc + (((MeleeShaftOrigin + MeleeShaftAxis * StartAlong) * ScaleNow) >> ModelRotation);
+    OutTip = SimLoc + (((MeleeShaftOrigin + MeleeShaftAxis * (MeleeBladeEnd + 10.0)) * ScaleNow) >> ModelRotation);
+}
+
 simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units, optional bool bSkipCal)
 {
     local coords Part,Base;

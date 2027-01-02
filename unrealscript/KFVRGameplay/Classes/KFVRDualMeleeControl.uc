@@ -46,22 +46,18 @@ var rotator SmoothedDomRot, SmoothedOffRot, LastOffhandAimRot;
 var bool bSmoothedDomInit, bSmoothedOffInit;
 var float LastDomSpeedMul;
 
-// Physical Hit-Stop ("Blade Bite") visual freeze on Zed contact (makes impacts meaty & stops sawing!)
+// Physical Hit-Stop ("Blade Bite") visual freeze on Zed contact (makes impacts meaty without blocking physics!)
 var float DomHitStopUntil, OffHitStopUntil;
-var vector DomHitStopPos, OffHitStopPos, LastDomPosePos, LastOffPosePos;
-var rotator DomHitStopRot, OffHitStopRot, LastDomPoseRot, LastOffPoseRot;
-var float DomHitStopGrip, OffHitStopGrip;
+var vector DomHitStopPos, OffHitStopPos, LastDomPosePos, LastOffPosePos, LiveDomPosePos;
+var rotator DomHitStopRot, OffHitStopRot, LastDomPoseRot, LastOffPoseRot, LiveDomPoseRot;
+var float DomHitStopGrip, OffHitStopGrip, LiveDomGripAlong;
+var bool bLiveDomPoseValid;
 
-// Weapons eligible for buying a 2nd copy in Trader for true Dual Melee (Dual Fire Axes, Dual Katanas, etc.)
-// ClaymoreSword is excluded: full 2H greatsword is far too large to dual-wield.
+// Dual-wielding melee is permanently disabled (prevents phantom offhand knife grabs when reaching
+// for chest Syringe / tools and keeps Berserker melee balanced around 1H & 2H single-weapon skill).
 static function bool CanDualWieldMeleeClass(class<KFWeapon> WClass)
 {
-    if (WClass == None || !ClassIsChildOf(WClass, class'KFMeleeGun')) return False;
-    if (ClassIsChildOf(WClass, class'ClaymoreSword')
-        || ClassIsChildOf(WClass, class'Knife') || ClassIsChildOf(WClass, class'Chainsaw')
-        || ClassIsChildOf(WClass, class'Syringe') || ClassIsChildOf(WClass, class'Welder'))
-        return False;
-    return True;
+    return False;
 }
 
 // Strict 2-Handed Melee Eligibility: ONLY long-haft / long-hilt melee weapons with physical room
@@ -211,11 +207,20 @@ function StowOffhandMelee()
     if (OffhandSwinger != None) OffhandSwinger.ResetMotion();
 }
 
+function bool GetLiveBladeSegment(KFVRWeaponVisual Vis, out vector OutBase, out vector OutTip)
+{
+    if (!bLiveDomPoseValid || Vis == None || !Vis.bMeleeCalibrated || Rig == None || Rig.Tracking.UnitsPerMetre < 1.0)
+        return False;
+    Vis.GetMeleeBladeWorldSegmentAt(LiveDomPosePos, LiveDomPoseRot, Rig.Tracking.UnitsPerMetre, LiveDomGripAlong, OutBase, OutTip);
+    return True;
+}
+
 function ResetAll()
 {
     bDomSliding = False;
     bTwoHandedMelee = False;
     bOff2HSliding = False;
+    bLiveDomPoseValid = False;
     DomHitStopUntil = 0.0;
     OffHitStopUntil = 0.0;
     StowOffhandMelee();
@@ -300,13 +305,13 @@ static function rotator BlendRotationWithSag(rotator CurRot, rotator TargetRot, 
 // Returns True if this controller took full ownership of posing Visual (and OffhandVisual if dual-wielding).
 function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator OutDomAimRot)
 {
-    local KFMeleeGun DomMelee, AltMelee;
+    local KFMeleeGun DomMelee;
     local vector DomPos, OffPos, CurShaft, ShaftMinW, ShaftMaxW, TargetShaft, BlendedShaft, AnchorOffPos, RawDiff, PerpOff;
     local vector HandDelta, SX, SY, SZ, DomUp, RawAxis;
     local rotator DomRot, OffRot, DesiredDomRot, DesiredOffRot, TwoHandTargetRot;
     local float Units, DomTrig, DomGrip, OffTrig, OffGrip, DistToShaft, ProjAlong, DeltaAlong, FollowR, SagDeg, SpeedMulDom, SpeedMulOff;
     local float MinHandGapModel, HandSepM, PivotW, HandSign;
-    local bool bOffTracked, bDomSlideNow, bOffSlideNow, bNearMeleeHolster, bOffHandBusy, bCanTwoHand;
+    local bool bOffTracked, bDomSlideNow, bOffSlideNow, bOffHandBusy, bCanTwoHand;
 
     Rig = R;
     if (R == None || R.bHolstered || R.Visual == None || !R.Visual.bMeleeCalibrated
@@ -330,31 +335,11 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         bTwoHandedMelee = False;
         bSmoothedDomInit = False;
         bSmoothedOffInit = False;
-        // Auto-draw Trader-bought twin copy when selecting that melee weapon!
-        if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
-        {
-            EquipOffhandMelee(DomMelee, True);
-            bOffhandAutoArmed = True;
-        }
-        else if (bOffhandIsBoughtTwin || (OffhandWeapon != None && OffhandWeapon == DomMelee))
-        {
-            StowOffhandMelee();
-        }
+        StowOffhandMelee();
     }
 
-    // Validate offhand weapon still belongs to player
-    if (bDualActive)
-    {
-        if (bOffhandIsBoughtTwin)
-        {
-            if (BoughtSecondMeleeClass == None || !ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
-                StowOffhandMelee();
-        }
-        else if (OffhandWeapon == None || OffhandWeapon.bDeleteMe || OffhandWeapon.Owner != R.PC.Pawn || OffhandWeapon == DomMelee)
-        {
-            StowOffhandMelee();
-        }
-    }
+    // Dual-wielding melee is permanently disabled; ensure offhand melee stays stowed.
+    if (bDualActive) StowOffhandMelee();
 
     DomPos = R.DominantHandPosition();
     DomRot = R.DominantHandRotation();
@@ -398,37 +383,10 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         bDomSliding = False;
     }
 
-    // 2. OFFHAND HOLSTER DRAW / STOW FOR DUAL-WIELDING MELEE!
-    if (bOffTracked && !bOffHandBusy && !bTwoHandedMelee)
-    {
-        if (OffGrip < 0.30) bOffHolsterGripArmed = True;
-        bNearMeleeHolster = (VSize(OffPos - R.DockPosition(3)) < R.GetSlotRadius(3) * Units)
-            || (VSize(OffPos - R.DockPosition(1)) < R.GetSlotRadius(1) * Units)
-            || R.IsInBackHolsterBox(R.WorldToTorsoLocalM(OffPos, R.Tracking.HeadPosition, R.GetTorsoRotation(), Units));
-        if (bOffHolsterGripArmed && OffGrip > 0.72 && !bOffHolsterGripPrev && bNearMeleeHolster)
-        {
-            bOffHolsterGripArmed = False;
-            if (bDualActive)
-            {
-                StowOffhandMelee();
-                PulseOff(0.22, 16);
-            }
-            else if (CanDualWieldMeleeClass(DomMelee.Class))
-            {
-                if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
-                {
-                    EquipOffhandMelee(DomMelee, True);
-                }
-                else
-                {
-                    AltMelee = FindAlternateOwnedMelee(DomMelee);
-                    if (AltMelee != None)
-                        EquipOffhandMelee(AltMelee, False);
-                }
-            }
-        }
-        bOffHolsterGripPrev = (OffGrip > 0.72);
-    }
+    // 2. Dual-wield offhand holster draws intentionally disabled so reaching for chest Syringe /
+    // Welder / Frag NEVER hijacks the offhand or spawns a phantom Knife.
+    bOffHolsterGripPrev = False;
+    bOffHolsterGripArmed = False;
 
     // 3. TWO-HANDED B&S SHAFT GRIPPING + DYNAMIC OFFHAND SLIDING (ONLY on true 2H long-hilt weapons!)
     // Machete, Knife, and Pipe/Bat are strictly 1-handed -> offhand NEVER clips into a short grip!
@@ -571,9 +529,16 @@ function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator O
         SpeedMulDom = 1.0;
     }
 
+    // Always publish unfrozen live physical hand pose for KFVRPhysicalMelee so Hit-Stop blade-bite
+    // stays purely visual and NEVER interrupts multi-Zed sweeps or causes post-freeze velocity spikes!
+    LiveDomPosePos = DomPos;
+    LiveDomPoseRot = DesiredDomRot;
+    LiveDomGripAlong = DomGripAlong;
+    bLiveDomPoseValid = True;
+
     if (Level.TimeSeconds < DomHitStopUntil && VSize(DomHitStopPos) > 1.0)
     {
-        // Brief physical blade bite: hold blade in Zed flesh with subtle yield toward hand!
+        // Brief physical blade bite: hold visual blade in Zed flesh with subtle yield toward hand!
         R.Visual.PoseAtMelee(DomHitStopPos + (DomPos - DomHitStopPos) * 0.22, DomHitStopRot, Units, DomHitStopGrip);
         OutDomAimRot = DomHitStopRot;
     }
