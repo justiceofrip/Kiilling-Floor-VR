@@ -138,9 +138,9 @@
               </TextBlock.Effect>
             </TextBlock>
 
-            <!-- Matching Distressed Bone-Ivory + Crimson-Glow + Blood-Slashed VR Graphic (baseline-matched to KFStart!) -->
-            <Image Source="pack://application:,,,/Assets/kfvr_vr_stamp.png" Height="42" Stretch="Uniform"
-                   Margin="-4,1,0,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center">
+            <!-- Matching Distressed Bone-Ivory + Crimson-Glow + Blood-Slashed VR Graphic (1:1 baseline/height locked to KFStart!) -->
+            <Image Source="pack://application:,,,/Assets/kfvr_vr_stamp.png" Height="58" Stretch="Uniform"
+                   Margin="-20,0,0,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center">
               <Image.Effect>
                 <DropShadowEffect Color="#000000" ShadowDepth="3" BlurRadius="8" Opacity="0.9"/>
               </Image.Effect>
