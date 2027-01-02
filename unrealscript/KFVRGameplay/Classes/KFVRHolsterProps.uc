@@ -1312,6 +1312,7 @@ function UpdateHolsters(KFVRWeaponRig R, optional float RealDelta)
         W = R.InventoryWeapons[I];
         bHeld = (!R.bRigEditMode && I == R.ActiveIndex && !R.bHolstered)
             || (R.OffhandTools != None && R.OffhandTools.IsHoldingWeapon(W))
+            || (R.DualMelee != None && R.DualMelee.IsHoldingOffhandWeapon(W))
             || (!R.bRigEditMode && W.Class == class'Frag' && W.AmmoAmount(0) <= 0);
         if (bHeld)
         {

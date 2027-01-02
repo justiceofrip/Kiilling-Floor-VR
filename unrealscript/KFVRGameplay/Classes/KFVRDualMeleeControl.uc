@@ -1,0 +1,548 @@
+// Blade & Sorcery-inspired Berserker Melee Controller:
+//  1. Free shaft sliding anywhere along the weapon's real UKX handle:
+//       - Dominant hand: hold Trigger + Grip to slide freely from pommel to head/guard.
+//       - Offhand: squeeze Grip anywhere along the shaft for true 2-handed pivoting & dynamic sliding!
+//  2. True Dual-Wielding Melee:
+//       - Grab a 2nd owned melee weapon from your holster with your offhand (e.g. Katana + Machete,
+//         Axe + Knife), OR buy a 2nd copy of a melee weapon in the Trader for Dual Fire Axes / Dual Katanas!
+//       - Independent offhand shaft sliding (Offhand Trigger + Grip) and independent blade sweeps & gibbing.
+//  3. Leverage / Center-of-Gravity Inertia (ONLY when dual-wielding heavy weapons!):
+//       - Normal 1H / 2H single-weapon use stays 100% crisp 1:1 (zero rubbery drag).
+//       - Dual-wielding heavy weapons (Weight >= 4.5, e.g. Fire Axe, Claymore, Dwarf Axe, Scythe):
+//         choking up near the middle/CoG gives snappy agile balance with shorter reach, while gripping
+//         down at the bottom pommel adds realistic rotational inertia & subtle tip-droop!
+class KFVRDualMeleeControl extends Info;
+
+var KFVRWeaponRig Rig;
+
+// Dominant melee shaft sliding state
+var KFMeleeGun LastDomGun;
+var float DomGripAlong, LastDomTickAlong;
+var bool bDomSliding, bDomSlidePrev;
+var vector PrevDomHandPos;
+
+// Two-handed melee shaft grip & dynamic offhand sliding
+var bool bTwoHandedMelee, bOffShaftGripArmed, bOffShaftGripPrev;
+var float OffhandShaftAlong, LastOffShaftTickAlong;
+var vector TwoHandOffhandWorldPos;
+var rotator TwoHandOffhandWorldRot;
+
+// Dual-wield melee offhand state (either a 2nd owned melee OR a Trader-bought duplicate!)
+var class<KFMeleeGun> BoughtSecondMeleeClass;
+var int BoughtSecondSellValue;
+var float BoughtSecondWeight;
+var KFMeleeGun OffhandWeapon;      // Real owned KFMeleeGun (same as Rig.Gun when wielding Trader 2nd copy!)
+var bool bOffhandIsBoughtTwin;
+var bool bDualActive, bOffhandAutoArmed;
+var KFVRWeaponVisual OffhandVisual;
+var KFVRPhysicalMelee OffhandSwinger;
+var float OffhandGripAlong, LastOffDualTickAlong;
+var bool bOffDualSliding;
+var vector PrevOffHandPos;
+var bool bOffHolsterGripArmed, bOffHolsterGripPrev;
+
+// Dual-wield leverage CoG smoothed orientations (ONLY active when bDualActive && Weight > 3.5!)
+var rotator SmoothedDomRot, SmoothedOffRot, LastOffhandAimRot;
+var bool bSmoothedDomInit, bSmoothedOffInit;
+var float LastDomSpeedMul;
+
+// Weapons eligible for buying a 2nd copy in Trader for true Dual Melee (Dual Fire Axes, Dual Katanas, etc.)
+static function bool CanDualWieldMeleeClass(class<KFWeapon> WClass)
+{
+    if (WClass == None || !ClassIsChildOf(WClass, class'KFMeleeGun')) return False;
+    if (ClassIsChildOf(WClass, class'Knife') || ClassIsChildOf(WClass, class'Chainsaw')
+        || ClassIsChildOf(WClass, class'Syringe') || ClassIsChildOf(WClass, class'Welder'))
+        return False;
+    return True;
+}
+
+static function float ClampMeleeSlide(float Val, float MinAlong, float MaxAlong)
+{
+    if (MinAlong > MaxAlong) return MinAlong;
+    return FClamp(Val, MinAlong, MaxAlong);
+}
+
+// Pure testable leverage angular follow rate (rad/s; 0.0 = instant 1:1 tracking):
+//  - Normal 1H / 2H single-weapon use: ALWAYS 0.0 (zero lag / zero jank!).
+//  - Dual-wielding light blades (Weight <= 3.5: Knife, Machete, Katana, Bat): ALWAYS 0.0 (razor snappy!).
+//  - Dual-wielding heavy weapons (Weight >= 4.5: Fire Axe, Claymore, Dwarf Axe, Scythe):
+//      Choked up within 8 cm of Center of Gravity -> 0.0 (balanced, crisp, less reach!).
+//      Held down at the pommel (30-50 cm from CoG) -> weighted angular inertia (6.8..22.0/s)!
+static function float ComputeDualMeleeFollowRate(float WeaponWeight, float GripAlongModel, float CoGModel, float ModelUPM, bool bDualWielding)
+{
+    local float LeverM, ExcessW, T;
+    if (!bDualWielding || WeaponWeight <= 3.5 || ModelUPM < 1.0) return 0.0;
+    LeverM = Abs(GripAlongModel - CoGModel) / ModelUPM;
+    if (LeverM <= 0.08) return 0.0;
+    ExcessW = FClamp((WeaponWeight - 3.5) / 2.5, 0.25, 1.25);
+    T = FClamp((LeverM - 0.08) / 0.36, 0.0, 1.0);
+    return FClamp(24.0 - T * ExcessW * 17.2, 6.8, 24.0);
+}
+
+// Subtle realistic gravity tip-sag (degrees) ONLY when holding a heavy weapon away from CoG in dual-wield!
+static function float ComputeDualMeleeTipSagDeg(float WeaponWeight, float GripAlongModel, float CoGModel, float ModelUPM, bool bDualWielding)
+{
+    local float LeverM, ExcessW, T;
+    if (!bDualWielding || WeaponWeight <= 3.5 || ModelUPM < 1.0) return 0.0;
+    LeverM = Abs(GripAlongModel - CoGModel) / ModelUPM;
+    if (LeverM <= 0.08) return 0.0;
+    ExcessW = FClamp((WeaponWeight - 3.5) / 2.5, 0.25, 1.25);
+    T = FClamp((LeverM - 0.08) / 0.36, 0.0, 1.0);
+    return FClamp(T * ExcessW * 10.5, 0.0, 11.5);
+}
+
+// Shortest signed projection along infinite line A + t*Dir, clamped to [MinT, MaxT]
+static function float ProjectPointAlongLine(vector Pt, vector LineOrigin, vector LineDir, float MinT, float MaxT)
+{
+    return FClamp((Pt - LineOrigin) dot LineDir, MinT, MaxT);
+}
+
+function PulseDom(float Amp, int Ms)
+{
+    if (Rig == None) return;
+    if (Rig.bCfgLeftHanded) Rig.PulseLeft(Amp, Ms);
+    else Rig.PulseRight(Amp, Ms);
+}
+
+function PulseOff(float Amp, int Ms)
+{
+    if (Rig == None) return;
+    if (Rig.bCfgLeftHanded) Rig.PulseRight(Amp, Ms);
+    else Rig.PulseLeft(Amp, Ms);
+}
+
+function bool HasBoughtSecondCopyOf(class<KFWeapon> WClass)
+{
+    return BoughtSecondMeleeClass != None && WClass != None && ClassIsChildOf(WClass, BoughtSecondMeleeClass);
+}
+
+function bool IsHoldingOffhandMelee()
+{
+    return bDualActive && OffhandWeapon != None && OffhandVisual != None && !OffhandVisual.bHidden;
+}
+
+function bool IsHoldingOffhandWeapon(KFWeapon W)
+{
+    return bDualActive && !bOffhandIsBoughtTwin && OffhandWeapon != None && OffhandWeapon == W;
+}
+
+function bool ReservesOffhand()
+{
+    return bTwoHandedMelee || bDualActive;
+}
+
+function ClearBoughtSecondCopy()
+{
+    if (bOffhandIsBoughtTwin) StowOffhandMelee();
+    BoughtSecondMeleeClass = None;
+    BoughtSecondSellValue = 0;
+    BoughtSecondWeight = 0.0;
+}
+
+function StowOffhandMelee()
+{
+    bDualActive = False;
+    bOffhandIsBoughtTwin = False;
+    OffhandWeapon = None;
+    bOffDualSliding = False;
+    bSmoothedDomInit = False;
+    bSmoothedOffInit = False;
+    if (OffhandVisual != None) OffhandVisual.bHidden = True;
+    if (OffhandSwinger != None) OffhandSwinger.ResetMotion();
+}
+
+function ResetAll()
+{
+    bDomSliding = False;
+    bTwoHandedMelee = False;
+    StowOffhandMelee();
+}
+
+function bool EquipOffhandMelee(KFMeleeGun W, bool bAsBoughtTwin)
+{
+    if (Rig == None || W == None) return False;
+    if (OffhandVisual != None && OffhandVisual.SourceWeapon != W)
+    {
+        OffhandVisual.Destroy();
+        OffhandVisual = None;
+    }
+    if (OffhandVisual == None)
+    {
+        OffhandVisual = Spawn(class'KFVRWeaponVisual', self);
+        if (OffhandVisual == None || !OffhandVisual.Initialize(W))
+        {
+            if (OffhandVisual != None) { OffhandVisual.Destroy(); OffhandVisual = None; }
+            return False;
+        }
+    }
+    OffhandWeapon = W;
+    bOffhandIsBoughtTwin = bAsBoughtTwin;
+    bDualActive = True;
+    bTwoHandedMelee = False;
+    bOffDualSliding = False;
+    bSmoothedDomInit = False;
+    bSmoothedOffInit = False;
+    OffhandGripAlong = OffhandVisual.MeleeDefaultGrip;
+    LastOffDualTickAlong = OffhandGripAlong;
+    PulseOff(0.28, 20);
+    return True;
+}
+
+// Find another melee weapon in the player's inventory (different from Rig.Gun) for offhand dual-wielding!
+function KFMeleeGun FindAlternateOwnedMelee(KFWeapon ExcludeGun)
+{
+    local int I;
+    local KFMeleeGun M, FallbackKnife;
+    if (Rig == None || Rig.PC == None || Rig.PC.Pawn == None) return None;
+    for (I = 0; I < Rig.InventoryCount; I++)
+    {
+        M = KFMeleeGun(Rig.InventoryWeapons[I]);
+        if (M == None || M == ExcludeGun || M.Owner != Rig.PC.Pawn || M.bDeleteMe) continue;
+        if (Chainsaw(M) != None || Syringe(M) != None || Welder(M) != None) continue;
+        if (Knife(M) != None || KFVRTrackedKnife(M) != None)
+        {
+            if (FallbackKnife == None) FallbackKnife = M;
+            continue;
+        }
+        return M;
+    }
+    return FallbackKnife;
+}
+
+static function rotator BlendRotationWithSag(rotator CurRot, rotator TargetRot, float FollowRate, float SagDeg, float RealDelta)
+{
+    local vector CX, CY, CZ, TX, TY, TZ, NX, NY, NZ;
+    local float Alpha;
+    local rotator OutRot;
+    if (FollowRate <= 0.01) return TargetRot;
+    GetAxes(CurRot, CX, CY, CZ);
+    GetAxes(TargetRot, TX, TY, TZ);
+    if (SagDeg > 0.1)
+    {
+        // Gently bias weapon tip downward under gravity when held far from CoG in dual-wield
+        TX = Normal(TX - vect(0, 0, 1) * (SagDeg * 0.0174533));
+        TY = Normal(TY - TX * (TY dot TX));
+        TZ = Normal(TX cross TY);
+    }
+    Alpha = FClamp(RealDelta * FollowRate, 0.06, 0.92);
+    NX = Normal(CX + (TX - CX) * Alpha);
+    NY = Normal(CY + (TY - CY) * Alpha);
+    NY = Normal(NY - NX * (NY dot NX));
+    NZ = Normal(NX cross NY);
+    OutRot = OrthoRotation(NX, NY, NZ);
+    return OutRot;
+}
+
+// Called from KFVRWeaponRig right before posing the active melee weapon (replaces default static PoseAt!).
+// Returns True if this controller took full ownership of posing Visual (and OffhandVisual if dual-wielding).
+function bool UpdateAndPoseMelee(KFVRWeaponRig R, float RealDelta, out rotator OutDomAimRot)
+{
+    local KFMeleeGun DomMelee, AltMelee;
+    local vector DomPos, OffPos, CurShaft, ShaftMinW, ShaftMaxW, ClosestPt, TargetShaft;
+    local vector HandDelta, SX, SY, SZ, DomUp;
+    local rotator DomRot, OffRot, DesiredDomRot, DesiredOffRot;
+    local float Units, DomTrig, DomGrip, OffTrig, OffGrip, DistToShaft, ProjAlong, DeltaAlong, FollowR, SagDeg, SpeedMulDom, SpeedMulOff;
+    local bool bOffTracked, bDomSlideNow, bOffSlideNow, bNearMeleeHolster, bOffHandBusy;
+
+    Rig = R;
+    if (R == None || R.bHolstered || R.Visual == None || !R.Visual.bMeleeCalibrated
+        || !class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(R.Gun))
+    {
+        ResetAll();
+        return False;
+    }
+
+    DomMelee = KFMeleeGun(R.Gun);
+    Units = R.Tracking.UnitsPerMetre;
+    if (Units < 1.0) return False;
+
+    // Reset slide grip to natural default when switching to a different melee weapon
+    if (LastDomGun != DomMelee)
+    {
+        LastDomGun = DomMelee;
+        DomGripAlong = R.Visual.MeleeDefaultGrip;
+        LastDomTickAlong = DomGripAlong;
+        bDomSliding = False;
+        bTwoHandedMelee = False;
+        bSmoothedDomInit = False;
+        bSmoothedOffInit = False;
+        // Auto-draw Trader-bought twin copy when selecting that melee weapon!
+        if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
+        {
+            EquipOffhandMelee(DomMelee, True);
+            bOffhandAutoArmed = True;
+        }
+        else if (bOffhandIsBoughtTwin || (OffhandWeapon != None && OffhandWeapon == DomMelee))
+        {
+            StowOffhandMelee();
+        }
+    }
+
+    // Validate offhand weapon still belongs to player
+    if (bDualActive)
+    {
+        if (bOffhandIsBoughtTwin)
+        {
+            if (BoughtSecondMeleeClass == None || !ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
+                StowOffhandMelee();
+        }
+        else if (OffhandWeapon == None || OffhandWeapon.bDeleteMe || OffhandWeapon.Owner != R.PC.Pawn || OffhandWeapon == DomMelee)
+        {
+            StowOffhandMelee();
+        }
+    }
+
+    DomPos = R.DominantHandPosition();
+    DomRot = R.DominantHandRotation();
+    DomTrig = R.DominantTrigger();
+    DomGrip = R.DominantGrip();
+    bOffTracked = R.OffhandTracked();
+    OffPos = R.OffhandPosition();
+    OffRot = R.OffhandRotation();
+    OffTrig = R.OffhandTrigger();
+    OffGrip = R.OffhandGrip();
+
+    bOffHandBusy = (R.OffhandTools != None && R.OffhandTools.IsHolding());
+
+    // 1. DOMINANT HAND FREE SHAFT SLIDING (Dominant Trigger + Dominant Grip held -> slide freely along handle!)
+    bDomSlideNow = (DomTrig > 0.65 && DomGrip > 0.65 && !R.IsUiPointerBlockingFire());
+    if (bDomSlideNow)
+    {
+        if (!bDomSliding)
+        {
+            bDomSliding = True;
+            PrevDomHandPos = DomPos;
+            PulseDom(0.14, 10);
+        }
+        else
+        {
+            CurShaft = R.Visual.GetMeleeShaftWorldAxis();
+            HandDelta = DomPos - PrevDomHandPos;
+            DeltaAlong = (HandDelta dot CurShaft) * (R.Visual.ModelUnitsPerMetre / Units);
+            DomGripAlong = ClampMeleeSlide(DomGripAlong + DeltaAlong, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+            PrevDomHandPos = DomPos;
+            // Tactile micro-click every ~3.5 cm (10.5 model units) so you feel the handle sliding!
+            if (Abs(DomGripAlong - LastDomTickAlong) >= 10.5)
+            {
+                LastDomTickAlong = DomGripAlong;
+                PulseDom(0.11, 8);
+            }
+        }
+    }
+    else
+    {
+        bDomSliding = False;
+    }
+
+    // 2. OFFHAND HOLSTER DRAW / STOW FOR DUAL-WIELDING MELEE!
+    if (bOffTracked && !bOffHandBusy && !bTwoHandedMelee)
+    {
+        if (OffGrip < 0.30) bOffHolsterGripArmed = True;
+        bNearMeleeHolster = (VSize(OffPos - R.DockPosition(3)) < R.GetSlotRadius(3) * Units)
+            || (VSize(OffPos - R.DockPosition(1)) < R.GetSlotRadius(1) * Units)
+            || R.IsInBackHolsterBox(R.WorldToTorsoLocalM(OffPos, R.Tracking.HeadPosition, R.GetTorsoRotation(), Units));
+        if (bOffHolsterGripArmed && OffGrip > 0.72 && !bOffHolsterGripPrev && bNearMeleeHolster)
+        {
+            bOffHolsterGripArmed = False;
+            if (bDualActive)
+            {
+                StowOffhandMelee();
+                PulseOff(0.22, 16);
+            }
+            else if (BoughtSecondMeleeClass != None && ClassIsChildOf(DomMelee.Class, BoughtSecondMeleeClass))
+            {
+                EquipOffhandMelee(DomMelee, True);
+            }
+            else
+            {
+                AltMelee = FindAlternateOwnedMelee(DomMelee);
+                if (AltMelee != None)
+                    EquipOffhandMelee(AltMelee, False);
+            }
+        }
+        bOffHolsterGripPrev = (OffGrip > 0.72);
+    }
+
+    // 3. TWO-HANDED B&S SHAFT GRIPPING + DYNAMIC OFFHAND SLIDING (when NOT dual-wielding a 2nd weapon!)
+    if (!bDualActive && bOffTracked && !bOffHandBusy && (R.Visual.MeleeShaftMax - R.Visual.MeleeShaftMin) >= 24.0)
+    {
+        if (OffGrip < 0.30) bOffShaftGripArmed = True;
+        if (bTwoHandedMelee)
+        {
+            if (OffGrip < 0.45)
+            {
+                bTwoHandedMelee = False;
+                PulseOff(0.12, 10);
+            }
+            else
+            {
+                // Dynamically slide offhand along the shaft as hands spread/slide mid-swing!
+                CurShaft = R.Visual.GetMeleeShaftWorldAxis();
+                ProjAlong = DomGripAlong + ((OffPos - DomPos) dot CurShaft) * (R.Visual.ModelUnitsPerMetre / Units);
+                ProjAlong = ClampMeleeSlide(ProjAlong, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                // Keep at least 5.5 cm (16.5 model units) between hands so fingers don't merge
+                if (Abs(ProjAlong - DomGripAlong) < 16.5)
+                {
+                    if (OffhandShaftAlong >= DomGripAlong)
+                        ProjAlong = ClampMeleeSlide(DomGripAlong + 16.5, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                    else
+                        ProjAlong = ClampMeleeSlide(DomGripAlong - 16.5, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                }
+                OffhandShaftAlong = ProjAlong;
+                if (Abs(OffhandShaftAlong - LastOffShaftTickAlong) >= 12.0)
+                {
+                    LastOffShaftTickAlong = OffhandShaftAlong;
+                    PulseOff(0.09, 7);
+                }
+            }
+        }
+        else if (bOffShaftGripArmed && OffGrip > 0.65 && !bOffShaftGripPrev)
+        {
+            // Check distance from OffhandPos to the physical handle shaft segment [ShaftMin .. ShaftMax]
+            ShaftMinW = R.Visual.GetMeleeWorldPoint(R.Visual.MeleeShaftMin);
+            ShaftMaxW = R.Visual.GetMeleeWorldPoint(R.Visual.MeleeShaftMax);
+            DistToShaft = class'KFVRPhysicalMelee'.static.PointToSegmentDist(OffPos, ShaftMinW, ShaftMaxW);
+            if (DistToShaft <= 0.18 * Units)
+            {
+                bOffShaftGripArmed = False;
+                bTwoHandedMelee = True;
+                CurShaft = Normal(ShaftMaxW - ShaftMinW);
+                ProjAlong = R.Visual.MeleeShaftMin + ProjectPointAlongLine(OffPos, ShaftMinW, CurShaft, 0.0, VSize(ShaftMaxW - ShaftMinW)) * (R.Visual.ModelUnitsPerMetre / Units);
+                OffhandShaftAlong = ClampMeleeSlide(ProjAlong, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                if (Abs(OffhandShaftAlong - DomGripAlong) < 16.5)
+                {
+                    if (DomGripAlong < (R.Visual.MeleeShaftMin + R.Visual.MeleeShaftMax) * 0.5)
+                        OffhandShaftAlong = ClampMeleeSlide(DomGripAlong + 20.0, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                    else
+                        OffhandShaftAlong = ClampMeleeSlide(DomGripAlong - 20.0, R.Visual.MeleeShaftMin, R.Visual.MeleeShaftMax);
+                }
+                LastOffShaftTickAlong = OffhandShaftAlong;
+                PulseOff(0.24, 18);
+                PulseDom(0.14, 12);
+            }
+        }
+        bOffShaftGripPrev = (OffGrip > 0.65);
+    }
+    else
+    {
+        bTwoHandedMelee = False;
+    }
+
+    // 4. SOLVE DOMINANT WEAPON ORIENTATION (2H hand-to-hand pivot OR dual-wield leverage CoG inertia OR 1:1!)
+    DesiredDomRot = DomRot;
+    if (bTwoHandedMelee && VSize(OffPos - DomPos) >= 0.05 * Units)
+    {
+        if (OffhandShaftAlong >= DomGripAlong) TargetShaft = Normal(OffPos - DomPos);
+        else TargetShaft = Normal(DomPos - OffPos);
+        DesiredDomRot = class'KFVRWeaponVisual'.static.AlignAxisPreservingTwist(DomRot, R.Visual.MeleeShaftAxis, TargetShaft);
+    }
+
+    FollowR = ComputeDualMeleeFollowRate(R.Visual.MeleeWeight, DomGripAlong, R.Visual.MeleeCoG, R.Visual.ModelUnitsPerMetre, bDualActive);
+    SagDeg = ComputeDualMeleeTipSagDeg(R.Visual.MeleeWeight, DomGripAlong, R.Visual.MeleeCoG, R.Visual.ModelUnitsPerMetre, bDualActive);
+    if (FollowR > 0.01)
+    {
+        if (!bSmoothedDomInit) { SmoothedDomRot = DesiredDomRot; bSmoothedDomInit = True; }
+        SmoothedDomRot = BlendRotationWithSag(SmoothedDomRot, DesiredDomRot, FollowR, SagDeg, RealDelta);
+        DesiredDomRot = SmoothedDomRot;
+        SpeedMulDom = FClamp(FollowR / 18.0, 0.55, 1.0);
+    }
+    else
+    {
+        SmoothedDomRot = DesiredDomRot;
+        bSmoothedDomInit = True;
+        SpeedMulDom = 1.0;
+    }
+
+    R.Visual.PoseAtMelee(DomPos, DesiredDomRot, Units, DomGripAlong);
+    OutDomAimRot = DesiredDomRot;
+    LastDomSpeedMul = SpeedMulDom;
+
+    // Cache exact 2H offhand palm target on the shaft for KFVRWeaponRig.UpdateHands()!
+    // Both thumbs point UP along the shaft toward the axe/blade head (natural woodchop / sword grip).
+    if (bTwoHandedMelee)
+    {
+        TwoHandOffhandWorldPos = R.Visual.GetMeleeWorldPoint(OffhandShaftAlong);
+        CurShaft = R.Visual.GetMeleeShaftWorldAxis();
+        GetAxes(DesiredDomRot, SX, SY, SZ);
+        DomUp = CurShaft;
+        SX = Normal(SX - DomUp * (SX dot DomUp));
+        if (VSize(SX) < 0.1) SX = Normal(OffPos - R.Tracking.HeadPosition);
+        SY = Normal(DomUp cross SX);
+        SZ = Normal(SX cross SY);
+        TwoHandOffhandWorldRot = OrthoRotation(SX, SY, SZ);
+    }
+
+    // 5. POSE & SWING OFFHAND DUAL-WIELD MELEE WEAPON (with independent shaft slide + leverage CoG inertia!)
+    if (bDualActive && OffhandVisual != None && OffhandWeapon != None && bOffTracked)
+    {
+        bOffSlideNow = (OffTrig > 0.65 && OffGrip > 0.65 && !R.IsUiPointerBlockingFire());
+        if (bOffSlideNow)
+        {
+            if (!bOffDualSliding)
+            {
+                bOffDualSliding = True;
+                PrevOffHandPos = OffPos;
+                PulseOff(0.14, 10);
+            }
+            else
+            {
+                CurShaft = OffhandVisual.GetMeleeShaftWorldAxis();
+                DeltaAlong = ((OffPos - PrevOffHandPos) dot CurShaft) * (OffhandVisual.ModelUnitsPerMetre / Units);
+                OffhandGripAlong = ClampMeleeSlide(OffhandGripAlong + DeltaAlong, OffhandVisual.MeleeShaftMin, OffhandVisual.MeleeShaftMax);
+                PrevOffHandPos = OffPos;
+                if (Abs(OffhandGripAlong - LastOffDualTickAlong) >= 10.5)
+                {
+                    LastOffDualTickAlong = OffhandGripAlong;
+                    PulseOff(0.11, 8);
+                }
+            }
+        }
+        else
+        {
+            bOffDualSliding = False;
+        }
+
+        DesiredOffRot = OffRot;
+        FollowR = ComputeDualMeleeFollowRate(OffhandVisual.MeleeWeight, OffhandGripAlong, OffhandVisual.MeleeCoG, OffhandVisual.ModelUnitsPerMetre, True);
+        SagDeg = ComputeDualMeleeTipSagDeg(OffhandVisual.MeleeWeight, OffhandGripAlong, OffhandVisual.MeleeCoG, OffhandVisual.ModelUnitsPerMetre, True);
+        if (FollowR > 0.01)
+        {
+            if (!bSmoothedOffInit) { SmoothedOffRot = DesiredOffRot; bSmoothedOffInit = True; }
+            SmoothedOffRot = BlendRotationWithSag(SmoothedOffRot, DesiredOffRot, FollowR, SagDeg, RealDelta);
+            DesiredOffRot = SmoothedOffRot;
+            SpeedMulOff = FClamp(FollowR / 18.0, 0.55, 1.0);
+        }
+        else
+        {
+            SmoothedOffRot = DesiredOffRot;
+            bSmoothedOffInit = True;
+            SpeedMulOff = 1.0;
+        }
+
+        OffhandVisual.PoseAtMelee(OffPos, DesiredOffRot, Units, OffhandGripAlong);
+        LastOffhandAimRot = DesiredOffRot;
+
+        if (OffhandSwinger == None) OffhandSwinger = Spawn(class'KFVRPhysicalMelee', self);
+        if (OffhandSwinger != None)
+            OffhandSwinger.UpdateMelee(R, OffhandWeapon, OffhandVisual, True, False, SpeedMulOff);
+    }
+    else if (OffhandVisual != None)
+    {
+        OffhandVisual.bHidden = True;
+        if (OffhandSwinger != None) OffhandSwinger.ResetMotion();
+    }
+
+    return True;
+}
+
+function Destroyed()
+{
+    if (OffhandVisual != None) { OffhandVisual.Destroy(); OffhandVisual = None; }
+    if (OffhandSwinger != None) { OffhandSwinger.Destroy(); OffhandSwinger = None; }
+    Super.Destroyed();
+}
+
+defaultproperties
+{
+    RemoteRole=ROLE_None
+}

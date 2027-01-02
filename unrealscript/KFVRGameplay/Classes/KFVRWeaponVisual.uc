@@ -54,6 +54,11 @@ var KFVRTraderProp DualRevShells[6];
 var vector DualRevLocalRel[6], DualRevBarrelX, DualRevBarrelY, DualRevBarrelZ;
 var bool bDualRevCaptured, bDualRevPropsInit;
 var float DualRevChamberSep;
+// Measured B&S-style melee handle shaft, CoG balance point, and exact cutting blade geometry!
+var bool bMeleeCalibrated;
+var name MeleeBoneName;
+var vector MeleeShaftOrigin, MeleeShaftAxis;
+var float MeleeShaftMin, MeleeShaftMax, MeleeCoG, MeleeBladeStart, MeleeBladeEnd, MeleeDefaultGrip, MeleeWeight;
 
 // Measured directly from KF1 stock UKX meshes: rifles sit near real-world scale at 300 UU/m,
 // while single & dual pistols were authored ~20% undersized relative to rifles; 250 UU/m brings
@@ -433,6 +438,8 @@ simulated function bool Initialize(Weapon Source)
         if (VSize(ToolFrameX)<0.9 || VSize(ToolFrameY)<0.9) return False;
         ToolFrameZ=Normal(ToolFrameX cross ToolFrameY); bToolAligned=True;
     }
+    if (KFMeleeGun(Source)!=None && Chainsaw(Source)==None && Syringe(Source)==None && Welder(Source)==None)
+        CalibrateMeleeShaft(Source);
     Part=GetBoneCoords('Hands_LArmPalm'); SupportLocal=Part.Origin;
     // Enable two-handed foregrip support for EVERY two-handed firearm (rifles, shotguns, SMGs,
     // snipers, crossbows, launchers, flamethrowers), falling back cleanly to a forward handguard
@@ -593,6 +600,171 @@ simulated function bool Initialize(Weapon Source)
     }
     return true;
 }
+// Calibrate exact per-weapon melee handle shaft, center of gravity, and cutting blade zone
+// directly from KF1 UKX bone coordinates (pre-5x mesh units * 5.0 = Idle model units at 300 UU/m).
+simulated function CalibrateMeleeShaft(Weapon Source)
+{
+    local coords C;
+    local vector LocShaft;
+    local KFWeapon KFW;
+    if (Source == None) return;
+    bMeleeCalibrated = False;
+    LocShaft = vect(0, 0, 1);
+    MeleeBoneName = '';
+    KFW = KFWeapon(Source);
+    if (KFW != None) MeleeWeight = KFW.Weight;
+    else MeleeWeight = 2.0;
+
+    if (Source.IsA('Axe'))
+    {
+        MeleeBoneName = 'AxeMesh'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -100.0; MeleeShaftMax = 65.0; MeleeCoG = 30.0;
+        MeleeBladeStart = 55.0; MeleeBladeEnd = 105.0; MeleeWeight = 5.0;
+    }
+    else if (Source.IsA('ClaymoreSword'))
+    {
+        MeleeBoneName = 'Claymore'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -42.0; MeleeShaftMax = 100.0; MeleeCoG = 50.0;
+        MeleeBladeStart = 32.0; MeleeBladeEnd = 255.0; MeleeWeight = 6.0;
+    }
+    else if (Source.IsA('Katana'))
+    {
+        MeleeBoneName = 'Katana'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -34.0; MeleeShaftMax = 34.0; MeleeCoG = 30.0;
+        MeleeBladeStart = 40.0; MeleeBladeEnd = 197.0; MeleeWeight = 3.0;
+    }
+    else if (Source.IsA('Machete'))
+    {
+        MeleeBoneName = 'Machete'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -20.0; MeleeShaftMax = 15.0; MeleeCoG = 15.0;
+        MeleeBladeStart = 18.0; MeleeBladeEnd = 126.0; MeleeWeight = 1.0;
+    }
+    else if (Source.IsA('DwarfAxe'))
+    {
+        MeleeBoneName = 'Dwarven_Axe'; LocShaft = vect(0.264, 0.181, 0.947);
+        MeleeShaftMin = -36.0; MeleeShaftMax = 36.0; MeleeCoG = 38.0;
+        MeleeBladeStart = 38.0; MeleeBladeEnd = 115.0; MeleeWeight = 6.0;
+    }
+    else if (Source.IsA('Scythe'))
+    {
+        MeleeBoneName = 'Scythe'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -225.0; MeleeShaftMax = 100.0; MeleeCoG = 10.0;
+        MeleeBladeStart = 95.0; MeleeBladeEnd = 173.0; MeleeWeight = 6.0;
+    }
+    else if (Source.IsA('Bat'))
+    {
+        MeleeBoneName = 'Pipe'; LocShaft = vect(-0.288, 0.292, 0.912);
+        MeleeShaftMin = -16.0; MeleeShaftMax = 32.0; MeleeCoG = 28.0;
+        MeleeBladeStart = 30.0; MeleeBladeEnd = 83.0; MeleeWeight = 3.0;
+    }
+    else
+    {
+        MeleeBoneName = 'knife'; LocShaft = vect(0, 0, 1);
+        MeleeShaftMin = -22.0; MeleeShaftMax = 12.0; MeleeCoG = 6.0;
+        MeleeBladeStart = 12.0; MeleeBladeEnd = 72.0; MeleeWeight = 0.0;
+    }
+
+    C = GetBoneCoords(MeleeBoneName);
+    if (VSize(C.ZAxis) < 0.5)
+    {
+        MeleeShaftOrigin = PalmLocal;
+        MeleeShaftAxis = vect(1, 0, 0);
+        MeleeDefaultGrip = 0.0;
+        bMeleeCalibrated = True;
+        return;
+    }
+    MeleeShaftOrigin = C.Origin;
+    MeleeShaftAxis = Normal(C.XAxis * LocShaft.X + C.YAxis * LocShaft.Y + C.ZAxis * LocShaft.Z);
+    if (VSize(MeleeShaftAxis) < 0.5) MeleeShaftAxis = Normal(C.ZAxis);
+    MeleeDefaultGrip = FClamp((PalmLocal - MeleeShaftOrigin) dot MeleeShaftAxis, MeleeShaftMin, MeleeShaftMax);
+    bMeleeCalibrated = True;
+}
+
+// Minimal-angle parallel-transport rotation that aligns LocalAxis (e.g. MeleeShaftAxis) onto
+// TargetWorldAxis while faithfully preserving dominant wrist twist (blade-edge roll around shaft)!
+static function rotator AlignAxisPreservingTwist(rotator BaseRot, vector LocalAxis, vector TargetWorldAxis)
+{
+    local vector BX, BY, BZ, CurAxis, Target, CrossV, RotAxis, NX, NY, NZ;
+    local float DotA, SinA, CosA, OneMinusCos;
+    if (VSize(LocalAxis) < 0.01 || VSize(TargetWorldAxis) < 0.01) return BaseRot;
+    GetAxes(BaseRot, BX, BY, BZ);
+    CurAxis = Normal(BX * LocalAxis.X + BY * LocalAxis.Y + BZ * LocalAxis.Z);
+    Target = Normal(TargetWorldAxis);
+    DotA = FClamp(CurAxis dot Target, -1.0, 1.0);
+    if (DotA > 0.9995) return BaseRot;
+    if (DotA < -0.9995)
+    {
+        // 180-degree flip cleanly around an orthogonal axis
+        RotAxis = CurAxis cross vect(0, 0, 1);
+        if (VSize(RotAxis) < 0.1) RotAxis = CurAxis cross vect(1, 0, 0);
+        RotAxis = Normal(RotAxis);
+        NX = 2.0 * (BX dot RotAxis) * RotAxis - BX;
+        NY = 2.0 * (BY dot RotAxis) * RotAxis - BY;
+        NZ = Normal(NX cross NY);
+        return OrthoRotation(Normal(NX), Normal(NZ cross NX), NZ);
+    }
+    CrossV = CurAxis cross Target;
+    SinA = VSize(CrossV);
+    RotAxis = CrossV / SinA;
+    CosA = DotA;
+    OneMinusCos = 1.0 - CosA;
+    // Rodrigues rotation formula on BX and BY, reconstruct orthogonal NZ = NX x NY
+    NX = BX * CosA + (RotAxis cross BX) * SinA + RotAxis * ((RotAxis dot BX) * OneMinusCos);
+    NY = BY * CosA + (RotAxis cross BY) * SinA + RotAxis * ((RotAxis dot BY) * OneMinusCos);
+    NX = Normal(NX);
+    NY = Normal(NY - NX * (NY dot NX));
+    NZ = Normal(NX cross NY);
+    return OrthoRotation(NX, NY, NZ);
+}
+
+simulated function PoseAtMelee(vector GripPosition, rotator GripRotation, float Units, float GripAlongModel)
+{
+    local vector SlideOffsetModel, X, Y, Z;
+    local rotator ModelRotation;
+    if (!bMeleeCalibrated)
+    {
+        PoseAt(GripPosition, GripRotation, Units, True);
+        return;
+    }
+    ModelRotation = GripRotation;
+    if (bToolAligned)
+    {
+        GetAxes(GripRotation, X, Y, Z);
+        ModelRotation = OrthoRotation(X*ToolFrameX.X+Y*ToolFrameY.X+Z*ToolFrameZ.X,
+            X*ToolFrameX.Y+Y*ToolFrameY.Y+Z*ToolFrameZ.Y,
+            X*ToolFrameX.Z+Y*ToolFrameY.Z+Z*ToolFrameZ.Z);
+    }
+    SlideOffsetModel = MeleeShaftAxis * (FClamp(GripAlongModel, MeleeShaftMin, MeleeShaftMax) - MeleeDefaultGrip);
+    SetDrawScale(Units / ModelUnitsPerMetre);
+    SetRotation(ModelRotation);
+    SetLocation(GripPosition - (((PalmLocal + SlideOffsetModel) * DrawScale) >> ModelRotation));
+    bHidden = False;
+}
+
+simulated function vector GetMeleeWorldPoint(float AlongModel)
+{
+    if (!bMeleeCalibrated) return Location;
+    return Location + (((MeleeShaftOrigin + MeleeShaftAxis * AlongModel) * DrawScale) >> Rotation);
+}
+
+simulated function vector GetMeleeShaftWorldAxis()
+{
+    if (!bMeleeCalibrated) return vector(Rotation);
+    return Normal(MeleeShaftAxis >> Rotation);
+}
+
+simulated function GetMeleeBladeWorldSegment(out vector OutBase, out vector OutTip)
+{
+    if (bMeleeCalibrated)
+    {
+        OutBase = GetMeleeWorldPoint(MeleeBladeStart);
+        OutTip = GetMeleeWorldPoint(MeleeBladeEnd);
+        return;
+    }
+    OutBase = Location;
+    OutTip = Location + vector(Rotation) * 32.0;
+}
+
 simulated function PoseAt(vector GripPosition, rotator GripRotation, float Units, optional bool bSkipCal)
 {
     local coords Part,Base;

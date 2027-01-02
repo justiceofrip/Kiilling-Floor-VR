@@ -334,7 +334,7 @@ static function int CategoryItemCount(int Cat)
     if (Cat == 0) return 5;
     if (Cat == 1) return 6;
     if (Cat == 2) return 7;
-    return 5;
+    return 6;
 }
 
 static function int ClampScrollOffset(int Offset, int TotalItems, int VisibleRows)
@@ -1566,7 +1566,8 @@ function string OptionItemLabel(int Cat, int Idx)
     if (Idx == 1) return "CHARACTER";
     if (Idx == 2) return "POSTURE";
     if (Idx == 3) return "CALIBRATE HEIGHT";
-    return "COMFORT VIGNETTE";
+    if (Idx == 4) return "COMFORT VIGNETTE";
+    return "SIREN SCREAM FX";
 }
 
 function string OptionItemValue(int Cat, int Idx)
@@ -1616,9 +1617,14 @@ function string OptionItemValue(int Cat, int Idx)
     if (Idx == 1) return CurrentCharacterLabel();
     if (Idx == 2) { if (Rig.bCfgSeatedMode) return "SEATED (+35cm)"; return "STANDING"; }
     if (Idx == 3) return int(Rig.CfgHeightOffsetM * 100.0) $ " cm  [CALIBRATE]";
-    if (Rig.CfgVignetteLevel == 1) return "LOW";
-    if (Rig.CfgVignetteLevel >= 2) return "HIGH";
-    return "OFF";
+    if (Idx == 4)
+    {
+        if (Rig.CfgVignetteLevel == 1) return "LOW";
+        if (Rig.CfgVignetteLevel >= 2) return "HIGH";
+        return "OFF";
+    }
+    if (Rig.bCfgSirenComfort) return "COMFORT (BLIND / NO SHAKE)";
+    return "STANDARD (SHAKE + HAZE)";
 }
 
 function ExecuteOptionItem(int Cat, int Idx)
@@ -1711,6 +1717,7 @@ function ExecuteOptionItem(int Cat, int Idx)
         else if (Idx == 2) Rig.bCfgSeatedMode = !Rig.bCfgSeatedMode;
         else if (Idx == 3) { Rig.CalibrateHeightNow(); Rig.PulseLeft(0.32, 24); }
         else if (Idx == 4) Rig.CfgVignetteLevel = (Rig.CfgVignetteLevel + 1) % 3;
+        else if (Idx == 5) Rig.bCfgSirenComfort = !Rig.bCfgSirenComfort;
     }
     Rig.PublishLiveSettings();
     Rig.SaveConfig();
@@ -2113,7 +2120,7 @@ function Snapshot()
             $ "|" $ Rig.bCfgHeadMove $ "|" $ Rig.bCfgSwapSticks $ "|" $ Rig.bPhysicalReloadDefault $ "|" $ Rig.bCfgSingleRoundReload
             $ "|" $ Rig.bCfgDualAutoReload $ "|" $ Rig.bCfgRigDisabled $ "|" $ Rig.EffectiveVisorSize() $ "|" $ Rig.bCfgVisorSimplified
             $ "|" $ Rig.bCfgHoloSights $ "|" $ Rig.bCfgScopeSmoothing $ "|" $ Rig.bCfgWheelSlowMo $ "|" $ Rig.bCfgWristInside
-            $ "|" $ Rig.bCfgHideBileBlood $ "|" $ Rig.bCfgFullBodyIK $ "|" $ Rig.bCfgShowForearms $ "|" $ Rig.bCfgSeatedMode
+            $ "|" $ Rig.bCfgHideBileBlood $ "|" $ Rig.bCfgSirenComfort $ "|" $ Rig.bCfgFullBodyIK $ "|" $ Rig.bCfgShowForearms $ "|" $ Rig.bCfgSeatedMode
             $ "|" $ int(Rig.CfgHeightOffsetM * 100.0) $ "|" $ Rig.CfgVignetteLevel $ "|" $ Rig.bCheatInfAmmo $ "|" $ Rig.bCheatInfDosh $ "|" $ Rig.bCheatGhost;
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }

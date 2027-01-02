@@ -48,10 +48,12 @@ var float LastDisplayUpdateTime;
 var int BottomSubButton; // 0 = PREV RACK, 1 = NEXT RACK, 2 = CLOSE
 var int HoverSubAction; // 0 = primary row action (BUY / SELL 1), 1 = SELL BOTH on dual weapons, 2 = FAVOURITE STAR
 var byte RowHasSellBoth[5];
+var byte RowDualMeleeSub[5]; // 0 = none, 1 = BUY 2ND (enabled), 2 = SELL 2ND, 3 = BUY 2ND (disabled)
 var byte RowHasWeapon[5];
 var byte RowIsFav[5];
 var byte RowLocked[5]; // 0 = unlocked, 1 = DLC not owned, 2 = achievement locked
 var int RowBothPrice[5];
+var int RowDualMeleePrice[5];
 var Texture PerkIcons[7];
 
 static function Texture PerkIconForTab(int TabIdx)
@@ -766,10 +768,12 @@ function Snapshot()
     for (I = 0; I < 5; I++)
     {
         RowHasSellBoth[I] = 0;
+        RowDualMeleeSub[I] = 0;
         RowHasWeapon[I] = 0;
         RowIsFav[I] = 0;
         RowLocked[I] = 0;
         RowBothPrice[I] = 0;
+        RowDualMeleePrice[I] = 0;
         Idx = PageIndex * 5 + I;
         if (Idx >= Catalog.Length || Catalog[Idx] == None)
         {
@@ -797,6 +801,24 @@ function Snapshot()
             {
                 if (bFree) Rows[I] = "REMOVE " $ W.ItemName $ "   FREE";
                 else Rows[I] = "SELL " $ W.ItemName $ "   +" $ int(SalePrice(W));
+                if (Level.NetMode == NM_Standalone && Rig != None && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(Kind))
+                {
+                    if (Rig.DualMelee != None && Rig.DualMelee.HasBoughtSecondCopyOf(Kind))
+                    {
+                        RowDualMeleeSub[I] = 2;
+                        RowDualMeleePrice[I] = Rig.DualMelee.BoughtSecondSellValue;
+                    }
+                    else
+                    {
+                        P = class<KFWeaponPickup>(Kind.default.PickupClass);
+                        Price = WeaponPrice(Kind);
+                        RowDualMeleePrice[I] = int(Price);
+                        if (P != None && (bFree || DisplayedCash >= Price) && Customer.CanCarry(P.default.Weight))
+                            RowDualMeleeSub[I] = 1;
+                        else
+                            RowDualMeleeSub[I] = 3;
+                    }
+                }
             }
             StateRows[I].Enabled = !W.bKFNeverThrow;
         }
@@ -852,6 +874,20 @@ function Snapshot()
     {
         HighlightLine = "TRIGGER: SELL BOTH DUAL WEAPONS (+" $ RowBothPrice[HoverRow] $ ")";
     }
+    else if (HoverRow >= 0 && HoverRow < 5 && RowDualMeleeSub[HoverRow] == 1 && HoverSubAction == 1)
+    {
+        if (bFree) HighlightLine = "TRIGGER: EQUIP 2ND COPY FOR DUAL WIELD MELEE (FREE)";
+        else HighlightLine = "TRIGGER: BUY 2ND COPY FOR DUAL WIELD MELEE (" $ RowDualMeleePrice[HoverRow] $ ")";
+    }
+    else if (HoverRow >= 0 && HoverRow < 5 && RowDualMeleeSub[HoverRow] == 2 && HoverSubAction == 1)
+    {
+        if (bFree) HighlightLine = "TRIGGER: REMOVE 2ND DUAL MELEE COPY";
+        else HighlightLine = "TRIGGER: SELL 2ND DUAL MELEE COPY (+" $ RowDualMeleePrice[HoverRow] $ ")";
+    }
+    else if (HoverRow >= 0 && HoverRow < 5 && RowDualMeleeSub[HoverRow] == 3 && HoverSubAction == 1)
+    {
+        HighlightLine = "CANNOT BUY 2ND COPY  (NEED MORE CASH OR CARRY WEIGHT)";
+    }
     else if (HoverRow >= 0 && HoverRow < 5 && RowLocked[HoverRow] == 1)
     {
         HighlightLine = "DLC WEAPON NOT OWNED ON STEAM  -  CANNOT PURCHASE";
@@ -877,7 +913,7 @@ function Snapshot()
     // laser reticle at 90 FPS with ZERO 1024x1024 ScriptedTexture redraw churn on D3D9On12!
     Combined = HeaderLine $ "|" $ HighlightLine $ "|" $ ActiveTab $ "|" $ HoverTab $ "|" $ HoverRow $ "|" $ HoverSubAction $ "|" $ BottomSubButton;
     for (I = 0; I < 9; I++) Combined = Combined $ "|" $ Rows[I] $ StateRows[I].Enabled;
-    for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I] $ RowLocked[I];
+    for (I = 0; I < 5; I++) Combined = Combined $ "|" $ RowIsFav[I] $ RowLocked[I] $ RowDualMeleeSub[I] $ RowDualMeleePrice[I];
     if (Combined != PreviousText) { PreviousText = Combined; Surface.Revision++; TextureUpdates++; }
 }
 
@@ -1043,7 +1079,53 @@ function ExecuteRow(int Row)
         if (W != None)
         {
             LastSellValue = W.SellValue;
-            if (RowHasSellBoth[Row] != 0 && HoverSubAction == 1)
+            if (RowDualMeleeSub[Row] == 1 && HoverSubAction == 1 && Rig != None)
+            {
+                P = class<KFWeaponPickup>(Kind.default.PickupClass);
+                LastPrice = WeaponPrice(Kind);
+                if (P == None || (!IsFreeHubMode() && Customer.PlayerReplicationInfo.Score < LastPrice) || !Customer.CanCarry(P.default.Weight))
+                {
+                    RejectedCount++;
+                    if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 12);
+                    else Rig.PulseRight(0.12, 12);
+                    return;
+                }
+                if (Rig.DualMelee == None) Rig.DualMelee = Spawn(class'KFVRDualMeleeControl', Rig);
+                if (Rig.DualMelee != None)
+                {
+                    // If player already owned a 2nd copy of another melee weapon, refund/free its weight first
+                    if (Rig.DualMelee.BoughtSecondMeleeClass != None)
+                    {
+                        if (!IsFreeHubMode()) Customer.PlayerReplicationInfo.Score += Rig.DualMelee.BoughtSecondSellValue;
+                        Customer.CurrentWeight = FMax(0.0, Customer.CurrentWeight - Rig.DualMelee.BoughtSecondWeight);
+                        Rig.DualMelee.ClearBoughtSecondCopy();
+                    }
+                    if (!IsFreeHubMode())
+                        Customer.PlayerReplicationInfo.Score = FMax(0.0, Customer.PlayerReplicationInfo.Score - LastPrice);
+                    Customer.CurrentWeight += P.default.Weight;
+                    Rig.DualMelee.BoughtSecondMeleeClass = class<KFMeleeGun>(Kind);
+                    Rig.DualMelee.BoughtSecondSellValue = int(LastPrice * 0.75);
+                    Rig.DualMelee.BoughtSecondWeight = P.default.Weight;
+                    Rig.DualMelee.LastDomGun = None;
+                    BuyCount++;
+                }
+            }
+            else if (RowDualMeleeSub[Row] == 2 && HoverSubAction == 1 && Rig != None && Rig.DualMelee != None)
+            {
+                LastPrice = Rig.DualMelee.BoughtSecondSellValue;
+                if (!IsFreeHubMode()) Customer.PlayerReplicationInfo.Score += LastPrice;
+                Customer.CurrentWeight = FMax(0.0, Customer.CurrentWeight - Rig.DualMelee.BoughtSecondWeight);
+                Rig.DualMelee.ClearBoughtSecondCopy();
+                SellCount++;
+            }
+            else if (RowDualMeleeSub[Row] == 3 && HoverSubAction == 1)
+            {
+                RejectedCount++;
+                if (Rig.bCfgLeftHanded) Rig.PulseLeft(0.12, 12);
+                else Rig.PulseRight(0.12, 12);
+                return;
+            }
+            else if (RowHasSellBoth[Row] != 0 && HoverSubAction == 1)
             {
                 LastPrice = SalePrice(W) * 2.0;
                 SellBothDual(W);
@@ -1051,9 +1133,21 @@ function ExecuteRow(int Row)
             }
             else
             {
-                LastPrice = SalePrice(W);
-                SellTracked(W);
-                SellCount++;
+                // If selling a melee weapon that has a Trader-bought 2nd copy, sell the 2nd copy first (2 -> 1)!
+                if (Rig != None && Rig.DualMelee != None && Rig.DualMelee.HasBoughtSecondCopyOf(Kind))
+                {
+                    LastPrice = Rig.DualMelee.BoughtSecondSellValue;
+                    if (!IsFreeHubMode()) Customer.PlayerReplicationInfo.Score += LastPrice;
+                    Customer.CurrentWeight = FMax(0.0, Customer.CurrentWeight - Rig.DualMelee.BoughtSecondWeight);
+                    Rig.DualMelee.ClearBoughtSecondCopy();
+                    SellCount++;
+                }
+                else
+                {
+                    LastPrice = SalePrice(W);
+                    SellTracked(W);
+                    SellCount++;
+                }
             }
             if (ActiveTab == 9) { BuildCatalogForTab(9); RefreshRackMeshes(); }
         }
@@ -1273,7 +1367,7 @@ simulated function UpdateDisplay()
             HoverRow = Clamp(int((V * 1024 - 220) / 86), 0, 8);
             if (HoverRow < 5 && RowHasWeapon[HoverRow] != 0 && U >= 0.892)
                 HoverSubAction = 2;
-            else if (HoverRow < 5 && RowHasSellBoth[HoverRow] != 0 && U >= 0.618)
+            else if (HoverRow < 5 && (RowHasSellBoth[HoverRow] != 0 || RowDualMeleeSub[HoverRow] != 0) && U >= 0.618)
                 HoverSubAction = 1;
             if (HoverRow == 8)
             {
@@ -1507,9 +1601,9 @@ simulated event RenderTexture(ScriptedTexture Tex)
         }
         if (I < 5 && RowHasWeapon[I] != 0)
         {
-            if (RowHasSellBoth[I] != 0)
+            if (RowHasSellBoth[I] != 0 || RowDualMeleeSub[I] != 0)
             {
-                // Dual weapon row: [SELL 1] | [SELL BOTH] | [STAR]
+                // Split row: [SELL 1] | [SELL BOTH / + BUY 2ND / SELL 2ND] | [STAR]
                 if (HoverRow == I && HoverSubAction == 0)
                 {
                     Fill = MakeColor(148, 24, 28); RowBorder = GoldCol; Accent = GoldCol;
@@ -1526,16 +1620,53 @@ simulated event RenderTexture(ScriptedTexture Tex)
                 }
                 else DrawFittedText(Tex, 64, YPos, 548, 74, Rows[I], KFBodyFont, Ink);
 
-                Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
-                if (HoverRow == I && HoverSubAction == 1)
+                if (RowHasSellBoth[I] != 0)
                 {
-                    Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                    Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
+                    if (HoverRow == I && HoverSubAction == 1)
+                    {
+                        Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                    }
+                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE BOTH", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
                 }
-                Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
-                Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
-                Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
-                if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE BOTH", TextFont, Ink, True);
-                else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL BOTH +" $ RowBothPrice[I], TextFont, Ink, True);
+                else if (RowDualMeleeSub[I] == 1)
+                {
+                    Fill = MakeColor(20, 56, 38); RowBorder = MakeColor(66, 186, 118); Accent = MakeColor(86, 232, 146); Ink = MakeColor(224, 255, 236);
+                    if (HoverRow == I && HoverSubAction == 1)
+                    {
+                        Fill = MakeColor(34, 118, 68); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                    }
+                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "+ DUAL FREE", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 650, YPos, 248, 74, "+ BUY 2ND " $ RowDualMeleePrice[I], TextFont, Ink, True);
+                }
+                else if (RowDualMeleeSub[I] == 2)
+                {
+                    Fill = MakeColor(66, 20, 24); RowBorder = MakeColor(168, 42, 46); Accent = MakeColor(224, 64, 58); Ink = MakeColor(255, 232, 198);
+                    if (HoverRow == I && HoverSubAction == 1)
+                    {
+                        Fill = MakeColor(178, 34, 36); RowBorder = GoldCol; Accent = GoldCol; Ink = MakeColor(255, 255, 255);
+                    }
+                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+                    if (IsFreeHubMode()) DrawFittedText(Tex, 650, YPos, 248, 74, "REMOVE 2ND", TextFont, Ink, True);
+                    else DrawFittedText(Tex, 650, YPos, 248, 74, "SELL 2ND +" $ RowDualMeleePrice[I], TextFont, Ink, True);
+                }
+                else
+                {
+                    Fill = MakeColor(24, 20, 22); RowBorder = MakeColor(74, 46, 48); Accent = MakeColor(86, 54, 56); Ink = MakeColor(126, 120, 124);
+                    Tex.DrawTile(634, YPos - 2, 274, 78, 0, 0, 1, 1, White, RowBorder);
+                    Tex.DrawTile(636, YPos, 270, 74, 0, 0, 1, 1, White, Fill);
+                    Tex.DrawTile(636, YPos, 10, 74, 0, 0, 1, 1, White, Accent);
+                    DrawFittedText(Tex, 650, YPos, 248, 74, "+2ND (" $ RowDualMeleePrice[I] $ ")", SmallFont, Ink, True);
+                }
             }
             else
             {

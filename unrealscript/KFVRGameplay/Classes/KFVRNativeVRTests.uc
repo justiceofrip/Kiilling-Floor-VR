@@ -693,8 +693,8 @@ function int Main(string Parms)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, True, True, 0)
         && !class'KFVRUniversalReload'.static.CanPushPumpToCloseBolt(True, False, True, 12)
         && !class'KFVRUniversalReload'.static.IsPumpActionMagWeapon(None)
-        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.47-preview",
-        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.47-preview version tag resolve cleanly");
+        && class'KFVRBodyReplica'.static.GetModVersion() == "v0.2.48-preview",
+        "HSG-1 pump-action bolt-lock retention/manual-reset gates and v0.2.48-preview version tag resolve cleanly");
 
     // 34. v0.2.44: Bullpup charging handle mesh & 2-state profile, M4/MKb42 discrete 2-point handguard,
     // Main Menu Sandbox + Coming Soon disabled MP rows, Class Select submenu, Sandbox DLC unlock,
@@ -861,6 +861,38 @@ function int Main(string Parms)
         && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(5.0) == 3
         && class'KFVRDevMutator'.static.DiffIndexFromGameDifficulty(7.0) == 4,
         "PickWinningVotedMap picks majority winning map (2/5) and DiffIndexFromGameDifficulty preserves difficulty");
+
+    // 37. v0.2.48: Berserker B&S sliding 1H/2H melee, dual melee CoG leverage physics (dual-heavy ONLY!),
+    // blade-to-bone segment distance, Siren proximity & LOS scaling, and Siren Comfort option slot
+    Check(Abs(class'KFVRWeaponRig'.static.ComputeSirenProximityScale(100.0, 700.0, True) - 0.907) < 0.02
+        && Abs(class'KFVRWeaponRig'.static.ComputeSirenProximityScale(350.0, 700.0, False) - 0.125) < 0.01
+        && class'KFVRWeaponRig'.static.ComputeSirenProximityScale(750.0, 700.0, True) == 0.0
+        && class'KFVRMainMenu'.static.CategoryItemCount(3) == 6,
+        "Siren scream proximity scale matches stock LOS vs wall occlusion (0.25x) and Body & Comfort has 6 items");
+    TipRotA = class'KFVRWeaponVisual'.static.AlignAxisPreservingTwist(rot(0, 0, 0), vect(0, 0, 1), vect(1, 0, 0));
+    Check(VSize((vect(0, 0, 1) >> TipRotA) - vect(1, 0, 0)) < 0.02
+        && Abs(class'KFVRPhysicalMelee'.static.PointToSegmentDist(vect(5, 3, 0), vect(0, 0, 0), vect(10, 0, 0)) - 3.0) < 0.01
+        && Abs(class'KFVRPhysicalMelee'.static.PointToSegmentDist(vect(-4, 3, 0), vect(0, 0, 0), vect(10, 0, 0)) - 5.0) < 0.01,
+        "AlignAxisPreservingTwist maps local shaft Z cleanly onto target world vector and PointToSegmentDist matches exact geometry");
+    Check(class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Axe')
+        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Katana')
+        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'ClaymoreSword')
+        && class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Machete')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Knife')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Chainsaw')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Syringe')
+        && !class'KFVRDualMeleeControl'.static.CanDualWieldMeleeClass(class'Single'),
+        "CanDualWieldMeleeClass enables buyable 2nd copies for melee weapons while excluding Knife, Chainsaw, tools & guns");
+    Check(class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, -100.0, 30.0, 300.0, False) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, -100.0, 30.0, 300.0, False) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(3.0, -34.0, 30.0, 300.0, True) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, 25.0, 30.0, 300.0, True) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, 25.0, 30.0, 300.0, True) == 0.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, -100.0, 30.0, 300.0, True) > 6.5
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeFollowRate(5.0, -100.0, 30.0, 300.0, True) < 16.0
+        && class'KFVRDualMeleeControl'.static.ComputeDualMeleeTipSagDeg(5.0, -100.0, 30.0, 300.0, True) > 4.0
+        && class'KFVRDualMeleeControl'.static.ClampMeleeSlide(120.0, -100.0, 65.0) == 65.0,
+        "Dual melee CoG inertia & tip-sag stay strictly 0 for normal 1H/2H, light blades, and choked-up CoG grip, engaging cleanly at pommel on heavy duals");
 
     Log("KFVR_NATIVE_VR_TEST_RESULT checks=" $ Passed $ " failures=" $ Failed);
     if (Failed > 0) return 1;

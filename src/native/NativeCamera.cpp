@@ -1,4 +1,5 @@
 #include "NativeCamera.h"
+#include "NativeWeaponRig.h"
 #include "kfvr/math/HoloCollimation.h"
 #include <Windows.h>
 #include <algorithm>
@@ -14,6 +15,14 @@ using Renderer=void(__thiscall*)(void*,void*);
 Constructor construct=nullptr;
 Destructor destroy=nullptr;
 Renderer render=nullptr;
+
+// Cached last living eye position so VR death cameras stay cleanly elevated above
+// the player's fallen ragdoll instead of dropping inside their clipping torso/head!
+std::uint32_t gLastLivingLevel=0;
+math::Vec3 gLastLivingEyePos{};
+std::int32_t gLastLivingYaw=0;
+bool gHasLastLivingEye=false;
+double gStereoSirenPhaseSec=0.0;
 
 // Verified Engine.dll offsets (KF1 build 1065):
 // UViewport::SizeX (+0x94), UViewport::SizeY (+0x98), UViewport::Actor (+0x34)
@@ -189,16 +198,25 @@ std::optional<TrackedBody> ReadTrackedBody(const Ue2Reflection& refl,const Activ
     auto camera=ue2::TrackedBodyWorld(result.pawnLocation,result.eyeHeight,rotation);
     if(!camera)return {};
     result.camera=*camera;
+    gLastLivingLevel=world.level;
+    gLastLivingEyePos={result.pawnLocation.x,result.pawnLocation.y,result.pawnLocation.z+result.eyeHeight};
+    gLastLivingYaw=rotation.yaw;
+    gHasLastLivingEye=true;
     return result;
 }
 
 // Horizon-leveled stereo viewpoint for death, spectating, and Patriarch boss intros
 // (when Pawn is dead or ViewTarget is another actor). Keeps Pitch=0, Roll=0 so forced
 // camera rolls/tilts never induce VR motion sickness while allowing full HMD head-look.
+// On local death, anchors cleanly at an elevated vantage above the last living eye height
+// instead of falling into the player's own collapsing ragdoll corpse!
 std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,const ActiveWorld& world,const void* originalScene) noexcept {
     if(!world.valid||world.controller<0x10000u)return {};
     const auto& o=refl.Offsets();
     if(!o.actorLocation||!o.actorRotation)return {};
+
+    std::uint32_t livePawn=0;
+    const bool aliveLocal=refl.IsLivingLocalPawn(world,livePawn);
 
     math::Vec3 camOrigin{};
     bool haveOrigin=false;
@@ -226,20 +244,39 @@ std::optional<TrackedBody> ReadLeveledFallbackCamera(const Ue2Reflection& refl,c
         camOrigin.z+=44.f;
     }
 
+    // Anti-clipping VR death camera: when dead on the same level, if UE2's death/ragdoll camera
+    // is still near our body (< 75 UU horizontally, i.e. NOT spectating a distant living teammate),
+    // hold the camera cleanly elevated above our last living eye position so we NEVER drop into
+    // or clip through our own fallen body!
+    bool lockedOwnDeathVantage=false;
+    if(!aliveLocal&&gHasLastLivingEye&&world.level==gLastLivingLevel&&FiniteVec3(gLastLivingEyePos)){
+        const double dx=double(camOrigin.x)-double(gLastLivingEyePos.x);
+        const double dy=double(camOrigin.y)-double(gLastLivingEyePos.y);
+        if(dx*dx+dy*dy<75.0*75.0){
+            camOrigin=gLastLivingEyePos;
+            camOrigin.z+=16.f; // +32 cm gentle lift clear of collapsing shoulders/head
+            lockedOwnDeathVantage=true;
+        }
+    }
+
     ue2::Rotator rotation{};
-    if(!Read(world.controller+o.actorRotation,&rotation,12))rotation={0,0,0};
-    // If watching another ViewTarget (e.g. Patriarch boss intro or spectator target),
-    // orient the horizon-leveled anchor toward that target horizontally.
-    if(o.pcViewTarget){
-        const std::uint32_t target=U32(world.controller+o.pcViewTarget);
-        if(target>=0x10000u&&target!=world.controller){
-            math::Vec3 targetLoc{};
-            if(Read(target+o.actorLocation,&targetLoc,12)&&FiniteVec3(targetLoc)){
-                const double dx=double(targetLoc.x)-double(camOrigin.x);
-                const double dy=double(targetLoc.y)-double(camOrigin.y);
-                if(dx*dx+dy*dy>16.0){
-                    const double yawRad=std::atan2(dy,dx);
-                    rotation.yaw=static_cast<std::int32_t>(std::lround(yawRad*65536.0/(2.0*3.14159265358979323846)));
+    if(lockedOwnDeathVantage){
+        rotation={0,gLastLivingYaw,0};
+    }else{
+        if(!Read(world.controller+o.actorRotation,&rotation,12))rotation={0,0,0};
+        // If watching another ViewTarget (e.g. Patriarch boss intro or spectator target),
+        // orient the horizon-leveled anchor toward that target horizontally.
+        if(o.pcViewTarget){
+            const std::uint32_t target=U32(world.controller+o.pcViewTarget);
+            if(target>=0x10000u&&target!=world.controller){
+                math::Vec3 targetLoc{};
+                if(Read(target+o.actorLocation,&targetLoc,12)&&FiniteVec3(targetLoc)){
+                    const double dx=double(targetLoc.x)-double(camOrigin.x);
+                    const double dy=double(targetLoc.y)-double(camOrigin.y);
+                    if(dx*dx+dy*dy>16.0){
+                        const double yawRad=std::atan2(dy,dx);
+                        rotation.yaw=static_cast<std::int32_t>(std::lround(yawRad*65536.0/(2.0*3.14159265358979323846)));
+                    }
                 }
             }
         }
@@ -284,8 +321,30 @@ bool RenderTrackedCamera(const Ue2Reflection& refl,const ActiveWorld& world,void
     const float nearZ=static_cast<float>(std::clamp(-m32/m22,2.5,500.0));
     const float farZ=static_cast<float>(std::clamp(-m32/(m22-1.0),double(nearZ)+100.0,131072.0));
     auto body=ReadTrackedBody(refl,world,extraEyeHeightUU);
+    const bool livingBody=body.has_value();
     if(!body)body=ReadLeveledFallbackCamera(refl,world,before.data());
     if(!body)return fail("no_camera_body");
+
+    // Standard-mode Siren sonic micro-tremor (pure translation, zero horizon roll/pitch nausea,
+    // locked to the same timestamp across both eyes so stereo depth stays 100% crisp!).
+    // Comfort Mode sends sirenTremorIntensity == 0 (visual tunnel-blindness + haptics only).
+    if(livingBody){
+        const auto& live=CurrentLiveSettings();
+        if(live.valid&&live.sirenTremorIntensity>0.01f){
+            if(eye==0)gStereoSirenPhaseSec=static_cast<double>(GetTickCount64())*0.001;
+            const double t=gStereoSirenPhaseSec;
+            const float s=std::clamp(live.sirenTremorIntensity,0.f,1.f);
+            const float sideAmp=0.016f*units*s;
+            const float vertAmp=0.007f*units*s;
+            const float dx=static_cast<float>(std::sin(t*175.0)*0.65+std::sin(t*241.0)*0.35)*sideAmp;
+            const float dz=static_cast<float>(std::cos(t*193.0)*0.70+std::sin(t*137.0)*0.30)*vertAmp;
+            const auto& rightAxis=body->camera.values[0];
+            const auto& upAxis=body->camera.values[2];
+            body->camera.values[3][0]+=rightAxis[0]*dx+upAxis[0]*dz;
+            body->camera.values[3][1]+=rightAxis[1]*dx+upAxis[1]*dz;
+            body->camera.values[3][2]+=rightAxis[2]*dx+upAxis[2]*dz;
+        }
+    }
 
     auto eyeMatrices=ue2::BuildEye(body->camera,tracking.referenceHead,tracking.eyes[eye],tracking.fov[eye],units,nearZ,farZ);
     if(!eyeMatrices)return fail("build_eye_failed");

@@ -48,7 +48,7 @@ var FeedbackPacket Feedback;
 var SettingsPacket LiveSettings;
 var HoloRenderPacket HoloData;
 var config bool bCfgSmoothTurn, bCfgHeadMove, bCfgLeftHanded, bCfgSwapSticks, bCfgSeatedMode;
-var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
+var config bool bCfgFullBodyIK, bCfgShowForearms, bCfgHoloSights, bCfgVisorHUD, bCfgVisorSimplified, bCfgSingleRoundReload, bCfgDualAutoReload, bCfgScopeSmoothing, bCfgWheelSlowMo, bCfgHideBileBlood, bCfgSirenComfort, bCfgCustomHolsters, bCfgCustomRadialRig, bCfgWristInside, bCfgRigDisabled;
 var config int CfgVignetteLevel, CfgVisorSize, CfgRigSlotOpacity;
 var config float CfgSnapDegrees, CfgSmoothSpeed, CfgHeightOffsetM;
 var config vector CfgSlotPos[8];
@@ -85,6 +85,7 @@ var KFVRTraderPanel Trader;
 var KFVRGrenadeControl GrenadeControl;
 var KFVRBodyReplica BodyReplica;
 var KFVRPhysicalMelee PhysicalMelee;
+var KFVRDualMeleeControl DualMelee;
 var KFVRChamberReload ChamberReload;
 var KFVRUniversalReload UniversalReload;
 var bool bDryClickLatched;
@@ -120,8 +121,9 @@ var Sound FlashlightClickSound;
 var bool bJumpArmed, bJumpPrevious, bCrouchArmed, bCrouchPrevious, bSeatedCrouch;
 var bool bPistolSupportHeld;
 var rotator SmoothedPistolAim;
-var int LastKnownHealth, LastKnownArmor;
-var float NextGrabRumbleTime, SpawnGraceUntil;
+var int LastKnownHealth, LastKnownArmor, LastPublishedSirenBits;
+var float NextGrabRumbleTime, SpawnGraceUntil, SirenIntensity, NextSirenHapticTime;
+var vector SirenSourceLoc;
 var bool bLoggedSpawnEquip, bLoggedNoTrack;
 var bool bStatusFailed,bLeftHandFailed,bRightHandFailed;
 var KFVRManualReload ManualReload;
@@ -579,6 +581,16 @@ function bool DropLastHeldWeapon()
     if (UniversalReload != None && UniversalReload.Gun == Target) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload = None; }
     if (KFVRTrackedDualies(Target) != None) KFVRTrackedDualies(Target).StoreForSwitch();
     if (GenericDual != None && GenericDual.Gun == Target) GenericDual.HideVisual();
+    if (DualMelee != None)
+    {
+        if (DualMelee.HasBoughtSecondCopyOf(Target.Class))
+        {
+            if (KFHumanPawn(PC.Pawn) != None)
+                KFHumanPawn(PC.Pawn).CurrentWeight = FMax(0.0, KFHumanPawn(PC.Pawn).CurrentWeight - DualMelee.BoughtSecondWeight);
+            DualMelee.ClearBoughtSecondCopy();
+        }
+        DualMelee.ResetAll();
+    }
     Target.StopFire(0); Target.StopFire(1);
     ResetSupport();
     bFiring = False; bAltFiring = False; bTriggerArmed = False;
@@ -1027,6 +1039,7 @@ function SelectInventoryWeapon(int Index)
     if (KFVRTrackedWelder(Previous)!=None) KFVRTrackedWelder(Previous).ResetInput();
     if (KFVRTrackedDualies(Previous)!=None) KFVRTrackedDualies(Previous).StoreForSwitch();
     if (GenericDual!=None) GenericDual.HideVisual();
+    if (DualMelee!=None) DualMelee.ResetAll();
     if (Visual!=None) Visual.ClearGenericMagReloadAnim();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (KFVRTrackedKnife(Previous)!=None) KFVRTrackedKnife(Previous).ResetMotion();
@@ -1078,6 +1091,7 @@ function PrepareForLevelTravel()
         if (!Mag.bDeleteMe) Mag.Destroy();
     if (ChamberReload != None) { ChamberReload.ClearPose(); ChamberReload.Destroy(); ChamberReload = None; }
     if (UniversalReload != None) { UniversalReload.ClearPose(); UniversalReload.Destroy(); UniversalReload = None; }
+    if (DualMelee != None) { DualMelee.ResetAll(); DualMelee.Destroy(); DualMelee = None; }
     if (ScopeLens != None) { ScopeLens.UnbindCurrent(); }
     for (I = 0; I < InventoryCount; I++)
     {
@@ -1344,6 +1358,7 @@ function ParkForTrader()
     CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
+    if (DualMelee!=None) DualMelee.ResetAll();
     if (UniversalReload!=None) UniversalReload.ClearPose();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
@@ -1365,7 +1380,7 @@ function PostBeginPlay()
 }
 function PublishLiveSettings()
 {
-    local int F;
+    local int F, SirenBits;
     F = 0;
     if (bCfgSmoothTurn) F = F | 1;
     if (bCfgHeadMove) F = F | 2;
@@ -1373,6 +1388,11 @@ function PublishLiveSettings()
     if (bCfgSeatedMode) F = F | 8;
     F = F | ((Clamp(CfgVignetteLevel, 0, 2) & 3) << 4);
     if (bRigEditMode) F = F | 64;
+    SirenBits = 0;
+    if (!bCfgSirenComfort && SirenIntensity > 0.03)
+        SirenBits = Clamp(int(SirenIntensity * 15.0 + 0.5), 0, 15);
+    LastPublishedSirenBits = SirenBits;
+    F = F | ((SirenBits & 15) << 8);
     LiveSettings.Version = 1;
     LiveSettings.Flags = F;
     LiveSettings.SnapDegrees = FClamp(CfgSnapDegrees, 15.0, 90.0);
@@ -1806,6 +1826,80 @@ function UpdateJumpCrouchAndFlashlight()
     if (PhysCrouch || bSeatedCrouch) PC.bDuck = 1;
     else PC.bDuck = 0;
 }
+// Pure testable Siren scream proximity scale matching stock ZombieSiren.DoShakeEffect().
+static function float ComputeSirenProximityScale(float DistUU, float ScreamRadiusUU, bool bLineOfSight)
+{
+    local float S;
+    if (ScreamRadiusUU <= 1.0 || DistUU >= ScreamRadiusUU) return 0.0;
+    S = FClamp((ScreamRadiusUU - DistUU) / ScreamRadiusUU, 0.0, 1.0);
+    if (!bLineOfSight) return S * 0.25;
+    return FClamp(0.35 + S * 0.65, 0.0, 1.0);
+}
+
+function UpdateSirenEffect(float RealDelta)
+{
+    local ZombieSirenBase Siren;
+    local vector PawnLoc, BestLoc;
+    local float Dist, Scale, BestScale;
+    local int NewSirenBits;
+    local bool bLOS;
+
+    BestScale = 0.0;
+    if (PC != None && PC.Pawn != None && PC.Pawn.Health > 0 && !bChurchHubMode && !bSandboxMode)
+    {
+        PawnLoc = PC.Pawn.Location;
+        foreach DynamicActors(class'ZombieSirenBase', Siren)
+        {
+            if (Siren.Health <= 0 || Siren.bDeleteMe || Siren.bDecapitated || Siren.bZapped) continue;
+            if (!Siren.bShotAnim) continue;
+            Dist = VSize(Siren.Location - PawnLoc);
+            if (Dist >= Siren.ScreamRadius) continue;
+            bLOS = PC.Pawn.FastTrace(Siren.Location, PawnLoc + vect(0, 0, 32));
+            Scale = ComputeSirenProximityScale(Dist, Siren.ScreamRadius, bLOS);
+            if (Scale > BestScale)
+            {
+                BestScale = Scale;
+                BestLoc = Siren.Location;
+            }
+        }
+    }
+
+    if (BestScale > 0.01)
+    {
+        SirenIntensity = FMin(1.0, SirenIntensity + (BestScale - SirenIntensity) * FClamp(RealDelta * 12.0, 0.0, 1.0));
+        if (SirenIntensity < BestScale * 0.65) SirenIntensity = BestScale * 0.65;
+        SirenSourceLoc = BestLoc;
+        if (Level.TimeSeconds >= NextSirenHapticTime)
+        {
+            NextSirenHapticTime = Level.TimeSeconds + 0.07;
+            PulseLeft(FClamp(0.30 + SirenIntensity * 0.58, 0.30, 0.88), 55);
+            PulseRight(FClamp(0.30 + SirenIntensity * 0.58, 0.30, 0.88), 55);
+        }
+    }
+    else
+    {
+        SirenIntensity = FMax(0.0, SirenIntensity - RealDelta * 2.2);
+    }
+
+    if (SirenIntensity > 0.03)
+    {
+        if (DamageIndicator == None && !bDamageIndicatorFailed)
+        {
+            DamageIndicator = Spawn(class'KFVRDamageIndicator', self);
+            if (DamageIndicator == None) bDamageIndicatorFailed = True;
+            else if (!DamageIndicator.Initialize(self)) { DamageIndicator.Destroy(); DamageIndicator = None; bDamageIndicatorFailed = True; }
+        }
+    }
+    if (DamageIndicator != None)
+        DamageIndicator.SetSirenState(SirenIntensity, SirenSourceLoc, bCfgSirenComfort);
+
+    NewSirenBits = 0;
+    if (!bCfgSirenComfort && SirenIntensity > 0.03)
+        NewSirenBits = Clamp(int(SirenIntensity * 15.0 + 0.5), 0, 15);
+    if (NewSirenBits != LastPublishedSirenBits)
+        PublishLiveSettings();
+}
+
 function UpdateVitalHaptics()
 {
     local int CurHP, CurArmor, LostHP, LostArm, TotalLost;
@@ -1840,6 +1934,12 @@ function UpdateVitalHaptics()
             PawnLoc = PC.Pawn.Location;
             BestScore = 999999.0;
             bFoundThreat = False;
+            if (SirenIntensity > 0.15)
+            {
+                ThreatLoc = SirenSourceLoc;
+                bFoundThreat = True;
+            }
+            if (!bFoundThreat)
             foreach DynamicActors(class'Projectile', P)
             {
                 if (P.Instigator == PC.Pawn || P.bDeleteMe) continue;
@@ -2137,6 +2237,7 @@ function ReleaseInput()
         BodyReplica.ClearLocalPose();
     }
     if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
+    if (DualMelee!=None) DualMelee.ResetAll();
     if (BashAndPunch!=None) BashAndPunch.ResetMotion();
     if (OffhandTools!=None) OffhandTools.ResetTool();
     if (GenericDual!=None) GenericDual.HideVisual();
@@ -2190,6 +2291,7 @@ function ReleaseInput()
     CycleHoldTime=0.0; bCycleWheelOpened=False;
     if (DamageIndicator!=None) DamageIndicator.HideDisplay();
     if (GenericDual!=None) GenericDual.HideVisual();
+    if (DualMelee!=None) DualMelee.ResetAll();
     if (UniversalReload!=None) UniversalReload.ClearPose();
     GenericReloadGun=None; bHoldingGenericMag=False;
     if (AmmoSupply!=None) AmmoSupply.HideDisplay();
@@ -2217,6 +2319,7 @@ function int HandGripRole(bool Left)
         return 1;
     }
     if (Dualies(Gun)!=None) return 1;
+    if (DualMelee!=None && (DualMelee.bTwoHandedMelee || DualMelee.bDualActive)) return 2;
     if (bSupportHeld || bPistolSupportHeld) return 3;
     if (bHoldingGenericMag) return 3;
     if (ChamberReload!=None && ChamberReload.Gun==Gun && ChamberReload.ReservesOffhand()) return 3;
@@ -2424,9 +2527,43 @@ function UpdateHands()
             // The grenade toss is authored in the opposite hand; retain its
             // provisional right-hand grasp until a matching profile is available.
             if (Gun.Class==class'Frag') RightGrasp=None;
+            // When dominant melee shaft is slid away from default grip, translate the sculpted
+            // Tripwire axe/sword fist back onto the player's actual dominant hand position!
+            if (!bCfgLeftHanded && RightHand!=None && DualMelee!=None && Visual!=None && Visual.bMeleeCalibrated
+                && class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(Gun)
+                && Abs(DualMelee.DomGripAlong - Visual.MeleeDefaultGrip) > 0.5)
+            {
+                RightHand.PalmSlideOffset = (Visual.MeleeShaftAxis >> Visual.Rotation)
+                    * ((DualMelee.DomGripAlong - Visual.MeleeDefaultGrip) * Visual.DrawScale);
+            }
         }
         if (KFVRTrackedDualies(Gun)!=None) LeftGrasp=KFVRTrackedDualies(Gun).LeftVisual;
         else if (Dualies(Gun)!=None && GenericDual!=None && GenericDual.Gun==Gun) LeftGrasp=GenericDual.LeftVisual;
+        else if (!bOffhandHoldingTool && DualMelee!=None && DualMelee.bTwoHandedMelee && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
+        {
+            if (!bCfgLeftHanded && LeftHand!=None)
+            {
+                LeftHand.bActionAttached = True;
+                LeftHand.ActionPalmTarget = DualMelee.TwoHandOffhandWorldPos;
+                if (LeftHand.bNativeHandMesh)
+                    LeftHand.ActionPalmTarget -= vector(DualMelee.TwoHandOffhandWorldRot) * (0.045 * Tracking.UnitsPerMetre);
+                LeftHand.ActionPalmRotation = DualMelee.TwoHandOffhandWorldRot;
+            }
+            else if (bCfgLeftHanded && RightHand!=None)
+            {
+                RightHand.bActionAttached = True;
+                RightHand.ActionPalmTarget = DualMelee.TwoHandOffhandWorldPos;
+                if (RightHand.bNativeHandMesh)
+                    RightHand.ActionPalmTarget -= vector(DualMelee.TwoHandOffhandWorldRot) * (0.045 * Tracking.UnitsPerMetre);
+                RightHand.ActionPalmRotation = DualMelee.TwoHandOffhandWorldRot;
+            }
+        }
+        else if (!bOffhandHoldingTool && DualMelee!=None && DualMelee.bDualActive && (Tracking.Flags & 3)==3)
+        {
+            // Keep offhand glove cleanly aligned with the dual-wielded melee weapon handle!
+            if (!bCfgLeftHanded) LeftRotation = DualMelee.LastOffhandAimRot;
+            else RightRotation = DualMelee.LastOffhandAimRot;
+        }
         else if (!bOffhandHoldingTool && MagazineHandActive() && Visual!=None && !Visual.bHidden && (Tracking.Flags & 3)==3)
         {
             LeftGrasp=Visual.MagazineGrip;
@@ -2827,13 +2964,20 @@ function UpdateRig(float Delta)
     PC=PlayerController(Owner);
     bGenericAimActive=False; bGenericWantsFire=False; bGenericWantsAltFire=False;
     RealDelta=FClamp(Delta/FMax(Level.TimeDilation,0.0005),0.001,0.1);
-    // Deliver full-strength lethal impact haptics BEFORE ReleaseInput() exits on death!
+    // Deliver full-strength lethal impact haptics & collapse corpse head bones BEFORE ReleaseInput() exits on death!
     if (Level.NetMode!=NM_DedicatedServer && PC!=None && Level.Pauser==None
         && LastKnownHealth>0 && (PC.Pawn==None || PC.Pawn.Health<=0))
     {
         PulseLeft(1.0,100);
         PulseRight(1.0,100);
         LastKnownHealth=0;
+        SirenIntensity=0.0;
+        if (LastPublishedSirenBits!=0) PublishLiveSettings();
+        if (BoundPawn!=None && !BoundPawn.bDeleteMe)
+        {
+            BoundPawn.SetBoneScale(0, 0.0, 'CHR_Head');
+            BoundPawn.SetBoneScale(1, 0.0, 'CHR_Neck');
+        }
     }
     if (Level.NetMode==NM_DedicatedServer || PC==None || Level.Pauser!=None)
     { ReleaseInput(); return; }
@@ -3007,6 +3151,7 @@ function UpdateRig(float Delta)
         if (HintTooltip!=None) HintTooltip.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
+        if (DualMelee!=None) DualMelee.ResetAll();
         if (ChamberReload!=None) ChamberReload.ClearPose();
         if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
@@ -3039,6 +3184,7 @@ function UpdateRig(float Delta)
         if (HintTooltip!=None) HintTooltip.HideDisplay();
         if (DamageIndicator!=None) DamageIndicator.HideDisplay();
         if (GenericDual!=None) GenericDual.HideVisual();
+        if (DualMelee!=None) DualMelee.ResetAll();
         if (ChamberReload!=None) ChamberReload.ClearPose();
         if (UniversalReload!=None) UniversalReload.ClearPose();
         for (I=0;I<InventoryCount;I++) if (InventoryVisuals[I]!=None) InventoryVisuals[I].bHidden=True;
@@ -3153,6 +3299,7 @@ function UpdateRig(float Delta)
     if ((Dualies(Gun)!=None || bRigEditMode) && HintTooltip==None && !bHintTooltipFailed)
         EnsureHintTooltip();
     if (HintTooltip!=None) HintTooltip.UpdateHint(RealDelta);
+    UpdateSirenEffect(RealDelta);
     if (DamageIndicator!=None) DamageIndicator.UpdateDisplay(RealDelta);
     if (!DominantTracked())
     {
@@ -3316,6 +3463,7 @@ function UpdateRig(float Delta)
     bReloadPrevious=ReloadDown; bCyclePrevious=CycleDown;
     if (bHolstered)
     {
+        if (DualMelee!=None) DualMelee.ResetAll();
         ResetSupport();
         Position=HolsterLocation; GunRotation=GetTorsoRotation(); GunRotation.Pitch=-16384;
         bTriggerArmed=False;
@@ -3323,8 +3471,18 @@ function UpdateRig(float Delta)
         Visual.bHidden=True;
         if (Visual.MagazineGrip!=None) Visual.MagazineGrip.bHidden=True;
     }
+    else if (class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(Gun) && Visual.bMeleeCalibrated)
+    {
+        ResetSupport();
+        Position = DominantHandPosition();
+        GunRotation = DominantHandRotation();
+        if (DualMelee == None) DualMelee = Spawn(class'KFVRDualMeleeControl', self);
+        if (DualMelee == None || !DualMelee.UpdateAndPoseMelee(self, RealDelta, GunRotation))
+            Visual.PoseAt(Position, GunRotation, Tracking.UnitsPerMetre);
+    }
     else
     {
+        if (DualMelee != None) DualMelee.ResetAll();
         if (Dualies(Gun)!=None) GunRotation=Tracking.RightRotation;
         else GunRotation=SupportedRotation();
         if (KFVRTrackedDualies(Gun)!=None && RecoilPitchDeg<=0.01 && KFVRTrackedDualies(Gun).RightRecoil>0.0)
@@ -3496,7 +3654,13 @@ function UpdateRig(float Delta)
     if (class'KFVRPhysicalMelee'.static.IsPhysicalSwingWeapon(Gun))
     {
         if (PhysicalMelee==None) PhysicalMelee=Spawn(class'KFVRPhysicalMelee',self);
-        if (PhysicalMelee!=None) PhysicalMelee.Update(self, KFMeleeGun(Gun));
+        if (PhysicalMelee!=None)
+        {
+            if (DualMelee!=None)
+                PhysicalMelee.UpdateMelee(self, KFMeleeGun(Gun), Visual, False, DualMelee.bTwoHandedMelee, FMax(0.4, DualMelee.LastDomSpeedMul));
+            else
+                PhysicalMelee.Update(self, KFMeleeGun(Gun));
+        }
     }
     else if (PhysicalMelee!=None) PhysicalMelee.ResetMotion();
     UpdateGenericReload(RealDelta);
@@ -3589,6 +3753,7 @@ function Destroyed()
     if (ChamberReload!=None) ChamberReload.Destroy();
     if (UniversalReload!=None) UniversalReload.Destroy();
     if (PhysicalMelee!=None) PhysicalMelee.Destroy();
+    if (DualMelee!=None) DualMelee.Destroy();
     if (GrenadeControl!=None) GrenadeControl.Destroy();
     for (I=0;I<InventoryCount;I++)
     { if (InventoryVisuals[I]!=None) InventoryVisuals[I].Destroy(); if (InventoryManuals[I]!=None) InventoryManuals[I].Destroy(); }

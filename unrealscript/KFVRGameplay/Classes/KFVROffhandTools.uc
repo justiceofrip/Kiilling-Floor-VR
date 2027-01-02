@@ -80,6 +80,8 @@ function bool ManualReloadBusy()
     }
     if (Rig.ChamberReload != None && Rig.ChamberReload.Gun == Rig.Gun && Rig.ChamberReload.ReservesOffhand())
         return True;
+    if (Rig.DualMelee != None && Rig.DualMelee.ReservesOffhand())
+        return True;
     return False;
 }
 

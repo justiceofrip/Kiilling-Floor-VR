@@ -6,7 +6,7 @@ namespace KfvrLauncher.Core
 {
     public sealed class KfvrLayout
     {
-        public const string CurrentVersion = "v0.2.47-preview";
+        public const string CurrentVersion = "v0.2.48-preview";
         public const string GithubRepo = "justiceofrip/Kiilling-Floor-VR";
 
         public string Root { get; }
@@ -41,8 +41,7 @@ namespace KfvrLauncher.Core
                     while (cur != null)
                     {
                         if (File.Exists(Path.Combine(cur.FullName, @"bin\x86\KFVRLaunch.exe"))
-                            || File.Exists(Path.Combine(cur.FullName, @"build\x86\KFVRLaunch.exe"))
-                            || Directory.Exists(Path.Combine(cur.FullName, "unrealscript")))
+                            || File.Exists(Path.Combine(cur.FullName, @"build\x86\KFVRLaunch.exe")))
                         {
                             rootDir = cur.FullName;
                             break;

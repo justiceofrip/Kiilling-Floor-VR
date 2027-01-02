@@ -98,6 +98,7 @@ bool SolveCurrentHeadWorldPose(const Ue2Reflection& refl,const ActiveWorld& worl
 
 void ResetWeaponRigState() noexcept {
     gBoundRig=0;gAnchor=false;gControlSpace=0;gGenericAim={};
+    gLiveSettings.sirenTremorIntensity=0.f;
 }
 
 void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float unitsPerMetre,bool active) noexcept {
@@ -238,6 +239,7 @@ void UpdateWeaponRig(const Ue2Reflection& refl,const ActiveWorld& world,float un
             gLiveSettings.seatedMode=(sw.flags&8)!=0;
             gLiveSettings.vignetteLevel=(sw.flags>>4)&3;
             gLiveSettings.suppressTurn=(sw.flags&64)!=0;
+            gLiveSettings.sirenTremorIntensity=static_cast<float>((sw.flags>>8)&15)/15.f;
             if(std::isfinite(sw.snapDegrees)&&sw.snapDegrees>=15.f&&sw.snapDegrees<=90.f)gLiveSettings.snapDegrees=sw.snapDegrees;
             if(std::isfinite(sw.smoothSpeedDeg)&&sw.smoothSpeedDeg>=45.f&&sw.smoothSpeedDeg<=360.f)gLiveSettings.smoothSpeedDeg=sw.smoothSpeedDeg;
             if(std::isfinite(sw.heightOffsetMetres)&&std::abs(sw.heightOffsetMetres)<=0.8f)gLiveSettings.heightOffsetMetres=sw.heightOffsetMetres;

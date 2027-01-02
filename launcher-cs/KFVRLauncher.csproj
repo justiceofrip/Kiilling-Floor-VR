@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <Deterministic>true</Deterministic>
-    <Version>0.2.47</Version>
+    <Version>0.2.48</Version>
     <Product>Killing Floor 1 VR Launcher</Product>
     <Description>Native OpenXR VR Launcher for Killing Floor 1</Description>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
